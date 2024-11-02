@@ -44,6 +44,8 @@ import io.homeassistant.companion.android.database.widget.ButtonWidgetDao
 import io.homeassistant.companion.android.database.widget.ButtonWidgetEntity
 import io.homeassistant.companion.android.database.widget.CameraWidgetDao
 import io.homeassistant.companion.android.database.widget.CameraWidgetEntity
+import io.homeassistant.companion.android.database.widget.GridWidgetDao
+import io.homeassistant.companion.android.database.widget.GridWidgetEntity
 import io.homeassistant.companion.android.database.widget.MediaPlayerControlsWidgetDao
 import io.homeassistant.companion.android.database.widget.MediaPlayerControlsWidgetEntity
 import io.homeassistant.companion.android.database.widget.StaticWidgetDao
@@ -71,6 +73,7 @@ const val DATABASE_VERSION = 58
         StaticWidgetEntity::class,
         TodoWidgetEntity::class,
         TemplateWidgetEntity::class,
+        GridWidgetEntity::class,
         NotificationItem::class,
         LocationHistoryItem::class,
         TileEntity::class,
@@ -136,6 +139,7 @@ internal abstract class AppDatabase : RoomDatabase() {
     abstract fun staticWidgetDao(): StaticWidgetDao
     abstract fun todoWidgetDao(): TodoWidgetDao
     abstract fun templateWidgetDao(): TemplateWidgetDao
+    abstract fun gridWidgetDao(): GridWidgetDao
     abstract fun notificationDao(): NotificationDao
     abstract fun locationHistoryDao(): LocationHistoryDao
     abstract fun tileDao(): TileDao
