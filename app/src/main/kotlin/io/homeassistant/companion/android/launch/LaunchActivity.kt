@@ -9,6 +9,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Parcelable
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
 import android.view.ViewTreeObserver
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
@@ -25,8 +27,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.hideFromAccessibility
-import androidx.compose.ui.semantics.semantics
 import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowInsetsCompat.Type.systemBars
@@ -76,6 +76,22 @@ private const val DEEP_LINK_KEY = "deep_link_key"
  * screen by themselves.
  */
 private const val LOCK_SCREEN_ALIAS_CLASS = "io.homeassistant.companion.android.launch.LaunchOverLockScreen"
+
+/** Volume and media keys, which keep working while the content is covered by the app lock. */
+private val KEYS_LEFT_TO_THE_SYSTEM = setOf(
+    KeyEvent.KEYCODE_VOLUME_UP,
+    KeyEvent.KEYCODE_VOLUME_DOWN,
+    KeyEvent.KEYCODE_VOLUME_MUTE,
+    KeyEvent.KEYCODE_HEADSETHOOK,
+    KeyEvent.KEYCODE_MEDIA_PLAY,
+    KeyEvent.KEYCODE_MEDIA_PAUSE,
+    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+    KeyEvent.KEYCODE_MEDIA_STOP,
+    KeyEvent.KEYCODE_MEDIA_NEXT,
+    KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+    KeyEvent.KEYCODE_MEDIA_REWIND,
+    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+)
 
 /**
  * Main entry point of the application, responsible for holding the whole navigation graph
@@ -198,9 +214,7 @@ class LaunchActivity : AppCompatActivity() {
 
         enableEdgeToEdgeCompat()
 
-        lifecycleScope.launch {
-            viewModel.isAppLockEnabled.collect(::setRecentsScreenshotProtection)
-        }
+        observeAppLock()
 
         setContent {
             HATheme {
@@ -227,7 +241,7 @@ class LaunchActivity : AppCompatActivity() {
                     snackbarHostState = snackbarHostState,
                     onRequestFullscreen = viewModel::onFullscreenRequested,
                     onPipReadinessChanged = viewModel::onPipReadinessChanged,
-                    modifier = Modifier.hazeSource(hazeState).hideFromAccessibility(appLockState.isCovered),
+                    modifier = Modifier.hazeSource(hazeState),
                 )
 
                 // We don't apply the overlay on top of the dialogs
@@ -289,22 +303,37 @@ class LaunchActivity : AppCompatActivity() {
         viewModel.onAppPaused()
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // While covered, keys must not reach the content either, except Back, which still navigates
-        return viewModel.appLockState.value.isCovered &&
-            event.keyCode != KeyEvent.KEYCODE_BACK ||
-            super.dispatchKeyEvent(event)
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = when {
+        !viewModel.appLockState.value.isCovered -> super.dispatchKeyEvent(event)
+        // Back still navigates
+        event.keyCode == KeyEvent.KEYCODE_BACK -> super.dispatchKeyEvent(event)
+        // Left to the window, which handles them without the content
+        event.keyCode in KEYS_LEFT_TO_THE_SYSTEM -> false
+        else -> true
+    }
+
+    // The overlay only takes touches once it is composed, a frame after the content got covered
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+        viewModel.appLockState.value.isCovered || super.dispatchTouchEvent(event)
+
+    private fun observeAppLock() {
+        lifecycleScope.launch {
+            viewModel.isAppLockEnabled.collect(::setRecentsScreenshotProtection)
+        }
+        // While covered, the content is hidden from accessibility services, which act on views without touches. It
+        // is hidden as a view, embedded views like the WebView included: hiding a Compose node leaves its children.
+        val content = findViewById<View>(android.R.id.content)
+        lifecycleScope.launch {
+            viewModel.appLockState.collect { state ->
+                content.importantForAccessibility = if (state.isCovered) {
+                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                } else {
+                    View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                }
+            }
+        }
     }
 }
-
-/**
- * Hides this content from accessibility services, which act on views without touches, while [hidden].
- *
- * The lock overlay drawn over the content only takes touches and otherwise leaves it in the
- * accessibility tree, so the content itself is hidden while covered.
- */
-private fun Modifier.hideFromAccessibility(hidden: Boolean): Modifier =
-    if (hidden) semantics { hideFromAccessibility() } else this
 
 /**
  * Triggers biometric authentication when the app is locked.

@@ -6,9 +6,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Rational
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import androidx.core.view.children
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -229,7 +234,61 @@ class LaunchActivityTest {
     }
 
     @Test
-    fun `Given the content covered when a key is dispatched then it is consumed before reaching the content`() {
+    fun `Given the content covered when keys are pressed then only back reaches it until unlocked`() {
+        launchLocked { activity ->
+            val target = RecordingTarget(activity)
+
+            activity.press(KeyEvent.KEYCODE_ENTER)
+            activity.press(KeyEvent.KEYCODE_BACK)
+            assertEquals(listOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_BACK), target.keys)
+
+            viewModelOf(activity).onAuthenticated()
+            shadowOf(Looper.getMainLooper()).idle()
+            activity.press(KeyEvent.KEYCODE_ENTER)
+            assertTrue(KeyEvent.KEYCODE_ENTER in target.keys)
+        }
+    }
+
+    @Test
+    fun `Given the content covered when a volume key is pressed then it is left to the system without reaching the content`() {
+        launchLocked { activity ->
+            val target = RecordingTarget(activity)
+
+            assertFalse(activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_UP)))
+
+            assertTrue(target.keys.isEmpty())
+        }
+    }
+
+    @Test
+    fun `Given the content covered when it is touched then the touch reaches it only once unlocked`() {
+        launchLocked { activity ->
+            val target = RecordingTarget(activity)
+
+            activity.touch()
+            assertFalse(target.touched)
+
+            viewModelOf(activity).onAuthenticated()
+            shadowOf(Looper.getMainLooper()).idle()
+            activity.touch()
+            assertTrue(target.touched)
+        }
+    }
+
+    @Test
+    fun `Given the content covered when accessibility services look at it then they see none of its views until unlocked`() {
+        launchLocked { activity ->
+            assertTrue(activity.viewsSeenByAccessibility().isEmpty())
+
+            viewModelOf(activity).onAuthenticated()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertTrue(activity.viewsSeenByAccessibility().isNotEmpty())
+        }
+    }
+
+    /** Launches the activity with app lock on and the app locked, so its content is covered. */
+    private fun launchLocked(block: (LaunchActivity) -> Unit) {
         val server = mockk<Server>(relaxed = true) { every { id } returns 1 }
         every { serverManager.serversFlow } returns flowOf(listOf(server))
         coEvery { serverManager.getServer(any<Int>()) } returns server
@@ -244,9 +303,54 @@ class LaunchActivityTest {
             shadowOf(Looper.getMainLooper()).idle()
             scenario.onActivity { activity ->
                 assertTrue(viewModelOf(activity).appLockState.value.isCovered)
-                assertTrue(activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
+                block(activity)
             }
         }
+    }
+
+    /** A focused view over the whole content that records the keys and touches reaching it. */
+    private class RecordingTarget(activity: Activity) {
+        val keys = mutableListOf<Int>()
+        var touched = false
+
+        init {
+            val view = View(activity).apply {
+                isFocusableInTouchMode = true
+                setOnKeyListener { _, keyCode, _ ->
+                    keys += keyCode
+                    true
+                }
+                setOnTouchListener { _, _ ->
+                    touched = true
+                    true
+                }
+            }
+            activity.addContentView(
+                view,
+                ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+            check(view.requestFocus()) { "The target could not take the focus" }
+        }
+    }
+
+    private fun Activity.press(keyCode: Int) {
+        dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+        dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun Activity.touch() {
+        val now = SystemClock.uptimeMillis()
+        val event = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, 10f, 300f, 0)
+        dispatchTouchEvent(event)
+        event.recycle()
+    }
+
+    /** @return the views of the content, the embedded ones like a WebView included, that accessibility services see */
+    private fun Activity.viewsSeenByAccessibility(): List<View> {
+        fun View.withDescendants(): List<View> = listOf(this) + ((this as? ViewGroup)?.children?.flatMap { it.withDescendants() }?.toList() ?: emptyList())
+        return findViewById<View>(android.R.id.content).withDescendants().filter { it.isImportantForAccessibility }
     }
 
     private fun setPipFeatureAvailable(available: Boolean) {

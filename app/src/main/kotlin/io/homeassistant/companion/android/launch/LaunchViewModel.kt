@@ -24,6 +24,8 @@ import io.homeassistant.companion.android.frontend.navigation.FrontendRoute
 import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.onboarding.OnboardingRoute
 import io.homeassistant.companion.android.onboarding.WearOnboardingRoute
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -155,6 +157,9 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     ) { preference, requested -> preference || requested }
         .stateIn(viewModelScope, SharingStarted.Eagerly, initialValue = false)
 
+    /** The running lock check, replaced by each refresh so the late result of an older one is never applied. */
+    private var lockCheck: Job? = null
+
     private val _appLockState = MutableStateFlow<AppLockUiState>(AppLockUiState.Checking)
     val appLockState: StateFlow<AppLockUiState> = _appLockState.asStateFlow()
 
@@ -201,12 +206,11 @@ internal class LaunchViewModel @VisibleForTesting constructor(
         if (isAppLockEnabled.value && _appLockState.value is AppLockUiState.Unlocked) {
             _appLockState.value = AppLockUiState.Checking
         }
-        viewModelScope.launch {
-            _appLockState.value = if (appLockStateManager.isAppLocked()) {
-                AppLockUiState.Locked
-            } else {
-                AppLockUiState.Unlocked
-            }
+        lockCheck?.cancel()
+        lockCheck = viewModelScope.launch {
+            val locked = appLockStateManager.isAppLocked()
+            ensureActive()
+            _appLockState.value = if (locked) AppLockUiState.Locked else AppLockUiState.Unlocked
         }
     }
 

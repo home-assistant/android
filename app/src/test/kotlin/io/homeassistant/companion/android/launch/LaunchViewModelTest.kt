@@ -25,6 +25,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -657,6 +658,25 @@ class LaunchViewModelTest {
 
         val expected = if (lockEnabled) AppLockUiState.Checking else AppLockUiState.Unlocked
         assertEquals(expected, viewModel.appLockState.value)
+    }
+
+    @Test
+    fun `Given a lock check still running when a newer one ends then its late result is ignored`() = runTest {
+        val olderCheck = CompletableDeferred<Boolean>()
+        val newerCheck = CompletableDeferred<Boolean>()
+        coEvery { appLockStateManager.isAppLocked() } coAnswers { olderCheck.await() } coAndThen { newerCheck.await() }
+        createViewModel()
+        viewModel.refreshAppLockState()
+        advanceUntilIdle()
+        viewModel.refreshAppLockState()
+        advanceUntilIdle()
+
+        newerCheck.complete(true)
+        advanceUntilIdle()
+        olderCheck.complete(false)
+        advanceUntilIdle()
+
+        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
     }
 
     @Test
