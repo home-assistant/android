@@ -30,9 +30,7 @@ internal sealed interface HttpAuthOutcome {
  * never see [FrontendDialog] internals.
  */
 @ViewModelScoped
-internal class FrontendDialogManager @Inject constructor(
-    @ApplicationContext private val applicationContext: Context,
-) {
+internal class FrontendDialogManager @Inject constructor(@ApplicationContext private val applicationContext: Context) {
 
     private val queue = SingleSlotQueue<FrontendDialog>()
 
