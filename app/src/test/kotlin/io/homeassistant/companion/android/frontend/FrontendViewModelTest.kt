@@ -86,6 +86,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -166,6 +167,12 @@ class FrontendViewModelTest {
         every { uiState } returns improvUiStateFlow
         every { events } returns improvEventsFlow
         every { scanRequested } returns improvScanRequestedFlow
+    }
+
+    private fun stubClientCert(certificate: ClientCertificate?) {
+        coEvery { keyChainRepository.getClientCertProvider() } returns object : ClientCertProvider {
+            override val certificate = certificate
+        }
     }
 
     private fun createViewModel(
@@ -1269,15 +1276,16 @@ class FrontendViewModelTest {
         }
 
         @Test
-        fun `Given SSL error when manual checks pass then reload and show connected frontend`() = runTest {
+        fun `Given SSL error and client certificate when manual checks pass then prime the certificate before reloading`() = runTest {
             val events = setupFrontendEvents()
             every { connectivityCheckRepository.runChecks(testUrlWithAuth) } returnsMany listOf(
                 flowOf(failedTlsChecks),
                 flowOf(passingChecks),
             )
+            stubClientCert(mockk())
             val viewModel = createViewModel()
 
-            viewModel.webViewActions.test {
+            viewModel.webViewActions.onCompletion { viewModel.onScreenStartedChanged(false) }.test {
                 runCurrent()
                 events.emit(FrontendHandlerEvent.AuthError(sslError))
                 runCurrent()
@@ -1285,6 +1293,10 @@ class FrontendViewModelTest {
                 expectNoEvents()
 
                 viewModel.runConnectivityChecks()
+                val ping = assertInstanceOf(WebViewAction.PingUrl::class.java, awaitItem())
+                assertEquals("https://example.com/manifest.json", ping.url)
+                expectNoEvents()
+                ping.result.complete(Unit)
                 assertInstanceOf(WebViewAction.Reload::class.java, awaitItem())
                 assertEquals(FrontendViewState.Loading(serverId, testUrlWithAuth), viewModel.viewState.value)
 
@@ -1296,8 +1308,29 @@ class FrontendViewModelTest {
         }
 
         @Test
+        fun `Given a pending handshake when connectivity checks pass then continue waiting for the frontend`() = runTest {
+            val events = setupFrontendEvents()
+            every { connectivityCheckRepository.runChecks(testUrlWithAuth) } returns flowOf(passingChecks)
+            val viewModel = createViewModel()
+
+            viewModel.webViewActions.onCompletion { viewModel.onScreenStartedChanged(false) }.test {
+                advanceTimeBy(CONNECTION_TIMEOUT + 6.seconds)
+                val error = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+                assertEquals(FrontendConnectionError.ExternalBusTimeout, error.error)
+                verify(exactly = 2) { connectivityCheckRepository.runChecks(testUrlWithAuth) }
+                expectNoEvents()
+
+                events.emit(FrontendHandlerEvent.Connected)
+                runCurrent()
+                assertInstanceOf(FrontendViewState.Content::class.java, viewModel.viewState.value)
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+        @Test
         fun `Given SSL error when screen is visible then recheck every five seconds until checks pass`() = runTest {
             val events = setupFrontendEvents()
+            stubClientCert(null)
             every { connectivityCheckRepository.runChecks(testUrlWithAuth) } returnsMany listOf(
                 flowOf(failedTlsChecks),
                 flowOf(failedTlsChecks),
@@ -1306,7 +1339,7 @@ class FrontendViewModelTest {
             )
             val viewModel = createViewModel()
 
-            viewModel.webViewActions.test {
+            viewModel.webViewActions.onCompletion { viewModel.onScreenStartedChanged(false) }.test {
                 runCurrent()
                 events.emit(FrontendHandlerEvent.AuthError(sslError))
                 advanceTimeBy(5.seconds)
@@ -3684,12 +3717,6 @@ class FrontendViewModelTest {
     @Nested
     @OptIn(EvaluateJavascriptUsage::class)
     inner class TlsClientCertPriming {
-        private fun stubClientCert(certificate: ClientCertificate?) {
-            coEvery { keyChainRepository.getClientCertProvider() } returns object : ClientCertProvider {
-                override val certificate = certificate
-            }
-        }
-
         @Test
         fun `Given a client certificate when preparing a url load then a priming action is emitted and awaited`() = runTest {
             stubClientCert(mockk())

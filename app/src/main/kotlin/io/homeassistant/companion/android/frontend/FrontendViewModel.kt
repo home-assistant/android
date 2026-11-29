@@ -347,8 +347,8 @@ internal class FrontendViewModel @VisibleForTesting constructor(
      * certificate negotiation happen on a regular request, and Chromium caches the selection per
      * host for the rest of the process, so the frontend's WebSocket reuses it.
      *
-     * The Screen must call this after setting the WebViewClient and before `loadUrl`: the
-     * certificate request must land in [HAWebViewClient], since the default client's cancel would
+     * Call this after setting the WebViewClient and before loading or reloading the page.
+     * The certificate request must reach [HAWebViewClient], since the default client's cancel would
      * be remembered as a denial for the whole process. Waits at most [WebViewAction.PingUrl.PING_TIMEOUT]
      * so an unreachable server cannot delay the load; every failure mode degrades to loading
      * without priming, which the load's own error handling reports, never to a broken state.
@@ -571,17 +571,23 @@ internal class FrontendViewModel @VisibleForTesting constructor(
                 continue
             }
             // Space out reloads if the server passes the checks but the frontend still fails to load.
-            if (isRetry && !result.hasFailure) {
-                _webViewActions.subscriptionCount.first { it > 0 }
-                if (!isScreenStarted.value || _viewState.value != error) return
-                _webViewActions.emit(WebViewAction.Reload())
-                val loading = FrontendViewState.Loading(serverId = error.serverId, url = error.url)
-                _viewState.update { state -> if (state == error) loading else state }
+            if (isRetry && !result.hasFailure && !error.isAwaitingConnection()) {
+                reloadAfterConnectivityChecks(error)
                 return
             }
             withTimeoutOrNull(CONNECTIVITY_RETRY_INTERVAL) { connectivityCheckRetries.first() }
             isRetry = true
         }
+    }
+
+    private suspend fun reloadAfterConnectivityChecks(error: FrontendViewState.Error) {
+        _webViewActions.subscriptionCount.first { it > 0 }
+        if (!isScreenStarted.value || _viewState.value != error) return
+        prepareUrlLoad(error.url)
+        if (!isScreenStarted.value || _viewState.value != error) return
+        _webViewActions.emit(WebViewAction.Reload())
+        val loading = FrontendViewState.Loading(serverId = error.serverId, url = error.url)
+        _viewState.update { state -> if (state == error) loading else state }
     }
 
     /**
