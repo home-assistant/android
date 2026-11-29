@@ -107,15 +107,10 @@ internal fun TemplateWidgetConfigureContent(
             preview = state.preview,
             onTemplateChanged = onTemplateChanged,
         )
-        AppearanceSection(
+        TextSizeField(
             textSize = state.textSize,
             textSizeError = state.textSizeError,
-            selectedBackgroundType = state.selectedBackgroundType,
-            dynamicColorAvailable = state.dynamicColorAvailable,
-            textColorHex = state.textColorHex,
             onTextSizeChanged = onTextSizeChanged,
-            onBackgroundTypeSelected = onBackgroundTypeSelected,
-            onTextColorSelected = onTextColorSelected,
         )
         TapActionSection(
             selectedOption = state.selectedTapAction,
@@ -124,6 +119,13 @@ internal fun TemplateWidgetConfigureContent(
             onOptionSelected = onTapActionSelected,
             onDashboardSelected = onDashboardSelected,
             onRetryLoadDashboards = onRetryLoadDashboards,
+        )
+        WidgetAppearanceSection(
+            selectedBackgroundType = state.selectedBackgroundType,
+            dynamicColorAvailable = state.dynamicColorAvailable,
+            textColorHex = state.textColorHex,
+            onBackgroundTypeSelected = onBackgroundTypeSelected,
+            onTextColorSelected = onTextColorSelected,
         )
     }
 }
@@ -187,18 +189,9 @@ private fun TemplatePreview.toAnnotatedString(): AnnotatedString = when (this) {
     is TemplatePreview.Rendered -> remember(text) { parseHtml(text) }
 }
 
-/** Text size field (template-specific) followed by the shared background and text-color selectors. */
+/** Text size of the rendered template, the template-specific appearance option. */
 @Composable
-private fun ColumnScope.AppearanceSection(
-    textSize: String,
-    @StringRes textSizeError: Int?,
-    selectedBackgroundType: WidgetBackgroundType,
-    dynamicColorAvailable: Boolean,
-    textColorHex: String?,
-    onTextSizeChanged: (String) -> Unit,
-    onBackgroundTypeSelected: (WidgetBackgroundType) -> Unit,
-    onTextColorSelected: (colorHex: String) -> Unit,
-) {
+private fun TextSizeField(textSize: String, @StringRes textSizeError: Int?, onTextSizeChanged: (String) -> Unit) {
     HATextField(
         value = textSize,
         onValueChange = onTextSizeChanged,
@@ -208,13 +201,6 @@ private fun ColumnScope.AppearanceSection(
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         maxLines = 1,
         modifier = Modifier.formControlWidth(),
-    )
-    WidgetAppearanceSection(
-        selectedBackgroundType = selectedBackgroundType,
-        dynamicColorAvailable = dynamicColorAvailable,
-        textColorHex = textColorHex,
-        onBackgroundTypeSelected = onBackgroundTypeSelected,
-        onTextColorSelected = onTextColorSelected,
     )
 }
 
