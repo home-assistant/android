@@ -11,4 +11,5 @@
     <string name="changelog_entry_edge_gestures">Added optional &lt;b&gt;one-finger edge gestures&lt;/b&gt; in gesture settings (only available when using button navigation, not with gesture navigation)</string>
     <string name="changelog_entry_two_way_audio">&lt;b&gt;Two-way audio&lt;/b&gt; with cameras now also works when connected to Home Assistant over HTTP</string>
     <string name="changelog_entry_progress_style_notifications">Added support for &lt;b&gt;styling progress notifications&lt;/b&gt; with segments, points, and icons (Android 16+)</string>
+    <string name="changelog_entry_todo_widget_due_dates">Added an option to &lt;b&gt;show due dates&lt;/b&gt; in to-do widgets</string>
 </resources>
