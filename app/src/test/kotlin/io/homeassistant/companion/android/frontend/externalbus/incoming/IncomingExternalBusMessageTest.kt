@@ -248,6 +248,38 @@ class IncomingExternalBusMessageTest {
     }
 
     @Test
+    fun `Given Matter share_device JSON then parses to MatterShareDeviceMessage`() {
+        val json = """{"type":"matter/share_device","id":62,"payload":{"setup_pin_code":20202021,"setup_qr_code":"MT:Y.K9042C00KA0648G00","discriminator":3840,"remaining_seconds":250,"vendor_id":65521,"product_id":32769,"device_name":"Kitchen light"}}"""
+
+        val message = assertInstanceOf(MatterShareDeviceMessage::class.java, frontendExternalBusJson.decodeFromString<IncomingExternalBusMessage>(json))
+        assertEquals(62, message.id)
+        assertEquals(
+            MatterShareDevicePayload(
+                passcode = 20202021,
+                discriminator = 3840,
+                remainingSeconds = 250,
+                vendorId = 65521,
+                productId = 32769,
+                deviceName = "Kitchen light",
+            ),
+            message.payload,
+        )
+    }
+
+    @Test
+    fun `Given Matter share_device JSON without optional fields then parses with null device details`() {
+        val json = """{"type":"matter/share_device","id":63,"payload":{"setup_pin_code":20202021,"discriminator":3840,"remaining_seconds":250}}"""
+
+        val message = assertInstanceOf(MatterShareDeviceMessage::class.java, frontendExternalBusJson.decodeFromString<IncomingExternalBusMessage>(json))
+        assertEquals(20202021L, message.payload.passcode)
+        assertEquals(3840, message.payload.discriminator)
+        assertEquals(250L, message.payload.remainingSeconds)
+        assertNull(message.payload.vendorId)
+        assertNull(message.payload.productId)
+        assertNull(message.payload.deviceName)
+    }
+
+    @Test
     fun `Given Thread import_credentials JSON then parses to ThreadImportCredentialsMessage`() {
         val json = """{"type":"thread/import_credentials","id":61}"""
 
@@ -261,6 +293,31 @@ class IncomingExternalBusMessageTest {
 
         val message = assertInstanceOf(ThreadImportCredentialsMessage::class.java, frontendExternalBusJson.decodeFromString<IncomingExternalBusMessage>(json))
         assertNull(message.id)
+    }
+
+    @Test
+    fun `Given Thread store_in_platform_keychain JSON then parses to ThreadStoreInPlatformKeychainMessage`() {
+        val json =
+            """{"type":"thread/store_in_platform_keychain","id":62,"payload":{"mac_extended_address":"aabbccddeeff0011","border_agent_id":"0123456789abcdef0123456789abcdef","active_operational_dataset":"0e080000000000010000","extended_pan_id":"1111111122222222"}}"""
+
+        val message = assertInstanceOf(ThreadStoreInPlatformKeychainMessage::class.java, frontendExternalBusJson.decodeFromString<IncomingExternalBusMessage>(json))
+        assertEquals(62, message.id)
+        assertEquals("aabbccddeeff0011", message.payload.macExtendedAddress)
+        assertEquals("0123456789abcdef0123456789abcdef", message.payload.borderAgentId)
+        assertEquals("0e080000000000010000", message.payload.activeOperationalDataset)
+        assertEquals("1111111122222222", message.payload.extendedPanId)
+    }
+
+    @Test
+    fun `Given Thread store_in_platform_keychain JSON with only the required fields then parses with null optional fields`() {
+        val json =
+            """{"type":"thread/store_in_platform_keychain","payload":{"active_operational_dataset":"0e080000000000010000","extended_pan_id":"1111111122222222"}}"""
+
+        val message = assertInstanceOf(ThreadStoreInPlatformKeychainMessage::class.java, frontendExternalBusJson.decodeFromString<IncomingExternalBusMessage>(json))
+        assertNull(message.id)
+        assertNull(message.payload.macExtendedAddress)
+        assertNull(message.payload.borderAgentId)
+        assertEquals("1111111122222222", message.payload.extendedPanId)
     }
 
     @Test

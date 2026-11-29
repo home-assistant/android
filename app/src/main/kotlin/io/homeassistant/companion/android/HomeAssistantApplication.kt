@@ -12,7 +12,6 @@ import android.nfc.NfcAdapter
 import android.os.Build
 import android.os.PowerManager
 import android.telephony.TelephonyManager
-import android.webkit.WebView
 import androidx.core.content.ContextCompat
 import androidx.webkit.WebViewCompat
 import coil3.ImageLoader
@@ -35,6 +34,7 @@ import io.homeassistant.companion.android.common.util.di.SuspendProvider
 import io.homeassistant.companion.android.common.util.isAutomotive
 import io.homeassistant.companion.android.database.settings.SensorUpdateFrequencySetting
 import io.homeassistant.companion.android.database.settings.SettingsDao
+import io.homeassistant.companion.android.sensors.FoldableSensorManager
 import io.homeassistant.companion.android.sensors.SensorReceiver
 import io.homeassistant.companion.android.settings.language.LanguagesManager
 import io.homeassistant.companion.android.settings.shortcuts.HaShortcutManager
@@ -56,7 +56,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import timber.log.Timber
 
@@ -85,6 +84,9 @@ open class HomeAssistantApplication : Application() {
 
     @Inject
     internal lateinit var shortcutManager: HaShortcutManager
+
+    @Inject
+    internal lateinit var foldableSensorManager: FoldableSensorManager
 
     override fun onCreate() {
         // We should initialize the logger as early as possible in the lifecycle of the application
@@ -120,7 +122,7 @@ open class HomeAssistantApplication : Application() {
             val okHttpClient = okHttpClientProvider()
             networkClient.complete(okHttpClient.asNetworkClient())
 
-            configureWebViewDebugging(enabled = BuildConfig.DEBUG || prefsRepository.isWebViewDebugEnabled())
+            logWebViewPackage()
 
             languagesManager.applyCurrentLang()
             nightModeManager.applyCurrentNightMode()
@@ -310,17 +312,15 @@ open class HomeAssistantApplication : Application() {
         }
 
         // Register for changes to the managed profile availability
-        if (SdkVersion.isAtLeast(Build.VERSION_CODES.N)) {
-            ContextCompat.registerReceiver(
-                this,
-                sensorReceiver,
-                IntentFilter().apply {
-                    addAction(Intent.ACTION_MANAGED_PROFILE_AVAILABLE)
-                    addAction(Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE)
-                },
-                ContextCompat.RECEIVER_EXPORTED,
-            )
-        }
+        ContextCompat.registerReceiver(
+            this,
+            sensorReceiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_MANAGED_PROFILE_AVAILABLE)
+                addAction(Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE)
+            },
+            ContextCompat.RECEIVER_EXPORTED,
+        )
 
         // Register for faster sensor updates if enabled
         ioScope.launch {
@@ -348,6 +348,9 @@ open class HomeAssistantApplication : Application() {
             IntentFilter(Intent.ACTION_CONFIGURATION_CHANGED),
             ContextCompat.RECEIVER_EXPORTED,
         )
+
+        // Update the foldable screen sensor as soon as the device is folded or unfolded
+        ioScope.launch { foldableSensorManager.updateOnFoldChange() }
 
         if (!isAutomotive()) {
             // Update widgets when the screen turns on, updates are skipped if widgets were not added
@@ -378,16 +381,9 @@ open class HomeAssistantApplication : Application() {
         }
     }
 
-    /**
-     * Enables WebView contents debugging and logs the current WebView package.
-     *
-     * Runs on the main thread because [WebView.setWebContentsDebuggingEnabled] requires it in
-     * release builds.
-     */
-    private suspend fun configureWebViewDebugging(enabled: Boolean) = withContext(Dispatchers.Main) {
-        WebView.setWebContentsDebuggingEnabled(enabled)
+    private fun logWebViewPackage() {
         if (SdkVersion.isAtLeast(Build.VERSION_CODES.O)) {
-            val webviewPackage = WebViewCompat.getCurrentWebViewPackage(this@HomeAssistantApplication)
+            val webviewPackage = WebViewCompat.getCurrentWebViewPackage(this)
             Timber.d(
                 "Current webview package ${webviewPackage?.packageName} and version ${webviewPackage?.versionName}",
             )

@@ -9,7 +9,7 @@ import dagger.hilt.android.testing.HiltTestApplication
 import io.github.timoptr.mdiicons.Mdi
 import io.github.timoptr.mdiicons.generated.Account
 import io.homeassistant.companion.android.common.R as commonR
-import io.homeassistant.companion.android.common.data.integration.Entity
+import io.homeassistant.companion.android.common.data.integration.EntityFilter
 import io.homeassistant.companion.android.common.data.integration.display.EntitiesForDisplayManager
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayState
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayWithContext
@@ -29,7 +29,6 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
-import java.time.LocalDateTime
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -73,7 +72,7 @@ class ManageTilesViewModelTest {
         coEvery { tileDao.get(any()) } returns null
         coEvery { tileDao.getAll() } returns emptyList()
         coEvery { tileDao.add(any()) } returns 1L
-        every { entitiesForDisplayManager.snapshotInContext(any(), any<(Entity) -> Boolean>()) } returns flowOf(EntityDisplayState.Loading)
+        every { entitiesForDisplayManager.snapshotInContext(any(), any()) } returns flowOf(EntityDisplayState.Loading)
         every { tileDao.getAllFlow() } returns flowOf(emptyList())
     }
 
@@ -83,14 +82,6 @@ class ManageTilesViewModelTest {
         connection = ServerConnectionInfo(externalUrl = "https://example.com"),
         session = ServerSessionInfo(),
         user = ServerUserInfo(),
-    )
-
-    private fun fakeEntity(entityId: String) = Entity(
-        entityId = entityId,
-        state = "on",
-        attributes = emptyMap(),
-        lastChanged = LocalDateTime.now(),
-        lastUpdated = LocalDateTime.now(),
     )
 
     private fun fakeTile(
@@ -133,7 +124,7 @@ class ManageTilesViewModelTest {
     }
 
     @Test
-    fun `Given a saved tile id when created then that tile is selected and tile_data_missing is emitted`() = runTest {
+    fun `Given a saved tile id when created then that tile is selected and tile_data_missing is sent`() = runTest {
         val targetId = tileSlots[1].id
 
         turbineScope {
@@ -144,6 +135,22 @@ class ManageTilesViewModelTest {
             assertEquals(tileSlots[1].id, viewModel.state.value.selectedTileId)
             assertEquals(commonR.string.tile_data_missing, snackbar.awaitItem())
             snackbar.cancelAndConsumeRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `Given tile_data_missing already shown when the screen collects again then it is not shown again`() = runTest {
+        val viewModel = createViewModel(SavedStateHandle(mapOf("id" to tileSlots[1].id.value)))
+        advanceUntilIdle()
+
+        turbineScope {
+            val snackbar = viewModel.tileInfoSnackbar.testIn(backgroundScope)
+            assertEquals(commonR.string.tile_data_missing, snackbar.awaitItem())
+            snackbar.cancelAndIgnoreRemainingEvents()
+        }
+        // A new collector, e.g. the screen after a rotation, must not show the snackbar again
+        turbineScope {
+            viewModel.tileInfoSnackbar.testIn(backgroundScope).expectNoEvents()
         }
     }
 
@@ -290,7 +297,7 @@ class ManageTilesViewModelTest {
     }
 
     @Test
-    fun `Given current state when addTile then tileDao receives a TileEntity with the mapped fields and tile_updated is emitted`() = runTest {
+    fun `Given current state when addTile then tileDao receives a TileEntity with the mapped fields and tile_updated is sent`() = runTest {
         // Store a tile so that selectedTileId is populated from the DB primary key.
         val tileId = tileSlots[0].id.value
         val storedTile = fakeTile(
@@ -321,7 +328,7 @@ class ManageTilesViewModelTest {
             advanceUntilIdle()
 
             // On SDK S (31 < TIRAMISU 33) the StatusBarManager branch is skipped and
-            // tile_updated is emitted unconditionally.
+            // tile_updated is sent unconditionally.
             coVerify(exactly = 1) {
                 tileDao.add(
                     match {
@@ -463,17 +470,17 @@ class ManageTilesViewModelTest {
 
     @Test
     fun `Given the entity picker when loading entities then only entities usable in a tile are requested`() = runTest {
-        // Regression test: the filter passed to the use case must exclude entities a tile
+        // Regression test: the filter passed to the manager must exclude entities a tile
         // cannot act on, otherwise the picker offers entities that do nothing when clicked.
-        val filter = slot<(Entity) -> Boolean>()
+        val filter = slot<EntityFilter>()
         every { entitiesForDisplayManager.snapshotInContext(any(), capture(filter)) } returns flowOf(EntityDisplayState.Loading)
 
         createViewModel()
         advanceUntilIdle()
 
-        assertTrue(filter.captured(fakeEntity("light.bulb")))
-        assertTrue(filter.captured(fakeEntity("scene.movie_night")))
-        assertFalse(filter.captured(fakeEntity("sensor.temperature")))
+        assertTrue(filter.captured.matches("light.bulb"))
+        assertTrue(filter.captured.matches("scene.movie_night"))
+        assertFalse(filter.captured.matches("sensor.temperature"))
     }
 
     @Test
@@ -483,7 +490,7 @@ class ManageTilesViewModelTest {
         val tileId = tileSlots[0].id.value
         coEvery { tileDao.get(tileId) } returns
             fakeTile(tileId = tileId, label = "Living Room", entityId = "switch.lamp", serverId = 2)
-        every { entitiesForDisplayManager.snapshotInContext(2, any<(Entity) -> Boolean>()) } returns flow {
+        every { entitiesForDisplayManager.snapshotInContext(2, any()) } returns flow {
             emit(EntityDisplayState.Loading)
             delay(10_000.milliseconds)
             emit(EntityDisplayState.Loaded(emptyList()))
@@ -504,12 +511,12 @@ class ManageTilesViewModelTest {
         // that is expected to win. Without cancelling the stale in-flight collection, the slow flow
         // would emit last and clobber the fresh one.
         val icon = Mdi.Account
-        every { entitiesForDisplayManager.snapshotInContext(1, any<(Entity) -> Boolean>()) } returns flow {
+        every { entitiesForDisplayManager.snapshotInContext(1, any()) } returns flow {
             emit(EntityDisplayState.Loading)
             delay(100.milliseconds)
             emit(EntityDisplayState.Loaded(listOf(EntityDisplayWithContext(EntityDisplayWithoutContext(entityId = "light.stale", name = "Stale", icon = icon)))))
         }
-        every { entitiesForDisplayManager.snapshotInContext(2, any<(Entity) -> Boolean>()) } returns flow {
+        every { entitiesForDisplayManager.snapshotInContext(2, any()) } returns flow {
             emit(EntityDisplayState.Loading)
             delay(10.milliseconds)
             emit(EntityDisplayState.Loaded(listOf(EntityDisplayWithContext(EntityDisplayWithoutContext(entityId = "light.fresh", name = "Fresh", icon = icon)))))

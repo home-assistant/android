@@ -1,9 +1,11 @@
 package io.homeassistant.companion.android.changelog.navigation
 
+import android.content.Context
 import androidx.compose.material3.Text
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -11,6 +13,7 @@ import androidx.navigation.compose.ComposeNavigator
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.testing.TestNavHostController
+import androidx.test.core.app.ApplicationProvider.getApplicationContext
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -21,7 +24,9 @@ import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.frontend.navigation.FrontendRoute
 import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit4Rule
+import io.homeassistant.companion.android.testing.unit.seedFakeAndroidId
 import io.homeassistant.companion.android.testing.unit.stringResource
+import io.homeassistant.companion.android.util.compose.performTwoQuickClicks
 import javax.inject.Inject
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -57,6 +62,7 @@ internal class ChangelogNavigationTest {
 
     @Before
     fun setup() {
+        getApplicationContext<Context>().seedFakeAndroidId()
         hiltRule.inject()
     }
 
@@ -87,10 +93,24 @@ internal class ChangelogNavigationTest {
                 startDestination = FrontendRoute(FrontendTarget.Default),
             ) {
                 composable<FrontendRoute> { Text(FRONTEND_FAKE_CONTENT) }
-                changelogScreen(navController, onOpenUrl = {})
+                changelogScreen(navController, onShowSnackbar = { _, _ -> true })
             }
 
             ChangelogAutoShowEffect(navController)
+        }
+    }
+
+    /**
+     * Waits for the navigation to the changelog and for its content to be displayed. The ViewModel
+     * coroutine runs on the controlled Main dispatcher but hops to real dispatchers while resolving
+     * the content, so keep advancing until the "Got it" button is there.
+     */
+    private fun TestScope.awaitChangelogContent() {
+        composeTestRule.waitUntil { isOnChangelog() }
+        val gotIt = composeTestRule.stringResource(commonR.string.changelog_got_it)
+        composeTestRule.waitUntil {
+            advanceUntilIdle()
+            composeTestRule.onAllNodesWithText(gotIt).fetchSemanticsNodes().isNotEmpty()
         }
     }
 
@@ -101,7 +121,7 @@ internal class ChangelogNavigationTest {
         seedLastSeenVersionCode(BuildConfig.VERSION_CODE - 1)
 
         setContent()
-        composeTestRule.waitUntil { isOnChangelog() }
+        awaitChangelogContent()
 
         composeTestRule.onNodeWithText(composeTestRule.stringResource(commonR.string.changelog_screen_title))
             .assertIsDisplayed()
@@ -132,11 +152,25 @@ internal class ChangelogNavigationTest {
     }
 
     @Test
+    fun `Given changelog displayed when clicking got it twice quickly then returns to frontend`() = runTest {
+        seedLastSeenVersionCode(BuildConfig.VERSION_CODE - 1)
+
+        setContent()
+        awaitChangelogContent()
+
+        composeTestRule.onNodeWithText(composeTestRule.stringResource(commonR.string.changelog_got_it))
+            .performTwoQuickClicks()
+        composeTestRule.waitForIdle()
+
+        assertTrue(navController.currentBackStackEntry?.destination?.hasRoute<FrontendRoute>() == true)
+    }
+
+    @Test
     fun `Given changelog displayed when closing then returns to frontend`() = runTest {
         seedLastSeenVersionCode(BuildConfig.VERSION_CODE - 1)
 
         setContent()
-        composeTestRule.waitUntil { isOnChangelog() }
+        awaitChangelogContent()
 
         composeTestRule.onNodeWithText(composeTestRule.stringResource(commonR.string.changelog_got_it))
             .performClick()

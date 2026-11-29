@@ -32,7 +32,7 @@ Looking for help? Check out the [Home Assistant Companion Documentation](https:/
 
 Found a bug or have an idea for a new feature? Let us know!
 
-- **[Open a Bug Report](https://github.com/home-assistant/android/issues/new?template=Bug_report.md)**
+- **[Open a Bug Report](https://github.com/home-assistant/android/issues/new?template=bug_report.yml)**
 - **[Request a Feature](https://github.com/home-assistant/android/issues/new?template=feature_request.md)**
 
 We appreciate your feedback and contributions to make the app even better!
@@ -45,7 +45,7 @@ Every contribution, big or small, is greatly appreciated. Together, we can make 
 
 ### Getting started
 
-1. Read the [Developer Guide](https://developers.home-assistant.io/docs/android/).
+1. Read the [Developer Guide](https://contributors.home-assistant.io/companion/android/).
 2. Fork the repository and create a branch for your changes.
 3. Submit a pull request and join the discussion!
 
@@ -57,12 +57,5 @@ Connect with other contributors and users in our vibrant **[Discord Community](h
 
 If you find this project useful, consider giving it a star on GitHub!
 It helps others discover the project and motivates us to keep improving.
-
-<a href="https://next.ossinsight.io/widgets/official/analyze-repo-stars-history?repo_id=179008173" target="_blank" style="display: block" align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://next.ossinsight.io/widgets/official/analyze-repo-stars-history/thumbnail.png?repo_id=179008173&image_size=auto&color_scheme=dark" width="721" height="auto">
-    <img alt="Star History of home-assistant/android" src="https://next.ossinsight.io/widgets/official/analyze-repo-stars-history/thumbnail.png?repo_id=179008173&image_size=auto&color_scheme=light" width="721" height="auto">
-  </picture>
-</a>
 
 [![Home Assistant - A project from the Open Home Foundation](https://www.openhomefoundation.org/badges/home-assistant.png)](https://www.openhomefoundation.org/)

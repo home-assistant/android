@@ -1,5 +1,6 @@
 package io.homeassistant.companion.android.widgets.todo
 
+import io.homeassistant.companion.android.common.data.integration.EntityFilter
 import io.homeassistant.companion.android.common.data.integration.display.EntitiesForDisplayManager
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayState
 import io.homeassistant.companion.android.common.data.servers.ServerManager
@@ -53,8 +54,10 @@ internal class TodoWidgetStateUpdater @Inject constructor(
                 val serverId = todoEntity.serverId
                 val listEntityId = todoEntity.entityId
 
-                // Every emission is a change of the entity or of its name, so each one refreshes
-                entitiesForDisplayManager.observe(serverId, listOf(listEntityId))
+                // The manager re-emits on every registry update of the server, so only a change of
+                // the list entity itself or of its display information refreshes the todos
+                entitiesForDisplayManager.observe(serverId, EntityFilter(entityIds = setOf(listEntityId)))
+                    .distinctUntilChanged()
                     .map { state ->
                         val displayEntity = when (state) {
                             // Nothing was ever loaded for this widget, so there is nothing to show yet
