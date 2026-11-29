@@ -109,6 +109,9 @@ private val DELAY_BEFORE_RECONNECT = 10.seconds
 /** Upper bound for the backoff between reconnection attempts while the server stays unreachable. */
 private val MAX_DELAY_BEFORE_RECONNECT = 2.minutes
 
+/** Close code sent back when the server closes the connection (normal closure, RFC 6455 section 7.4.1). */
+private const val CLOSE_CODE_NORMAL = 1000
+
 /**
  * Implementation of the [WebSocketCore] interface for managing WebSocket connections to a Home Assistant server.
  *
@@ -777,11 +780,14 @@ internal class WebSocketCoreImpl(
 
     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
         Timber.d("Websocket: onClosing code: $code, reason: $reason")
+        // Answer the server's close frame: OkHttp does not do it on its own. Without it the server
+        // waits for the answer until its own timeout and the socket stays half closed.
+        webSocket.close(CLOSE_CODE_NORMAL, null)
         if (isStaleConnection(webSocket)) {
             Timber.w("Ignoring onClosing from stale connection")
             return
         }
-        handleClosingSocket()
+        handleClosingSocket(webSocket)
     }
 
     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -790,7 +796,7 @@ internal class WebSocketCoreImpl(
             Timber.w("Ignoring onClosed from stale connection")
             return
         }
-        handleClosingSocket()
+        handleClosingSocket(webSocket)
     }
 
     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -802,7 +808,7 @@ internal class WebSocketCoreImpl(
         if (authCompleted.isActive) {
             authCompleted.completeExceptionally(t)
         }
-        handleClosingSocket()
+        handleClosingSocket(webSocket)
     }
 
     private suspend fun <T> createSubscriptionFlow(
@@ -1129,9 +1135,16 @@ internal class WebSocketCoreImpl(
             }
     }
 
-    private fun handleClosingSocket() {
+    private fun handleClosingSocket(webSocket: WebSocket) {
         wsScope.launch {
             connectedMutex.withLock {
+                // Check again under the lock: a connect holds it while a new socket authenticates,
+                // so a late callback of the old socket (its onClosed after the close frame is
+                // answered) can get here after the new connection is set up
+                if (isStaleConnection(webSocket)) {
+                    Timber.w("Ignoring closing of a stale connection")
+                    return@launch
+                }
                 val previousState = connectionState
                 val closeReason = pendingCloseReason ?: WebSocketState.Closed.Reason.OTHER
                 val wasActive = previousState == WebSocketState.Active
