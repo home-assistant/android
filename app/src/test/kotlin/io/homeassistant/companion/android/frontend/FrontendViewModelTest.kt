@@ -1243,6 +1243,93 @@ class FrontendViewModelTest {
     @Nested
     inner class ConnectivityChecks {
 
+        private val sslError = FrontendConnectionError.SslError(
+            message = commonR.string.webview_error_FAILED_SSL_HANDSHAKE,
+            errorDetails = "connection closed",
+            rawErrorType = "ExternalAuthSsl",
+        )
+        private val passingChecks = ConnectivityCheckState(
+            dnsResolution = ConnectivityCheckResult.Success(commonR.string.connection_check_dns),
+            portReachability = ConnectivityCheckResult.Success(commonR.string.connection_check_port),
+            tlsCertificate = ConnectivityCheckResult.Success(commonR.string.connection_check_tls_success),
+            serverConnection = ConnectivityCheckResult.Success(commonR.string.connection_check_server_success),
+            homeAssistantVerification = ConnectivityCheckResult.Success(commonR.string.connection_check_home_assistant_success),
+        )
+        private val failedTlsChecks = passingChecks.copy(
+            tlsCertificate = ConnectivityCheckResult.Failure(commonR.string.connection_check_error_tls),
+        )
+
+        private fun setupFrontendEvents(): MutableSharedFlow<FrontendHandlerEvent> {
+            val events = MutableSharedFlow<FrontendHandlerEvent>()
+            every { frontendBusObserver.messageResults() } returns events
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
+            )
+            return events
+        }
+
+        @Test
+        fun `Given SSL error when manual checks pass then reload and show connected frontend`() = runTest {
+            val events = setupFrontendEvents()
+            every { connectivityCheckRepository.runChecks(testUrlWithAuth) } returnsMany listOf(
+                flowOf(failedTlsChecks),
+                flowOf(passingChecks),
+            )
+            val viewModel = createViewModel()
+
+            viewModel.webViewActions.test {
+                runCurrent()
+                events.emit(FrontendHandlerEvent.AuthError(sslError))
+                runCurrent()
+                assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+                expectNoEvents()
+
+                viewModel.runConnectivityChecks()
+                assertInstanceOf(WebViewAction.Reload::class.java, awaitItem())
+                assertEquals(FrontendViewState.Loading(serverId, testUrlWithAuth), viewModel.viewState.value)
+
+                events.emit(FrontendHandlerEvent.Connected)
+                runCurrent()
+                assertInstanceOf(FrontendViewState.Content::class.java, viewModel.viewState.value)
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+        @Test
+        fun `Given SSL error when screen is visible then recheck every five seconds until checks pass`() = runTest {
+            val events = setupFrontendEvents()
+            every { connectivityCheckRepository.runChecks(testUrlWithAuth) } returnsMany listOf(
+                flowOf(failedTlsChecks),
+                flowOf(failedTlsChecks),
+                flowOf(failedTlsChecks),
+                flowOf(passingChecks),
+            )
+            val viewModel = createViewModel()
+
+            viewModel.webViewActions.test {
+                runCurrent()
+                events.emit(FrontendHandlerEvent.AuthError(sslError))
+                advanceTimeBy(5.seconds)
+                verify(exactly = 1) { connectivityCheckRepository.runChecks(testUrlWithAuth) }
+                runCurrent()
+                verify(exactly = 2) { connectivityCheckRepository.runChecks(testUrlWithAuth) }
+                expectNoEvents()
+
+                viewModel.onScreenStartedChanged(false)
+                advanceTimeBy(10.seconds)
+                verify(exactly = 2) { connectivityCheckRepository.runChecks(testUrlWithAuth) }
+
+                viewModel.onScreenStartedChanged(true)
+                advanceTimeBy(5.seconds)
+                expectNoEvents()
+                runCurrent()
+                assertInstanceOf(WebViewAction.Reload::class.java, awaitItem())
+                advanceTimeBy(5.seconds)
+                runCurrent()
+                verify(exactly = 4) { connectivityCheckRepository.runChecks(testUrlWithAuth) }
+            }
+        }
+
         @Test
         fun `Given connectivity checks requested when error occurs then repository is called`() = runTest {
             every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(

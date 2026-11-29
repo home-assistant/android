@@ -83,18 +83,23 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.lastOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import timber.log.Timber
 
 /** Maximum time to wait for the frontend to load before showing a timeout error. */
 @VisibleForTesting
 val CONNECTION_TIMEOUT = 10.seconds
+
+private val CONNECTIVITY_RETRY_INTERVAL = 5.seconds
 
 private const val APP_PREFIX = "app://"
 private const val INTENT_PREFIX = "intent:"
@@ -238,6 +243,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
 
     private val _connectivityCheckState = MutableStateFlow(ConnectivityCheckState())
     override val connectivityCheckState: StateFlow<ConnectivityCheckState> = _connectivityCheckState.asStateFlow()
+    private val connectivityCheckRetries = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     private val _events = Channel<FrontendEvent>(Channel.BUFFERED)
     val events: Flow<FrontendEvent> = _events.receiveAsFlow()
@@ -372,8 +378,6 @@ internal class FrontendViewModel @VisibleForTesting constructor(
     /** The current pending dialog over the WebView, or null if none. */
     val pendingDialog = dialogManager.pendingDialog
 
-    private var connectivityCheckJob: Job? = null
-
     /** Job tracking the urlFlow collection - cancelled when switching servers. */
     private var urlFlowJob: Job? = null
 
@@ -460,6 +464,14 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         }
 
         viewModelScope.launch {
+            combine(_viewState, isScreenStarted) { state, screenStarted ->
+                if (screenStarted) state as? FrontendViewState.Error else null
+            }.distinctUntilChanged().collectLatest { error ->
+                if (error != null) checkConnection(error)
+            }
+        }
+
+        viewModelScope.launch {
             frontendBusObserver.messageResults().collect { result ->
                 handleMessageResult(result)
             }
@@ -528,17 +540,47 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         cleanupScope.launch { webRtcHandler.stopAll() }.invokeOnCompletion { cleanupScope.cancel() }
     }
 
-    /**
-     * Runs connectivity checks against the current server URL.
-     * Results are emitted to [connectivityCheckState].
-     */
+    /** Requests a new check without waiting for the automatic retry. */
     override fun runConnectivityChecks() {
-        val currentUrl = _viewState.value.url
-        connectivityCheckJob?.cancel()
-        connectivityCheckJob = viewModelScope.launch {
-            connectivityCheckRepository.runChecks(currentUrl).collect { state ->
-                _connectivityCheckState.value = state
+        connectivityCheckRetries.tryEmit(Unit)
+    }
+
+    private suspend fun checkConnection(error: FrontendViewState.Error) {
+        val canRetry = error.url.toHttpUrlOrNull() != null &&
+            when (error.error) {
+                is FrontendConnectionError.Unreachable,
+                is FrontendConnectionError.Timeout,
+                is FrontendConnectionError.SslError,
+                is FrontendConnectionError.Unknown,
+                FrontendConnectionError.ExternalBusTimeout,
+                -> true
+
+                is FrontendConnectionError.AuthRevoked,
+                is FrontendConnectionError.TlsCertNotFound,
+                is FrontendConnectionError.TlsCertExpired,
+                is FrontendConnectionError.Unrecoverable,
+                -> false
             }
+        var isRetry = false
+        while (isScreenStarted.value && _viewState.value == error) {
+            val result = connectivityCheckRepository.runChecks(error.url)
+                .onEach { _connectivityCheckState.value = it }
+                .lastOrNull()
+            if (!canRetry || result?.isComplete != true) {
+                connectivityCheckRetries.first()
+                continue
+            }
+            // Space out reloads if the server passes the checks but the frontend still fails to load.
+            if (isRetry && !result.hasFailure) {
+                _webViewActions.subscriptionCount.first { it > 0 }
+                if (!isScreenStarted.value || _viewState.value != error) return
+                _webViewActions.emit(WebViewAction.Reload())
+                val loading = FrontendViewState.Loading(serverId = error.serverId, url = error.url)
+                _viewState.update { state -> if (state == error) loading else state }
+                return
+            }
+            withTimeoutOrNull(CONNECTIVITY_RETRY_INTERVAL) { connectivityCheckRetries.first() }
+            isRetry = true
         }
     }
 
@@ -1225,8 +1267,6 @@ internal class FrontendViewModel @VisibleForTesting constructor(
                 )
             }
         }
-        // Automatically run connectivity checks when an error occurs
-        runConnectivityChecks()
     }
 
     private suspend fun resolveIsInternalConnection(serverId: Int): Boolean = try {
