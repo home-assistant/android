@@ -338,30 +338,36 @@ class WebViewHistoryObserver internal constructor(private val onCanGoBackChanged
     fun observe(webView: WebView) {
         if (observedWebView?.get() === webView) return
         observedWebView = WeakReference(webView)
-        webView.registerHistoryChangesListener(onCanGoBackChanged)
+        webView.registerHistoryChangesListener()
     }
-}
 
-/**
- * Reports [WebView.canGoBack] through [onCanGoBackChanged] when the history entry of any frame changes.
- *
- * `doUpdateVisitedHistory` only fires for the main frame, so a script injected in every frame posts an
- * empty message whenever the frame's history entry changes, triggering a new read of [WebView.canGoBack].
- * The script only runs in frames that begin loading afterward.
- */
-@SuppressLint("RequiresFeature")
-private fun WebView.registerHistoryChangesListener(onCanGoBackChanged: (canGoBack: Boolean) -> Unit) {
-    if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) &&
-        WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
-    ) {
-        // Frames (e.g. iframe panels) can be on any origin. The message carries no data and
-        // because of that are safe to accept from all origins.
-        val allowedOriginRules = setOf("*")
-        WebViewCompat.addWebMessageListener(this, HISTORY_CHANGED_LISTENER, allowedOriginRules) { webView, _, _, _, _ ->
-            onCanGoBackChanged(webView.canGoBack())
+    /**
+     * Reports [WebView.canGoBack] through [onCanGoBackChanged] when the history entry of any frame changes.
+     *
+     * `doUpdateVisitedHistory` only fires for the main frame, so a script injected in every frame posts an
+     * empty message whenever the frame's history entry changes, triggering a new read of [WebView.canGoBack].
+     * The script only runs in frames that begin loading afterward.
+     */
+    @SuppressLint("RequiresFeature")
+    private fun WebView.registerHistoryChangesListener() {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+        ) {
+            // Frames (e.g. iframe panels) can be on any origin. The message carries no data and
+            // because of that are safe to accept from all origins.
+            val allowedOriginRules = setOf("*")
+            WebViewCompat.addWebMessageListener(this, HISTORY_CHANGED_LISTENER, allowedOriginRules) {
+                    webView,
+                    _,
+                    _,
+                    _,
+                    _,
+                ->
+                onCanGoBackChanged(webView.canGoBack())
+            }
+            WebViewCompat.addDocumentStartJavaScript(this, HISTORY_CHANGED_SCRIPT, allowedOriginRules)
+        } else {
+            Timber.w("History changes not observable, back navigation inside iframes may be skipped")
         }
-        WebViewCompat.addDocumentStartJavaScript(this, HISTORY_CHANGED_SCRIPT, allowedOriginRules)
-    } else {
-        Timber.w("History changes not observable, back navigation inside iframes may be skipped")
     }
 }
