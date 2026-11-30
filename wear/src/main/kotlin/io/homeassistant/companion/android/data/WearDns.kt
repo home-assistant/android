@@ -1,5 +1,3 @@
-@file:OptIn(ExperimentalTime::class)
-
 package io.homeassistant.companion.android.data
 
 import androidx.annotation.VisibleForTesting
@@ -15,7 +13,6 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
-import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.tasks.await
