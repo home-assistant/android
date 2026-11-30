@@ -20,11 +20,13 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
+import java.time.format.DecimalStyle
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import java.time.temporal.WeekFields
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.time.Instant
 import timber.log.Timber
 
 // Thresholds matching Home Assistant frontend's select-unit.ts
@@ -34,7 +36,6 @@ private const val MONTHS_THRESHOLD = 11
 
 private const val SKELETON_TIME_24H = "Hm"
 private const val SKELETON_TIME_12H = "hm"
-private const val SKELETON_TIME_LOCALE_DEFAULT = "jm"
 
 internal data class FormattedDueDate(val text: String, val isOverdue: Boolean)
 
@@ -59,7 +60,32 @@ private enum class RelativeTimeUnit(val icuRelativeUnit: RelativeUnit, val icuAb
     }
 }
 
-private data class RelativeAmount(val value: Int, val unit: RelativeTimeUnit)
+private data class RelativeAmount(val value: Int, val unit: RelativeTimeUnit) {
+    fun format(formatter: RelativeDateTimeFormatter): String {
+        return if (SdkVersion.isAtLeast(Build.VERSION_CODES.P)) {
+            formatter.format(value.toDouble(), unit.toIcuDateTimeUnit())
+        } else {
+            formatAbsolutePreApi28(formatter).takeUnless { it.isNullOrEmpty() }
+                ?: formatter.format(
+                    abs(value).toDouble(),
+                    if (value < 0) Direction.LAST else Direction.NEXT,
+                    unit.icuRelativeUnit,
+                )
+        }
+    }
+
+    private fun formatAbsolutePreApi28(formatter: RelativeDateTimeFormatter): String? {
+        val direction = when (value) {
+            0 -> Direction.THIS
+            -1 -> Direction.LAST
+            1 -> Direction.NEXT
+            -2 -> Direction.LAST_2
+            2 -> Direction.NEXT_2
+            else -> null
+        }
+        return direction?.let { dir -> formatter.format(dir, unit.icuAbsoluteUnit) }
+    }
+}
 
 internal object TodoDueDateFormatter {
 
@@ -67,22 +93,22 @@ internal object TodoDueDateFormatter {
      * Formats a Home Assistant to-do item's ISO-8601 [due] string into a localized label
      * (e.g., "Today", "Today, 14:00", "2 days ago", "Next month") and determines whether it is overdue.
      *
-     * Datetime values falling on the current day include the localized clock time (respecting [is24Hour]
-     * when provided); all other dates use relative calendar labels.
+     * Datetime values falling on the current day include the localized clock time (respecting [is24Hour]);
+     * all other dates use relative calendar labels.
      *
      * Returns `null` when [due] is null, blank, or cannot be parsed.
      */
     fun format(
         due: String?,
         isCompleted: Boolean,
-        now: ZonedDateTime,
-        locale: Locale = Locale.getDefault(),
-        is24Hour: Boolean? = null,
+        now: Instant,
+        locale: Locale,
+        is24Hour: Boolean,
     ): FormattedDueDate? {
-        val zoneId = now.zone
+        val zoneId = ZoneId.systemDefault()
         val parsed = due?.takeIf { it.isNotBlank() }?.let { parseDue(it, zoneId) } ?: return null
-        val nowInstant = now.toInstant()
-        val today = now.toLocalDate()
+        val nowInstant = JavaInstant.ofEpochSecond(now.epochSeconds, now.nanosecondsOfSecond.toLong())
+        val today = nowInstant.atZone(zoneId).toLocalDate()
 
         val isOverdue = !isCompleted &&
             when (parsed) {
@@ -98,17 +124,11 @@ internal object TodoDueDateFormatter {
         )
 
         val text = when (parsed) {
-            is ParsedDue.DateOnly -> formatRelativeAmount(
-                formatter = formatter,
-                amount = selectCalendarAmount(parsed.date, today, locale),
-            )
+            is ParsedDue.DateOnly -> selectCalendarAmount(parsed.date, today, locale).format(formatter)
             is ParsedDue.DateTime -> {
                 val dueDateTime = parsed.instant.atZone(zoneId)
                 val dueDate = dueDateTime.toLocalDate()
-                val dateText = formatRelativeAmount(
-                    formatter = formatter,
-                    amount = selectCalendarAmount(dueDate, today, locale),
-                )
+                val dateText = selectCalendarAmount(dueDate, today, locale).format(formatter)
                 if (dueDate == today) {
                     formatter.combineDateAndTime(
                         dateText,
@@ -161,44 +181,15 @@ internal object TodoDueDateFormatter {
         val months = ChronoUnit.MONTHS.between(YearMonth.from(today), YearMonth.from(dueDate)).toInt()
         return when {
             weeks == 0 -> RelativeAmount(days, RelativeTimeUnit.DAY)
-            abs(weeks) < WEEKS_THRESHOLD -> RelativeAmount(weeks, RelativeTimeUnit.WEEK)
-            months == 0 -> RelativeAmount(weeks, RelativeTimeUnit.WEEK)
+            abs(weeks) < WEEKS_THRESHOLD || months == 0 -> RelativeAmount(weeks, RelativeTimeUnit.WEEK)
             abs(months) < MONTHS_THRESHOLD || years == 0 -> RelativeAmount(months, RelativeTimeUnit.MONTH)
             else -> RelativeAmount(years, RelativeTimeUnit.YEAR)
         }
     }
 
-    private fun formatRelativeAmount(formatter: RelativeDateTimeFormatter, amount: RelativeAmount): String =
-        if (SdkVersion.isAtLeast(Build.VERSION_CODES.P)) {
-            formatter.format(amount.value.toDouble(), amount.unit.toIcuDateTimeUnit())
-        } else {
-            formatAbsolutePreApi28(formatter, amount).takeUnless { it.isNullOrEmpty() }
-                ?: formatter.format(
-                    abs(amount.value).toDouble(),
-                    if (amount.value < 0) Direction.LAST else Direction.NEXT,
-                    amount.unit.icuRelativeUnit,
-                )
-        }
-
-    private fun formatAbsolutePreApi28(formatter: RelativeDateTimeFormatter, amount: RelativeAmount): String? {
-        val direction = when (amount.value) {
-            0 -> Direction.THIS
-            -1 -> Direction.LAST
-            1 -> Direction.NEXT
-            -2 -> Direction.LAST_2
-            2 -> Direction.NEXT_2
-            else -> null
-        }
-        return direction?.let { dir -> formatter.format(dir, amount.unit.icuAbsoluteUnit) }
-    }
-
-    private fun formatTime(dueTime: LocalTime, locale: Locale, is24Hour: Boolean?): String {
-        val skeleton = when (is24Hour) {
-            true -> SKELETON_TIME_24H
-            false -> SKELETON_TIME_12H
-            null -> SKELETON_TIME_LOCALE_DEFAULT
-        }
+    private fun formatTime(dueTime: LocalTime, locale: Locale, is24Hour: Boolean): String {
+        val skeleton = if (is24Hour) SKELETON_TIME_24H else SKELETON_TIME_12H
         val pattern = DateFormat.getBestDateTimePattern(locale, skeleton)
-        return dueTime.format(DateTimeFormatter.ofPattern(pattern, locale))
+        return dueTime.format(DateTimeFormatter.ofPattern(pattern, locale).withDecimalStyle(DecimalStyle.of(locale)))
     }
 }

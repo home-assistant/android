@@ -117,7 +117,7 @@ internal data class TodoStateWithData(
     val todoItems: List<TodoItemState>,
     val outOfSync: Boolean,
     val showComplete: Boolean,
-    val showDueDate: Boolean = true,
+    val showDueDate: Boolean = true, // Added after the initial widget implementation as an opt-out setting
 ) : TodoState {
 
     fun hasDisplayableItems(): Boolean {

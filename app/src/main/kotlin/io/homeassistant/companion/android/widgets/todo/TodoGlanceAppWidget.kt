@@ -61,13 +61,12 @@ import io.homeassistant.companion.android.util.compose.glanceStringResource
 import io.homeassistant.companion.android.widgets.todo.TodoState.Companion.getColors
 import io.homeassistant.companion.android.widgets.todo.TodoState.Companion.getSecondaryTextColor
 import io.homeassistant.companion.android.widgets.todo.TodoState.Companion.getWarningColor
-import java.time.Instant as JavaInstant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Locale
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
-
 /**
  * Glance widget for managing and displaying a Todo List.
  *
@@ -117,7 +116,7 @@ class TodoGlanceAppWidget : GlanceAppWidget() {
             HomeAssistantGlanceTheme(
                 colors = state.getColors(),
             ) {
-                ScreenForState(state)
+                ScreenForState(state = state, clock = Clock.System)
             }
         }
     }
@@ -153,7 +152,7 @@ private fun GlanceModifier.todoWidgetBackground(): GlanceModifier {
 
 @Composable
 @VisibleForTesting
-internal fun ScreenForState(state: TodoState, clock: Clock = Clock.System) {
+internal fun ScreenForState(state: TodoState, clock: Clock) {
     when (state) {
         LoadingTodoState -> LoadingScreen()
         EmptyTodoState -> EmptyScreen()
@@ -250,33 +249,24 @@ private fun ListContent(
     val context = LocalContext.current
     val locale = context.resources.configuration.locales[0]
     val is24Hour = DateFormat.is24HourFormat(context)
-    val nowZoned = JavaInstant.ofEpochSecond(now.epochSeconds, now.nanosecondsOfSecond.toLong())
-        .atZone(ZoneId.systemDefault())
-    val clockIconProvider = remember(context) {
-        lazy(LazyThreadSafetyMode.NONE) {
+    val clockIconProvider = if (showDueDate) {
+        remember(context) {
             ImageProvider(Mdi.MdiClock.toBitmap(context, HASize.M.value.toInt(), Color.WHITE))
         }
+    } else {
+        null
     }
 
     LazyColumn {
         if (todoItems.any { !it.done }) {
             todoItems.filter { !it.done }.forEach { todoItem ->
-                val dueDate = if (showDueDate) {
-                    TodoDueDateFormatter.format(
-                        due = todoItem.due,
-                        isCompleted = false,
-                        now = nowZoned,
-                        locale = locale,
-                        is24Hour = is24Hour,
-                    )
-                } else {
-                    null
-                }
                 item {
                     TodoItem(
                         todoItem = todoItem,
-                        dueDate = dueDate,
-                        clockIconProvider = dueDate?.let { clockIconProvider.value },
+                        now = now,
+                        locale = locale,
+                        is24Hour = is24Hour,
+                        clockIconProvider = clockIconProvider,
                         dueDateColors = dueDateColors,
                     )
                 }
@@ -284,22 +274,13 @@ private fun ListContent(
         }
         if (displayComplete && todoItems.any { it.done }) {
             todoItems.filter { it.done }.forEach { todoItem ->
-                val dueDate = if (showDueDate) {
-                    TodoDueDateFormatter.format(
-                        due = todoItem.due,
-                        isCompleted = true,
-                        now = nowZoned,
-                        locale = locale,
-                        is24Hour = is24Hour,
-                    )
-                } else {
-                    null
-                }
                 item {
                     TodoItem(
                         todoItem = todoItem,
-                        dueDate = dueDate,
-                        clockIconProvider = dueDate?.let { clockIconProvider.value },
+                        now = now,
+                        locale = locale,
+                        is24Hour = is24Hour,
+                        clockIconProvider = clockIconProvider,
                         dueDateColors = dueDateColors,
                     )
                 }
@@ -350,10 +331,23 @@ private fun TitleBar(listName: String?, serverId: Int, listEntityId: String, out
 @Composable
 private fun TodoItem(
     todoItem: TodoItemState,
-    dueDate: FormattedDueDate?,
+    now: Instant,
+    locale: Locale,
+    is24Hour: Boolean,
     clockIconProvider: ImageProvider?,
     dueDateColors: DueDateColors,
 ) {
+    val dueDate = if (clockIconProvider != null) {
+        TodoDueDateFormatter.format(
+            due = todoItem.due,
+            isCompleted = todoItem.done,
+            now = now,
+            locale = locale,
+            is24Hour = is24Hour,
+        )
+    } else {
+        null
+    }
     var textStyle = HomeAssistantGlanceTypography.bodySmall
     if (todoItem.done) textStyle = textStyle.copy(textDecoration = TextDecoration.LineThrough)
     val toggleAction = actionToggleTodo(todoItem)
@@ -435,7 +429,7 @@ private fun DueDateRow(
 @Composable
 private fun ScreenPreview() {
     HomeAssistantGlanceTheme {
-        ScreenForState(previewTodoState(LocalContext.current))
+        ScreenForState(previewTodoState(LocalContext.current), clock = Clock.System)
     }
 }
 
@@ -445,10 +439,7 @@ private fun ScreenPreview() {
 private fun ScreenPreviewWithDueDates() {
     val now = Clock.System.now()
     val today = LocalDate.now(ZoneId.systemDefault())
-    val inTwoHours = JavaInstant.ofEpochMilli((now + 2.hours).toEpochMilliseconds())
-        .atZone(ZoneId.systemDefault())
-        .toOffsetDateTime()
-        .toString()
+    val inTwoHours = (now + 2.hours).toString()
     val state = TodoStateWithData(
         backgroundType = WidgetBackgroundType.DAYNIGHT,
         textColor = null,
@@ -468,7 +459,7 @@ private fun ScreenPreviewWithDueDates() {
         showDueDate = true,
     )
     HomeAssistantGlanceTheme(colors = state.getColors()) {
-        ScreenForState(state)
+        ScreenForState(state = state, clock = Clock.System)
     }
 }
 
@@ -478,7 +469,7 @@ private fun ScreenPreviewWithDueDates() {
 private fun ScreenPreviewEmptyItems() {
     HomeAssistantGlanceTheme {
         ScreenForState(
-            TodoStateWithData(
+            state = TodoStateWithData(
                 backgroundType = WidgetBackgroundType.DYNAMICCOLOR,
                 textColor = null,
                 serverId = 1,
@@ -489,6 +480,7 @@ private fun ScreenPreviewEmptyItems() {
                 showComplete = true,
                 showDueDate = true,
             ),
+            clock = Clock.System,
         )
     }
 }
@@ -499,7 +491,7 @@ private fun ScreenPreviewEmptyItems() {
 private fun ScreenPreviewOutOfSync() {
     HomeAssistantGlanceTheme {
         ScreenForState(
-            TodoStateWithData(
+            state = TodoStateWithData(
                 backgroundType = WidgetBackgroundType.DYNAMICCOLOR,
                 textColor = null,
                 serverId = 1,
@@ -510,6 +502,7 @@ private fun ScreenPreviewOutOfSync() {
                 showComplete = true,
                 showDueDate = true,
             ),
+            clock = Clock.System,
         )
     }
 }
@@ -519,7 +512,7 @@ private fun ScreenPreviewOutOfSync() {
 @Composable
 private fun ScreenPreviewEmpty() {
     HomeAssistantGlanceTheme {
-        ScreenForState(EmptyTodoState)
+        ScreenForState(state = EmptyTodoState, clock = Clock.System)
     }
 }
 
@@ -528,6 +521,6 @@ private fun ScreenPreviewEmpty() {
 @Composable
 private fun ScreenPreviewLoading() {
     HomeAssistantGlanceTheme {
-        ScreenForState(LoadingTodoState)
+        ScreenForState(state = LoadingTodoState, clock = Clock.System)
     }
 }

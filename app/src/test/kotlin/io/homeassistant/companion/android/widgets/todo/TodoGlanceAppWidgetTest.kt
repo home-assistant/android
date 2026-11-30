@@ -1,5 +1,6 @@
 package io.homeassistant.companion.android.widgets.todo
 
+import android.text.format.DateFormat
 import androidx.glance.appwidget.testing.unit.GlanceAppWidgetUnitTest
 import androidx.glance.appwidget.testing.unit.assertIsChecked
 import androidx.glance.appwidget.testing.unit.assertIsNotChecked
@@ -20,8 +21,8 @@ import io.homeassistant.companion.android.widgets.configure.WidgetTextColor
 import io.homeassistant.companion.android.widgets.todo.TodoState.Companion.getWarningColor
 import java.time.ZoneId
 import kotlin.time.Instant
-import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -292,12 +293,13 @@ class TodoGlanceAppWidgetTest {
     @Test
     fun `Given items with due dates and showDueDate enabled when ScreenForState then due dates are displayed for active and completed items`() = runGlanceAppWidgetUnitTest {
         setContext(context)
-        val nowZoned = java.time.Instant.ofEpochSecond(fixedClock.now().epochSeconds).atZone(ZoneId.systemDefault())
-        val today = nowZoned.toLocalDate()
+        val now = fixedClock.now()
+        val today = java.time.Instant.ofEpochSecond(now.epochSeconds).atZone(ZoneId.systemDefault()).toLocalDate()
         val locale = context.resources.configuration.locales[0]
-        val expectedToday = TodoDueDateFormatter.format(today.toString(), false, nowZoned, locale = locale)!!.text
-        val expectedOverdue = TodoDueDateFormatter.format(today.minusDays(2).toString(), false, nowZoned, locale = locale)!!.text
-        val expectedCompleted = TodoDueDateFormatter.format(today.plusDays(1).toString(), true, nowZoned, locale = locale)!!.text
+        val is24Hour = DateFormat.is24HourFormat(context)
+        val expectedToday = TodoDueDateFormatter.format(today.toString(), false, now, locale, is24Hour)!!.text
+        val expectedOverdue = TodoDueDateFormatter.format(today.minusDays(2).toString(), false, now, locale, is24Hour)!!.text
+        val expectedCompleted = TodoDueDateFormatter.format(today.plusDays(1).toString(), true, now, locale, is24Hour)!!.text
 
         provideComposable {
             ScreenForState(
@@ -333,10 +335,11 @@ class TodoGlanceAppWidgetTest {
     @Test
     fun `Given items with due dates and showDueDate disabled when ScreenForState then due dates are hidden`() = runGlanceAppWidgetUnitTest {
         setContext(context)
-        val nowZoned = java.time.Instant.ofEpochSecond(fixedClock.now().epochSeconds).atZone(ZoneId.systemDefault())
-        val today = nowZoned.toLocalDate()
+        val now = fixedClock.now()
+        val today = java.time.Instant.ofEpochSecond(now.epochSeconds).atZone(ZoneId.systemDefault()).toLocalDate()
         val locale = context.resources.configuration.locales[0]
-        val expectedToday = TodoDueDateFormatter.format(today.toString(), false, nowZoned, locale = locale)!!.text
+        val is24Hour = DateFormat.is24HourFormat(context)
+        val expectedToday = TodoDueDateFormatter.format(today.toString(), false, now, locale, is24Hour)!!.text
 
         provideComposable {
             ScreenForState(
