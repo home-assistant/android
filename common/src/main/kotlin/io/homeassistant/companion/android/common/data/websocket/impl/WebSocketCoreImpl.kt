@@ -968,10 +968,8 @@ internal class WebSocketCoreImpl(
     }
 
     /**
-     * Unsubscribes the subscription delivering its events to [onEvent] and stops tracking it.
-     *
-     * Must be called while holding [eventSubscriptionMutex], so no collector joins the subscription
-     * while it ends. Use [endSubscription] when the mutex isn't held.
+     * Unsubscribes the subscription delivering its events to [onEvent] and stops tracking it. Must be
+     * called while holding [eventSubscriptionMutex], so no collector joins the subscription while it ends.
      *
      * @return whether it was still tracked
      */
