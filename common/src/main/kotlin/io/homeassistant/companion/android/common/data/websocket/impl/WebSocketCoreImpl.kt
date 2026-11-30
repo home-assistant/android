@@ -894,7 +894,10 @@ internal class WebSocketCoreImpl(
                 channel.consumeAsFlow().collect(::send)
             }
         } finally {
-            wsScope.launch { endSubscription(subscribeMessage, channel) }
+            wsScope.launch {
+                val ended = eventSubscriptionMutex.withLock { endTrackedSubscription(subscribeMessage, channel) }
+                if (ended) closeIfIdle()
+            }
         }
     }
 
@@ -962,16 +965,6 @@ internal class WebSocketCoreImpl(
         // Still tracked when the server rejected it; without answer sendMessage already dropped it
         response?.id?.let { activeMessages.remove(it) }
         return false
-    }
-
-    /**
-     * Unsubscribes the subscription delivering its events to [onEvent] when it is still tracked,
-     * and closes the connection once nothing else uses it. Takes [eventSubscriptionMutex] itself,
-     * so it must not be called while holding it.
-     */
-    private suspend fun endSubscription(subscribeMessage: Map<String, Any?>, onEvent: Channel<*>) {
-        val ended = eventSubscriptionMutex.withLock { endTrackedSubscription(subscribeMessage, onEvent) }
-        if (ended) closeIfIdle()
     }
 
     /**

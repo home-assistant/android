@@ -1060,50 +1060,30 @@ class WebSocketCoreImplTest {
                 timeout = 10.seconds,
             )
 
-            subscribe().test {
-                establishSubscription()
-            }
-            advanceTimeBy(5.seconds)
-            assertEquals(1, webSocketCore.activeMessages.size)
-
-            subscribe().test {
+            suspend fun assertJoined() = subscribe().test {
                 establishSubscription()
                 sendStateChangedEvent(subscriptionId = 2, entityId = "light.bed_light")
                 assertEquals("light.bed_light", awaitItem().entityId)
             }
+
+            subscribe().test {
+                establishSubscription()
+            }
+            // Collected again before the background had a chance to see the last collector leave
+            assertJoined()
+
+            advanceTimeBy(5.seconds)
+            assertEquals(1, webSocketCore.activeMessages.size)
+            assertJoined()
+
             verify(exactly = 1) { mockConnection.send(match<String> { it.contains(SUBSCRIBE_TYPE_SUBSCRIBE_EVENTS) }) }
+            verify(exactly = 0) { mockConnection.send(match<String> { it.contains("unsubscribe_events") }) }
 
             runCurrent()
             advanceTimeBy(10.seconds)
             runCurrent()
             assertTrue(webSocketCore.activeMessages.isEmpty())
             verify { mockConnection.send(match<String> { it.contains("unsubscribe_events") && it.contains(""""subscription":2""") }) }
-        }
-
-        @Test
-        fun `Given a shared subscription whose last collector just left When collected again before it ended Then it is joined`() = runTest {
-            setupServer()
-            prepareAuthenticationAnswer()
-            assertTrue(webSocketCore.connect())
-            mockResultSuccessForId(2)
-
-            fun subscribe() = webSocketCore.subscribeTo<StateChangedEvent>(
-                SUBSCRIBE_TYPE_SUBSCRIBE_EVENTS,
-                mapOf("event_type" to "state_changed"),
-            )
-
-            subscribe().test {
-                establishSubscription()
-            }
-            // Collected again before the background had a chance to end the subscription without collector
-            subscribe().test {
-                establishSubscription()
-                sendStateChangedEvent(subscriptionId = 2, entityId = "light.bed_light")
-                assertEquals("light.bed_light", awaitItem().entityId)
-
-                verify(exactly = 1) { mockConnection.send(match<String> { it.contains(SUBSCRIBE_TYPE_SUBSCRIBE_EVENTS) }) }
-                verify(exactly = 0) { mockConnection.send(match<String> { it.contains("unsubscribe_events") }) }
-            }
         }
 
         @Test
