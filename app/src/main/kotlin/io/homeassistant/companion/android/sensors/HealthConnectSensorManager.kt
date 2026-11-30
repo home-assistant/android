@@ -485,6 +485,18 @@ class HealthConnectSensorManager @Inject constructor(
         )
 
         @ProvidesSensor
+        val totalActiveCaloriesBurned = SensorManager.BasicSensor(
+            id = "health_connect_total_active_calories_burned",
+            type = "sensor",
+            commonR.string.basic_sensor_name_total_active_calories_burned,
+            commonR.string.sensor_description_total_active_calories_burned,
+            Mdi.Fire,
+            "energy",
+            unitOfMeasurement = "kcal",
+            stateClass = SensorManager.STATE_CLASS_TOTAL_INCREASING,
+        )
+
+        @ProvidesSensor
         val totalCaloriesBurned = SensorManager.BasicSensor(
             id = "health_connect_total_calories_burned",
             type = "sensor",
@@ -554,6 +566,7 @@ class HealthConnectSensorManager @Inject constructor(
             sleepUnknownDuration.id to SleepSessionRecord::class,
             steps.id to StepsRecord::class,
             systolicBloodPressure.id to BloodPressureRecord::class,
+            totalActiveCaloriesBurned.id to ActiveCaloriesBurnedRecord::class,
             totalCaloriesBurned.id to TotalCaloriesBurnedRecord::class,
             vo2Max.id to Vo2MaxRecord::class,
             weight.id to WeightRecord::class,
@@ -650,6 +663,9 @@ class HealthConnectSensorManager @Inject constructor(
         }
         if (isEnabled(systolicBloodPressure)) {
             updateBloodPressureSensors(false)
+        }
+        if (isEnabled(totalActiveCaloriesBurned)) {
+            updateTotalActiveCaloriesBurnedSensor()
         }
         if (isEnabled(totalCaloriesBurned)) {
             updateTotalCaloriesBurnedSensor()
@@ -1199,6 +1215,23 @@ class HealthConnectSensorManager @Inject constructor(
         )
     }
 
+    private suspend fun updateTotalActiveCaloriesBurnedSensor() {
+        val healthConnectClient = getOrCreateHealthConnectClient() ?: return
+        val totalActiveCaloriesBurnedRequest =
+            healthConnectClient.aggregateOrNull(
+                buildAggregationRequest(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL),
+            )
+                ?: return
+        val energy =
+            totalActiveCaloriesBurnedRequest[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories ?: 0.0
+        onSensorUpdated(
+            totalActiveCaloriesBurned,
+            BigDecimal(energy).setScale(2, RoundingMode.HALF_EVEN),
+            totalActiveCaloriesBurned.statelessIcon,
+            attributes = buildAggregationAttributes(totalActiveCaloriesBurnedRequest),
+        )
+    }
+
     private suspend fun updateTotalCaloriesBurnedSensor() {
         val healthConnectClient = getOrCreateHealthConnectClient() ?: return
         val totalCaloriesBurnedRequest =
@@ -1290,6 +1323,7 @@ class HealthConnectSensorManager @Inject constructor(
                 sleepUnknownDuration,
                 steps,
                 systolicBloodPressure,
+                totalActiveCaloriesBurned,
                 totalCaloriesBurned,
                 vo2Max,
                 weight,
