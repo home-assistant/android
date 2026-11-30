@@ -2366,6 +2366,49 @@ class WebSocketCoreImplTest {
         }
 
         @Test
+        fun `Given a replaced connection When the old socket gets a close frame Then it is answered and the new connection stays Active`() = runTest {
+            setupServer(backgroundScope = backgroundScope)
+            prepareAuthenticationAnswer()
+            assertTrue(webSocketCore.connect())
+
+            mockResultSuccessForId(2)
+            val subscription = checkNotNull(
+                webSocketCore.subscribeTo<StateChangedEvent>(
+                    SUBSCRIBE_TYPE_SUBSCRIBE_EVENTS,
+                    mapOf("event_type" to "state_changed"),
+                ),
+            )
+
+            subscription.test {
+                val oldConnection = mockConnection
+                every { oldConnection.close(1000, null) } returns true
+                webSocketListener.onClosing(oldConnection, 1000, "")
+                runCurrent()
+
+                val newConnection = mockk<WebSocket>(relaxed = true)
+                every { mockOkHttpClient.newWebSocket(any(), any()) } returns newConnection
+                every { newConnection.send(any<String>()) } returns true
+                val connectAttempt = async { webSocketCore.connect() }
+                runCurrent()
+                webSocketListener.onOpen(newConnection, mockk(relaxed = true))
+                webSocketListener.onMessage(newConnection, """{"type":"auth_ok","ha_version":"2025.4.1"}""")
+                runCurrent()
+                assertTrue(connectAttempt.await())
+                runCurrent()
+                assertEquals(WebSocketState.Active, webSocketCore.getConnectionState())
+
+                // The old socket is stale now, but its close frame must still be answered
+                webSocketListener.onClosing(oldConnection, 1000, "")
+                runCurrent()
+
+                verify(exactly = 2) { oldConnection.close(1000, null) }
+                assertEquals(WebSocketState.Active, webSocketCore.getConnectionState())
+                verify(exactly = 0) { newConnection.cancel() }
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+        @Test
         fun `Given a restore loop retrying When shutdown is invoked Then no further reconnection is attempted`() = runTest {
             setupServer(backgroundScope = backgroundScope)
             prepareAuthenticationAnswer()
