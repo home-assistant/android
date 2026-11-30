@@ -174,6 +174,11 @@ internal class WebSocketCoreImpl(
 
     private val connectionHolder = AtomicReference<ConnectionHolder?>(null)
 
+    // The socket of the last connection that was cleared. While a new socket authenticates there is no
+    // holder to compare with, so a late callback of the old socket (an onFailure when the answer to
+    // the close frame cannot be written) is recognised by this reference instead
+    private val retiredWebSocket = AtomicReference<WebSocket?>(null)
+
     /**
      * Represents the current state of the WebSocket connection.
      *
@@ -477,6 +482,8 @@ internal class WebSocketCoreImpl(
                     .build(),
                 this@WebSocketCoreImpl,
             )
+            // A new socket is never stale, even if it is the same object as the retired one
+            retiredWebSocket.compareAndSet(webSocket, null)
 
             val accessToken = serverManager.authenticationRepository(serverId).retrieveAccessToken()
             val result = webSocket.send(
@@ -705,9 +712,10 @@ internal class WebSocketCoreImpl(
      * allowed through since connect() is managing the lifecycle.
      */
     private fun isStaleConnection(webSocket: WebSocket): Boolean {
-        val currentWebSocket = connectionHolder.get()?.webSocket ?: return false
-        // If no established connection yet, allow callbacks through (connect() handles them)
-        return currentWebSocket != webSocket
+        val currentWebSocket = connectionHolder.get()?.webSocket
+        // If no established connection yet, allow callbacks through (connect() handles them),
+        // except those of the socket of the last connection that was cleared
+        return webSocket === retiredWebSocket.get() || (currentWebSocket != null && currentWebSocket != webSocket)
     }
 
     override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -1165,6 +1173,7 @@ internal class WebSocketCoreImpl(
                 // If null, either connect() is managing the lifecycle, close() already cleaned
                 // up, or another callback of the same closing already handled it
                 val holder = connectionHolder.getAndSet(null) ?: return@launch
+                retiredWebSocket.set(holder.webSocket)
                 // Cancel URL observer - connect() will recreate it if needed
                 holder.urlObserverJob.cancel()
 
