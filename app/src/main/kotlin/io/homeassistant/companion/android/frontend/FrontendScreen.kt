@@ -743,7 +743,8 @@ private fun WebViewEffects(
         LaunchedEffect(webView, url) {
             val webViewClient = getWebViewClient()
             webView.webViewClient = webViewClient
-            // Every listener must be registered before loadUrl, see WebViewHistoryObserver.observe.
+            // Every listener must be registered before loadUrl to avoid a native crash.
+            // See https://issues.chromium.org/issues/573671233.
             if (webViewClient is HAWebViewClient) webViewClient.historyObserver?.observe(webView)
             frontendJsCallback.attachToWebView(webView)
             // Must run after the WebViewClient is set and before loadUrl, see

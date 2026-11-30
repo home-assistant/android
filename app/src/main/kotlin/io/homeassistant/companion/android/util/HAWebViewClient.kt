@@ -334,10 +334,6 @@ class WebViewHistoryObserver internal constructor(private val onCanGoBackChanged
 
     /**
      * Starts reporting the history changes of [webView]. Does nothing when [webView] is already observed.
-     *
-     * Call it before the first `loadUrl` on [webView]: registering a listener on a WebView that already
-     * shows a page crashes the app natively as soon as that page posts to a listener registered earlier.
-     * See https://issues.chromium.org/issues/573671233.
      */
     fun observe(webView: WebView) {
         if (observedWebView?.get() === webView) return
