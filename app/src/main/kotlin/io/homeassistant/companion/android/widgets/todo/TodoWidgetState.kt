@@ -9,7 +9,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.toColorInt
 import androidx.glance.GlanceTheme
-import androidx.glance.color.ColorProvider
+import androidx.glance.color.ColorProvider as DayNightColorProvider
 import androidx.glance.color.ColorProviders
 import androidx.glance.material.ColorProviders
 import androidx.glance.unit.ColorProvider
@@ -74,13 +74,13 @@ internal sealed interface TodoState {
         fun TodoState.getSecondaryTextColor(): ColorProvider {
             return when (backgroundType) {
                 WidgetBackgroundType.DYNAMICCOLOR -> GlanceTheme.colors.onSurfaceVariant
-                WidgetBackgroundType.DAYNIGHT -> ColorProvider(
+                WidgetBackgroundType.DAYNIGHT -> DayNightColorProvider(
                     day = LightHAColorScheme.colorTextSecondary,
                     night = DarkHAColorScheme.colorTextSecondary,
                 )
                 WidgetBackgroundType.TRANSPARENT -> {
                     val secondaryColor = resolveTransparentTextColor().copy(alpha = TRANSPARENT_SECONDARY_ALPHA)
-                    ColorProvider(day = secondaryColor, night = secondaryColor)
+                    DayNightColorProvider(day = secondaryColor, night = secondaryColor)
                 }
             }
         }
@@ -95,7 +95,7 @@ internal sealed interface TodoState {
                         WidgetTextColor.WHITE -> DarkHAColorScheme.colorOnWarningNormal
                         WidgetTextColor.BLACK -> LightHAColorScheme.colorOnWarningNormal
                     }
-                    ColorProvider(day = warningColor, night = warningColor)
+                    DayNightColorProvider(day = warningColor, night = warningColor)
                 }
             }
         }

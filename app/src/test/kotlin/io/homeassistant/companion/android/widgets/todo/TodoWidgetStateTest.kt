@@ -72,6 +72,7 @@ class TodoWidgetStateTest {
             textColor = "#FFFFFF",
             serverId = 1,
             entityId = "41",
+            showDueDate = true,
         )
         val displayEntity = fakeEntityDisplay("41", "home")
 

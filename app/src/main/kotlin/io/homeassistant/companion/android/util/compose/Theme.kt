@@ -14,7 +14,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceTheme
-import androidx.glance.color.ColorProvider
+import androidx.glance.color.ColorProvider as DayNightColorProvider
 import androidx.glance.color.ColorProviders
 import androidx.glance.material.ColorProviders
 import androidx.glance.text.FontWeight
@@ -160,7 +160,7 @@ val glanceHaDarkColors = darkColors(
     onSurface = Color.White,
 )
 
-internal val glanceHaWarningColor: ColorProvider = ColorProvider(
+internal val glanceHaWarningColor: ColorProvider = DayNightColorProvider(
     day = LightHAColorScheme.colorOnWarningNormal,
     night = DarkHAColorScheme.colorOnWarningNormal,
 )

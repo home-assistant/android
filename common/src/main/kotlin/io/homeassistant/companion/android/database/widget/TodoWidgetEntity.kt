@@ -22,7 +22,7 @@ data class TodoWidgetEntity(
     @ColumnInfo(name = "show_completed", defaultValue = "true")
     val showCompleted: Boolean = true,
     @ColumnInfo(name = "show_due_date", defaultValue = "false")
-    val showDueDate: Boolean = true,
+    val showDueDate: Boolean = false,
     @ColumnInfo(name = "latest_update_data") val latestUpdateData: LastUpdateData? = null,
 ) : WidgetEntity<TodoWidgetEntity>,
     ThemeableWidgetEntity {
