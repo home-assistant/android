@@ -4,11 +4,24 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.compose.composable.HADropdownItem
+import io.homeassistant.companion.android.common.data.dashboards.Dashboard
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.database.widget.WidgetBackgroundType
+import io.homeassistant.companion.android.database.widget.WidgetTapAction
 import io.homeassistant.companion.android.widgets.configure.WidgetConfigureState
 import io.homeassistant.companion.android.widgets.configure.defaultWidgetBackgroundType
 import io.homeassistant.companion.android.widgets.configure.dynamicColorAvailable
+
+/** The dashboards of the selected server, offered for [WidgetTapAction.OPEN_DASHBOARD]. */
+internal sealed interface DashboardsState {
+    /** Not requested yet, or being loaded. */
+    data object Loading : DashboardsState
+
+    data class Loaded(val dashboards: List<Dashboard>) : DashboardsState
+
+    /** The dashboards could not be retrieved from the server. */
+    data object Error : DashboardsState
+}
 
 /** What the template preview area shows. */
 internal sealed interface TemplatePreview {
@@ -34,6 +47,9 @@ internal data class TemplateWidgetConfigureState(
     val selectedBackgroundType: WidgetBackgroundType = defaultWidgetBackgroundType(),
     val textColorHex: String? = null,
     val dynamicColorAvailable: Boolean = dynamicColorAvailable(),
+    val selectedTapAction: WidgetTapAction = WidgetTapAction.REFRESH,
+    val selectedDashboardUrlPath: String? = null,
+    val dashboards: DashboardsState = DashboardsState.Loading,
     override val isUpdateWidget: Boolean = false,
 ) : WidgetConfigureState<TemplateWidgetConfigureState> {
     @StringRes
@@ -42,7 +58,12 @@ internal data class TemplateWidgetConfigureState(
     // Guards against saving a template that hasn't been (re-)validated yet: without
     // `!isRenderingPreview`, editing an already-valid template would keep the action enabled
     // using the *previous* render's result while the new one is still in flight.
-    override val isActionEnabled = preview is TemplatePreview.Rendered && !isRenderingPreview && textSizeError == null
+    /** Opening a dashboard needs a dashboard to open. */
+    private val isTapActionComplete =
+        selectedTapAction != WidgetTapAction.OPEN_DASHBOARD || selectedDashboardUrlPath != null
+
+    override val isActionEnabled =
+        preview is TemplatePreview.Rendered && !isRenderingPreview && textSizeError == null && isTapActionComplete
 
     val textSizeOrDefault: Float
         get() = validTextSize ?: DEFAULT_TEXT_SIZE.toFloat()
@@ -57,8 +78,11 @@ internal data class TemplateWidgetConfigureState(
     override fun withBackgroundType(backgroundType: WidgetBackgroundType) =
         copy(selectedBackgroundType = backgroundType)
 
-    /** The template is re-rendered against the new server by the ViewModel's reload. */
-    override fun changeServer(serverId: Int) = copy(selectedServerId = serverId)
+    /**
+     * The template is re-rendered and the dashboards reloaded against the new server by the ViewModel's reload.
+     * Dashboards differ between servers, so the previous pick no longer applies.
+     */
+    override fun changeServer(serverId: Int) = copy(selectedServerId = serverId, selectedDashboardUrlPath = null)
 }
 
 private const val DEFAULT_TEXT_SIZE = "12"

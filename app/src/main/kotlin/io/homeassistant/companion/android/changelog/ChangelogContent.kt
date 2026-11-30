@@ -42,6 +42,11 @@ internal val currentChangelog = Changelog(
                 "https://companion.home-assistant.io/docs/notifications/notifications-basic#styling-the-progress-bar",
             ),
         ),
+        ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_template_widget_open_dashboard,
+            platforms = setOf(ChangelogPlatform.APP),
+            action = ChangelogAction.OpenWidgetConfig(WidgetType.Template),
+        ),
     ),
     improved = listOf(
         ChangelogEntry(
