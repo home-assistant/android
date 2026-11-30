@@ -613,7 +613,7 @@ internal class WebSocketCoreImpl(
             return null
         } finally {
             // Tells the send queue the sender left before the command was sent, so it is skipped or
-            // cleaned up. Does nothing once the command was sent or failed to be
+            // cleaned up. Does nothing once the command was sent or its sending failed
             command.sendCompleted.cancel()
         }
 
