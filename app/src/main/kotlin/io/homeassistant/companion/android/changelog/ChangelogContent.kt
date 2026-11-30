@@ -42,18 +42,18 @@ internal val currentChangelog = Changelog(
                 "https://companion.home-assistant.io/docs/notifications/notifications-basic#styling-the-progress-bar",
             ),
         ),
-        ChangelogEntry(
-            contentRes = commonR.string.changelog_entry_todo_widget_due_dates,
-            platforms = setOf(ChangelogPlatform.APP),
-            action = ChangelogAction.OpenWidgetConfig(WidgetType.Todo),
-            actionRequiresPlatform = true,
-        ),
     ),
     improved = listOf(
         ChangelogEntry(
             contentRes = commonR.string.changelog_entry_thread_store,
             platforms = setOf(ChangelogPlatform.APP),
             requiresFlavor = ChangelogFlavor.FULL,
+        ),
+        ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_todo_widget_due_dates,
+            platforms = setOf(ChangelogPlatform.APP),
+            action = ChangelogAction.OpenWidgetConfig(WidgetType.Todo),
+            actionRequiresPlatform = true,
         ),
     ),
     fixed = listOf(
