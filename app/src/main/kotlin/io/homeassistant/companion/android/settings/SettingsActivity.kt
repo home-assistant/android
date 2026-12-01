@@ -86,6 +86,13 @@ private class SettingsBlock(private val blurView: BlurView, private val settings
         } else {
             View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         }
+        // Nothing in the covered settings can take the focus, such as a text field that asks for it when it appears.
+        // A view that has the focus keeps it.
+        settings.descendantFocusability = if (blocked) {
+            ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        } else {
+            ViewGroup.FOCUS_BEFORE_DESCENDANTS
+        }
         blurView.isClickable = blocked
     }
 
@@ -94,12 +101,8 @@ private class SettingsBlock(private val blurView: BlurView, private val settings
      * never passes the activity as keys. Any other view keeps the focus.
      */
     private fun endTextInput() {
-        val textField = settings.findFocus()?.takeIf { it.onCheckIsTextEditor() } ?: return
-        // Outside touch mode, clearing the focus hands it to the first view that takes it, which can be this one
-        val focusability = settings.descendantFocusability
-        settings.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-        textField.clearFocus()
-        settings.descendantFocusability = focusability
+        // Outside touch mode, clearing the focus hands it to the first view that takes it: none of the covered settings
+        settings.findFocus()?.takeIf { it.onCheckIsTextEditor() }?.clearFocus()
     }
 }
 
@@ -112,16 +115,19 @@ private class SettingsAppLock(private val viewModel: SettingsViewModel, private 
             return fragment?.getServerId()
         }
 
-    /** The visible server at the last [isEnabled] and its result, which holds for that server only. */
-    private var lastEnabled: Pair<Int?, Boolean>? = null
+    /** The visible server of the last [isEnabled], also of one that is still running. */
+    private var checkedServerId: Int? = null
+
+    /** Whether the last [isEnabled] found app lock off: `false` until it has ended, and if it was cancelled. */
+    private var disabled = false
 
     /** Whether app lock was off at the last [isEnabled], and the same server's settings are still on screen. */
     val knownDisabled: Boolean
-        get() = lastEnabled == (visibleServerId to false)
+        get() = disabled && checkedServerId == visibleServerId
 
-    /** Whether another server's settings came on screen, or left it, since the last [isEnabled]. */
+    /** Whether another server's settings came on screen, or left it, since [isEnabled] was last called. */
     val serverChanged: Boolean
-        get() = lastEnabled?.first != visibleServerId
+        get() = checkedServerId != visibleServerId
 
     suspend fun isLocked(): Boolean {
         val serverLocked = visibleServerId?.let { viewModel.isAppLocked(it) } ?: false
@@ -130,11 +136,13 @@ private class SettingsAppLock(private val viewModel: SettingsViewModel, private 
 
     suspend fun isEnabled(): Boolean {
         val serverId = visibleServerId
+        checkedServerId = serverId
+        disabled = false
         val serverEnabled = serverId?.let { viewModel.isAppLockEnabled(it) } ?: false
         val enabled = serverEnabled || viewModel.isAppLockEnabled(ServerManager.SERVER_ID_ACTIVE)
         // A cancelled read answers that app lock is off, which must not be remembered
         currentCoroutineContext().ensureActive()
-        lastEnabled = serverId to enabled
+        disabled = !enabled
         return enabled
     }
 

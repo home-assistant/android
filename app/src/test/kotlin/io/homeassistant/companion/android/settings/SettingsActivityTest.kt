@@ -323,26 +323,6 @@ class SettingsActivityTest {
     }
 
     @Test
-    fun `Given the window focus lost while the lock is read when the app is locked then the settings are still locked`() {
-        appLocked = false
-        val settings = launch()
-        val textField = EditText(settings.get()).apply { isFocusableInTouchMode = true }
-        settings.get().findViewById<ViewGroup>(R.id.content_full_screen).addView(textField)
-        shadowOf(Looper.getMainLooper()).idle()
-        val lockChecked = CompletableDeferred<Boolean>()
-        coEvery { appLockStateManager.isAppLocked(any()) } coAnswers { lockChecked.await() }
-
-        settings.pause().resume()
-        assertTrue(textField.requestFocus())
-        settings.windowFocusChanged(false)
-        lockChecked.complete(true)
-        shadowOf(Looper.getMainLooper()).idle()
-
-        // Locking takes the focus from a text field, which shows that the result was applied
-        assertFalse(textField.isFocused)
-    }
-
-    @Test
     fun `Given app lock on or off when the settings are left then a text field only keeps the focus with it off`() {
         appLocked = false
         val lockOn = launch()
@@ -406,20 +386,22 @@ class SettingsActivityTest {
     }
 
     @Test
-    fun `Given a text field that took the focus while the settings were away when they come back locked then it loses it`() {
+    fun `Given the settings covered or not when a text field asks for the focus then it only gets it uncovered`() {
         appLocked = false
         val settings = launch()
         val textField = EditText(settings.get()).apply { isFocusableInTouchMode = true }
         settings.get().findViewById<ViewGroup>(R.id.content_full_screen).addView(textField)
         shadowOf(Looper.getMainLooper()).idle()
 
-        appLocked = true
-        settings.pause()
-        assertTrue(textField.requestFocus())
-        settings.resume()
-        shadowOf(Looper.getMainLooper()).idle()
-
+        lockCheckNeverEnds()
+        settings.pause().resume()
+        assertFalse(textField.requestFocus())
         assertFalse(textField.isFocused)
+
+        coEvery { appLockStateManager.isAppLocked(any()) } answers { appLocked }
+        settings.windowFocusChanged(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(textField.requestFocus())
     }
 
     @Test
@@ -444,6 +426,7 @@ class SettingsActivityTest {
 
         ShadowBiometricPrompt.authenticateCurrentSessionSuccessfully()
         shadowOf(Looper.getMainLooper()).idle()
+        coVerify(exactly = 0) { appLockStateManager.setAppActive(any(), true) }
         settings.restart().resume()
         shadowOf(Looper.getMainLooper()).idle()
         settings.windowFocusChanged(true)
@@ -560,6 +543,7 @@ class SettingsActivityTest {
 
     @Test
     fun `Given a focused view when a shortcut arrives then only an unlocked window delivers it`() {
+        appLocked = false
         val settings = launch()
         val activity = settings.get()
         var received = false
@@ -575,6 +559,9 @@ class SettingsActivityTest {
         assertTrue(view.requestFocus())
         val shortcut = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_K)
 
+        appLocked = true
+        settings.pause().resume()
+        shadowOf(Looper.getMainLooper()).idle()
         assertTrue(activity.window.callback.dispatchKeyShortcutEvent(shortcut))
         assertFalse(received)
 
