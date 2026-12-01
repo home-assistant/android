@@ -52,7 +52,7 @@ private const val EXTRA_FRAGMENT = "fragment"
 /** Covers the settings while the app lock is active or being checked. */
 private class SettingsBlock(private val blurView: BlurView, private val settings: ViewGroup) {
 
-    /** Whether the settings are out of reach: from the start, until the lock was checked for the first time. */
+    /** Whether the settings are out of reach, as they are from the start. */
     var blocked = true
         private set
 
@@ -312,7 +312,7 @@ class SettingsActivity : BaseActivity() {
         if (hasFocus && resumed && !isFinishing) refreshAppLock()
     }
 
-    /** Checks the lock again. Until the result the settings stay as they are, covered if they were opened or left. */
+    /** Checks the lock again. Until the result the settings stay as they are, covered or not. */
     private fun refreshAppLock() {
         lockCheck?.cancel()
         lockCheck = lifecycleScope.launch {

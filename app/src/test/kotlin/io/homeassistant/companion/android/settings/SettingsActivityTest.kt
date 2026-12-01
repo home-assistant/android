@@ -1,5 +1,6 @@
 package io.homeassistant.companion.android.settings
 
+import android.app.Activity
 import android.content.Context
 import android.os.Bundle
 import android.os.Looper
@@ -58,6 +59,12 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowBiometricPrompt
+
+/** The tag of the fragment that `androidx.biometric` adds for its prompt. */
+private const val BIOMETRIC_FRAGMENT_TAG = "androidx.biometric.BiometricFragment"
+
+/** The request code with which that fragment starts the screen that confirms the device credential. */
+private const val CONFIRM_CREDENTIAL_REQUEST = 1
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = HiltTestApplication::class)
@@ -310,16 +317,17 @@ class SettingsActivityTest {
     }
 
     @Test
-    fun `Given app lock off when the settings come back without the window focus then they are in reach`() {
+    fun `Given app lock off when the settings open without the window focus then they are in reach`() {
         appLockEnabled = false
-        val settings = launch()
+        val settings = Robolectric.buildActivity(
+            SettingsActivity::class.java,
+            SettingsActivity.newInstance(ApplicationProvider.getApplicationContext()),
+        ).setup(Bundle()).also { activities += it }
         shadowOf(Looper.getMainLooper()).idle()
-        settings.windowFocusChanged(false)
 
-        settings.pause().resume()
-        shadowOf(Looper.getMainLooper()).idle()
-
+        assertFalse(settings.get().hasWindowFocus())
         assertTrue(touchReachesSettings(settings.get()))
+        assertTrue(accessibilityReachesSettings(settings.get()))
     }
 
     @Test
@@ -421,10 +429,13 @@ class SettingsActivityTest {
     fun `Given the device credential confirmed while the settings are stopped when they come back then they are unlocked`() {
         coEvery { appLockStateManager.setAppActive(any(), true) } answers { appLocked = false }
         val settings = launch()
-        // The screen that asks for the credential covers the settings on older versions of Android
+        val prompt = checkNotNull(settings.get().supportFragmentManager.findFragmentByTag(BIOMETRIC_FRAGMENT_TAG))
+        // The screen that asks for the credential covers the settings on Android 9 and older, and Android can hand
+        // its result to the prompt before it brings the settings back
         settings.pause().windowFocusChanged(false).stop()
 
-        ShadowBiometricPrompt.authenticateCurrentSessionSuccessfully()
+        @Suppress("DEPRECATION")
+        prompt.onActivityResult(CONFIRM_CREDENTIAL_REQUEST, Activity.RESULT_OK, null)
         shadowOf(Looper.getMainLooper()).idle()
         coVerify(exactly = 0) { appLockStateManager.setAppActive(any(), true) }
         settings.restart().resume()
