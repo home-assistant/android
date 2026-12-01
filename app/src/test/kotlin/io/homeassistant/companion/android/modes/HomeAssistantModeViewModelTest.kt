@@ -174,13 +174,26 @@ class HomeAssistantModeViewModelTest {
     fun `Given the access lost meanwhile when the switch is turned off then an error is shown`() = runTest {
         added = true
         viewModel.onForegroundUnlocked()
-        coEvery { modeManager.remove() } returns false
-        coEvery { modeManager.getState() } returns null
+        coEvery { modeManager.remove() } answers { false.also { hasAccess = false } }
 
         assertEquals(
             Action.ShowMessage(commonR.string.home_assistant_mode_remove_failed),
             viewModel.onToggle(add = false),
         )
+        assertEquals(NO_ACCESS, viewModel.uiState.value)
+    }
+
+    @Test
+    fun `Given Android rejects a change that waited for access when the settings come back then an error is shown`() = runTest {
+        requestAccess()
+        hasAccess = true
+        coEvery { modeManager.add() } returns false
+
+        assertEquals(
+            Action.ShowMessage(commonR.string.home_assistant_mode_add_failed),
+            viewModel.onForegroundUnlocked(),
+        )
+        assertEquals(NOT_ADDED, viewModel.uiState.value)
     }
 
     @Test
