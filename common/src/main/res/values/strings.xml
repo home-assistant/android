@@ -120,6 +120,7 @@
     <string name="basic_sensor_name_sim2">SIM 2</string>
     <string name="basic_sensor_name_sleep_confidence">Sleep confidence</string>
     <string name="basic_sensor_name_sleep_segment">Sleep segment</string>
+    <string name="basic_sensor_name_total_active_calories_burned">Total active calories burned</string>
     <string name="basic_sensor_name_total_calories_burned">Total calories burned</string>
     <string name="basic_sensor_name_total_rx_gb">Total Rx GB</string>
     <string name="basic_sensor_name_total_tx_gb">Total Tx GB</string>
@@ -469,11 +470,11 @@
     <string name="manage_ssids_ethernet">Ethernet connected</string>
     <string name="manage_ssids_input_exists">This SSID already exists</string>
     <string name="manage_ssids_input">New Wi-Fi SSID</string>
-    <string name="manage_ssids_introduction">Indicate when you\'re connected to your home network, based on Wi-Fi, ethernet or VPN. This can be used to, for example, use the internal connection URL or disable the app lock when at home.</string>
+    <string name="manage_ssids_introduction">Indicate when you\'re connected to your home network, based on Wi-Fi, Ethernet or VPN. This can be used to, for example, use the internal connection URL or disable the app lock when at home.</string>
     <string name="manage_ssids_permission">Home Assistant needs additional access to read Wi-Fi information.</string>
     <string name="manage_ssids_wifi">Wi-Fi network connected</string>
     <string name="manage_ssids_vpn">VPN connected</string>
-    <string name="manage_ssids_warning">Make sure to set up your home network correctly. Adding public Wi-Fi networks or using multiple ethernet/VPN connections may unintentionally expose information about or access to your app or server.</string>
+    <string name="manage_ssids_warning">Make sure to set up your home network correctly. Adding public Wi-Fi networks or using multiple Ethernet/VPN connections may unintentionally expose information about or access to your app or server.</string>
     <string name="manage_tiles_summary">Set up and manage quick settings tiles here. They will not function until you set them up here.</string>
     <string name="manage_tiles">Manage tiles</string>
     <string name="manage_wear_device">Manage device %1$s</string>
@@ -697,6 +698,7 @@
     <string name="sensor_description_sleep_segment">Details about the last sleep session</string>
     <string name="sensor_description_speakerphone">Whether speakerphone is enabled on the device</string>
     <string name="sensor_description_steps_sensor">The total number of steps since the last reboot of the device</string>
+    <string name="sensor_description_total_active_calories_burned">Total amount of active calories burned since midnight from Health Connect</string>
     <string name="sensor_description_total_calories_burned">Total amount of calories burned since midnight from Health Connect</string>
     <string name="sensor_description_total_rx_gb">Total Rx GB since last device reboot</string>
     <string name="sensor_description_total_tx_gb">Total Tx GB since last device reboot</string>
@@ -832,6 +834,8 @@
     <string name="setting_haptic_label">Haptics</string>
     <string name="setting_toast_label">Toast message</string>
     <string name="setting_entity_name_on_tile">Show name on tile</string>
+    <string name="setting_thermostat_power_button_on_tile">Show power button</string>
+    <string name="thermostat_tile_power_button_description">Toggle thermostat power</string>
     <string name="settings">Settings</string>
     <string name="share_failed">Sharing with Home Assistant failed!</string>
     <string name="share_logs_sens_message">Please note: by sharing the log, you could share sensitive data like location data or your Home Assistant URL.\n\nDo you want to continue?</string>
@@ -1251,7 +1255,7 @@
     <string name="thread_debug_summary">Manually update device and server Thread credentials and verify results</string>
     <string name="thread_export_success">Imported credential</string>
     <string name="thread_export_none">You don\'t have any credentials to import.</string>
-    <string name="thread_export_not_connected">You are not connected to a local network. Connect to Wi-Fi or ethernet to import Thread credentials.</string>
+    <string name="thread_export_not_connected">You are not connected to a local network. Connect to Wi-Fi or Ethernet to import Thread credentials.</string>
     <string name="thread_export_unavailable">Thread is currently unavailable</string>
     <string name="thread_store_unsupported">Thread credential management isn\'t supported on this version of the app.</string>
     <string name="thread_store_invalid_payload">Home Assistant didn\'t send a usable Thread credential.</string>

@@ -114,7 +114,6 @@ const val DATABASE_VERSION = 57
         AutoMigration(from = 52, to = 53, spec = Migration52to53::class),
         AutoMigration(from = 53, to = 54),
         AutoMigration(from = 54, to = 55),
-        AutoMigration(from = 55, to = 56),
         AutoMigration(from = 56, to = 57),
     ],
 )

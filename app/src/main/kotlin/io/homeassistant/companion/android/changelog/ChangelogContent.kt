@@ -3,6 +3,7 @@ package io.homeassistant.companion.android.changelog
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.frontend.navigation.WidgetType
 import io.homeassistant.companion.android.sensors.FoldableSensorManager
+import io.homeassistant.companion.android.sensors.HealthConnectSensorManager
 import io.homeassistant.companion.android.settings.SettingsActivity
 
 /**
@@ -41,6 +42,15 @@ internal val currentChangelog = Changelog(
             action = ChangelogAction.OpenUrl(
                 "https://companion.home-assistant.io/docs/notifications/notifications-basic#styling-the-progress-bar",
             ),
+        ),
+        ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_thermostat_tile_power,
+            platforms = setOf(ChangelogPlatform.WEAR),
+        ),
+        ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_total_active_calories_burned,
+            platforms = setOf(ChangelogPlatform.APP),
+            action = ChangelogAction.OpenSensor(HealthConnectSensorManager.totalActiveCaloriesBurned.id),
         ),
     ),
     improved = listOf(
