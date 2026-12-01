@@ -120,6 +120,7 @@
     <string name="basic_sensor_name_sim2">SIM 2</string>
     <string name="basic_sensor_name_sleep_confidence">Sleep confidence</string>
     <string name="basic_sensor_name_sleep_segment">Sleep segment</string>
+    <string name="basic_sensor_name_total_active_calories_burned">Total active calories burned</string>
     <string name="basic_sensor_name_total_calories_burned">Total calories burned</string>
     <string name="basic_sensor_name_total_rx_gb">Total Rx GB</string>
     <string name="basic_sensor_name_total_tx_gb">Total Tx GB</string>
@@ -697,6 +698,7 @@
     <string name="sensor_description_sleep_segment">Details about the last sleep session</string>
     <string name="sensor_description_speakerphone">Whether speakerphone is enabled on the device</string>
     <string name="sensor_description_steps_sensor">The total number of steps since the last reboot of the device</string>
+    <string name="sensor_description_total_active_calories_burned">Total amount of active calories burned since midnight from Health Connect</string>
     <string name="sensor_description_total_calories_burned">Total amount of calories burned since midnight from Health Connect</string>
     <string name="sensor_description_total_rx_gb">Total Rx GB since last device reboot</string>
     <string name="sensor_description_total_tx_gb">Total Tx GB since last device reboot</string>
