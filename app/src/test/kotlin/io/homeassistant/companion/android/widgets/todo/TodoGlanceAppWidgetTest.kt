@@ -23,6 +23,7 @@ import java.time.ZoneId
 import kotlin.time.Instant
 import org.junit.Test
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.assertNotNull
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -297,9 +298,12 @@ class TodoGlanceAppWidgetTest {
         val today = java.time.Instant.ofEpochSecond(now.epochSeconds).atZone(ZoneId.systemDefault()).toLocalDate()
         val locale = context.resources.configuration.locales[0]
         val is24Hour = DateFormat.is24HourFormat(context)
-        val expectedToday = TodoDueDateFormatter.format(today.toString(), false, now, locale, is24Hour)!!.text
-        val expectedOverdue = TodoDueDateFormatter.format(today.minusDays(2).toString(), false, now, locale, is24Hour)!!.text
-        val expectedCompleted = TodoDueDateFormatter.format(today.plusDays(1).toString(), true, now, locale, is24Hour)!!.text
+        val expectedToday = TodoDueDateFormatter.format(today.toString(), false, now, locale, is24Hour)
+        val expectedOverdue = TodoDueDateFormatter.format(today.minusDays(2).toString(), false, now, locale, is24Hour)
+        val expectedCompleted = TodoDueDateFormatter.format(today.plusDays(1).toString(), true, now, locale, is24Hour)
+        assertNotNull(expectedToday)
+        assertNotNull(expectedOverdue)
+        assertNotNull(expectedCompleted)
 
         provideComposable {
             ScreenForState(
@@ -325,11 +329,11 @@ class TodoGlanceAppWidgetTest {
 
         onNode(hasTextEqualTo("No due date")).assertExists()
         onNode(hasTextEqualTo("Due today")).assertExists()
-        onNode(hasTextEqualTo(expectedToday)).assertExists()
+        onNode(hasTextEqualTo(expectedToday.text)).assertExists()
         onNode(hasTextEqualTo("Passed due date")).assertExists()
-        onNode(hasTextEqualTo(expectedOverdue)).assertExists()
+        onNode(hasTextEqualTo(expectedOverdue.text)).assertExists()
         onNode(hasTextEqualTo("Completed task")).assertExists()
-        onNode(hasTextEqualTo(expectedCompleted)).assertExists()
+        onNode(hasTextEqualTo(expectedCompleted.text)).assertExists()
     }
 
     @Test
@@ -339,7 +343,8 @@ class TodoGlanceAppWidgetTest {
         val today = java.time.Instant.ofEpochSecond(now.epochSeconds).atZone(ZoneId.systemDefault()).toLocalDate()
         val locale = context.resources.configuration.locales[0]
         val is24Hour = DateFormat.is24HourFormat(context)
-        val expectedToday = TodoDueDateFormatter.format(today.toString(), false, now, locale, is24Hour)!!.text
+        val expectedToday = TodoDueDateFormatter.format(today.toString(), false, now, locale, is24Hour)
+        assertNotNull(expectedToday)
 
         provideComposable {
             ScreenForState(
@@ -361,7 +366,7 @@ class TodoGlanceAppWidgetTest {
         }
 
         onNode(hasTextEqualTo("Due today")).assertExists()
-        onNode(hasTextEqualTo(expectedToday)).assertDoesNotExist()
+        onNode(hasTextEqualTo(expectedToday.text)).assertDoesNotExist()
     }
 
     @Test

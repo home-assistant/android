@@ -12,9 +12,9 @@ import kotlin.time.Instant
 import org.junit.Test
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.assertNotNull
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -132,7 +132,7 @@ class TodoDueDateFormatterTest {
             is24Hour = false,
         )
         assertNotNull(twelveHourResult)
-        assertFalse(twelveHourResult!!.isOverdue)
+        assertFalse(twelveHourResult.isOverdue)
         assertEquals("Today, 2:41 PM", twelveHourResult.text.replace('\u202F', ' '))
 
         // Same day without timezone offset (local time in zone)
@@ -222,7 +222,7 @@ class TodoDueDateFormatterTest {
 
         val frenchToday = TodoDueDateFormatter.format("2026-09-17", false, now, Locale.FRENCH, is24Hour = true)
         assertNotNull(frenchToday)
-        assertFalse(frenchToday!!.isOverdue)
+        assertFalse(frenchToday.isOverdue)
         assertTrue(frenchToday.text.startsWith("Aujourd"))
 
         val dutchPast = TodoDueDateFormatter.format("2026-09-16", false, now, Locale.forLanguageTag("nl"), is24Hour = true)
@@ -237,7 +237,7 @@ class TodoDueDateFormatterTest {
             is24Hour = true,
         )
         assertNotNull(persianTodayTime)
-        assertFalse(persianTodayTime!!.isOverdue)
+        assertFalse(persianTodayTime.isOverdue)
         assertTrue(persianTodayTime.text.contains("۱۴:۴۱"), "Expected localized digits in '${persianTodayTime.text}'")
     }
 

@@ -65,8 +65,12 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 import kotlin.time.Clock
-import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
+
+private val DUE_DATE_ICON_SIZE = HASize.M
+
+private data class DueDateColors(val secondary: ColorProvider, val warning: ColorProvider)
+
 /**
  * Glance widget for managing and displaying a Todo List.
  *
@@ -126,21 +130,34 @@ class TodoGlanceAppWidget : GlanceAppWidget() {
  * Sample state shown in the widget picker preview and in IDE previews.
  */
 @VisibleForTesting
-internal fun previewTodoState(context: Context): TodoStateWithData = TodoStateWithData(
-    backgroundType = WidgetBackgroundType.DYNAMICCOLOR,
-    textColor = null,
-    serverId = 1,
-    listEntityId = "",
-    listName = context.getString(commonR.string.widget_todo_preview_list_name),
-    todoItems = listOf(
-        TodoItemState(null, context.getString(commonR.string.widget_todo_preview_item_first), true),
-        TodoItemState(null, context.getString(commonR.string.widget_todo_preview_item_second), false),
-        TodoItemState(null, context.getString(commonR.string.widget_todo_preview_item_third), false),
-    ),
-    outOfSync = false,
-    showComplete = true,
-    showDueDate = true,
-)
+internal fun previewTodoState(context: Context): TodoStateWithData {
+    val today = LocalDate.now(ZoneId.systemDefault())
+    return TodoStateWithData(
+        backgroundType = WidgetBackgroundType.DYNAMICCOLOR,
+        textColor = null,
+        serverId = 1,
+        listEntityId = "",
+        listName = context.getString(commonR.string.widget_todo_preview_list_name),
+        todoItems = listOf(
+            TodoItemState(null, context.getString(commonR.string.widget_todo_preview_item_first), true),
+            TodoItemState(
+                null,
+                context.getString(commonR.string.widget_todo_preview_item_second),
+                false,
+                due = today.minusDays(1).toString(),
+            ),
+            TodoItemState(
+                null,
+                context.getString(commonR.string.widget_todo_preview_item_third),
+                false,
+                due = today.toString(),
+            ),
+        ),
+        outOfSync = false,
+        showComplete = true,
+        showDueDate = true,
+    )
+}
 
 @Composable
 private fun GlanceModifier.todoWidgetBackground(): GlanceModifier {
@@ -227,8 +244,6 @@ private fun Screen(state: TodoStateWithData, clock: Clock) {
     }
 }
 
-private data class DueDateColors(val secondary: ColorProvider, val warning: ColorProvider)
-
 @Composable
 private fun EmptyContent() {
     Text(
@@ -251,7 +266,7 @@ private fun ListContent(
     val is24Hour = DateFormat.is24HourFormat(context)
     val clockIconProvider = if (showDueDate) {
         remember(context) {
-            ImageProvider(Mdi.MdiClock.toBitmap(context, HASize.M.value.toInt(), Color.WHITE))
+            ImageProvider(Mdi.MdiClock.toBitmap(context, DUE_DATE_ICON_SIZE.value.toInt(), Color.WHITE))
         }
     } else {
         null
@@ -413,7 +428,7 @@ private fun DueDateRow(
             provider = clockIconProvider,
             contentDescription = null,
             colorFilter = ColorFilter.tint(color),
-            modifier = GlanceModifier.size(HASize.M),
+            modifier = GlanceModifier.size(DUE_DATE_ICON_SIZE),
         )
         Text(
             text = dueDate.text,
@@ -430,36 +445,6 @@ private fun DueDateRow(
 private fun ScreenPreview() {
     HomeAssistantGlanceTheme {
         ScreenForState(previewTodoState(LocalContext.current), clock = Clock.System)
-    }
-}
-
-@OptIn(ExperimentalGlancePreviewApi::class)
-@Preview(250, 420)
-@Composable
-private fun ScreenPreviewWithDueDates() {
-    val now = Clock.System.now()
-    val today = LocalDate.now(ZoneId.systemDefault())
-    val inTwoHours = (now + 2.hours).toString()
-    val state = TodoStateWithData(
-        backgroundType = WidgetBackgroundType.DAYNIGHT,
-        textColor = null,
-        serverId = 1,
-        listEntityId = "",
-        listName = "Tasks",
-        todoItems = listOf(
-            TodoItemState(null, "Task without deadline", false),
-            TodoItemState(null, "Task with passed deadline", false, due = today.minusDays(2).toString()),
-            TodoItemState(null, "Task with deadline today", false, due = today.toString()),
-            TodoItemState(null, "Task with future deadline", false, due = today.plusMonths(1).toString()),
-            TodoItemState(null, "Task with time deadline", false, due = inTwoHours),
-            TodoItemState(null, "Completed task", true, due = today.minusDays(1).toString()),
-        ),
-        outOfSync = false,
-        showComplete = true,
-        showDueDate = true,
-    )
-    HomeAssistantGlanceTheme(colors = state.getColors()) {
-        ScreenForState(state = state, clock = Clock.System)
     }
 }
 
