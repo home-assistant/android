@@ -6,11 +6,14 @@ import io.mockk.coEvery
 import io.mockk.coJustRun
 import io.mockk.coVerify
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -21,6 +24,29 @@ class SettingsViewModelTest {
 
     private val appLockStateManager: AppLockStateManager = mockk()
     private lateinit var viewModel: SettingsViewModel
+
+    @Test
+    fun `Given a delayed foreground write when settings pause then the next check observes the pause`() = runTest {
+        val finishWrite = CompletableDeferred<Unit>()
+        var active = false
+        coEvery { appLockStateManager.setAppActive(1, any()) } coAnswers {
+            val requested = secondArg<Boolean>()
+            if (requested) finishWrite.await()
+            active = requested
+        }
+        coEvery { appLockStateManager.isAppLocked(1) } answers { !active }
+        viewModel = SettingsViewModel(appLockStateManager)
+
+        viewModel.setAppActive(1, true)
+        viewModel.setAppActive(1, false)
+        val locked = async { viewModel.isAppLocked(1) }
+        advanceUntilIdle()
+        assertFalse(locked.isCompleted)
+        finishWrite.complete(Unit)
+
+        assertTrue(locked.await())
+        assertFalse(active)
+    }
 
     @ParameterizedTest
     @ValueSource(booleans = [true, false])

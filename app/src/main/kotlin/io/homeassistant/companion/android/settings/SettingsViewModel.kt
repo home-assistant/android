@@ -1,10 +1,12 @@
 package io.homeassistant.companion.android.settings
 
+import androidx.annotation.MainThread
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.homeassistant.companion.android.applock.AppLockStateManager
 import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -17,13 +19,24 @@ import kotlinx.coroutines.launch
 @HiltViewModel
 class SettingsViewModel @Inject constructor(private val appLockStateManager: AppLockStateManager) : ViewModel() {
 
+    private var activeWrite: Job? = null
+
+    /** Applies foreground transitions in the order the activity reports them. */
+    @MainThread
     fun setAppActive(serverId: Int?, active: Boolean) {
-        viewModelScope.launch {
+        val previousWrite = activeWrite
+        activeWrite = viewModelScope.launch {
+            previousWrite?.join()
             appLockStateManager.setAppActive(serverId, active)
         }
     }
 
-    suspend fun isAppLocked(serverId: Int?): Boolean = appLockStateManager.isAppLocked(serverId)
+    /** Reads the lock after the most recent foreground transition has been recorded. */
+    @MainThread
+    suspend fun isAppLocked(serverId: Int?): Boolean {
+        activeWrite?.join()
+        return appLockStateManager.isAppLocked(serverId)
+    }
 
     suspend fun isAppLockEnabled(serverId: Int?): Boolean = appLockStateManager.isAppLockEnabled(serverId)
 }

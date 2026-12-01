@@ -4,13 +4,16 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.Parcelable
+import android.view.KeyEvent
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.viewModels
 import androidx.biometric.BiometricManager
 import androidx.core.content.IntentCompat
+import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.commit
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -38,49 +41,72 @@ import io.homeassistant.companion.android.settings.websocket.WebsocketSettingFra
 import io.homeassistant.companion.android.util.applySafeDrawingInsets
 import io.homeassistant.companion.android.util.setRecentsScreenshotProtection
 import javax.inject.Inject
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
 import timber.log.Timber
 
 private const val EXTRA_FRAGMENT = "fragment"
 
-/**
- * Keeps the [settings] out of reach while blocked: [blurView] takes their touches, and they lose the focus, which keys
- * act on, and are hidden from accessibility services, which act without touches.
- */
+/** Covers the settings while the app lock is active or being checked. */
 private class SettingsBlock(private val blurView: BlurView, private val settings: ViewGroup) {
 
-    /** The view that had the focus when the settings were blocked: it gets the focus back once they are unblocked. */
-    private var focusBeforeBlock: View? = null
+    var blocked = true
+        private set
+
+    private var accessibilityHidden = true
 
     init {
-        // Only takes touches, nothing for accessibility services to act on
         blurView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
-    /** Blocks or unblocks the settings, and blurs them alike unless [keepBlur], which leaves the blur as it is. */
-    fun update(blocked: Boolean, keepBlur: Boolean = false) {
+    /**
+     * Covers the settings until the lock is checked, leaving the blur as it is.
+     *
+     * With [appLockOff] they stay visible to accessibility services if they were: there is nothing to protect then,
+     * and hiding them, even for a moment, makes a screen reader lose its place.
+     */
+    fun coverUntilChecked(appLockOff: Boolean) {
+        update(blocked = true, keepBlur = true, hideAccessibility = accessibilityHidden || !appLockOff)
+    }
+
+    /** Updates the input and accessibility guards, preserving the current blur when requested. */
+    fun update(blocked: Boolean, keepBlur: Boolean = false, hideAccessibility: Boolean = blocked) {
+        this.blocked = blocked
+        accessibilityHidden = hideAccessibility
         if (!keepBlur) blurView.setBlurEnabled(blocked)
-        settings.importantForAccessibility = if (blocked) {
+        settings.importantForAccessibility = if (hideAccessibility) {
             View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         } else {
             View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         }
-        settings.descendantFocusability = if (blocked) {
-            ViewGroup.FOCUS_BLOCK_DESCENDANTS
-        } else {
-            ViewGroup.FOCUS_BEFORE_DESCENDANTS
-        }
-        if (blocked) {
-            settings.findFocus()?.let { focused ->
-                focusBeforeBlock = focused
-                focused.clearFocus()
-            }
-        } else {
-            focusBeforeBlock?.takeIf { it.isAttachedToWindow }?.requestFocus()
-            focusBeforeBlock = null
-        }
         blurView.isClickable = blocked
+    }
+}
+
+/** Checks the app lock for both the active and currently visible server. */
+private class SettingsAppLock(private val viewModel: SettingsViewModel, private val fragmentManager: FragmentManager) {
+
+    private val visibleServerId: Int?
+        get() {
+            val fragment = fragmentManager.findFragmentByTag(ServerSettingsFragment.TAG) as? ServerSettingsFragment
+            return fragment?.getServerId()
+        }
+
+    suspend fun isLocked(): Boolean {
+        val serverLocked = visibleServerId?.let { viewModel.isAppLocked(it) } ?: false
+        return serverLocked || viewModel.isAppLocked(ServerManager.SERVER_ID_ACTIVE)
+    }
+
+    suspend fun isEnabled(): Boolean {
+        val serverEnabled = visibleServerId?.let { viewModel.isAppLockEnabled(it) } ?: false
+        return serverEnabled || viewModel.isAppLockEnabled(ServerManager.SERVER_ID_ACTIVE)
+    }
+
+    fun setActive(active: Boolean) {
+        visibleServerId?.let { viewModel.setAppActive(it, active) }
+        viewModel.setAppActive(ServerManager.SERVER_ID_ACTIVE, active)
     }
 }
 
@@ -94,11 +120,15 @@ class SettingsActivity : BaseActivity() {
 
     private lateinit var authenticator: Authenticator
     private lateinit var settingsBlock: SettingsBlock
+    private val appLock by lazy { SettingsAppLock(viewModel, supportFragmentManager) }
 
     private var authenticating = false
 
-    /** How often the settings left the foreground: a lock check that ends after they left must not unblock them. */
-    private var pauses = 0
+    private var lockCheck: Job? = null
+    private var resumed = false
+    private var pendingAuthenticationSuccess = false
+    private var windowFocused = false
+    private var appLockEnabled: Boolean? = null
     private var externalAuthCallback: ((AuthenticationResult) -> Boolean)? = null
 
     companion object {
@@ -147,7 +177,7 @@ class SettingsActivity : BaseActivity() {
             .setBlurEnabled(false)
         // While the app is locked and until the lock was checked: the blur alone lets touches through
         settingsBlock = SettingsBlock(blurView, blurTarget)
-        settingsBlock.update(blocked = true, keepBlur = true)
+        settingsBlock.coverUntilChecked(appLockOff = false)
 
         authenticator = Authenticator(this, ::settingsActivityAuthenticationResult)
 
@@ -206,53 +236,94 @@ class SettingsActivity : BaseActivity() {
         }
     }
 
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        setAppActive(false)
+    override fun onStop() {
+        if (pendingAuthenticationSuccess) {
+            pendingAuthenticationSuccess = false
+            externalAuthCallback = null
+            authenticating = false
+        }
+        super.onStop()
     }
 
     override fun onPause() {
+        resumed = false
+        windowFocused = false
+        lockCheck?.cancel()
+        settingsBlock.coverUntilChecked(appLockOff = appLockEnabled == false)
+        appLock.setActive(false)
         super.onPause()
-        setAppActive(false)
-        pauses++
-        // Until the lock is checked again
-        settingsBlock.update(blocked = true, keepBlur = true)
     }
 
     override fun onResume() {
         super.onResume()
-        lifecycleScope.launch {
-            val pausesBefore = pauses
-            setRecentsScreenshotProtection(isAppLockEnabled())
-            val locked = isAppLocked()
-            if (!locked && pauses != pausesBefore) return@launch
-            settingsBlock.update(blocked = locked)
+        resumed = true
+        if (pendingAuthenticationSuccess) {
+            pendingAuthenticationSuccess = false
+            settingsActivityAuthenticationResult(AuthenticationResult.SUCCESS)
         }
+        refreshAppLock()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && !isFinishing) {
-            lifecycleScope.launch {
-                val pausesBefore = pauses
-                setRecentsScreenshotProtection(isAppLockEnabled())
-                if (isAppLocked()) {
-                    authenticating = true
-                    authenticator.authenticate(getString(commonR.string.biometric_title))
-                    settingsBlock.update(blocked = true)
-                } else {
-                    // Left before the check ended: the app must not be marked active, nor the settings unblocked
-                    if (pauses != pausesBefore) return@launch
-                    setAppActive(true)
-                    settingsBlock.update(blocked = false)
-                }
+        windowFocused = hasFocus
+        if (!hasFocus) {
+            lockCheck?.cancel()
+        } else if (resumed && !isFinishing) {
+            refreshAppLock()
+        }
+    }
+
+    private fun refreshAppLock() {
+        settingsBlock.coverUntilChecked(appLockOff = appLockEnabled == false)
+        lockCheck?.cancel()
+        lockCheck = lifecycleScope.launch {
+            val enabled = appLock.isEnabled()
+            ensureActive()
+            appLockEnabled = enabled
+            setRecentsScreenshotProtection(enabled)
+
+            val locked = appLock.isLocked()
+            ensureActive()
+            settingsBlock.update(blocked = locked)
+            if (!windowFocused || isFinishing) return@launch
+
+            if (!locked) {
+                appLock.setActive(true)
+            } else if (!authenticating) {
+                authenticating = true
+                authenticator.authenticate(getString(commonR.string.biometric_title))
             }
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (!settingsBlock.blocked || event.keyCode == KeyEvent.KEYCODE_BACK) {
+            return super.dispatchKeyEvent(event)
+        }
+        // The focus stays where it is, so keys must not reach it. System keys such as volume and media are left to
+        // Android, except Menu, which would open the toolbar's menu.
+        return !event.isSystem || event.keyCode == KeyEvent.KEYCODE_MENU
+    }
+
+    override fun dispatchKeyShortcutEvent(event: KeyEvent): Boolean {
+        return settingsBlock.blocked || super.dispatchKeyShortcutEvent(event)
     }
 
     private fun settingsActivityAuthenticationResult(result: AuthenticationResult) {
         val isExtAuth = (externalAuthCallback != null)
         Timber.d("settingsActivityAuthenticationResult(): authenticating: $authenticating, externalAuth: $isExtAuth")
+
+        if (result == AuthenticationResult.SUCCESS && (!resumed || isFinishing)) {
+            // A device credential result can arrive between onStart and onResume.
+            if (!isFinishing && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                pendingAuthenticationSuccess = true
+            } else {
+                authenticating = false
+                externalAuthCallback = null
+            }
+            return
+        }
 
         externalAuthCallback?.let {
             if (it(result)) {
@@ -265,8 +336,9 @@ class SettingsActivity : BaseActivity() {
             when (result) {
                 AuthenticationResult.SUCCESS -> {
                     Timber.d("Authentication successful, unlocking app")
+                    lockCheck?.cancel()
                     settingsBlock.update(blocked = false)
-                    setAppActive(true)
+                    appLock.setActive(true)
                 }
                 AuthenticationResult.CANCELED -> {
                     Timber.d("Authentication canceled by user, closing activity")
@@ -275,38 +347,6 @@ class SettingsActivity : BaseActivity() {
                 AuthenticationResult.ERROR -> Timber.d("Authentication failed, retry attempts allowed")
             }
         }
-    }
-
-    /**
-     * @return `true` if the app is locked for the active server or the currently visible server
-     */
-    private suspend fun isAppLocked(): Boolean {
-        val serverFragment = supportFragmentManager.findFragmentByTag(ServerSettingsFragment.TAG)
-        val serverLocked = serverFragment?.let {
-            viewModel.isAppLocked((it as ServerSettingsFragment).getServerId())
-        } ?: false
-        return serverLocked || viewModel.isAppLocked(ServerManager.SERVER_ID_ACTIVE)
-    }
-
-    /**
-     * @return `true` if app lock is enabled for the active server or the currently visible server
-     */
-    private suspend fun isAppLockEnabled(): Boolean {
-        val serverFragment = supportFragmentManager.findFragmentByTag(ServerSettingsFragment.TAG)
-        val serverEnabled = serverFragment?.let {
-            viewModel.isAppLockEnabled((it as ServerSettingsFragment).getServerId())
-        } ?: false
-        return serverEnabled || viewModel.isAppLockEnabled(ServerManager.SERVER_ID_ACTIVE)
-    }
-
-    /**
-     * Set the app active for the currently active server, and the currently visible server if
-     * different
-     */
-    private fun setAppActive(active: Boolean) {
-        val serverFragment = supportFragmentManager.findFragmentByTag(ServerSettingsFragment.TAG)
-        serverFragment?.let { viewModel.setAppActive((it as ServerSettingsFragment).getServerId(), active) }
-        viewModel.setAppActive(ServerManager.SERVER_ID_ACTIVE, active)
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
