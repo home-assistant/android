@@ -22,6 +22,7 @@ import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.unmockkAll
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -182,7 +183,12 @@ class AssistVoiceInteractionServiceTest {
     @Test
     fun `Given overlapping RESUME_LISTENING actions then restart the listener only once`() = runTest {
         coEvery { assistConfigManager.isWakeWordEnabled() } returns true
-        coEvery { assistConfigManager.getSelectedWakeWordModel() } returns microWakeWordModelConfigs[0]
+        // Keeps the first resume suspended while the others arrive
+        val modelLoading = CompletableDeferred<Unit>()
+        coEvery { assistConfigManager.getSelectedWakeWordModel() } coAnswers {
+            modelLoading.await()
+            microWakeWordModelConfigs[0]
+        }
         var listening = false
         every { wakeWordListener.isListening } answers { listening }
         coEvery { wakeWordListener.start(any(), any()) } answers { listening = true }
@@ -190,6 +196,8 @@ class AssistVoiceInteractionServiceTest {
         sendAction(ACTION_RESUME_LISTENING)
         sendAction(ACTION_RESUME_LISTENING)
         sendAction(ACTION_RESUME_LISTENING)
+        advanceUntilIdle()
+        modelLoading.complete(Unit)
         advanceUntilIdle()
 
         coVerify(exactly = 1) { wakeWordListener.start(any(), any()) }

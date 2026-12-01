@@ -6,6 +6,7 @@ import android.content.Context
 import androidx.annotation.RequiresPermission
 import androidx.annotation.VisibleForTesting
 import io.homeassistant.companion.android.common.util.VoiceAudioRecorder
+import io.homeassistant.companion.android.common.util.VoiceRecordingException
 import io.homeassistant.companion.android.microwakeword.MicroWakeWord
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -27,10 +28,6 @@ import timber.log.Timber
 /** Number of audio chunks to skip wake word processing after a detection (2s at 10ms/chunk). */
 @VisibleForTesting
 internal const val POST_DETECTION_COOLDOWN_CHUNKS = 200
-
-/** Time without any audio after which a running detection is considered stalled (the recorder emits every 10ms). */
-@VisibleForTesting
-internal const val AUDIO_STALL_TIMEOUT_MS = 2_000L
 
 /**
  * Warm-up of a new engine: 4s (400 chunks of 160 samples at 16kHz) of low background noise.
@@ -90,19 +87,9 @@ class WakeWordListener(
     @Volatile
     private var detectionJob: Job? = null
 
-    @VisibleForTesting
-    internal var currentTimeMillis: () -> Long = System::currentTimeMillis
-
-    @Volatile
-    private var lastAudioAtMillis = 0L
-
-    /**
-     * Whether a detection is currently running and getting audio, i.e. [start] was called, neither [stop] nor
-     * an error ended it, and the recorder did not stay silent for more than [AUDIO_STALL_TIMEOUT_MS]. The
-     * recorder can fail to start without ending the audio flow, which would leave a running but deaf detection.
-     */
+    /** Whether a detection is running: [start] was called and neither [stop] nor a failure ended it. */
     val isListening: Boolean
-        get() = detectionJob?.isActive == true && currentTimeMillis() - lastAudioAtMillis <= AUDIO_STALL_TIMEOUT_MS
+        get() = detectionJob?.isActive == true
 
     /**
      * Start listening for wake words.
@@ -121,7 +108,6 @@ class WakeWordListener(
     ) {
         detectionMutex.withLock {
             detectionJob?.cancel()
-            lastAudioAtMillis = currentTimeMillis()
             detectionJob = coroutineScope.launch {
                 // Run detection on background thread to avoid blocking Main
                 withContext(coroutineContext) {
@@ -161,16 +147,19 @@ class WakeWordListener(
     private suspend fun runDetectionLoop(modelConfig: MicroWakeWordModelConfig, microWakeWord: MicroWakeWord) {
         var cooldownChunksRemaining = 0
 
-        voiceAudioRecorder.audioData().collect { buffer ->
-            lastAudioAtMillis = currentTimeMillis()
-            if (cooldownChunksRemaining > 0) {
-                cooldownChunksRemaining--
-            } else {
-                val detected = processAudioChunk(modelConfig, microWakeWord, buffer)
-                if (detected) {
-                    cooldownChunksRemaining = POST_DETECTION_COOLDOWN_CHUNKS
+        try {
+            voiceAudioRecorder.audioData().collect { buffer ->
+                if (cooldownChunksRemaining > 0) {
+                    cooldownChunksRemaining--
+                } else {
+                    val detected = processAudioChunk(modelConfig, microWakeWord, buffer)
+                    if (detected) {
+                        cooldownChunksRemaining = POST_DETECTION_COOLDOWN_CHUNKS
+                    }
                 }
             }
+        } catch (e: VoiceRecordingException) {
+            Timber.e(e, "Recording failed, stopping wake word detection")
         }
     }
 

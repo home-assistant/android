@@ -2,6 +2,7 @@ package io.homeassistant.companion.android.assist.wakeword
 
 import android.content.Context
 import io.homeassistant.companion.android.common.util.VoiceAudioRecorder
+import io.homeassistant.companion.android.common.util.VoiceRecordingException
 import io.homeassistant.companion.android.microwakeword.MicroWakeWord
 import io.homeassistant.companion.android.util.microWakeWordModelConfigs
 import io.mockk.coEvery
@@ -11,6 +12,7 @@ import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -139,21 +141,16 @@ class WakeWordListenerTest {
         }
 
         @Test
-        fun `Given recorder stays silent then it is not listening anymore until audio arrives`() = runTest {
-            var now = 0L
-            val listener = createListener().apply { currentTimeMillis = { now } }
+        fun `Given recording fails then it is not listening anymore and the listener is stopped`() = runTest {
+            coEvery { voiceAudioRecorder.audioData() } returns flow { throw VoiceRecordingException("No microphone") }
+            var stopped = false
+            val listener = createListener(onListenerStopped = { stopped = true })
 
             listener.start(backgroundScope, testModelConfig, testScheduler)
             runCurrent()
-            now = AUDIO_STALL_TIMEOUT_MS
-            assertTrue(listener.isListening, "Still within the grace period")
 
-            now = AUDIO_STALL_TIMEOUT_MS + 1
-            assertFalse(listener.isListening, "The recorder never delivered audio")
-
-            audioFlow.emit(ShortArray(160))
-            runCurrent()
-            assertTrue(listener.isListening, "Audio arrived again")
+            assertFalse(listener.isListening)
+            assertTrue(stopped)
         }
     }
 

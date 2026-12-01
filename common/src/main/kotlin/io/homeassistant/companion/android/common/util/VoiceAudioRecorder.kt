@@ -5,17 +5,21 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder.AudioSource
 import androidx.annotation.VisibleForTesting
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -75,6 +79,9 @@ fun ShortArray.toAudioBytes(): ByteArray {
     return byteArray
 }
 
+/** Thrown to the collectors of [VoiceAudioRecorder.audioData] when the recording cannot start or breaks. */
+class VoiceRecordingException(message: String) : Exception(message)
+
 /**
  * Provides audio recording as a shared [Flow] of [ShortArray] chunks.
  *
@@ -91,6 +98,9 @@ fun ShortArray.toAudioBytes(): ByteArray {
  * the other collectors: once it lags by [SHARED_BUFFER_CHUNKS], its oldest chunks are
  * dropped. Blocking the read loop instead would overflow the much smaller [AudioRecord]
  * buffer and lose audio for every collector.
+ *
+ * When the recording cannot start or breaks, every collector fails with a
+ * [VoiceRecordingException]. Collecting again retries with a new [AudioRecord].
  */
 class VoiceAudioRecorder(
     private val audioRecordFactory: () -> AudioRecord = ::createVoiceAudioRecord,
@@ -98,7 +108,12 @@ class VoiceAudioRecorder(
     private val sharingScope: CoroutineScope = CoroutineScope(Job() + recorderDispatcher),
 ) {
     private val mutex = Mutex()
-    private var sharedFlow: Flow<ShortArray>? = null
+    private var currentSession: RecordingSession? = null
+
+    private val sharedAudio: Flow<ShortArray> = flow {
+        val session = mutex.withLock { currentSession ?: startSession().also { currentSession = it } }
+        emitAll(session.audioData)
+    }
 
     /**
      * Returns a shared flow of audio samples as [ShortArray] chunks.
@@ -112,33 +127,35 @@ class VoiceAudioRecorder(
      * - Additional collectors receive the same audio stream
      * - When the last collector cancels, [AudioRecord] stops immediately
      * - A collector lagging by more than [SHARED_BUFFER_CHUNKS] loses its oldest chunks
+     * - When the recording fails, the collectors fail with a [VoiceRecordingException]
      */
-    suspend fun audioData(): Flow<ShortArray> = mutex.withLock {
-        sharedFlow ?: createSharedFlow().also { sharedFlow = it }
-    }
+    fun audioData(): Flow<ShortArray> = sharedAudio
 
     /**
-     * Creates the drop-oldest shared flow and the job that records into it while there are
-     * subscribers.
+     * Creates a session and the coroutine that records into it while there are subscribers,
+     * until the recording fails.
      *
-     * The recording runs in its own job launched on [recorderDispatcher] rather than inside the
-     * subscription observer: the read loop blocks in [AudioRecord.read] and never suspends on
-     * emission, so running it inline would starve the observer and the last unsubscribe would
-     * never stop the recorder.
+     * The recording is launched on [recorderDispatcher] rather than called from the subscription
+     * observer, not even through `withContext`, which runs in place when the dispatcher is already
+     * the current one: the read loop blocks in [AudioRecord.read] and never suspends on emission,
+     * so it would starve the observer and the last unsubscribe would never stop the recorder.
      */
-    private fun createSharedFlow(): Flow<ShortArray> {
-        val shared = MutableSharedFlow<ShortArray>(
-            extraBufferCapacity = SHARED_BUFFER_CHUNKS,
-            onBufferOverflow = BufferOverflow.DROP_OLDEST,
-        )
+    private fun startSession(): RecordingSession {
+        val session = RecordingSession()
         sharingScope.launch {
-            var recording: Job? = null
-            shared.subscriptionCount.map { it > 0 }.distinctUntilChanged().collect { hasSubscribers ->
-                recording?.cancelAndJoin()
-                recording = if (hasSubscribers) sharingScope.launch(recorderDispatcher) { record(shared) } else null
+            try {
+                session.chunks.subscriptionCount.map { it > 0 }.distinctUntilChanged().collectLatest { hasSubscribers ->
+                    if (hasSubscribers) coroutineScope { launch(recorderDispatcher) { record(session.chunks) } }
+                }
+            } catch (e: VoiceRecordingException) {
+                Timber.e(e, "Recording failed")
+                mutex.withLock {
+                    if (currentSession === session) currentSession = null
+                }
+                session.fail(e)
             }
         }
-        return shared
+        return session
     }
 
     /**
@@ -149,8 +166,7 @@ class VoiceAudioRecorder(
 
         if (recorder.state != AudioRecord.STATE_INITIALIZED) {
             recorder.release()
-            Timber.e("AudioRecord failed to initialize")
-            return
+            throw VoiceRecordingException("AudioRecord failed to initialize")
         }
 
         recorder.startRecording()
@@ -167,8 +183,9 @@ class VoiceAudioRecorder(
     }
 
     /**
-     * Reads chunks from [recorder] and emits them at [VOICE_SAMPLE_RATE] until cancelled or a read
-     * error occurs.
+     * Reads chunks from [recorder] and emits them at [VOICE_SAMPLE_RATE] until cancelled.
+     *
+     * @throws VoiceRecordingException when a read fails
      */
     private suspend fun readLoop(recorder: AudioRecord, collector: FlowCollector<ShortArray>) {
         val actualSampleRate = recorder.sampleRate
@@ -194,12 +211,31 @@ class VoiceAudioRecorder(
                     collector.emit(output)
                 }
 
-                readResult < 0 -> {
-                    Timber.e("AudioRecord read error: $readResult")
-                    break
-                }
+                readResult < 0 -> throw VoiceRecordingException("AudioRecord read error: $readResult")
             }
         }
+    }
+}
+
+/** One shared recording: lives until it fails, after which [VoiceAudioRecorder] starts a new one. */
+private class RecordingSession {
+    val chunks = MutableSharedFlow<ShortArray>(
+        extraBufferCapacity = SHARED_BUFFER_CHUNKS,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    private val failure = CompletableDeferred<Nothing>()
+
+    /** [chunks] until the session fails. */
+    val audioData: Flow<ShortArray> = flow {
+        coroutineScope {
+            launch { failure.await() }
+            chunks.collect { emit(it) }
+        }
+    }
+
+    /** Fails the collectors of [audioData] with [cause]. */
+    fun fail(cause: VoiceRecordingException) {
+        failure.completeExceptionally(cause)
     }
 }
 
