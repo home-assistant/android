@@ -1,5 +1,6 @@
 package io.homeassistant.companion.android.settings
 
+import androidx.lifecycle.viewModelScope
 import io.homeassistant.companion.android.applock.AppLockStateManager
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
 import io.mockk.coEvery
@@ -9,6 +10,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -45,6 +47,25 @@ class SettingsViewModelTest {
         finishWrite.complete(Unit)
 
         assertTrue(locked.await())
+        assertFalse(active)
+    }
+
+    @Test
+    fun `Given a write that marks the app inactive when the settings close before it ends then it still ends`() = runTest {
+        val finishWrite = CompletableDeferred<Unit>()
+        var active = true
+        coEvery { appLockStateManager.setAppActive(1, any()) } coAnswers {
+            finishWrite.await()
+            active = secondArg()
+        }
+        viewModel = SettingsViewModel(appLockStateManager)
+
+        viewModel.setAppActive(1, false)
+        advanceUntilIdle()
+        viewModel.viewModelScope.cancel()
+        finishWrite.complete(Unit)
+        advanceUntilIdle()
+
         assertFalse(active)
     }
 

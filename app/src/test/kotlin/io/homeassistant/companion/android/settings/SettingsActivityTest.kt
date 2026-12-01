@@ -24,6 +24,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.commit
 import androidx.test.core.app.ApplicationProvider
 import dagger.hilt.android.testing.BindValue
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -40,6 +42,7 @@ import java.time.Duration
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import org.junit.After
@@ -331,12 +334,76 @@ class SettingsActivityTest {
         coEvery { appLockStateManager.isAppLocked(any()) } coAnswers { lockChecked.await() }
 
         settings.pause().resume()
+        assertTrue(textField.requestFocus())
         settings.windowFocusChanged(false)
         lockChecked.complete(true)
         shadowOf(Looper.getMainLooper()).idle()
 
         // Locking takes the focus from a text field, which shows that the result was applied
         assertFalse(textField.isFocused)
+    }
+
+    @Test
+    fun `Given app lock on or off when the settings are left then a text field only keeps the focus with it off`() {
+        appLocked = false
+        val lockOn = launch()
+        val lockOnField = EditText(lockOn.get()).apply { isFocusableInTouchMode = true }
+        lockOn.get().findViewById<ViewGroup>(R.id.content_full_screen).addView(lockOnField)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(lockOnField.requestFocus())
+        lockOn.pause()
+        assertFalse(lockOnField.isFocused)
+
+        appLockEnabled = false
+        val lockOff = launch()
+        val lockOffField = EditText(lockOff.get()).apply { isFocusableInTouchMode = true }
+        lockOff.get().findViewById<ViewGroup>(R.id.content_full_screen).addView(lockOffField)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(lockOffField.requestFocus())
+        lockOff.pause().resume()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(lockOffField.isFocused)
+    }
+
+    @Test
+    fun `Given a check of the app lock setting cancelled by leaving when it answers off then the settings are still hidden`() {
+        appLocked = false
+        val settings = launch()
+        val setting = View(settings.get()).apply { contentDescription = "A setting" }
+        settings.get().findViewById<ViewGroup>(R.id.content_full_screen).addView(setting)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(setting.isImportantForAccessibility)
+        // Like the real one, which takes the cancellation for a failed read
+        coEvery { appLockStateManager.isAppLockEnabled(any()) } coAnswers {
+            try {
+                awaitCancellation()
+            } catch (e: CancellationException) {
+                false
+            }
+        }
+
+        settings.windowFocusChanged(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        settings.pause()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(setting.isImportantForAccessibility)
+    }
+
+    @Test
+    fun `Given unlocked settings when another settings screen opens then the lock is checked again`() {
+        appLocked = false
+        val settings = launch()
+        clearMocks(appLockStateManager, answers = false)
+
+        settings.get().supportFragmentManager.commit {
+            add(R.id.content, Fragment())
+            addToBackStack(null)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        coVerify(atLeast = 1) { appLockStateManager.isAppLockEnabled(any()) }
+        assertTrue(touchReachesSettings(settings.get()))
     }
 
     @Test

@@ -42,6 +42,7 @@ import io.homeassistant.companion.android.util.applySafeDrawingInsets
 import io.homeassistant.companion.android.util.setRecentsScreenshotProtection
 import javax.inject.Inject
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
@@ -59,18 +60,21 @@ private class SettingsBlock(private val blurView: BlurView, private val settings
 
     init {
         blurView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        // A clickable view takes touches and hover, but would let a mouse wheel scroll the settings below it
+        // A clickable view takes touches and hover, but would let a mouse wheel scroll the settings below it. A rotary
+        // encoder or a joystick is not stopped here: Android sends those to the focused view, where they can at most
+        // scroll the covered settings.
         blurView.setOnGenericMotionListener { _, _ -> blocked }
     }
 
     /**
      * Covers the settings until the lock is checked, leaving the blur as it is.
      *
-     * Unless [hideFromAccessibility], they stay visible to accessibility services if they were: hiding them, even
-     * for a moment, makes a screen reader lose its place.
+     * Unless the app [mayBeLocked], they stay visible to accessibility services if they were, and a text field keeps
+     * the focus: hiding them, even for a moment, makes a screen reader lose its place.
      */
-    fun coverUntilChecked(hideFromAccessibility: Boolean) {
-        block(blocked = true, hideFromAccessibility = accessibilityHidden || hideFromAccessibility)
+    fun coverUntilChecked(mayBeLocked: Boolean) {
+        block(blocked = true, hideFromAccessibility = accessibilityHidden || mayBeLocked)
+        if (mayBeLocked) endTextInput()
     }
 
     /** Applies the result of a lock check or of an unlock: blurred and out of reach while [locked]. */
@@ -130,6 +134,8 @@ private class SettingsAppLock(private val viewModel: SettingsViewModel, private 
         val serverId = visibleServerId
         val serverEnabled = serverId?.let { viewModel.isAppLockEnabled(it) } ?: false
         val enabled = serverEnabled || viewModel.isAppLockEnabled(ServerManager.SERVER_ID_ACTIVE)
+        // A cancelled read answers that app lock is off, which must not be remembered
+        currentCoroutineContext().ensureActive()
         lastEnabled = serverId to enabled
         return enabled
     }
@@ -205,7 +211,9 @@ class SettingsActivity : BaseActivity() {
             .setBlurEnabled(false)
         // While the app is locked and until the lock was checked: the blur alone lets touches through
         settingsBlock = SettingsBlock(blurView, blurTarget)
-        settingsBlock.coverUntilChecked(hideFromAccessibility = true)
+        settingsBlock.coverUntilChecked(mayBeLocked = true)
+        // Another server's settings can come on screen, with an app lock of their own
+        supportFragmentManager.addOnBackStackChangedListener { if (resumed && !isFinishing) refreshAppLock() }
 
         authenticator = Authenticator(this, ::settingsActivityAuthenticationResult)
 
@@ -277,7 +285,7 @@ class SettingsActivity : BaseActivity() {
         resumed = false
         lockCheck?.cancel()
         // With app lock off there is nothing to hide, and a screen reader keeps its place
-        settingsBlock.coverUntilChecked(hideFromAccessibility = !appLock.knownDisabled)
+        settingsBlock.coverUntilChecked(mayBeLocked = !appLock.knownDisabled)
         appLock.setActive(false)
         super.onPause()
     }
