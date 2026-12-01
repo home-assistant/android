@@ -159,7 +159,7 @@ class SettingsActivityTest {
     }
 
     @Test
-    fun `Given app lock off when the settings leave and come back then accessibility services keep seeing them`() {
+    fun `Given app lock off when the settings leave and come back then nothing is hidden or blocked`() {
         appLocked = false
         appLockEnabled = false
         val settings = launch()
@@ -175,7 +175,7 @@ class SettingsActivityTest {
         coEvery { appLockStateManager.isAppLockEnabled(any()) } coAnswers { awaitCancellation() }
         settings.resume()
         assertTrue(setting.isImportantForAccessibility)
-        assertFalse(touchReachesSettings(activity))
+        assertTrue(touchReachesSettings(activity))
     }
 
     @Test
@@ -329,7 +329,6 @@ class SettingsActivityTest {
         val textField = EditText(settings.get()).apply { isFocusableInTouchMode = true }
         settings.get().findViewById<ViewGroup>(R.id.content_full_screen).addView(textField)
         shadowOf(Looper.getMainLooper()).idle()
-        assertTrue(textField.requestFocus())
         val lockChecked = CompletableDeferred<Boolean>()
         coEvery { appLockStateManager.isAppLocked(any()) } coAnswers { lockChecked.await() }
 
@@ -391,7 +390,7 @@ class SettingsActivityTest {
     }
 
     @Test
-    fun `Given unlocked settings when another settings screen opens then the lock is checked again`() {
+    fun `Given unlocked settings when another screen of the same server opens then the lock is not checked again`() {
         appLocked = false
         val settings = launch()
         clearMocks(appLockStateManager, answers = false)
@@ -402,24 +401,56 @@ class SettingsActivityTest {
         }
         shadowOf(Looper.getMainLooper()).idle()
 
-        coVerify(atLeast = 1) { appLockStateManager.isAppLockEnabled(any()) }
+        coVerify(exactly = 0) { appLockStateManager.isAppLockEnabled(any()) }
         assertTrue(touchReachesSettings(settings.get()))
     }
 
     @Test
-    fun `Given a focused text field when the settings come back locked then it loses the focus`() {
+    fun `Given a text field that took the focus while the settings were away when they come back locked then it loses it`() {
         appLocked = false
         val settings = launch()
         val textField = EditText(settings.get()).apply { isFocusableInTouchMode = true }
         settings.get().findViewById<ViewGroup>(R.id.content_full_screen).addView(textField)
         shadowOf(Looper.getMainLooper()).idle()
-        assertTrue(textField.requestFocus())
 
         appLocked = true
-        settings.pause().resume()
+        settings.pause()
+        assertTrue(textField.requestFocus())
+        settings.resume()
         shadowOf(Looper.getMainLooper()).idle()
 
         assertFalse(textField.isFocused)
+    }
+
+    @Test
+    fun `Given the unlock prompt on top when authentication succeeds then the settings are in reach before the focus is back`() {
+        val settings = launch()
+        settings.windowFocusChanged(false)
+        clearMocks(appLockStateManager, answers = false)
+
+        ShadowBiometricPrompt.authenticateCurrentSessionSuccessfully()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        coVerify(exactly = 1) { appLockStateManager.setAppActive(any(), true) }
+        assertTrue(touchReachesSettings(settings.get()))
+    }
+
+    @Test
+    fun `Given the device credential confirmed while the settings are stopped when they come back then they are unlocked`() {
+        coEvery { appLockStateManager.setAppActive(any(), true) } answers { appLocked = false }
+        val settings = launch()
+        // The screen that asks for the credential covers the settings on older versions of Android
+        settings.pause().windowFocusChanged(false).stop()
+
+        ShadowBiometricPrompt.authenticateCurrentSessionSuccessfully()
+        shadowOf(Looper.getMainLooper()).idle()
+        settings.restart().resume()
+        shadowOf(Looper.getMainLooper()).idle()
+        settings.windowFocusChanged(true)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        coVerify(atLeast = 1) { appLockStateManager.setAppActive(any(), true) }
+        assertTrue(touchReachesSettings(settings.get()))
     }
 
     @Test

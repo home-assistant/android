@@ -6,6 +6,7 @@ import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Exten
 import io.mockk.coEvery
 import io.mockk.coJustRun
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -51,21 +52,26 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `Given a write that marks the app inactive when the settings close before it ends then it still ends`() = runTest {
+    fun `Given a write that marks the app inactive behind another when the settings close then both still end`() = runTest {
         val finishWrite = CompletableDeferred<Unit>()
-        var active = true
+        var active = false
         coEvery { appLockStateManager.setAppActive(1, any()) } coAnswers {
             finishWrite.await()
             active = secondArg()
         }
         viewModel = SettingsViewModel(appLockStateManager)
 
+        viewModel.setAppActive(1, true)
         viewModel.setAppActive(1, false)
         advanceUntilIdle()
         viewModel.viewModelScope.cancel()
         finishWrite.complete(Unit)
         advanceUntilIdle()
 
+        coVerifyOrder {
+            appLockStateManager.setAppActive(1, true)
+            appLockStateManager.setAppActive(1, false)
+        }
         assertFalse(active)
     }
 

@@ -13,7 +13,6 @@ import androidx.biometric.BiometricManager
 import androidx.core.content.IntentCompat
 import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.commit
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -53,10 +52,9 @@ private const val EXTRA_FRAGMENT = "fragment"
 /** Covers the settings while the app lock is active or being checked. */
 private class SettingsBlock(private val blurView: BlurView, private val settings: ViewGroup) {
 
+    /** Whether the settings are out of reach: from the start, until the lock was checked for the first time. */
     var blocked = true
         private set
-
-    private var accessibilityHidden = true
 
     init {
         blurView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -64,30 +62,26 @@ private class SettingsBlock(private val blurView: BlurView, private val settings
         // encoder or a joystick is not stopped here: Android sends those to the focused view, where they can at most
         // scroll the covered settings.
         blurView.setOnGenericMotionListener { _, _ -> blocked }
+        block(blocked = true)
     }
 
-    /**
-     * Covers the settings until the lock is checked, leaving the blur as it is.
-     *
-     * Unless the app [mayBeLocked], they stay visible to accessibility services if they were, and a text field keeps
-     * the focus: hiding them, even for a moment, makes a screen reader lose its place.
-     */
-    fun coverUntilChecked(mayBeLocked: Boolean) {
-        block(blocked = true, hideFromAccessibility = accessibilityHidden || mayBeLocked)
-        if (mayBeLocked) endTextInput()
+    /** Covers the settings until the lock is checked, leaving the blur as it is. */
+    fun coverUntilChecked() {
+        block(blocked = true)
+        endTextInput()
     }
 
     /** Applies the result of a lock check or of an unlock: blurred and out of reach while [locked]. */
     fun update(locked: Boolean) {
         blurView.setBlurEnabled(locked)
-        block(blocked = locked, hideFromAccessibility = locked)
+        block(blocked = locked)
         if (locked) endTextInput()
     }
 
-    private fun block(blocked: Boolean, hideFromAccessibility: Boolean) {
+    /** Out of reach of touches, and of the accessibility services that only look at what is important to them. */
+    private fun block(blocked: Boolean) {
         this.blocked = blocked
-        accessibilityHidden = hideFromAccessibility
-        settings.importantForAccessibility = if (hideFromAccessibility) {
+        settings.importantForAccessibility = if (blocked) {
             View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         } else {
             View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
@@ -121,9 +115,13 @@ private class SettingsAppLock(private val viewModel: SettingsViewModel, private 
     /** The visible server at the last [isEnabled] and its result, which holds for that server only. */
     private var lastEnabled: Pair<Int?, Boolean>? = null
 
-    /** Whether app lock was off at the last [isEnabled], and the same servers are still on screen. */
+    /** Whether app lock was off at the last [isEnabled], and the same server's settings are still on screen. */
     val knownDisabled: Boolean
         get() = lastEnabled == (visibleServerId to false)
+
+    /** Whether another server's settings came on screen, or left it, since the last [isEnabled]. */
+    val serverChanged: Boolean
+        get() = lastEnabled?.first != visibleServerId
 
     suspend fun isLocked(): Boolean {
         val serverLocked = visibleServerId?.let { viewModel.isAppLocked(it) } ?: false
@@ -209,11 +207,12 @@ class SettingsActivity : BaseActivity() {
             .setFrameClearDrawable(window.decorView.background)
             .setBlurRadius(8f)
             .setBlurEnabled(false)
-        // While the app is locked and until the lock was checked: the blur alone lets touches through
+        // Covers the settings while the app is locked and until the lock was checked: the blur lets touches through
         settingsBlock = SettingsBlock(blurView, blurTarget)
-        settingsBlock.coverUntilChecked(mayBeLocked = true)
         // Another server's settings can come on screen, with an app lock of their own
-        supportFragmentManager.addOnBackStackChangedListener { if (resumed && !isFinishing) refreshAppLock() }
+        supportFragmentManager.addOnBackStackChangedListener {
+            if (resumed && !isFinishing && appLock.serverChanged) refreshAppLock()
+        }
 
         authenticator = Authenticator(this, ::settingsActivityAuthenticationResult)
 
@@ -284,8 +283,8 @@ class SettingsActivity : BaseActivity() {
     override fun onPause() {
         resumed = false
         lockCheck?.cancel()
-        // With app lock off there is nothing to hide, and a screen reader keeps its place
-        settingsBlock.coverUntilChecked(mayBeLocked = !appLock.knownDisabled)
+        // With app lock off there is nothing to cover: no input is lost on return, and a screen reader keeps its place
+        if (!appLock.knownDisabled) settingsBlock.coverUntilChecked()
         appLock.setActive(false)
         super.onPause()
     }
@@ -305,12 +304,11 @@ class SettingsActivity : BaseActivity() {
         if (hasFocus && resumed && !isFinishing) refreshAppLock()
     }
 
-    /** Checks the lock again. Until the result the settings stay as they are: covered if they were just opened or left. */
+    /** Checks the lock again. Until the result the settings stay as they are, covered if they were opened or left. */
     private fun refreshAppLock() {
         lockCheck?.cancel()
         lockCheck = lifecycleScope.launch {
             val enabled = appLock.isEnabled()
-            ensureActive()
             setRecentsScreenshotProtection(enabled)
 
             val locked = enabled && appLock.isLocked()
@@ -348,12 +346,13 @@ class SettingsActivity : BaseActivity() {
         Timber.d("settingsActivityAuthenticationResult(): authenticating: $authenticating, externalAuth: $isExtAuth")
 
         if (result == AuthenticationResult.SUCCESS && (!resumed || isFinishing)) {
-            // A device credential result can arrive between onStart and onResume.
-            if (!isFinishing && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                pendingAuthenticationSuccess = true
-            } else {
+            // The screen that confirms a device credential covers the settings on older versions of Android, and its
+            // result can arrive before they are resumed again: it is applied then, unless they stop first
+            if (isFinishing) {
                 authenticating = false
                 externalAuthCallback = null
+            } else {
+                pendingAuthenticationSuccess = true
             }
             return
         }
