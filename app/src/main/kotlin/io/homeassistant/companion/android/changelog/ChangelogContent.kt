@@ -44,6 +44,10 @@ internal val currentChangelog = Changelog(
             ),
         ),
         ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_thermostat_tile_power,
+            platforms = setOf(ChangelogPlatform.WEAR),
+        ),
+        ChangelogEntry(
             contentRes = commonR.string.changelog_entry_total_active_calories_burned,
             platforms = setOf(ChangelogPlatform.APP),
             action = ChangelogAction.OpenSensor(HealthConnectSensorManager.totalActiveCaloriesBurned.id),
