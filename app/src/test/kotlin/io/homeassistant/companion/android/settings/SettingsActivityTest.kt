@@ -21,6 +21,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -412,6 +413,48 @@ class SettingsActivityTest {
 
         coVerify(exactly = 0) { appLockStateManager.isAppLockEnabled(any()) }
         assertTrue(touchReachesSettings(settings.get()))
+    }
+
+    @Test
+    fun `Given settings in reach when a check after a focus change finds the app locked then they are covered`() {
+        appLocked = false
+        val settings = launch()
+        assertTrue(touchReachesSettings(settings.get()))
+
+        // The session ran out while the settings stayed on screen, behind a dialog for example
+        appLocked = true
+        settings.windowFocusChanged(false).windowFocusChanged(true)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(touchReachesSettings(settings.get()))
+        assertFalse(accessibilityReachesSettings(settings.get()))
+    }
+
+    @Test
+    fun `Given a focused Compose text field when the settings are left with app lock on then it loses the focus`() {
+        appLocked = false
+        val settings = launch()
+        val field = FocusRequester()
+        var focused = false
+        val composeView = ComposeView(settings.get()).apply {
+            setContent {
+                BasicTextField(
+                    value = "",
+                    onValueChange = {},
+                    modifier = Modifier.size(48.dp).focusRequester(field).onFocusChanged { focused = it.isFocused },
+                )
+            }
+        }
+        settings.get().findViewById<ViewGroup>(R.id.content_full_screen).addView(composeView)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        field.requestFocus()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        assertTrue(focused)
+
+        settings.pause()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+
+        assertFalse(focused)
     }
 
     @Test
