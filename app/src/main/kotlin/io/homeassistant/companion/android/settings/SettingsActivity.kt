@@ -268,10 +268,10 @@ class SettingsActivity : BaseActivity() {
         val serverFragment = supportFragmentManager.findFragmentByTag(ServerSettingsFragment.TAG)
         serverFragment?.let { viewModel.setAppActive((it as ServerSettingsFragment).getServerId(), active) }
         viewModel.setAppActive(ServerManager.SERVER_ID_ACTIVE, active)
-        // The check that the app is unlocked can end after the user left the settings again. An unlock that arrives
-        // before the window has the focus back waits for the check that the focus starts.
+        // An unlock can arrive after the user left the settings again, or before the window has the focus back, where
+        // it waits for the check that the focus starts. The focus can come before the settings are resumed.
         viewModel.setUnlockedInForeground(
-            active && hasWindowFocus() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED),
+            active && hasWindowFocus() && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
         )
     }
 

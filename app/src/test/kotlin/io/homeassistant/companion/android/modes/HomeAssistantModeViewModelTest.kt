@@ -152,6 +152,16 @@ class HomeAssistantModeViewModelTest {
     }
 
     @Test
+    fun `Given the mode removed in Android meanwhile when the switch is turned off then no error is shown`() = runTest {
+        added = true
+        viewModel.onForegroundUnlocked()
+        coEvery { modeManager.remove() } answers { false.also { added = false } }
+
+        assertNull(viewModel.onToggle(add = false))
+        assertEquals(NOT_ADDED, viewModel.uiState.value)
+    }
+
+    @Test
     fun `Given Android kept the mode when the switch is turned off then the state stays on and an error is shown`() = runTest {
         added = true
         coEvery { modeManager.remove() } returns false

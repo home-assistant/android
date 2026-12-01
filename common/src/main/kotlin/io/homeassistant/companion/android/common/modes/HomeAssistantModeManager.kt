@@ -99,13 +99,13 @@ class HomeAssistantModeManager @VisibleForTesting internal constructor(
     private val supported: Boolean by lazy {
         SdkVersion.isAtLeast(Build.VERSION_CODES.VANILLA_ICE_CREAM) &&
             notificationManager?.areAutomaticZenRulesUserManaged() == true &&
-            context.getSystemService<UserManager>()?.isManagedProfile != true
+            context.getSystemService<UserManager>()?.isProfile != true
     }
 
     /**
      * @return `true` if this device lets the user turn a mode owned by an app on and off: Android 15 or newer with
-     * the Modes UI, never on watches, cars or TVs. Never in a work profile either, where Android does not let the
-     * user grant the Do Not Disturb access that the mode requires.
+     * the Modes UI, which watches and cars do not have. Never in a work profile or another profile such as a private
+     * space either, where the user cannot grant the Do Not Disturb access that the mode requires.
      */
     @ChecksSdkIntAtLeast(api = Build.VERSION_CODES.VANILLA_ICE_CREAM)
     fun isSupported(): Boolean = supported

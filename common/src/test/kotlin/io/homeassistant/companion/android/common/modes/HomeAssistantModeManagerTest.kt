@@ -29,7 +29,6 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 private const val MODE_ID = "mode-id"
@@ -137,7 +136,8 @@ class HomeAssistantModeManagerTest {
 
     @Test
     fun `Given a work profile when adding then mode is not supported or added`() = runTest(testDispatcher) {
-        shadowOf(context.getSystemService(UserManager::class.java)).setManagedProfile(true)
+        val userManager = mockk<UserManager> { every { isProfile } returns true }
+        every { context.getSystemService(Context.USER_SERVICE) } returns userManager
         createMode()
 
         assertFalse(homeAssistantModeManager.isSupported())

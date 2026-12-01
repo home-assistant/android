@@ -41,7 +41,12 @@ internal class HomeAssistantModeViewModel @Inject constructor(
             UiState
     }
 
-    /** What the screen has to do once, after a change or a read. */
+    /**
+     * What the screen has to do once, after a change or a read.
+     *
+     * Returned to the caller instead of sent as an event: the caller's coroutine ends when the screen leaves the
+     * foreground or the settings lock, and an action for a screen in that state has to be dropped with it.
+     */
     sealed interface Action {
         /** Open Android's screen to grant Do Not Disturb access. */
         data object RequestAccess : Action
@@ -63,19 +68,20 @@ internal class HomeAssistantModeViewModel @Inject constructor(
     suspend fun onForegroundUnlocked(): Action? = mutex.withLock {
         if (!supported) return@withLock null
         val pending = savedStateHandle.get<Boolean>(PENDING_MODE_CHANGE)
-        val action = if (pending != null && modeManager.hasAccess()) {
-            // Android finishes a change it has started, so a screen that leaves must not keep the request for it
+        if (pending != null && modeManager.hasAccess()) {
+            // Android finishes a change it has started. So the request is used up before the change starts, and the
+            // change is not cancelled: a screen that leaves meanwhile must not make it a second time on return.
             withContext(NonCancellable) {
+                savedStateHandle.remove<Boolean>(PENDING_MODE_CHANGE)
                 _uiState.update { (it as? UiState.Content)?.copy(updating = true) ?: it }
                 applyChange(pending)
             }
         } else {
             refreshDisplay()
+            // Not reached, so the request is kept, if the screen left the foreground before the access was read
+            savedStateHandle.remove<Boolean>(PENDING_MODE_CHANGE)
             null
         }
-        // Not reached, so the request is kept, if the screen left the foreground before the change started
-        savedStateHandle.remove<Boolean>(PENDING_MODE_CHANGE)
-        action
     }
 
     /** Changes the mode or requests access first. */
@@ -103,7 +109,8 @@ internal class HomeAssistantModeViewModel @Inject constructor(
     private suspend fun applyChange(add: Boolean): Action? {
         val changed = if (add) modeManager.add() else modeManager.remove()
         refreshDisplay()
-        if (changed) return null
+        // Not a failure if the mode ended up as asked, for example removed in Android at the same moment
+        if (changed || (_uiState.value as? UiState.Content)?.checked == add) return null
         val message = if (add) {
             commonR.string.home_assistant_mode_add_failed
         } else {

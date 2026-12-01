@@ -1,10 +1,16 @@
 package io.homeassistant.companion.android.modes
 
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -79,6 +85,14 @@ class HomeAssistantModeScreenTest {
         modeSwitch().assertIsOff().assertIsEnabled().performClick()
 
         assertEquals(listOf(true), toggles)
+    }
+
+    @Test
+    fun `Given the switch then its label and state are one switch for accessibility services`() {
+        show(content(checked = true))
+
+        composeTestRule.onAllNodes(isToggleable()).assertCountEquals(1)
+        modeSwitch().assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
     }
 
     @Test
