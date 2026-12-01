@@ -13,7 +13,6 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.ExperimentalTime
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -25,12 +24,12 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 
-@OptIn(ExperimentalTime::class, ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class FrontendHttpAuthHandlerTest {
 
     private val authenticationDao: AuthenticationDao = mockk(relaxed = true)
     private val clock = FakeClock()
-    private val dialogManager = FrontendDialogManager()
+    private val dialogManager = FrontendDialogManager(mockk(relaxed = true))
     private val handler = FrontendHttpAuthHandler(
         authenticationDao = authenticationDao,
         clock = clock,

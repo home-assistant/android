@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<issues format="6" by="lint 9.5.0" type="baseline" client="gradle" dependencies="false" name="AGP (9.5.0)" variant="all" version="9.5.0">
+<issues format="6" by="lint 9.5.1" type="baseline" client="gradle" dependencies="false" name="AGP (9.5.1)" variant="all" version="9.5.1">
 
     <issue
         id="MissingPermission"
@@ -52,7 +52,7 @@
         errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/io/homeassistant/companion/android/notifications/MessagingManager.kt"
-            line="1127"
+            line="1180"
             column="17"/>
     </issue>
 
@@ -96,7 +96,7 @@
         errorLine2="                             ~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/io/homeassistant/companion/android/controls/HaControlsProviderService.kt"
-            line="57"
+            line="59"
             column="30"/>
     </issue>
 
@@ -349,7 +349,7 @@
         errorLine2="    ^">
         <location
             file="src/main/kotlin/io/homeassistant/companion/android/frontend/FrontendScreen.kt"
-            line="177"
+            line="175"
             column="5"/>
     </issue>
 
@@ -360,7 +360,7 @@
         errorLine2="        ^">
         <location
             file="src/main/kotlin/io/homeassistant/companion/android/frontend/FrontendScreen.kt"
-            line="329"
+            line="331"
             column="9"/>
     </issue>
 
@@ -371,7 +371,7 @@
         errorLine2="                                                      ^">
         <location
             file="src/main/kotlin/io/homeassistant/companion/android/frontend/FrontendScreen.kt"
-            line="476"
+            line="482"
             column="55"/>
     </issue>
 
@@ -382,7 +382,7 @@
         errorLine2="        ^">
         <location
             file="src/main/kotlin/io/homeassistant/companion/android/frontend/FrontendScreen.kt"
-            line="522"
+            line="528"
             column="9"/>
     </issue>
 
@@ -437,7 +437,7 @@
         errorLine2="                    ^">
         <location
             file="src/main/kotlin/io/homeassistant/companion/android/settings/sensor/views/SensorDetailView.kt"
-            line="182"
+            line="184"
             column="21"/>
     </issue>
 
@@ -527,94 +527,6 @@
             file="src/main/res/drawable/ic_home_assistant_branding.xml"
             line="2"
             column="20"/>
-    </issue>
-
-    <issue
-        id="LocalContextGetResourceValueCall"
-        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
-        errorLine1="                onToolbarTitleChanged(context.getString(R.string.gestures))"
-        errorLine2="                                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/io/homeassistant/companion/android/settings/gestures/views/GesturesScreen.kt"
-            line="73"
-            column="39"/>
-    </issue>
-
-    <issue
-        id="LocalContextGetResourceValueCall"
-        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
-        errorLine1="                onToolbarTitleChanged(context.getString(action.gesture.fullDescription))"
-        errorLine2="                                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/io/homeassistant/companion/android/settings/gestures/views/GesturesScreen.kt"
-            line="76"
-            column="39"/>
-    </issue>
-
-    <issue
-        id="LocalContextGetResourceValueCall"
-        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
-        errorLine1="                    onShowSnackbar(context.getString(it.messageRes), null)"
-        errorLine2="                                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/io/homeassistant/companion/android/onboarding/nameyourdevice/navigation/NameYourDeviceNavigation.kt"
-            line="68"
-            column="36"/>
-    </issue>
-
-    <issue
-        id="LocalContextGetResourceValueCall"
-        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
-        errorLine1="                scaffoldState.snackbarHostState.showSnackbar(context.getString(it))"
-        errorLine2="                                                             ~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/io/homeassistant/companion/android/nfc/views/NfcNavigationView.kt"
-            line="66"
-            column="62"/>
-    </issue>
-
-    <issue
-        id="LocalContextGetResourceValueCall"
-        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
-        errorLine1="                                                    context.getString("
-        errorLine2="                                                    ^">
-        <location
-            file="src/main/kotlin/io/homeassistant/companion/android/settings/notification/views/NotificationChannelView.kt"
-            line="100"
-            column="53"/>
-    </issue>
-
-    <issue
-        id="LocalContextGetResourceValueCall"
-        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
-        errorLine1="                                                    context.getString(R.string.undo),"
-        errorLine2="                                                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/io/homeassistant/companion/android/settings/notification/views/NotificationChannelView.kt"
-            line="104"
-            column="53"/>
-    </issue>
-
-    <issue
-        id="LocalContextGetResourceValueCall"
-        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
-        errorLine1="                context.getString(it.message),"
-        errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/io/homeassistant/companion/android/settings/sensor/views/SensorDetailView.kt"
-            line="131"
-            column="17"/>
-    </issue>
-
-    <issue
-        id="LocalContextGetResourceValueCall"
-        message="Querying resource values using LocalContext.current is not configuration-aware and may return stale values if the Configuration changes"
-        errorLine1="                context.getString(commonR.string.settings),"
-        errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/kotlin/io/homeassistant/companion/android/settings/sensor/views/SensorDetailView.kt"
-            line="132"
-            column="17"/>
     </issue>
 
     <issue
@@ -1170,6 +1082,28 @@
     </issue>
 
     <issue
+        id="AvoidAnySerializer"
+        message="Prefer polymorphic serializer over AnySerializer."
+        errorLine1="                    this[key.toString()] = kotlinJsonMapper.encodeToString(AnySerializer, value)"
+        errorLine2="                                                                           ~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/io/homeassistant/companion/android/websocket/WebsocketManager.kt"
+            line="263"
+            column="76"/>
+    </issue>
+
+    <issue
+        id="AvoidAnySerializer"
+        message="Prefer polymorphic serializer over AnySerializer."
+        errorLine1="                    this[key.toString()] = kotlinJsonMapper.encodeToString(AnySerializer, value.toList())"
+        errorLine2="                                                                           ~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/io/homeassistant/companion/android/websocket/WebsocketManager.kt"
+            line="265"
+            column="76"/>
+    </issue>
+
+    <issue
         id="ReportShortcutUsage"
         message="Calling this method indicates use of dynamic shortcuts, but there are no calls to methods that track shortcut usage, such as `pushDynamicShortcut` or `reportShortcutUsed`. Calling these methods is recommended, as they track shortcut usage and allow launchers to adjust which shortcuts appear based on activation history. Please see https://developer.android.com/develop/ui/views/launch/shortcuts/managing-shortcuts#track-usage"
         errorLine1="            ShortcutManagerCompat.addDynamicShortcuts(app, listOf(shortcut))"
@@ -1275,7 +1209,7 @@
         errorLine2="~~~~~~~~~~~">
         <location
             file="src/main/kotlin/io/homeassistant/companion/android/util/InsetsUtil.kt"
-            line="33"
+            line="37"
             column="1"/>
     </issue>
 

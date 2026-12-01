@@ -69,6 +69,8 @@ class HAWebViewClientFactory @Inject constructor(private val keyChainRepository:
      * @param onSubresourceSslError Optional callback when an SSL error occurs on a resource other than
      *        the main URL being loaded. Receives the URL of the failing resource. The frontend itself
      *        is unaffected, so this is a notice rather than a connection error.
+     * @param onPageStarted Optional callback when a main-frame load starts (including a reload of the
+     *        same URL), with the URL being loaded.
      */
     suspend fun create(
         currentUrlFlow: StateFlow<String?>,
@@ -86,6 +88,7 @@ class HAWebViewClientFactory @Inject constructor(private val keyChainRepository:
         )? = null,
         onCanGoBackChanged: ((canGoBack: Boolean) -> Unit)? = null,
         onSubresourceSslError: ((url: String?) -> Unit)? = null,
+        onPageStarted: ((url: String?) -> Unit)? = null,
     ): HAWebViewClient {
         return HAWebViewClient(
             keyChainRepository = keyChainRepository,
@@ -95,6 +98,7 @@ class HAWebViewClientFactory @Inject constructor(private val keyChainRepository:
             onCrash = onCrash,
             onUrlIntercepted = onUrlIntercepted,
             onPageFinished = onPageFinished,
+            onPageStarted = onPageStarted,
             onReceivedHttpAuthRequest = onReceivedHttpAuthRequest,
             onCanGoBackChanged = onCanGoBackChanged,
             onSubresourceSslError = onSubresourceSslError,
@@ -116,6 +120,7 @@ class HAWebViewClient internal constructor(
     private val onCrash: (() -> Unit)?,
     private val onUrlIntercepted: ((uri: Uri, isTLSClientAuthNeeded: Boolean) -> Boolean)?,
     private val onPageFinished: ((url: String?) -> Unit)?,
+    private val onPageStarted: ((url: String?) -> Unit)? = null,
     private val onReceivedHttpAuthRequest: (
         (handler: HttpAuthHandler, host: String, resource: String, realm: String) -> Unit
     )?,
@@ -126,19 +131,12 @@ class HAWebViewClient internal constructor(
     /** Last resource URL loaded by the WebView, used to identify the resource requesting auth. */
     private var lastResourceUrl: String? = null
 
-    /**
-     * Weak reference to the WebView already reporting history changes. This client outlives the WebViews
-     * recreated by the screen, so a new WebView is detected and observed as well.
-     */
-    private var historyObservedWebView: WeakReference<WebView>? = null
+    /** Reports the history changes of a WebView through `onCanGoBackChanged`, `null` without that callback. */
+    val historyObserver: WebViewHistoryObserver? = onCanGoBackChanged?.let(::WebViewHistoryObserver)
 
     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
-        val onCanGoBackChanged = onCanGoBackChanged
-        if (view != null && onCanGoBackChanged != null && historyObservedWebView?.get() !== view) {
-            historyObservedWebView = WeakReference(view)
-            view.observeHistoryChanges(onCanGoBackChanged)
-        }
+        onPageStarted?.invoke(url)
     }
 
     override fun onLoadResource(view: WebView?, url: String?) {
@@ -323,25 +321,53 @@ class HAWebViewClient internal constructor(
 }
 
 /**
- * Reports [WebView.canGoBack] through [onCanGoBackChanged] when the history entry of any frame changes.
- *
- * `doUpdateVisitedHistory` only fires for the main frame, so a script injected in every frame posts an
- * empty message whenever the frame's history entry changes, triggering a new read of [WebView.canGoBack].
- * The script only runs in frames that begin loading afterward, so call it from `onPageStarted` at the latest.
+ * Reports whether a WebView can navigate back when its back/forward list changes, including the changes
+ * inside iframes.
  */
-@SuppressLint("RequiresFeature")
-private fun WebView.observeHistoryChanges(onCanGoBackChanged: (canGoBack: Boolean) -> Unit) {
-    if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) &&
-        WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
-    ) {
-        // Frames (e.g. iframe panels) can be on any origin. The message carries no data and
-        // because of that are safe to accept from all origins.
-        val allowedOriginRules = setOf("*")
-        WebViewCompat.addWebMessageListener(this, HISTORY_CHANGED_LISTENER, allowedOriginRules) { webView, _, _, _, _ ->
-            onCanGoBackChanged(webView.canGoBack())
+class WebViewHistoryObserver internal constructor(private val onCanGoBackChanged: (canGoBack: Boolean) -> Unit) {
+
+    /**
+     * Weak reference to the WebView already observed. This observer outlives the WebViews recreated by the
+     * screen, so a new WebView is detected and observed as well.
+     */
+    private var observedWebView: WeakReference<WebView>? = null
+
+    /**
+     * Starts reporting the history changes of [webView]. Does nothing when [webView] is already observed.
+     */
+    fun observe(webView: WebView) {
+        if (observedWebView?.get() === webView) return
+        observedWebView = WeakReference(webView)
+        webView.registerHistoryChangesListener()
+    }
+
+    /**
+     * Reports [WebView.canGoBack] through [onCanGoBackChanged] when the history entry of any frame changes.
+     *
+     * `doUpdateVisitedHistory` only fires for the main frame, so a script injected in every frame posts an
+     * empty message whenever the frame's history entry changes, triggering a new read of [WebView.canGoBack].
+     * The script only runs in frames that begin loading afterward.
+     */
+    @SuppressLint("RequiresFeature")
+    private fun WebView.registerHistoryChangesListener() {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+        ) {
+            // Frames (e.g. iframe panels) can be on any origin. The message carries no data and
+            // because of that are safe to accept from all origins.
+            val allowedOriginRules = setOf("*")
+            WebViewCompat.addWebMessageListener(this, HISTORY_CHANGED_LISTENER, allowedOriginRules) {
+                    webView,
+                    _,
+                    _,
+                    _,
+                    _,
+                ->
+                onCanGoBackChanged(webView.canGoBack())
+            }
+            WebViewCompat.addDocumentStartJavaScript(this, HISTORY_CHANGED_SCRIPT, allowedOriginRules)
+        } else {
+            Timber.w("History changes not observable, back navigation inside iframes may be skipped")
         }
-        WebViewCompat.addDocumentStartJavaScript(this, HISTORY_CHANGED_SCRIPT, allowedOriginRules)
-    } else {
-        Timber.w("History changes not observable, back navigation inside iframes may be skipped")
     }
 }

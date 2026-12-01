@@ -5,6 +5,7 @@ import io.homeassistant.companion.android.frontend.download.DownloadResult
 import io.homeassistant.companion.android.frontend.error.FrontendConnectionError
 import io.homeassistant.companion.android.frontend.externalbus.incoming.HapticType
 import io.homeassistant.companion.android.frontend.externalbus.incoming.MatterShareDevicePayload
+import io.homeassistant.companion.android.frontend.externalbus.incoming.WebRtcStreamType
 import io.homeassistant.companion.android.frontend.navigation.FrontendEvent
 
 /**
@@ -129,6 +130,19 @@ sealed interface FrontendHandlerEvent {
     data object ImportThreadCredentials : FrontendHandlerEvent
 
     /**
+     * Inverse of [ImportThreadCredentials]: the frontend Thread panel asked the app to store a
+     * Thread Active Operational Dataset in the device's Thread credential storage.
+     *
+     * @param borderAgentId Hex string identifying the preferred border router that owns the
+     *   network on the server side; the credential should be added under this BA so it can be
+     *   removed later if the server is removed. `null` when the border router doesn't report
+     *   one, in which case the credential cannot be stored.
+     * @param tlv Decoded raw Thread Active Operational Dataset bytes.
+     */
+    data class StoreThreadCredentialsInPlatformKeychain(val borderAgentId: String?, val tlv: ByteArray) :
+        FrontendHandlerEvent
+
+    /**
      * Frontend requested the app to open the barcode scanner overlay.
      *
      * Carries the original message [messageId] (required — the frontend correlates the eventual
@@ -192,4 +206,17 @@ sealed interface FrontendHandlerEvent {
      * When null, the action is unimplemented and should be ignored.
      */
     data class EntityAddToExecuted(val event: FrontendEvent?) : FrontendHandlerEvent
+
+    /**
+     * Frontend requested a WebRTC session for an entity (`webrtc/stream/start`).
+     *
+     * @param messageId correlation id from the incoming message, carried into the reply
+     * @param streamType the requested stream type
+     * @param entityId the camera entity to stream to
+     */
+    data class StartWebRtcStream(val messageId: Int?, val streamType: WebRtcStreamType, val entityId: String) :
+        FrontendHandlerEvent
+
+    /** Frontend asked to stop a WebRTC session (`webrtc/stream/stop`). */
+    data class StopWebRtcStream(val sessionId: String) : FrontendHandlerEvent
 }
