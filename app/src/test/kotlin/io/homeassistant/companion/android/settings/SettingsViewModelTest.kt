@@ -55,8 +55,9 @@ class SettingsViewModelTest {
     fun `Given a write that marks the app inactive behind another when the settings close then both still end`() = runTest {
         val finishWrite = CompletableDeferred<Unit>()
         val written = mutableListOf<Boolean>()
+        // Only the first write waits: without the order kept, the second would end first
         coEvery { appLockStateManager.setAppActive(1, any()) } coAnswers {
-            finishWrite.await()
+            if (secondArg()) finishWrite.await()
             written += secondArg<Boolean>()
         }
         viewModel = SettingsViewModel(appLockStateManager)
