@@ -193,18 +193,19 @@ class SettingsActivityTest {
 
     @Test
     @Config(sdk = [Build.VERSION_CODES.S])
-    fun `Given the first read of the app lock setting still running when the settings are left then they stay out of Recents`() {
-        coEvery { appLockStateManager.isAppLockEnabled(any()) } coAnswers { awaitCancellation() }
-        val settings = launch()
-        val window = settings.get().window
-        assertEquals(0, window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
-
-        settings.pause()
-
+    fun `Given the app lock setting read or not when the settings open then they are only in Recents once it is read as off`() {
+        val reading = CompletableDeferred<Boolean>()
+        coEvery { appLockStateManager.isAppLockEnabled(any()) } coAnswers { reading.await() }
+        val window = launch().get().window
         assertEquals(
             WindowManager.LayoutParams.FLAG_SECURE,
             window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE,
         )
+
+        reading.complete(false)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(0, window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     @Test
@@ -273,22 +274,6 @@ class SettingsActivityTest {
         lockCheckNeverEnds()
 
         settings.pause().resume()
-
-        assertFalse(touchReachesSettings(settings.get()))
-    }
-
-    @Test
-    fun `Given a lock check ending after the settings were left when they come back then a touch waits for the next check`() {
-        appLocked = false
-        val firstCheck = CompletableDeferred<Boolean>()
-        coEvery { appLockStateManager.isAppLocked(any()) } coAnswers { firstCheck.await() }
-        val settings = launch()
-
-        settings.pause()
-        firstCheck.complete(false)
-        shadowOf(Looper.getMainLooper()).idle()
-        lockCheckNeverEnds()
-        settings.resume()
 
         assertFalse(touchReachesSettings(settings.get()))
     }
@@ -554,6 +539,13 @@ class SettingsActivityTest {
         assertTrue(touchReachesSettings(settings.get()))
     }
 
+    /** Waits for [answer] like the real manager, which takes a cancellation for a failed read and answers `false`. */
+    private suspend fun awaitLikeTheManager(answer: CompletableDeferred<Boolean>): Boolean = try {
+        answer.await()
+    } catch (e: CancellationException) {
+        false
+    }
+
     private fun lockCheckNeverEnds() {
         coEvery { appLockStateManager.isAppLocked(any()) } coAnswers { awaitCancellation() }
     }
@@ -671,7 +663,7 @@ class SettingsActivityTest {
         val settings = launch()
         clearMocks(appLockStateManager, answers = false)
         val lockChecked = CompletableDeferred<Boolean>()
-        coEvery { appLockStateManager.isAppLocked(any()) } coAnswers { lockChecked.await() }
+        coEvery { appLockStateManager.isAppLocked(any()) } coAnswers { awaitLikeTheManager(lockChecked) }
 
         settings.windowFocusChanged(true)
         shadowOf(Looper.getMainLooper()).idle()

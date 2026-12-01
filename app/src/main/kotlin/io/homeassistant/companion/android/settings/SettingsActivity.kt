@@ -98,7 +98,9 @@ private class SettingsBlock(private val blurView: BlurView, private val settings
 
     /**
      * Takes the focus away from a text field: an input method writes into the focused one directly, so what is typed
-     * never passes the activity as keys. Any other view keeps the focus.
+     * never passes the activity as keys. A Compose text field, which the settings use, ends its input with the focus;
+     * the search fields of the toolbar are views, which can stay connected to the input method until the window loses
+     * the focus, and change no setting. Any other view keeps the focus.
      */
     private fun endTextInput() {
         // Outside touch mode, clearing the focus hands it to the first view that takes it: none of the covered settings
@@ -216,6 +218,8 @@ class SettingsActivity : BaseActivity() {
             .setBlurEnabled(false)
         // Covers the settings while the app is locked and until the lock was checked: the blur lets touches through
         settingsBlock = SettingsBlock(blurView, blurTarget)
+        // Out of the Recents screenshot as well, until the first check says that app lock is off
+        setRecentsScreenshotProtection(true)
         // Another server's settings can come on screen, with an app lock of their own
         supportFragmentManager.addOnBackStackChangedListener {
             if (resumed && !isFinishing && appLock.serverChanged) refreshAppLock()
@@ -291,11 +295,7 @@ class SettingsActivity : BaseActivity() {
         resumed = false
         lockCheck?.cancel()
         // With app lock off there is nothing to cover: no input is lost on return, and a screen reader keeps its place
-        if (!appLock.knownDisabled) {
-            settingsBlock.coverUntilChecked()
-            // The first check, which turns this on, may not have ended yet
-            setRecentsScreenshotProtection(true)
-        }
+        if (!appLock.knownDisabled) settingsBlock.coverUntilChecked()
         appLock.setActive(false)
         super.onPause()
     }
