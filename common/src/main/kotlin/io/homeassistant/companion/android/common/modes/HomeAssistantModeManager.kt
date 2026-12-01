@@ -36,9 +36,9 @@ private const val CONDITION_SUMMARY = ""
  * one on and off from Android.
  *
  * The mode is only added and removed on the user's request, see [add] and [remove]; turning it on and off never adds
- * it. It is found by its condition id, so nothing about it is stored in the app. Only the first call to [isSupported]
- * talks to Android on the caller's thread; the other functions switch to an IO dispatcher and are safe to call from
- * the main thread.
+ * it. It is found by its condition id, so nothing about it is stored in the app. Whether the device supports the mode
+ * is asked from Android once, on the thread of the first caller of any function here; everything else switches to an
+ * IO dispatcher, so the functions are safe to call from the main thread.
  */
 @Singleton
 class HomeAssistantModeManager @VisibleForTesting internal constructor(
