@@ -87,11 +87,14 @@ class SettingsActivityTest {
         ApplicationProvider.getApplicationContext<Context>().seedFakeAndroidId()
     }
 
-    /** Opens the settings, without a settings screen in them: a saved state opens none, which these tests do not need. */
+    /**
+     * Opens the settings with the window focus, as on a device, and without a settings screen in them: a saved state
+     * opens none, which these tests do not need.
+     */
     private fun launch(): ActivityController<SettingsActivity> = Robolectric.buildActivity(
         SettingsActivity::class.java,
         SettingsActivity.newInstance(ApplicationProvider.getApplicationContext()),
-    ).setup(Bundle()).also { activities += it }
+    ).setup(Bundle()).windowFocusChanged(true).also { activities += it }
 
     /** @return whether a touch reaches a view over the whole settings */
     private fun touchReachesSettings(activity: SettingsActivity): Boolean {
@@ -166,10 +169,23 @@ class SettingsActivityTest {
         settings.pause()
         assertTrue(setting.isImportantForAccessibility)
 
-        lockCheckNeverEnds()
+        coEvery { appLockStateManager.isAppLockEnabled(any()) } coAnswers { awaitCancellation() }
         settings.resume()
         assertTrue(setting.isImportantForAccessibility)
         assertFalse(touchReachesSettings(activity))
+    }
+
+    @Test
+    fun `Given app lock off when the settings come back then the lock is not read`() {
+        appLockEnabled = false
+        val settings = launch()
+        clearMocks(appLockStateManager, answers = false)
+
+        settings.pause().resume()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        coVerify(exactly = 0) { appLockStateManager.isAppLocked(any()) }
+        assertTrue(touchReachesSettings(settings.get()))
     }
 
     @Test
@@ -260,7 +276,7 @@ class SettingsActivityTest {
     @Test
     fun `Given a pause that leaves the window focused when the settings resume unlocked then the app is marked active`() {
         appLocked = false
-        val settings = launch().windowFocusChanged(true)
+        val settings = launch()
         shadowOf(Looper.getMainLooper()).idle()
         clearMocks(appLockStateManager, answers = false)
 
@@ -268,6 +284,59 @@ class SettingsActivityTest {
         shadowOf(Looper.getMainLooper()).idle()
 
         coVerify(exactly = 1) { appLockStateManager.setAppActive(any(), true) }
+    }
+
+    @Test
+    fun `Given the app unlocked when the settings come back without the window focus then they wait for it`() {
+        appLocked = false
+        val settings = launch()
+        shadowOf(Looper.getMainLooper()).idle()
+        settings.windowFocusChanged(false)
+        clearMocks(appLockStateManager, answers = false)
+
+        settings.pause().resume()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(touchReachesSettings(settings.get()))
+        assertFalse(accessibilityReachesSettings(settings.get()))
+        coVerify(exactly = 0) { appLockStateManager.setAppActive(any(), true) }
+
+        settings.windowFocusChanged(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(touchReachesSettings(settings.get()))
+        coVerify(exactly = 1) { appLockStateManager.setAppActive(any(), true) }
+    }
+
+    @Test
+    fun `Given app lock off when the settings come back without the window focus then they are in reach`() {
+        appLockEnabled = false
+        val settings = launch()
+        shadowOf(Looper.getMainLooper()).idle()
+        settings.windowFocusChanged(false)
+
+        settings.pause().resume()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(touchReachesSettings(settings.get()))
+    }
+
+    @Test
+    fun `Given the window focus lost while the lock is read when the app is locked then the settings are still locked`() {
+        appLocked = false
+        val settings = launch()
+        val textField = EditText(settings.get()).apply { isFocusableInTouchMode = true }
+        settings.get().findViewById<ViewGroup>(R.id.content_full_screen).addView(textField)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(textField.requestFocus())
+        val lockChecked = CompletableDeferred<Boolean>()
+        coEvery { appLockStateManager.isAppLocked(any()) } coAnswers { lockChecked.await() }
+
+        settings.pause().resume()
+        settings.windowFocusChanged(false)
+        lockChecked.complete(true)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        // Locking takes the focus from a text field, which shows that the result was applied
+        assertFalse(textField.isFocused)
     }
 
     @Test
@@ -297,7 +366,7 @@ class SettingsActivityTest {
 
     @Test
     fun `Given settings have paused when authentication succeeds then the session stays inactive`() {
-        val settings = launch().windowFocusChanged(true)
+        val settings = launch()
         shadowOf(Looper.getMainLooper()).idle()
         settings.pause()
         clearMocks(appLockStateManager, answers = false)
@@ -315,7 +384,8 @@ class SettingsActivityTest {
 
     @Test
     fun `Given authentication succeeds during the return when settings resume then the session opens`() {
-        val settings = launch().windowFocusChanged(true)
+        coEvery { appLockStateManager.setAppActive(any(), true) } answers { appLocked = false }
+        val settings = launch()
         shadowOf(Looper.getMainLooper()).idle()
         settings.pause().stop().restart().start()
         ShadowBiometricPrompt.authenticateCurrentSessionSuccessfully()
@@ -324,7 +394,8 @@ class SettingsActivityTest {
 
         settings.resume()
         shadowOf(Looper.getMainLooper()).idle()
-        coVerify(exactly = 1) { appLockStateManager.setAppActive(any(), true) }
+        coVerify(atLeast = 1) { appLockStateManager.setAppActive(any(), true) }
+        assertTrue(touchReachesSettings(settings.get()))
     }
 
     private fun lockCheckNeverEnds() {

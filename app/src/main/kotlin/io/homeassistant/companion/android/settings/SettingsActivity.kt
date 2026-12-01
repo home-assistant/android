@@ -114,14 +114,24 @@ private class SettingsAppLock(private val viewModel: SettingsViewModel, private 
             return fragment?.getServerId()
         }
 
+    /** The visible server at the last [isEnabled] and its result, which holds for that server only. */
+    private var lastEnabled: Pair<Int?, Boolean>? = null
+
+    /** Whether app lock was off at the last [isEnabled], and the same servers are still on screen. */
+    val knownDisabled: Boolean
+        get() = lastEnabled == (visibleServerId to false)
+
     suspend fun isLocked(): Boolean {
         val serverLocked = visibleServerId?.let { viewModel.isAppLocked(it) } ?: false
         return serverLocked || viewModel.isAppLocked(ServerManager.SERVER_ID_ACTIVE)
     }
 
     suspend fun isEnabled(): Boolean {
-        val serverEnabled = visibleServerId?.let { viewModel.isAppLockEnabled(it) } ?: false
-        return serverEnabled || viewModel.isAppLockEnabled(ServerManager.SERVER_ID_ACTIVE)
+        val serverId = visibleServerId
+        val serverEnabled = serverId?.let { viewModel.isAppLockEnabled(it) } ?: false
+        val enabled = serverEnabled || viewModel.isAppLockEnabled(ServerManager.SERVER_ID_ACTIVE)
+        lastEnabled = serverId to enabled
+        return enabled
     }
 
     fun setActive(active: Boolean) {
@@ -147,7 +157,6 @@ class SettingsActivity : BaseActivity() {
     private var lockCheck: Job? = null
     private var resumed = false
     private var pendingAuthenticationSuccess = false
-    private var appLockEnabled: Boolean? = null
     private var externalAuthCallback: ((AuthenticationResult) -> Boolean)? = null
 
     companion object {
@@ -268,7 +277,7 @@ class SettingsActivity : BaseActivity() {
         resumed = false
         lockCheck?.cancel()
         // With app lock off there is nothing to hide, and a screen reader keeps its place
-        settingsBlock.coverUntilChecked(hideFromAccessibility = appLockEnabled != false)
+        settingsBlock.coverUntilChecked(hideFromAccessibility = !appLock.knownDisabled)
         appLock.setActive(false)
         super.onPause()
     }
@@ -285,11 +294,7 @@ class SettingsActivity : BaseActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) {
-            lockCheck?.cancel()
-        } else if (resumed && !isFinishing) {
-            refreshAppLock()
-        }
+        if (hasFocus && resumed && !isFinishing) refreshAppLock()
     }
 
     /** Checks the lock again. Until the result the settings stay as they are: covered if they were just opened or left. */
@@ -298,13 +303,15 @@ class SettingsActivity : BaseActivity() {
         lockCheck = lifecycleScope.launch {
             val enabled = appLock.isEnabled()
             ensureActive()
-            appLockEnabled = enabled
             setRecentsScreenshotProtection(enabled)
 
-            val locked = appLock.isLocked()
+            val locked = enabled && appLock.isLocked()
             ensureActive()
-            settingsBlock.update(locked)
-            if (!hasWindowFocus() || isFinishing) return@launch
+            val focused = hasWindowFocus()
+            // Without the focus the app is not marked active, so the lock can set in while the settings are on screen:
+            // they stay as they are until the focus comes and the lock is checked again
+            if (locked || focused || !enabled) settingsBlock.update(locked)
+            if (!focused || isFinishing) return@launch
 
             if (!locked) {
                 appLock.setActive(true)
