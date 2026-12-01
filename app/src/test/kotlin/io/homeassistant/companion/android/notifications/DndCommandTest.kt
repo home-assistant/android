@@ -147,9 +147,12 @@ class DndCommandTest {
         coEvery { homeAssistantModeManager.setActive(any()) } returns HomeAssistantModeManager.ChangeResult.NoAccess
 
         receive(MessagingManager.DND_MODE_ON)
-
-        assertNull(openedScreen())
         assertFalse(postsNotification())
+
+        // In the foreground, an existing value opens the access screen instead of posting a notification
+        setAppImportance(ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND)
+        receive(MessagingManager.DND_MODE_ON)
+        assertNull(openedScreen())
     }
 
     @Test

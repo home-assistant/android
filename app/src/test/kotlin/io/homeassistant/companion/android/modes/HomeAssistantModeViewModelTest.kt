@@ -162,6 +162,37 @@ class HomeAssistantModeViewModelTest {
     }
 
     @Test
+    fun `Given the access lost meanwhile when the switch is turned off then an error is shown`() = runTest {
+        added = true
+        viewModel.onForegroundUnlocked()
+        coEvery { modeManager.remove() } returns false
+        coEvery { modeManager.getState() } returns null
+
+        assertEquals(
+            Action.ShowMessage(commonR.string.home_assistant_mode_remove_failed),
+            viewModel.onToggle(add = false),
+        )
+    }
+
+    @Test
+    fun `Given a return without access cut short when the access is granted later then the discarded change is not made`() = runTest {
+        requestAccess()
+        val reading = CompletableDeferred<Unit>()
+        coEvery { modeManager.getState() } coAnswers {
+            reading.complete(Unit)
+            awaitCancellation()
+        } andThenAnswer { HomeAssistantModeManager.State(added = added, enabled = added, active = false) }
+
+        val firstReturn = launch { viewModel.onForegroundUnlocked() }
+        reading.await()
+        firstReturn.cancelAndJoin()
+        hasAccess = true
+        viewModel.onForegroundUnlocked()
+
+        coVerify(exactly = 0) { modeManager.add() }
+    }
+
+    @Test
     fun `Given Android kept the mode when the switch is turned off then the state stays on and an error is shown`() = runTest {
         added = true
         coEvery { modeManager.remove() } returns false

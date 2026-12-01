@@ -135,7 +135,7 @@ class HomeAssistantModeManagerTest {
     }
 
     @Test
-    fun `Given a work profile when adding then mode is not supported or added`() = runTest(testDispatcher) {
+    fun `Given a profile such as a work profile when adding then mode is not supported or added`() = runTest(testDispatcher) {
         val userManager = mockk<UserManager> { every { isProfile } returns true }
         every { context.getSystemService(Context.USER_SERVICE) } returns userManager
         createMode()
@@ -235,7 +235,7 @@ class HomeAssistantModeManagerTest {
     }
 
     @Test
-    fun `Given Do Not Disturb access revoked while using the mode then failure is handled`() = runTest(testDispatcher) {
+    fun `Given Do Not Disturb access just revoked when using the mode then failure is handled`() = runTest(testDispatcher) {
         every { notificationManager.automaticZenRules } throws SecurityException("No access")
 
         assertFalse(homeAssistantModeManager.add())

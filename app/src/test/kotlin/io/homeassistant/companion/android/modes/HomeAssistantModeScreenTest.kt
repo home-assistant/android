@@ -72,7 +72,7 @@ class HomeAssistantModeScreenTest {
     )
 
     @Test
-    fun `Given the mode not read yet then the switch is not shown`() {
+    fun `Given the mode not read yet when the screen is shown then the switch is not`() {
         show(UiState.Loading)
 
         modeSwitch().assertDoesNotExist()
@@ -88,7 +88,7 @@ class HomeAssistantModeScreenTest {
     }
 
     @Test
-    fun `Given the switch then its label and state are one switch for accessibility services`() {
+    fun `Given the switch when accessibility services read it then its label and state are one switch`() {
         show(content(checked = true))
 
         composeTestRule.onAllNodes(isToggleable()).assertCountEquals(1)
@@ -123,7 +123,7 @@ class HomeAssistantModeScreenTest {
     }
 
     @Test
-    fun `Given no access then the switch says that turning it on grants it`() {
+    fun `Given no access when the screen is shown then the switch says that turning it on grants it`() {
         show(UiState.Content(checked = false, summary = commonR.string.home_assistant_mode_summary_no_access))
 
         composeTestRule.onNodeWithText(

@@ -77,9 +77,10 @@ internal class HomeAssistantModeViewModel @Inject constructor(
                 applyChange(pending)
             }
         } else {
-            refreshDisplay()
-            // Not reached, so the request is kept, if the screen left the foreground before the access was read
+            // The user came back without granting the access. Not reached, so the request is kept, if the screen
+            // left the foreground before the access was read.
             savedStateHandle.remove<Boolean>(PENDING_MODE_CHANGE)
+            refreshDisplay()
             null
         }
     }
@@ -108,9 +109,9 @@ internal class HomeAssistantModeViewModel @Inject constructor(
 
     private suspend fun applyChange(add: Boolean): Action? {
         val changed = if (add) modeManager.add() else modeManager.remove()
-        refreshDisplay()
-        // Not a failure if the mode ended up as asked, for example removed in Android at the same moment
-        if (changed || (_uiState.value as? UiState.Content)?.checked == add) return null
+        val state = refreshDisplay()
+        // Not a failure if Android says the mode ended up as asked, for example removed there at the same moment
+        if (changed || state?.added == add) return null
         val message = if (add) {
             commonR.string.home_assistant_mode_add_failed
         } else {
@@ -119,7 +120,8 @@ internal class HomeAssistantModeViewModel @Inject constructor(
         return Action.ShowMessage(message)
     }
 
-    private suspend fun refreshDisplay() {
+    /** @return the state the switch now shows, `null` if it could not be read */
+    private suspend fun refreshDisplay(): HomeAssistantModeManager.State? {
         val state = modeManager.getState()
         val hasAccess = state != null || modeManager.hasAccess()
         _uiState.value = UiState.Content(
@@ -130,5 +132,6 @@ internal class HomeAssistantModeViewModel @Inject constructor(
                 commonR.string.home_assistant_mode_summary_no_access
             },
         )
+        return state
     }
 }

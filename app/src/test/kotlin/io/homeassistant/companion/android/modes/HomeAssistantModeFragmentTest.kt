@@ -169,7 +169,8 @@ class HomeAssistantModeFragmentTest {
             shadowOf(settings.get()).nextStartedActivity?.action,
         )
 
-        settings.pause().stop()
+        // Android's settings take the window focus, which only comes back after the settings are resumed
+        settings.pause().windowFocusChanged(false).stop()
         hasAccess = true
         settings.restart().resume()
         idle()
@@ -241,6 +242,20 @@ class HomeAssistantModeFragmentTest {
     }
 
     @Test
+    fun `Given a pause that leaves the window focused when the settings resume then the switch is available again`() {
+        hasAccess = true
+        val settings = launch()
+        modeSwitch().assertIsEnabled()
+
+        settings.pause()
+        idle()
+        settings.resume()
+        idle()
+
+        modeSwitch().assertIsEnabled()
+    }
+
+    @Test
     fun `Given the app locked when the Modes screen opens then the switch is unavailable`() {
         coEvery { appLockStateManager.isAppLocked(any()) } returns true
         launch()
@@ -254,7 +269,7 @@ class HomeAssistantModeFragmentTest {
         val settings = launch()
         modeSwitch().performClick()
         idle()
-        settings.pause().stop().restart().resume()
+        settings.pause().windowFocusChanged(false).stop().restart().resume()
         idle()
         hasAccess = true
 

@@ -185,6 +185,8 @@ class SettingsActivity : BaseActivity() {
             setRecentsScreenshotProtection(isAppLockEnabled())
             blurView.setBlurEnabled(isAppLocked())
         }
+        // No focus change follows a pause that kept the focus, or a relaunch that kept the window
+        if (hasWindowFocus()) onWindowFocusChanged(true)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -269,7 +271,7 @@ class SettingsActivity : BaseActivity() {
         serverFragment?.let { viewModel.setAppActive((it as ServerSettingsFragment).getServerId(), active) }
         viewModel.setAppActive(ServerManager.SERVER_ID_ACTIVE, active)
         // An unlock can arrive after the user left the settings again, or before the window has the focus back, where
-        // it waits for the check that the focus starts. The focus can come before the settings are resumed.
+        // it waits for the check that the focus starts. That check can end before the settings count as resumed.
         viewModel.setUnlockedInForeground(
             active && hasWindowFocus() && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
         )
