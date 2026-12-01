@@ -3,6 +3,7 @@ package io.homeassistant.companion.android.changelog
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.frontend.navigation.WidgetType
 import io.homeassistant.companion.android.sensors.FoldableSensorManager
+import io.homeassistant.companion.android.sensors.HealthConnectSensorManager
 import io.homeassistant.companion.android.settings.SettingsActivity
 
 /**
@@ -36,6 +37,22 @@ internal val currentChangelog = Changelog(
             action = ChangelogAction.OpenSensor(FoldableSensorManager.hingeStatus.id),
         ),
         ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_progress_style_notifications,
+            platforms = setOf(ChangelogPlatform.APP),
+            action = ChangelogAction.OpenUrl(
+                "https://companion.home-assistant.io/docs/notifications/notifications-basic#styling-the-progress-bar",
+            ),
+        ),
+        ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_thermostat_tile_power,
+            platforms = setOf(ChangelogPlatform.WEAR),
+        ),
+        ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_total_active_calories_burned,
+            platforms = setOf(ChangelogPlatform.APP),
+            action = ChangelogAction.OpenSensor(HealthConnectSensorManager.totalActiveCaloriesBurned.id),
+        ),
+        ChangelogEntry(
             contentRes = commonR.string.changelog_entry_home_assistant_mode,
             platforms = setOf(ChangelogPlatform.APP),
             // Removed on devices without Modes, also cars, by ChangelogViewModel.withoutModeAction: remove that
@@ -43,7 +60,13 @@ internal val currentChangelog = Changelog(
             action = ChangelogAction.OpenSettings(SettingsActivity.Deeplink.HomeAssistantMode),
         ),
     ),
-    improved = listOf(),
+    improved = listOf(
+        ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_thread_store,
+            platforms = setOf(ChangelogPlatform.APP),
+            requiresFlavor = ChangelogFlavor.FULL,
+        ),
+    ),
     fixed = listOf(
         ChangelogEntry(
             contentRes = commonR.string.changelog_entry_fix_media_player_widget,

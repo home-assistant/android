@@ -99,6 +99,7 @@ import io.homeassistant.companion.android.loading.LoadingScreen
 import io.homeassistant.companion.android.onboarding.locationforsecureconnection.LocationForSecureConnectionScreen
 import io.homeassistant.companion.android.onboarding.locationforsecureconnection.LocationForSecureConnectionViewModel
 import io.homeassistant.companion.android.onboarding.locationforsecureconnection.LocationForSecureConnectionViewModelFactory
+import io.homeassistant.companion.android.util.HAWebViewClient
 import io.homeassistant.companion.android.util.compose.HAPreviews
 import io.homeassistant.companion.android.util.compose.media.player.HAMediaPlayer
 import io.homeassistant.companion.android.util.compose.webview.HAWebView
@@ -300,7 +301,11 @@ internal fun FrontendScreenContent(
         onScreenStartedChanged = onScreenStartedChanged,
     )
 
-    FrontendScreenHandlers(pendingPermissionRequest = pendingPermissionRequest, pendingDialog = pendingDialog)
+    FrontendScreenHandlers(
+        pendingPermissionRequest = pendingPermissionRequest,
+        pendingDialog = pendingDialog,
+        onOpenExternalLink = onOpenExternalLink,
+    )
 
     Box(modifier = modifier.fillMaxSize()) {
         // Always render WebView at base layer
@@ -356,13 +361,18 @@ internal fun FrontendScreenContent(
 }
 
 @Composable
-private fun FrontendScreenHandlers(pendingPermissionRequest: PermissionRequest?, pendingDialog: FrontendDialog?) {
+private fun FrontendScreenHandlers(
+    pendingPermissionRequest: PermissionRequest?,
+    pendingDialog: FrontendDialog?,
+    onOpenExternalLink: suspend (Uri) -> Unit,
+) {
     PendingPermissionHandler(
         pendingRequest = pendingPermissionRequest,
     )
 
     PendingDialogHandler(
         pendingDialog = pendingDialog,
+        onOpenExternalLink = onOpenExternalLink,
     )
 }
 
@@ -740,7 +750,11 @@ private fun WebViewEffects(
 ) {
     if (webView != null) {
         LaunchedEffect(webView, url) {
-            webView.webViewClient = getWebViewClient()
+            val webViewClient = getWebViewClient()
+            webView.webViewClient = webViewClient
+            // Every listener must be registered before loadUrl to avoid a native crash.
+            // See https://issues.chromium.org/issues/573671233.
+            if (webViewClient is HAWebViewClient) webViewClient.historyObserver?.observe(webView)
             frontendJsCallback.attachToWebView(webView)
             // Must run after the WebViewClient is set and before loadUrl, see
             // FrontendViewModel.prepareUrlLoad.
