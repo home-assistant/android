@@ -3,7 +3,6 @@ package io.homeassistant.companion.android.util
 import androidx.annotation.VisibleForTesting
 import kotlin.time.Clock
 import kotlin.time.Duration
-import kotlin.time.ExperimentalTime
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -27,7 +26,6 @@ fun <T> Flow<T>.throttleLatest(delayMillis: Long): Flow<T> = this
         delay(delayMillis)
     }
 
-@OptIn(ExperimentalTime::class)
 @VisibleForTesting
 internal fun <T> Flow<T>.delayFirstThrottle(delayDuration: Duration, clock: Clock = Clock.System): Flow<T> =
     channelFlow {
@@ -86,7 +84,6 @@ internal fun <T> Flow<T>.delayFirstThrottle(delayDuration: Duration, clock: Cloc
  *
  * @param delayDuration The duration to delay before emitting the first (latest) item.
  */
-@OptIn(ExperimentalTime::class)
 fun <T> Flow<T>.delayFirstThrottle(delayDuration: Duration): Flow<T> {
     return delayFirstThrottle(delayDuration, Clock.System)
 }

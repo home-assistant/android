@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 57,
-    "identityHash": "4ecd9fd643646d1a59cec82cc23bddf4",
+    "identityHash": "42147b1378212e6a0a98667928658b84",
     "entities": [
       {
         "tableName": "sensor_attributes",
@@ -886,7 +886,7 @@
       },
       {
         "tableName": "thermostat_tiles",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `entity_id` TEXT, `refresh_interval` INTEGER, `target_temperature` REAL, `show_entity_name` INTEGER, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `entity_id` TEXT, `refresh_interval` INTEGER, `target_temperature` REAL, `target_temperature_at` INTEGER, `show_entity_name` INTEGER, `show_power_button` INTEGER, `presumed_power_on` INTEGER, `presumed_power_at` INTEGER, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -910,36 +910,28 @@
             "affinity": "REAL"
           },
           {
+            "fieldPath": "targetTemperatureAt",
+            "columnName": "target_temperature_at",
+            "affinity": "INTEGER"
+          },
+          {
             "fieldPath": "showEntityName",
             "columnName": "show_entity_name",
             "affinity": "INTEGER"
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "id"
-          ]
-        }
-      },
-      {
-        "tableName": "todo_list_tiles",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `entity_id` TEXT, `refresh_interval` INTEGER, PRIMARY KEY(`id`))",
-        "fields": [
-          {
-            "fieldPath": "id",
-            "columnName": "id",
-            "affinity": "INTEGER",
-            "notNull": true
           },
           {
-            "fieldPath": "entityId",
-            "columnName": "entity_id",
-            "affinity": "TEXT"
+            "fieldPath": "showPowerButton",
+            "columnName": "show_power_button",
+            "affinity": "INTEGER"
           },
           {
-            "fieldPath": "refreshInterval",
-            "columnName": "refresh_interval",
+            "fieldPath": "presumedPowerOn",
+            "columnName": "presumed_power_on",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "presumedPowerAt",
+            "columnName": "presumed_power_at",
             "affinity": "INTEGER"
           }
         ],
@@ -1210,7 +1202,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '4ecd9fd643646d1a59cec82cc23bddf4')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '42147b1378212e6a0a98667928658b84')"
     ]
   }
 }
