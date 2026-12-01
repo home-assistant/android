@@ -9,6 +9,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.net.Uri
+import android.os.UserManager
 import android.service.notification.Condition
 import androidx.test.core.app.ApplicationProvider
 import dagger.hilt.android.testing.HiltTestApplication
@@ -28,6 +29,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 private const val MODE_ID = "mode-id"
@@ -127,6 +129,16 @@ class HomeAssistantModeManagerTest {
     @Test
     fun `Given device where modes are not managed by the user when adding then mode is not supported or added`() = runTest(testDispatcher) {
         every { notificationManager.areAutomaticZenRulesUserManaged() } returns false
+
+        assertFalse(homeAssistantModeManager.isSupported())
+        assertFalse(homeAssistantModeManager.add())
+        verify(exactly = 0) { notificationManager.addAutomaticZenRule(any()) }
+    }
+
+    @Test
+    fun `Given a work profile when adding then mode is not supported or added`() = runTest(testDispatcher) {
+        shadowOf(context.getSystemService(UserManager::class.java)).setManagedProfile(true)
+        createMode()
 
         assertFalse(homeAssistantModeManager.isSupported())
         assertFalse(homeAssistantModeManager.add())

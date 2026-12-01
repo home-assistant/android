@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -15,6 +16,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -34,6 +38,7 @@ import io.homeassistant.companion.android.common.compose.theme.HARadius
 import io.homeassistant.companion.android.common.compose.theme.HATextStyle
 import io.homeassistant.companion.android.common.compose.theme.HAThemeForPreview
 import io.homeassistant.companion.android.common.compose.theme.LocalHAColorScheme
+import io.homeassistant.companion.android.util.safeBottomPaddingValues
 import io.homeassistant.companion.android.util.safeBottomWindowInsets
 
 /**
@@ -41,28 +46,43 @@ import io.homeassistant.companion.android.util.safeBottomWindowInsets
  *
  * @param uiState what to show
  * @param enabled whether the switch can be used at all, `false` while the settings are locked
+ * @param snackbarHostState shows the messages about a change that failed
  * @param onToggle called with the requested state when the user uses the switch
  */
 @Composable
 internal fun HomeAssistantModeScreen(
     uiState: HomeAssistantModeViewModel.UiState,
     enabled: Boolean,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     onToggle: (Boolean) -> Unit,
 ) {
-    val modifier = Modifier.fillMaxSize().windowInsetsPadding(safeBottomWindowInsets(applyHorizontal = false))
-    when (uiState) {
-        HomeAssistantModeViewModel.UiState.Loading ->
-            Box(modifier = modifier, contentAlignment = Alignment.Center) { HALoading() }
+    Scaffold(
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.padding(safeBottomPaddingValues(applyHorizontal = false)),
+            )
+        },
+        contentWindowInsets = WindowInsets(),
+    ) { contentPadding ->
+        val modifier = Modifier
+            .padding(contentPadding)
+            .fillMaxSize()
+            .windowInsetsPadding(safeBottomWindowInsets(applyHorizontal = false))
+        when (uiState) {
+            HomeAssistantModeViewModel.UiState.Loading ->
+                Box(modifier = modifier, contentAlignment = Alignment.Center) { HALoading() }
 
-        is HomeAssistantModeViewModel.UiState.Content ->
-            Column(modifier = modifier.verticalScroll(rememberScrollState()).padding(HADimens.SPACE4)) {
-                ModeSwitch(
-                    checked = uiState.checked,
-                    summary = uiState.summary,
-                    enabled = enabled && !uiState.updating,
-                    onToggle = onToggle,
-                )
-            }
+            is HomeAssistantModeViewModel.UiState.Content ->
+                Column(modifier = modifier.verticalScroll(rememberScrollState()).padding(HADimens.SPACE4)) {
+                    ModeSwitch(
+                        checked = uiState.checked,
+                        summary = uiState.summary,
+                        enabled = enabled && !uiState.updating,
+                        onToggle = onToggle,
+                    )
+                }
+        }
     }
 }
 
@@ -92,7 +112,7 @@ private fun ModeSwitch(checked: Boolean, @StringRes summary: Int, enabled: Boole
                     text = stringResource(commonR.string.home_assistant_mode_title),
                     modifier = Modifier.weight(1f),
                     style = HATextStyle.Body,
-                    color = colors.colorTextPrimary,
+                    color = if (enabled) colors.colorTextPrimary else colors.colorTextDisabled,
                     textAlign = TextAlign.Start,
                 )
                 HASwitch(

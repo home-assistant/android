@@ -11,6 +11,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -95,23 +96,49 @@ class HomeAssistantModeViewModelTest {
     }
 
     @Test
-    fun `Given an unfinished pending change when settings leave the foreground then the change can be retried`() = runTest {
+    fun `Given a pending change that Android is making when settings leave the foreground then it is finished and not made again`() = runTest {
         requestAccess()
         hasAccess = true
         val adding = CompletableDeferred<Unit>()
         val addResult = CompletableDeferred<Boolean>()
         coEvery { modeManager.add() } coAnswers {
             adding.complete(Unit)
-            addResult.await()
-        } andThenAnswer { true.also { added = true } }
+            addResult.await().also { added = it }
+        }
 
         val firstResume = launch { viewModel.onForegroundUnlocked() }
         adding.await()
-        firstResume.cancelAndJoin()
-        viewModel.onForegroundUnlocked()
+        assertEquals(NO_ACCESS.copy(updating = true), viewModel.uiState.value)
+        firstResume.cancel()
+        addResult.complete(true)
+        firstResume.join()
+        assertEquals(ADDED, viewModel.uiState.value)
+
+        // The user removes the mode in Android before coming back
+        added = false
         viewModel.onForegroundUnlocked()
 
-        coVerify(exactly = 2) { modeManager.add() }
+        coVerify(exactly = 1) { modeManager.add() }
+        assertEquals(NOT_ADDED, viewModel.uiState.value)
+    }
+
+    @Test
+    fun `Given a pending change not started yet when settings leave the foreground then it is made on return`() = runTest {
+        requestAccess()
+        hasAccess = true
+        val checking = CompletableDeferred<Unit>()
+        coEvery { modeManager.hasAccess() } coAnswers {
+            checking.complete(Unit)
+            awaitCancellation()
+        } andThenAnswer { hasAccess }
+
+        val firstResume = launch { viewModel.onForegroundUnlocked() }
+        checking.await()
+        firstResume.cancelAndJoin()
+        coVerify(exactly = 0) { modeManager.add() }
+        viewModel.onForegroundUnlocked()
+
+        coVerify(exactly = 1) { modeManager.add() }
         assertEquals(ADDED, viewModel.uiState.value)
     }
 
@@ -122,6 +149,19 @@ class HomeAssistantModeViewModelTest {
 
         assertEquals(Action.ShowMessage(commonR.string.home_assistant_mode_add_failed), viewModel.onToggle(add = true))
         assertEquals(NOT_ADDED, viewModel.uiState.value)
+    }
+
+    @Test
+    fun `Given Android kept the mode when the switch is turned off then the state stays on and an error is shown`() = runTest {
+        added = true
+        coEvery { modeManager.remove() } returns false
+        viewModel.onForegroundUnlocked()
+
+        assertEquals(
+            Action.ShowMessage(commonR.string.home_assistant_mode_remove_failed),
+            viewModel.onToggle(add = false),
+        )
+        assertEquals(ADDED, viewModel.uiState.value)
     }
 
     private suspend fun requestAccess() {

@@ -52,6 +52,23 @@ class HomeAssistantModeScreenScreenshotTest {
     @PreviewTest
     @HAPreviews
     @Composable
+    fun `Modes settings while the mode is being changed`() {
+        HAThemeForPreview {
+            HomeAssistantModeScreen(
+                uiState = HomeAssistantModeViewModel.UiState.Content(
+                    checked = true,
+                    summary = commonR.string.home_assistant_mode_summary,
+                    updating = true,
+                ),
+                enabled = true,
+                onToggle = {},
+            )
+        }
+    }
+
+    @PreviewTest
+    @HAPreviews
+    @Composable
     fun `Modes settings without access`() {
         HAThemeForPreview {
             HomeAssistantModeScreen(

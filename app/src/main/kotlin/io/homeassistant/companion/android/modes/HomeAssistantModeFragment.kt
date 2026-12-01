@@ -7,6 +7,8 @@ import android.provider.Settings
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
@@ -17,7 +19,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import com.google.android.material.snackbar.Snackbar
 import dagger.hilt.android.AndroidEntryPoint
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.compose.theme.HATheme
@@ -34,6 +35,7 @@ class HomeAssistantModeFragment : Fragment() {
     private val settingsViewModel: SettingsViewModel by activityViewModels()
     private val viewModel: HomeAssistantModeViewModel by viewModels()
     private var changeJob: Job? = null
+    private val snackbarHostState = SnackbarHostState()
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View =
         ComposeView(requireContext()).apply {
@@ -45,6 +47,7 @@ class HomeAssistantModeFragment : Fragment() {
                     HomeAssistantModeScreen(
                         uiState = uiState,
                         enabled = unlocked,
+                        snackbarHostState = snackbarHostState,
                         onToggle = ::onToggle,
                     )
                 }
@@ -96,8 +99,10 @@ class HomeAssistantModeFragment : Fragment() {
     private fun showAction(action: HomeAssistantModeViewModel.Action?) {
         when (action) {
             HomeAssistantModeViewModel.Action.RequestAccess -> openAccessSettings()
-            is HomeAssistantModeViewModel.Action.ShowMessage -> view?.let {
-                if (isResumed) Snackbar.make(it, action.message, Snackbar.LENGTH_LONG).show()
+            is HomeAssistantModeViewModel.Action.ShowMessage -> if (isResumed) {
+                viewLifecycleOwner.lifecycleScope.launch {
+                    snackbarHostState.showSnackbar(getString(action.message), duration = SnackbarDuration.Long)
+                }
             }
             null -> Unit
         }

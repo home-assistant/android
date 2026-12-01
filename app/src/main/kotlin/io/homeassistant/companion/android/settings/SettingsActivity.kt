@@ -268,8 +268,11 @@ class SettingsActivity : BaseActivity() {
         val serverFragment = supportFragmentManager.findFragmentByTag(ServerSettingsFragment.TAG)
         serverFragment?.let { viewModel.setAppActive((it as ServerSettingsFragment).getServerId(), active) }
         viewModel.setAppActive(ServerManager.SERVER_ID_ACTIVE, active)
-        // The check that the app is unlocked can end after the user left the settings again
-        viewModel.setUnlockedInForeground(active && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+        // The check that the app is unlocked can end after the user left the settings again. An unlock that arrives
+        // before the window has the focus back waits for the check that the focus starts.
+        viewModel.setUnlockedInForeground(
+            active && hasWindowFocus() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED),
+        )
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {

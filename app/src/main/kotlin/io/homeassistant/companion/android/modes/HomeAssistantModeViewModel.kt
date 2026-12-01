@@ -7,12 +7,14 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.modes.HomeAssistantModeManager
 import javax.inject.Inject
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 private const val PENDING_MODE_CHANGE = "pending_mode_change"
 
@@ -62,12 +64,16 @@ internal class HomeAssistantModeViewModel @Inject constructor(
         if (!supported) return@withLock null
         val pending = savedStateHandle.get<Boolean>(PENDING_MODE_CHANGE)
         val action = if (pending != null && modeManager.hasAccess()) {
-            applyChange(pending)
+            // Android finishes a change it has started, so a screen that leaves must not keep the request for it
+            withContext(NonCancellable) {
+                _uiState.update { (it as? UiState.Content)?.copy(updating = true) ?: it }
+                applyChange(pending)
+            }
         } else {
             refreshDisplay()
             null
         }
-        // Keep the request if the screen left the foreground before the change finished.
+        // Not reached, so the request is kept, if the screen left the foreground before the change started
         savedStateHandle.remove<Boolean>(PENDING_MODE_CHANGE)
         action
     }
