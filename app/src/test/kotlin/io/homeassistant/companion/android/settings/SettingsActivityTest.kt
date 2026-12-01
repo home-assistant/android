@@ -360,6 +360,7 @@ class SettingsActivityTest {
     }
 
     @Test
+    @Config(sdk = [Build.VERSION_CODES.S])
     fun `Given a check of the app lock setting cancelled by leaving when it answers off then the settings are still hidden`() {
         appLocked = false
         val settings = launch()
@@ -382,6 +383,11 @@ class SettingsActivityTest {
         shadowOf(Looper.getMainLooper()).idle()
 
         assertFalse(setting.isImportantForAccessibility)
+        // Nor did the cancelled read take the settings back into the Recents screenshot
+        assertEquals(
+            WindowManager.LayoutParams.FLAG_SECURE,
+            settings.get().window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE,
+        )
     }
 
     @Test
