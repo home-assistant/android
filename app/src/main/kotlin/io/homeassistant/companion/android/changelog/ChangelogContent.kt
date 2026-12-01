@@ -42,6 +42,10 @@ internal val currentChangelog = Changelog(
                 "https://companion.home-assistant.io/docs/notifications/notifications-basic#styling-the-progress-bar",
             ),
         ),
+        ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_thermostat_tile_power,
+            platforms = setOf(ChangelogPlatform.WEAR),
+        ),
     ),
     improved = listOf(
         ChangelogEntry(
