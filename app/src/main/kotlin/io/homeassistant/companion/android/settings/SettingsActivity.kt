@@ -343,13 +343,10 @@ class SettingsActivity : BaseActivity() {
         if (!settingsBlock.blocked || event.keyCode == KeyEvent.KEYCODE_BACK) {
             return super.dispatchKeyEvent(event)
         }
-        // The focus stays where it is, so keys must not reach it. System keys such as volume and media are left to
-        // Android, except Menu, which would open the toolbar's menu.
+        // The focus stays where it is, so keys must not reach it. A key that is taken here is not tried as a shortcut
+        // either. System keys such as volume and media are left to Android, except Menu, which would open the
+        // toolbar's menu.
         return !event.isSystem || event.keyCode == KeyEvent.KEYCODE_MENU
-    }
-
-    override fun dispatchKeyShortcutEvent(event: KeyEvent): Boolean {
-        return settingsBlock.blocked || super.dispatchKeyShortcutEvent(event)
     }
 
     private fun settingsActivityAuthenticationResult(result: AuthenticationResult) {

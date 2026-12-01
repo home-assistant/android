@@ -609,34 +609,20 @@ class SettingsActivityTest {
     }
 
     @Test
-    fun `Given a focused view when a shortcut arrives then only an unlocked window delivers it`() {
+    fun `Given a keyboard shortcut when its key is pressed then only unlocked settings leave it to Android`() {
         appLocked = false
         val settings = launch()
-        val activity = settings.get()
-        var received = false
-        val view = object : View(activity) {
-            override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean {
-                received = true
-                return true
-            }
-        }
-        view.isFocusableInTouchMode = true
-        activity.findViewById<ViewGroup>(R.id.content_full_screen).addView(view)
-        shadowOf(Looper.getMainLooper()).idle()
-        assertTrue(view.requestFocus())
-        val shortcut = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_K)
+        val callback = settings.get().window.callback
+        val now = SystemClock.uptimeMillis()
+        val shortcut = KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_K, 0, KeyEvent.META_CTRL_ON)
+        // Android tries a key as a shortcut only when nothing took it as a key
+        assertFalse(callback.dispatchKeyEvent(shortcut))
 
         appLocked = true
         settings.pause().resume()
         shadowOf(Looper.getMainLooper()).idle()
-        assertTrue(activity.window.callback.dispatchKeyShortcutEvent(shortcut))
-        assertFalse(received)
 
-        appLocked = false
-        settings.windowFocusChanged(true)
-        shadowOf(Looper.getMainLooper()).idle()
-        assertTrue(activity.window.callback.dispatchKeyShortcutEvent(shortcut))
-        assertTrue(received)
+        assertTrue(callback.dispatchKeyEvent(shortcut))
     }
 
     @Test
