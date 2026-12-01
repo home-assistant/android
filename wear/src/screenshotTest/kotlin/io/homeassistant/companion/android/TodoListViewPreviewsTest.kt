@@ -2,6 +2,7 @@ package io.homeassistant.companion.android
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import com.android.tools.screenshot.PreviewTest
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
 import io.homeassistant.companion.android.database.wear.CachedTodoList
@@ -9,9 +10,18 @@ import io.homeassistant.companion.android.home.TodoListViewModel
 import io.homeassistant.companion.android.home.views.TodoListView
 import io.homeassistant.companion.android.home.views.TodoListsView
 
-// A tall screen so the whole scrolling list is rendered, a round watch face only shows its first rows
-private const val PREVIEW_WIDTH_DP = 227
-private const val PREVIEW_HEIGHT_DP = 600
+// A round screen larger than a watch, so the whole scrolling list is rendered,
+// a real watch face only shows its first rows
+private const val ROUND_DEVICE = "spec:width=460dp,height=460dp,isRound=true,dpi=320"
+
+// The list starts at its title, near the top of the screen, instead of with its second row in the middle
+private const val TITLE_SCROLL_OFFSET_PX = 330
+
+@Composable
+private fun titleAtTop() = rememberScalingLazyListState(
+    initialCenterItemIndex = 0,
+    initialCenterItemScrollOffset = TITLE_SCROLL_OFFSET_PX,
+)
 
 class TodoListViewPreviewsTest {
 
@@ -19,12 +29,7 @@ class TodoListViewPreviewsTest {
     private val chores = CachedTodoList(serverId = 1, entityId = "todo.chores", name = "Chores")
 
     @PreviewTest
-    @Preview(
-        widthDp = PREVIEW_WIDTH_DP,
-        heightDp = PREVIEW_HEIGHT_DP,
-        showBackground = true,
-        backgroundColor = 0xFF000000,
-    )
+    @Preview(device = ROUND_DEVICE, showBackground = true, backgroundColor = 0xFF000000)
     @Composable
     private fun PreviewTodoListsView() {
         TodoListsView(
@@ -32,16 +37,12 @@ class TodoListViewPreviewsTest {
             status = TodoListViewModel.ListsStatus.Loaded,
             onSelectList = {},
             onRetry = {},
+            listState = titleAtTop(),
         )
     }
 
     @PreviewTest
-    @Preview(
-        widthDp = PREVIEW_WIDTH_DP,
-        heightDp = PREVIEW_HEIGHT_DP,
-        showBackground = true,
-        backgroundColor = 0xFF000000,
-    )
+    @Preview(device = ROUND_DEVICE, showBackground = true, backgroundColor = 0xFF000000)
     @Composable
     private fun PreviewTodoListsViewError() {
         TodoListsView(
@@ -49,16 +50,12 @@ class TodoListViewPreviewsTest {
             status = TodoListViewModel.ListsStatus.Error,
             onSelectList = {},
             onRetry = {},
+            listState = titleAtTop(),
         )
     }
 
     @PreviewTest
-    @Preview(
-        widthDp = PREVIEW_WIDTH_DP,
-        heightDp = PREVIEW_HEIGHT_DP,
-        showBackground = true,
-        backgroundColor = 0xFF000000,
-    )
+    @Preview(device = ROUND_DEVICE, showBackground = true, backgroundColor = 0xFF000000)
     @Composable
     private fun PreviewTodoListWithCompletedItems() {
         TodoListView(
@@ -76,16 +73,12 @@ class TodoListViewPreviewsTest {
             onRemoveItem = {},
             onClearCompleted = {},
             onRetry = {},
+            listState = titleAtTop(),
         )
     }
 
     @PreviewTest
-    @Preview(
-        widthDp = PREVIEW_WIDTH_DP,
-        heightDp = PREVIEW_HEIGHT_DP,
-        showBackground = true,
-        backgroundColor = 0xFF000000,
-    )
+    @Preview(device = ROUND_DEVICE, showBackground = true, backgroundColor = 0xFF000000)
     @Composable
     private fun PreviewTodoListCompletedExpanded() {
         TodoListView(
@@ -103,16 +96,12 @@ class TodoListViewPreviewsTest {
             onClearCompleted = {},
             onRetry = {},
             initiallyShowCompleted = true,
+            listState = titleAtTop(),
         )
     }
 
     @PreviewTest
-    @Preview(
-        widthDp = PREVIEW_WIDTH_DP,
-        heightDp = PREVIEW_HEIGHT_DP,
-        showBackground = true,
-        backgroundColor = 0xFF000000,
-    )
+    @Preview(device = ROUND_DEVICE, showBackground = true, backgroundColor = 0xFF000000)
     @Composable
     private fun PreviewTodoListOffline() {
         TodoListView(
@@ -127,16 +116,12 @@ class TodoListViewPreviewsTest {
             onRemoveItem = {},
             onClearCompleted = {},
             onRetry = {},
+            listState = titleAtTop(),
         )
     }
 
     @PreviewTest
-    @Preview(
-        widthDp = PREVIEW_WIDTH_DP,
-        heightDp = PREVIEW_HEIGHT_DP,
-        showBackground = true,
-        backgroundColor = 0xFF000000,
-    )
+    @Preview(device = ROUND_DEVICE, showBackground = true, backgroundColor = 0xFF000000)
     @Composable
     private fun PreviewTodoListPendingChanges() {
         TodoListView(
@@ -155,16 +140,12 @@ class TodoListViewPreviewsTest {
             onRemoveItem = {},
             onClearCompleted = {},
             onRetry = {},
+            listState = titleAtTop(),
         )
     }
 
     @PreviewTest
-    @Preview(
-        widthDp = PREVIEW_WIDTH_DP,
-        heightDp = PREVIEW_HEIGHT_DP,
-        showBackground = true,
-        backgroundColor = 0xFF000000,
-    )
+    @Preview(device = ROUND_DEVICE, showBackground = true, backgroundColor = 0xFF000000)
     @Composable
     private fun PreviewTodoListEmpty() {
         TodoListView(
@@ -175,16 +156,12 @@ class TodoListViewPreviewsTest {
             onRemoveItem = {},
             onClearCompleted = {},
             onRetry = {},
+            listState = titleAtTop(),
         )
     }
 
     @PreviewTest
-    @Preview(
-        widthDp = PREVIEW_WIDTH_DP,
-        heightDp = PREVIEW_HEIGHT_DP,
-        showBackground = true,
-        backgroundColor = 0xFF000000,
-    )
+    @Preview(device = ROUND_DEVICE, showBackground = true, backgroundColor = 0xFF000000)
     @Composable
     private fun PreviewTodoListLoadError() {
         TodoListView(
@@ -195,6 +172,7 @@ class TodoListViewPreviewsTest {
             onRemoveItem = {},
             onClearCompleted = {},
             onRetry = {},
+            listState = titleAtTop(),
         )
     }
 }

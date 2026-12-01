@@ -18,7 +18,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
+import androidx.wear.compose.foundation.lazy.ScalingLazyListState
 import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.CheckboxButton
 import androidx.wear.compose.material3.CheckboxButtonColors
@@ -54,9 +56,10 @@ fun TodoListsView(
     status: TodoListViewModel.ListsStatus,
     onSelectList: (entityId: String) -> Unit,
     onRetry: () -> Unit,
+    listState: ScalingLazyListState = rememberScalingLazyListState(),
 ) {
     WearAppTheme {
-        ThemeLazyColumn {
+        ThemeLazyColumn(state = listState) {
             item { ListHeader(id = commonR.string.todo_lists) }
             if (lists.isEmpty()) {
                 item {
@@ -107,12 +110,13 @@ fun TodoListView(
     onClearCompleted: () -> Unit,
     onRetry: () -> Unit,
     initiallyShowCompleted: Boolean = false,
+    listState: ScalingLazyListState = rememberScalingLazyListState(),
 ) {
     var showCompleted by rememberSaveable { mutableStateOf(initiallyShowCompleted) }
     val (open, completed) = state.items.partition { it.status != TodoItem.COMPLETED_STATUS }
 
     WearAppTheme {
-        ThemeLazyColumn {
+        ThemeLazyColumn(state = listState) {
             item { ListHeader(listName) }
             statusItems(state, onRetry)
             items(open, key = { "open.${it.uid ?: it.summary}" }) { item ->
