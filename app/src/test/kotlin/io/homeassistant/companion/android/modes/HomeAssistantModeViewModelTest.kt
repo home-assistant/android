@@ -5,7 +5,7 @@ import app.cash.turbine.test
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.modes.HomeAssistantModeManager
 import io.homeassistant.companion.android.modes.HomeAssistantModeViewModel.Action
-import io.homeassistant.companion.android.modes.HomeAssistantModeViewModel.Display
+import io.homeassistant.companion.android.modes.HomeAssistantModeViewModel.UiState
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -18,9 +18,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 
-private val ADDED = Display(checked = true, summary = commonR.string.home_assistant_mode_summary)
-private val NOT_ADDED = Display(checked = false, summary = commonR.string.home_assistant_mode_summary)
-private val NO_ACCESS = Display(checked = false, summary = commonR.string.home_assistant_mode_summary_no_access)
+private val ADDED = UiState.Content(checked = true, summary = commonR.string.home_assistant_mode_summary)
+private val NOT_ADDED = UiState.Content(checked = false, summary = commonR.string.home_assistant_mode_summary)
+private val NO_ACCESS = UiState.Content(checked = false, summary = commonR.string.home_assistant_mode_summary_no_access)
 
 class HomeAssistantModeViewModelTest {
 
@@ -41,8 +41,8 @@ class HomeAssistantModeViewModelTest {
 
     @Test
     fun `Given access when the mode is added and removed then the switch shows the resulting state`() = runTest {
-        viewModel.display.test {
-            assertNull(awaitItem())
+        viewModel.uiState.test {
+            assertEquals(UiState.Loading, awaitItem())
             viewModel.onForegroundUnlocked()
             assertEquals(NOT_ADDED, awaitItem())
 
@@ -56,8 +56,8 @@ class HomeAssistantModeViewModelTest {
 
     @Test
     fun `Given no access when the settings reopen with access then the pending change runs once`() = runTest {
-        viewModel.display.test {
-            assertNull(awaitItem())
+        viewModel.uiState.test {
+            assertEquals(UiState.Loading, awaitItem())
             requestAccess()
             assertEquals(NO_ACCESS, expectMostRecentItem())
             assertNull(viewModel.onToggle(add = true))
@@ -69,7 +69,7 @@ class HomeAssistantModeViewModelTest {
             restored.onForegroundUnlocked()
 
             coVerify(exactly = 1) { modeManager.add() }
-            assertEquals(ADDED, restored.display.value)
+            assertEquals(ADDED, restored.uiState.value)
         }
     }
 
@@ -81,7 +81,7 @@ class HomeAssistantModeViewModelTest {
         viewModel.onForegroundUnlocked()
 
         coVerify(exactly = 0) { modeManager.add() }
-        assertEquals(NOT_ADDED, viewModel.display.value)
+        assertEquals(NOT_ADDED, viewModel.uiState.value)
     }
 
     @Test
@@ -112,7 +112,7 @@ class HomeAssistantModeViewModelTest {
         viewModel.onForegroundUnlocked()
 
         coVerify(exactly = 2) { modeManager.add() }
-        assertEquals(ADDED, viewModel.display.value)
+        assertEquals(ADDED, viewModel.uiState.value)
     }
 
     @Test
@@ -121,7 +121,7 @@ class HomeAssistantModeViewModelTest {
         viewModel.onForegroundUnlocked()
 
         assertEquals(Action.ShowMessage(commonR.string.home_assistant_mode_add_failed), viewModel.onToggle(add = true))
-        assertEquals(NOT_ADDED, viewModel.display.value)
+        assertEquals(NOT_ADDED, viewModel.uiState.value)
     }
 
     private suspend fun requestAccess() {

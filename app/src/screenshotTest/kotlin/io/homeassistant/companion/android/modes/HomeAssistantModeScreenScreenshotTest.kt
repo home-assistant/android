@@ -13,7 +13,7 @@ class HomeAssistantModeScreenScreenshotTest {
     @Composable
     fun `Modes settings is loading`() {
         HAThemeForPreview {
-            HomeAssistantModeScreen(display = null, enabled = true, onToggle = {})
+            HomeAssistantModeScreen(uiState = HomeAssistantModeViewModel.UiState.Loading, enabled = true, onToggle = {})
         }
     }
 
@@ -23,7 +23,7 @@ class HomeAssistantModeScreenScreenshotTest {
     fun `Modes settings with the mode not added`() {
         HAThemeForPreview {
             HomeAssistantModeScreen(
-                display = HomeAssistantModeViewModel.Display(
+                uiState = HomeAssistantModeViewModel.UiState.Content(
                     checked = false,
                     summary = commonR.string.home_assistant_mode_summary,
                 ),
@@ -39,7 +39,7 @@ class HomeAssistantModeScreenScreenshotTest {
     fun `Modes settings with the mode added`() {
         HAThemeForPreview {
             HomeAssistantModeScreen(
-                display = HomeAssistantModeViewModel.Display(
+                uiState = HomeAssistantModeViewModel.UiState.Content(
                     checked = true,
                     summary = commonR.string.home_assistant_mode_summary,
                 ),
@@ -55,7 +55,7 @@ class HomeAssistantModeScreenScreenshotTest {
     fun `Modes settings without access`() {
         HAThemeForPreview {
             HomeAssistantModeScreen(
-                display = HomeAssistantModeViewModel.Display(
+                uiState = HomeAssistantModeViewModel.UiState.Content(
                     checked = false,
                     summary = commonR.string.home_assistant_mode_summary_no_access,
                 ),

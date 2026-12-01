@@ -8,7 +8,9 @@ import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.modes.HomeAssistantModeManager
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -21,16 +23,38 @@ internal class HomeAssistantModeViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
-    data class Display(val checked: Boolean, @param:StringRes val summary: Int, val updating: Boolean = false)
+    /** What the screen shows. */
+    sealed interface UiState {
+        /** The state of the mode is not read yet. */
+        data object Loading : UiState
 
+        /**
+         * The switch of the mode.
+         *
+         * @property checked whether the mode is in Android's Modes
+         * @property summary the text below the switch
+         * @property updating whether a change is being made, during which the switch is unavailable
+         */
+        data class Content(val checked: Boolean, @param:StringRes val summary: Int, val updating: Boolean = false) :
+            UiState
+    }
+
+    /** What the screen has to do once, after a change or a read. */
     sealed interface Action {
+        /** Open Android's screen to grant Do Not Disturb access. */
         data object RequestAccess : Action
+
+        /** Show [message] to the user. */
         data class ShowMessage(@param:StringRes val message: Int) : Action
     }
 
     private val mutex = Mutex()
-    private val _display = MutableStateFlow<Display?>(null)
-    val display = _display.asStateFlow()
+    private val _uiState = MutableStateFlow<UiState>(UiState.Loading)
+
+    /** What the screen shows: [UiState.Loading] until [onForegroundUnlocked] read the mode for the first time. */
+    val uiState: StateFlow<UiState> = _uiState.asStateFlow()
+
+    /** Whether this device has the mode at all, see [HomeAssistantModeManager.isSupported]. */
     val supported = modeManager.isSupported()
 
     /** Reads Android's current state and applies a pending change once the settings are unlocked again. */
@@ -50,9 +74,9 @@ internal class HomeAssistantModeViewModel @Inject constructor(
 
     /** Changes the mode or requests access first. */
     suspend fun onToggle(add: Boolean): Action? = mutex.withLock {
-        val current = _display.value ?: return@withLock null
+        val current = _uiState.value as? UiState.Content ?: return@withLock null
         if (savedStateHandle.contains(PENDING_MODE_CHANGE) || add == current.checked) return@withLock null
-        _display.value = current.copy(updating = true)
+        _uiState.value = current.copy(updating = true)
         try {
             if (modeManager.hasAccess()) {
                 applyChange(add)
@@ -61,7 +85,7 @@ internal class HomeAssistantModeViewModel @Inject constructor(
                 Action.RequestAccess
             }
         } finally {
-            _display.value = _display.value?.copy(updating = false)
+            _uiState.update { (it as? UiState.Content)?.copy(updating = false) ?: it }
         }
     }
 
@@ -85,7 +109,7 @@ internal class HomeAssistantModeViewModel @Inject constructor(
     private suspend fun refreshDisplay() {
         val state = modeManager.getState()
         val hasAccess = state != null || modeManager.hasAccess()
-        _display.value = Display(
+        _uiState.value = UiState.Content(
             checked = state?.added == true,
             summary = if (hasAccess) {
                 commonR.string.home_assistant_mode_summary

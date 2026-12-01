@@ -8,18 +8,23 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.preference.Preference
+import androidx.preference.PreferenceCategory
+import androidx.preference.PreferenceFragmentCompat
 import androidx.test.core.app.ApplicationProvider
 import dagger.hilt.android.testing.BindValue
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import dagger.hilt.android.testing.UninstallModules
+import io.homeassistant.companion.android.R
 import io.homeassistant.companion.android.applock.AppLockStateManager
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.modes.HomeAssistantModeManager
 import io.homeassistant.companion.android.di.ServerManagerModule
 import io.homeassistant.companion.android.settings.SettingsActivity
+import io.homeassistant.companion.android.settings.SettingsFragment
 import io.homeassistant.companion.android.testing.unit.seedFakeAndroidId
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -31,7 +36,9 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -41,6 +48,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+
+private const val MODES_SECTION = "home_assistant_mode_category"
+private const val MODES_ROW = "home_assistant_mode"
 
 /** Tests how the settings drive the switch of the mode through the activity's lifecycle and app lock. */
 @RunWith(RobolectricTestRunner::class)
@@ -108,6 +118,24 @@ class HomeAssistantModeFragmentTest {
     ).setup().also { activities += it }.also {
         idle()
         it.windowFocusChanged(true)
+        idle()
+    }
+
+    /** Opens the settings list, where the Modes row is, instead of the Modes screen itself. */
+    private fun launchSettingsList(): ActivityController<SettingsActivity> = Robolectric.buildActivity(
+        SettingsActivity::class.java,
+        SettingsActivity.newInstance(ApplicationProvider.getApplicationContext()),
+    ).setup().also { activities += it }.also {
+        idle()
+        it.windowFocusChanged(true)
+        idle()
+    }
+
+    private fun ActivityController<SettingsActivity>.content() = get().supportFragmentManager.findFragmentById(R.id.content)
+
+    private fun ActivityController<SettingsActivity>.clickModesRow() {
+        val row = checkNotNull((content() as PreferenceFragmentCompat).findPreference<Preference>(MODES_ROW))
+        checkNotNull(row.onPreferenceClickListener).onPreferenceClick(row)
         idle()
     }
 
@@ -248,5 +276,34 @@ class HomeAssistantModeFragmentTest {
         currentCheck.complete(false)
         idle()
         coVerify(exactly = 1) { homeAssistantModeManager.add() }
+    }
+
+    @Test
+    fun `Given a device with Modes when the settings list opens then its Modes section is shown and its row opens the screen`() {
+        val settings = launchSettingsList()
+        val settingsList = settings.content() as PreferenceFragmentCompat
+
+        assertTrue(checkNotNull(settingsList.findPreference<PreferenceCategory>(MODES_SECTION)).isVisible)
+        settings.clickModesRow()
+
+        assertTrue(settings.content() is HomeAssistantModeFragment)
+    }
+
+    @Test
+    fun `Given a device without Modes when the settings list opens then its Modes section is hidden`() {
+        every { homeAssistantModeManager.isSupported() } returns false
+        val settingsList = launchSettingsList().content() as PreferenceFragmentCompat
+
+        assertFalse(checkNotNull(settingsList.findPreference<PreferenceCategory>(MODES_SECTION)).isVisible)
+    }
+
+    @Test
+    fun `Given the app locked when the Modes row is clicked then the screen does not open`() {
+        coEvery { appLockStateManager.isAppLocked(any()) } returns true
+        val settings = launchSettingsList()
+
+        settings.clickModesRow()
+
+        assertTrue(settings.content() is SettingsFragment)
     }
 }

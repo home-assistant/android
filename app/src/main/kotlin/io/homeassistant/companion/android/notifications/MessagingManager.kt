@@ -279,9 +279,9 @@ class MessagingManager @Inject constructor(
         private const val DND_NONE = "total_silence"
 
         // Commands for the Home Assistant mode, see HomeAssistantModeManager
-        const val DND_MODE_ON = "mode_on"
-        const val DND_MODE_OFF = "mode_off"
-        val DND_MODE_COMMANDS = listOf(DND_MODE_ON, DND_MODE_OFF)
+        internal const val DND_MODE_ON = "mode_on"
+        internal const val DND_MODE_OFF = "mode_off"
+        private val DND_MODE_COMMANDS = listOf(DND_MODE_ON, DND_MODE_OFF)
 
         // Ringer mode commands
         private const val RM_NORMAL = "normal"

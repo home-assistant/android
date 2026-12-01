@@ -39,11 +39,11 @@ class HomeAssistantModeFragment : Fragment() {
         ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                val display by viewModel.display.collectAsStateWithLifecycle()
+                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
                 val unlocked by settingsViewModel.unlockedInForeground.collectAsStateWithLifecycle()
                 HATheme {
                     HomeAssistantModeScreen(
-                        display = display,
+                        uiState = uiState,
                         enabled = unlocked,
                         onToggle = ::onToggle,
                     )

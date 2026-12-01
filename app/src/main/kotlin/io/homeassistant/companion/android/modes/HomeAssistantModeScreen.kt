@@ -1,5 +1,8 @@
 package io.homeassistant.companion.android.modes
 
+import androidx.annotation.StringRes
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,11 +13,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -24,37 +30,57 @@ import io.homeassistant.companion.android.common.compose.composable.HALoading
 import io.homeassistant.companion.android.common.compose.composable.HASettingsCard
 import io.homeassistant.companion.android.common.compose.composable.HASwitch
 import io.homeassistant.companion.android.common.compose.theme.HADimens
+import io.homeassistant.companion.android.common.compose.theme.HARadius
 import io.homeassistant.companion.android.common.compose.theme.HATextStyle
 import io.homeassistant.companion.android.common.compose.theme.HAThemeForPreview
 import io.homeassistant.companion.android.common.compose.theme.LocalHAColorScheme
 import io.homeassistant.companion.android.util.safeBottomWindowInsets
 
+/**
+ * The Modes screen: the switch that adds the mode for Home Assistant to Android's Modes and removes it.
+ *
+ * @param uiState what to show
+ * @param enabled whether the switch can be used at all, `false` while the settings are locked
+ * @param onToggle called with the requested state when the user uses the switch
+ */
 @Composable
 internal fun HomeAssistantModeScreen(
-    display: HomeAssistantModeViewModel.Display?,
+    uiState: HomeAssistantModeViewModel.UiState,
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
 ) {
     val modifier = Modifier.fillMaxSize().windowInsetsPadding(safeBottomWindowInsets(applyHorizontal = false))
-    if (display == null) {
-        Box(modifier = modifier, contentAlignment = Alignment.Center) { HALoading() }
-    } else {
-        Column(modifier = modifier.verticalScroll(rememberScrollState()).padding(HADimens.SPACE4)) {
-            ModeSwitch(display, enabled && !display.updating, onToggle)
-        }
+    when (uiState) {
+        HomeAssistantModeViewModel.UiState.Loading ->
+            Box(modifier = modifier, contentAlignment = Alignment.Center) { HALoading() }
+
+        is HomeAssistantModeViewModel.UiState.Content ->
+            Column(modifier = modifier.verticalScroll(rememberScrollState()).padding(HADimens.SPACE4)) {
+                ModeSwitch(
+                    checked = uiState.checked,
+                    summary = uiState.summary,
+                    enabled = enabled && !uiState.updating,
+                    onToggle = onToggle,
+                )
+            }
     }
 }
 
 @Composable
-private fun ModeSwitch(display: HomeAssistantModeViewModel.Display, enabled: Boolean, onToggle: (Boolean) -> Unit) {
+private fun ModeSwitch(checked: Boolean, @StringRes summary: Int, enabled: Boolean, onToggle: (Boolean) -> Unit) {
     val colors = LocalHAColorScheme.current
+    val interactionSource = remember { MutableInteractionSource() }
     HASettingsCard(
-        modifier = Modifier.toggleable(
-            value = display.checked,
-            enabled = enabled,
-            role = Role.Switch,
-            onValueChange = onToggle,
-        ),
+        // One accessibility node announcing the label and the on/off state together
+        modifier = Modifier.clip(RoundedCornerShape(HARadius.XL))
+            .toggleable(
+                value = checked,
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onToggle,
+            ),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(HADimens.SPACE1)) {
             Row(
@@ -69,10 +95,15 @@ private fun ModeSwitch(display: HomeAssistantModeViewModel.Display, enabled: Boo
                     color = colors.colorTextPrimary,
                     textAlign = TextAlign.Start,
                 )
-                HASwitch(checked = display.checked, onCheckedChange = null, enabled = enabled)
+                HASwitch(
+                    checked = checked,
+                    onCheckedChange = null,
+                    enabled = enabled,
+                    interactionSource = interactionSource,
+                )
             }
             Text(
-                text = stringResource(display.summary),
+                text = stringResource(summary),
                 style = HATextStyle.BodyMedium,
                 color = colors.colorTextSecondary,
                 textAlign = TextAlign.Start,
@@ -86,7 +117,7 @@ private fun ModeSwitch(display: HomeAssistantModeViewModel.Display, enabled: Boo
 private fun HomeAssistantModeScreenPreview() {
     HAThemeForPreview {
         HomeAssistantModeScreen(
-            display = HomeAssistantModeViewModel.Display(
+            uiState = HomeAssistantModeViewModel.UiState.Content(
                 checked = false,
                 summary = commonR.string.home_assistant_mode_summary,
             ),
