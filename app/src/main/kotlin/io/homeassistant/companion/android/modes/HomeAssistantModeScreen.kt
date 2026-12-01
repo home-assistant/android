@@ -6,6 +6,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,6 +39,7 @@ import io.homeassistant.companion.android.common.compose.theme.HARadius
 import io.homeassistant.companion.android.common.compose.theme.HATextStyle
 import io.homeassistant.companion.android.common.compose.theme.HAThemeForPreview
 import io.homeassistant.companion.android.common.compose.theme.LocalHAColorScheme
+import io.homeassistant.companion.android.util.plus
 import io.homeassistant.companion.android.util.safeBottomPaddingValues
 import io.homeassistant.companion.android.util.safeBottomWindowInsets
 
@@ -68,13 +70,22 @@ internal fun HomeAssistantModeScreen(
         val modifier = Modifier
             .padding(contentPadding)
             .fillMaxSize()
-            .windowInsetsPadding(safeBottomWindowInsets(applyHorizontal = false))
         when (uiState) {
             HomeAssistantModeViewModel.UiState.Loading ->
-                Box(modifier = modifier, contentAlignment = Alignment.Center) { HALoading() }
+                Box(
+                    modifier = modifier.windowInsetsPadding(safeBottomWindowInsets(applyHorizontal = false)),
+                    contentAlignment = Alignment.Center,
+                ) { HALoading() }
 
             is HomeAssistantModeViewModel.UiState.Content ->
-                Column(modifier = modifier.verticalScroll(rememberScrollState()).padding(HADimens.SPACE4)) {
+                Column(
+                    // The space for the navigation bar is inside the scrolling content, so the content scrolls under it
+                    modifier = modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(
+                            PaddingValues(all = HADimens.SPACE4) + safeBottomPaddingValues(applyHorizontal = false),
+                        ),
+                ) {
                     ModeSwitch(
                         checked = uiState.checked,
                         summary = uiState.summary,

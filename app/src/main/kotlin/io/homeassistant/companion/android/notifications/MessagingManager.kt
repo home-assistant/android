@@ -154,8 +154,13 @@ import okhttp3.Request
 import okio.sink
 import timber.log.Timber
 
+// The `command_dnd` values for the Home Assistant mode, see HomeAssistantModeManager
+private const val DND_MODE_ON = "mode_on"
+private const val DND_MODE_OFF = "mode_off"
+private val DND_MODE_COMMANDS = listOf(DND_MODE_ON, DND_MODE_OFF)
+
 /**
- * Turns the Home Assistant mode on for [MessagingManager.DND_MODE_ON] and off for [MessagingManager.DND_MODE_OFF].
+ * Turns the Home Assistant mode on for [DND_MODE_ON] and off for [DND_MODE_OFF].
  * Logs when the mode did not change, for example because the user did not add it. Unlike the other `command_dnd`
  * values, this never asks for a missing Do Not Disturb access: the user opts in to the mode with its setting in the
  * app, which asks for the access, and a command sent to several devices must not bother the ones that did not.
@@ -164,7 +169,7 @@ private suspend fun applyHomeAssistantModeCommand(
     command: String?,
     homeAssistantModeManager: HomeAssistantModeManager,
 ) {
-    val result = homeAssistantModeManager.setActive(command == MessagingManager.DND_MODE_ON)
+    val result = homeAssistantModeManager.setActive(command == DND_MODE_ON)
     when (result) {
         HomeAssistantModeManager.ChangeResult.Applied -> Unit
         // Expected where the user did not add the mode, or turned it off in Android
@@ -277,11 +282,6 @@ class MessagingManager @Inject constructor(
         private const val DND_ALARMS_ONLY = "alarms_only"
         private const val DND_ALL = "off"
         private const val DND_NONE = "total_silence"
-
-        // Commands for the Home Assistant mode, see HomeAssistantModeManager
-        internal const val DND_MODE_ON = "mode_on"
-        internal const val DND_MODE_OFF = "mode_off"
-        private val DND_MODE_COMMANDS = listOf(DND_MODE_ON, DND_MODE_OFF)
 
         // Ringer mode commands
         private const val RM_NORMAL = "normal"
