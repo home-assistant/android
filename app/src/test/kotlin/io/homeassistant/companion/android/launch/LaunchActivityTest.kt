@@ -234,13 +234,12 @@ class LaunchActivityTest {
     }
 
     @Test
-    fun `Given the content covered when keys are pressed then only back reaches it until unlocked`() {
+    fun `Given the content covered when keys are pressed then none reaches it until unlocked`() {
         launchLocked { activity ->
             val target = RecordingTarget(activity)
 
             activity.press(KeyEvent.KEYCODE_ENTER)
-            activity.press(KeyEvent.KEYCODE_BACK)
-            assertEquals(listOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_BACK), target.keys)
+            assertTrue(target.keys.isEmpty())
 
             viewModelOf(activity).onAuthenticated()
             shadowOf(Looper.getMainLooper()).idle()
@@ -250,13 +249,22 @@ class LaunchActivityTest {
     }
 
     @Test
-    fun `Given the content covered when a volume key is pressed then it is left to the system without reaching the content`() {
+    fun `Given the content covered when system keys are pressed then they keep their normal handling`() {
         launchLocked { activity ->
             val target = RecordingTarget(activity)
 
-            assertFalse(activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_UP)))
+            activity.press(KeyEvent.KEYCODE_BACK)
+            activity.press(KeyEvent.KEYCODE_VOLUME_UP)
 
-            assertTrue(target.keys.isEmpty())
+            assertEquals(
+                listOf(
+                    KeyEvent.KEYCODE_BACK,
+                    KeyEvent.KEYCODE_BACK,
+                    KeyEvent.KEYCODE_VOLUME_UP,
+                    KeyEvent.KEYCODE_VOLUME_UP,
+                ),
+                target.keys,
+            )
         }
     }
 

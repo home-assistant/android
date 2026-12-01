@@ -77,22 +77,6 @@ private const val DEEP_LINK_KEY = "deep_link_key"
  */
 private const val LOCK_SCREEN_ALIAS_CLASS = "io.homeassistant.companion.android.launch.LaunchOverLockScreen"
 
-/** Volume and media keys, which keep working while the content is covered by the app lock. */
-private val KEYS_LEFT_TO_THE_SYSTEM = setOf(
-    KeyEvent.KEYCODE_VOLUME_UP,
-    KeyEvent.KEYCODE_VOLUME_DOWN,
-    KeyEvent.KEYCODE_VOLUME_MUTE,
-    KeyEvent.KEYCODE_HEADSETHOOK,
-    KeyEvent.KEYCODE_MEDIA_PLAY,
-    KeyEvent.KEYCODE_MEDIA_PAUSE,
-    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
-    KeyEvent.KEYCODE_MEDIA_STOP,
-    KeyEvent.KEYCODE_MEDIA_NEXT,
-    KeyEvent.KEYCODE_MEDIA_PREVIOUS,
-    KeyEvent.KEYCODE_MEDIA_REWIND,
-    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
-)
-
 /**
  * Main entry point of the application, responsible for holding the whole navigation graph
  * and triggering lifecycle-based refresh of background work.
@@ -303,14 +287,10 @@ class LaunchActivity : AppCompatActivity() {
         viewModel.onAppPaused()
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean = when {
-        !viewModel.appLockState.value.isCovered -> super.dispatchKeyEvent(event)
-        // Back still navigates
-        event.keyCode == KeyEvent.KEYCODE_BACK -> super.dispatchKeyEvent(event)
-        // Left to the window, which handles them without the content
-        event.keyCode in KEYS_LEFT_TO_THE_SYSTEM -> false
-        else -> true
-    }
+    // While covered, keys that act on the content are consumed. System keys such as Back, volume and media keep
+    // their normal handling.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        viewModel.appLockState.value.isCovered && !event.isSystem || super.dispatchKeyEvent(event)
 
     // The overlay only takes touches once it is composed, a frame after the content got covered
     override fun dispatchTouchEvent(event: MotionEvent): Boolean =
