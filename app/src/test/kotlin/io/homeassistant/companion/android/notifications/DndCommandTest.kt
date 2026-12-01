@@ -32,6 +32,10 @@ private const val SOURCE = "test"
 private const val COMMAND_DND = "command_dnd"
 private const val DND_PRIORITY_ONLY = "priority_only"
 
+// As automations send them, not taken from the app's constants: a changed value there must fail these tests
+private const val MODE_ON = "mode_on"
+private const val MODE_OFF = "mode_off"
+
 /** Tests the `mode_on` and `mode_off` values of `command_dnd`, through [MessagingManager.handleMessage]. */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = HiltTestApplication::class)
@@ -103,7 +107,7 @@ class DndCommandTest {
 
     @Test
     fun `Given mode_on when received then the mode is turned on`() {
-        receive(MessagingManager.DND_MODE_ON)
+        receive(MODE_ON)
 
         coVerify(exactly = 1) { homeAssistantModeManager.setActive(true) }
     }
@@ -112,14 +116,14 @@ class DndCommandTest {
     fun `Given the mode is not added when mode_on is received then no notification is posted`() {
         coEvery { homeAssistantModeManager.setActive(any()) } returns HomeAssistantModeManager.ChangeResult.NotAdded
 
-        receive(MessagingManager.DND_MODE_ON)
+        receive(MODE_ON)
 
         assertFalse(postsNotification())
     }
 
     @Test
     fun `Given mode_off when received then the mode is turned off`() {
-        receive(MessagingManager.DND_MODE_OFF)
+        receive(MODE_OFF)
 
         coVerify(exactly = 1) { homeAssistantModeManager.setActive(false) }
     }
@@ -128,7 +132,7 @@ class DndCommandTest {
     fun `Given a device without the mode when mode_on is received then it is ignored without a notification`() {
         every { homeAssistantModeManager.isSupported() } returns false
 
-        receive(MessagingManager.DND_MODE_ON)
+        receive(MODE_ON)
 
         coVerify(exactly = 0) { homeAssistantModeManager.setActive(any()) }
         assertFalse(postsNotification())
@@ -146,12 +150,12 @@ class DndCommandTest {
         shadowOf(notificationManager).setNotificationPolicyAccessGranted(false)
         coEvery { homeAssistantModeManager.setActive(any()) } returns HomeAssistantModeManager.ChangeResult.NoAccess
 
-        receive(MessagingManager.DND_MODE_ON)
+        receive(MODE_ON)
         assertFalse(postsNotification())
 
         // In the foreground, an existing value opens the access screen instead of posting a notification
         setAppImportance(ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND)
-        receive(MessagingManager.DND_MODE_ON)
+        receive(MODE_ON)
         assertNull(openedScreen())
     }
 

@@ -44,8 +44,8 @@ internal class HomeAssistantModeViewModel @Inject constructor(
     /**
      * What the screen has to do once, after a change or a read.
      *
-     * Returned to the caller instead of sent as an event: the caller's coroutine ends when the screen leaves the
-     * foreground or the settings lock, and an action for a screen in that state has to be dropped with it.
+     * Returned to the caller instead of sent as an event, so that no action waits for a screen that comes later: the
+     * screen that asked acts on it only while it is in the foreground, and drops it otherwise.
      */
     sealed interface Action {
         /** Open Android's screen to grant Do Not Disturb access. */

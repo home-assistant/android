@@ -184,6 +184,29 @@ class HomeAssistantModeViewModelTest {
     }
 
     @Test
+    fun `Given the access lost right after the mode was removed when the switch is turned off then no error is shown`() = runTest {
+        added = true
+        viewModel.onForegroundUnlocked()
+        coEvery { modeManager.remove() } answers { true.also { hasAccess = false } }
+
+        assertNull(viewModel.onToggle(add = false))
+        assertEquals(NO_ACCESS, viewModel.uiState.value)
+    }
+
+    @Test
+    fun `Given a device without Modes when the screen is opened anyway then Android is not asked and nothing is shown`() = runTest {
+        every { modeManager.isSupported() } returns false
+        val unsupported = HomeAssistantModeViewModel(modeManager, SavedStateHandle())
+
+        assertNull(unsupported.onForegroundUnlocked())
+        assertNull(unsupported.onToggle(add = true))
+
+        assertEquals(UiState.Loading, unsupported.uiState.value)
+        coVerify(exactly = 0) { modeManager.getState() }
+        coVerify(exactly = 0) { modeManager.add() }
+    }
+
+    @Test
     fun `Given Android rejects a change that waited for access when the settings come back then an error is shown`() = runTest {
         requestAccess()
         hasAccess = true

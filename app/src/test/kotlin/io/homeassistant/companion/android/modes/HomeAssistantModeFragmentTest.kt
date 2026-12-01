@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Looper
 import android.provider.Settings
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -253,6 +254,21 @@ class HomeAssistantModeFragmentTest {
         idle()
 
         modeSwitch().assertIsEnabled()
+    }
+
+    @Test
+    fun `Given Android rejects the mode when the switch is turned on then the screen says so`() {
+        hasAccess = true
+        coEvery { homeAssistantModeManager.add() } returns false
+        launch()
+
+        modeSwitch().performClick()
+        idle()
+
+        composeRule.onNodeWithText(
+            ApplicationProvider.getApplicationContext<Context>().getString(commonR.string.home_assistant_mode_add_failed),
+        ).assertExists()
+        modeSwitch().assertIsOff()
     }
 
     @Test
