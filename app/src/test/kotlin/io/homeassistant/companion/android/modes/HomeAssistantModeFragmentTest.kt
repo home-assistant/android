@@ -1,32 +1,37 @@
-package io.homeassistant.companion.android.settings
+package io.homeassistant.companion.android.modes
 
 import android.content.Context
 import android.os.Looper
 import android.provider.Settings
-import androidx.preference.SwitchPreference
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import dagger.hilt.android.testing.BindValue
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import dagger.hilt.android.testing.UninstallModules
-import io.homeassistant.companion.android.R
 import io.homeassistant.companion.android.applock.AppLockStateManager
+import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.modes.HomeAssistantModeManager
 import io.homeassistant.companion.android.di.ServerManagerModule
+import io.homeassistant.companion.android.settings.SettingsActivity
 import io.homeassistant.companion.android.testing.unit.seedFakeAndroidId
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -42,10 +47,13 @@ import org.robolectric.annotation.Config
 @Config(application = HiltTestApplication::class)
 @UninstallModules(ServerManagerModule::class)
 @HiltAndroidTest
-class SettingsFragmentModeTest {
+class HomeAssistantModeFragmentTest {
 
-    @get:Rule
+    @get:Rule(order = 0)
     val hiltRule = HiltAndroidRule(this)
+
+    @get:Rule(order = 1)
+    val composeRule = createEmptyComposeRule()
 
     private var hasAccess = false
     private var added = false
@@ -103,10 +111,9 @@ class SettingsFragmentModeTest {
         idle()
     }
 
-    private fun ActivityController<SettingsActivity>.modeSwitch(): SwitchPreference {
-        val fragment = get().supportFragmentManager.findFragmentById(R.id.content) as SettingsFragment
-        return checkNotNull(fragment.findPreference(SettingsFragment.PREF_HOME_ASSISTANT_MODE))
-    }
+    private fun modeSwitch() = composeRule.onNodeWithText(
+        ApplicationProvider.getApplicationContext<Context>().getString(commonR.string.home_assistant_mode_title),
+    )
 
     @Test
     fun `Given the state of the mode not read yet when the settings open then the switch waits for it`() {
@@ -115,20 +122,19 @@ class SettingsFragmentModeTest {
         val read = CompletableDeferred<HomeAssistantModeManager.State?>()
         coEvery { homeAssistantModeManager.getState() } coAnswers { read.await() }
 
-        val settings = launch()
+        launch()
 
-        assertFalse(settings.modeSwitch().isEnabled)
+        modeSwitch().assertDoesNotExist()
         read.complete(state())
         idle()
-        assertTrue(settings.modeSwitch().isEnabled)
-        assertTrue(settings.modeSwitch().isChecked)
+        modeSwitch().assertIsEnabled().assertIsOn()
     }
 
     @Test
     fun `Given no access when the switch is turned on then access is requested and the mode added once unlocked after returning`() {
         val settings = launch()
 
-        settings.modeSwitch().callChangeListener(true)
+        modeSwitch().performClick()
         idle()
         assertEquals(
             Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS,
@@ -140,26 +146,32 @@ class SettingsFragmentModeTest {
         settings.restart().resume()
         idle()
         coVerify(exactly = 0) { homeAssistantModeManager.add() }
+        // The activity authorizes the screen immediately, before its asynchronous session write finishes.
+        val activeWrite = CompletableDeferred<Unit>()
+        coEvery { appLockStateManager.setAppActive(any(), true) } coAnswers { activeWrite.await() }
+        coEvery { appLockStateManager.isAppLocked(any()) } returns false andThen true
         settings.windowFocusChanged(true)
         idle()
 
         coVerify(exactly = 1) { homeAssistantModeManager.add() }
-        assertTrue(settings.modeSwitch().isChecked)
+        modeSwitch().assertIsOn()
+        activeWrite.complete(Unit)
     }
 
     @Test
-    fun `Given the settings left while access is checked when the check ends then the access screen does not open`() {
+    fun `Given the settings left while access is checked when the check ends then the mode is not changed`() {
         val settings = launch()
         val accessChecked = CompletableDeferred<Boolean>()
         coEvery { homeAssistantModeManager.hasAccess() } coAnswers { accessChecked.await() }
 
-        settings.modeSwitch().callChangeListener(true)
+        modeSwitch().performClick()
         idle()
         settings.pause()
-        accessChecked.complete(false)
+        accessChecked.complete(true)
         idle()
 
         assertNull(shadowOf(settings.get()).nextStartedActivity)
+        coVerify(exactly = 0) { homeAssistantModeManager.add() }
         coEvery { homeAssistantModeManager.hasAccess() } answers { hasAccess }
         hasAccess = true
         settings.resume()
@@ -169,9 +181,25 @@ class SettingsFragmentModeTest {
     }
 
     @Test
+    fun `Given window focus lost during a toggle when access is granted then the mode is not changed`() {
+        val settings = launch()
+        val accessChecked = CompletableDeferred<Boolean>()
+        coEvery { homeAssistantModeManager.hasAccess() } coAnswers { accessChecked.await() }
+        modeSwitch().performClick()
+        idle()
+
+        settings.windowFocusChanged(false)
+        idle()
+        accessChecked.complete(true)
+        idle()
+
+        coVerify(exactly = 0) { homeAssistantModeManager.add() }
+    }
+
+    @Test
     fun `Given a change waiting for access when the settings are recreated then it is made once unlocked`() {
         val settings = launch()
-        settings.modeSwitch().callChangeListener(true)
+        modeSwitch().performClick()
         idle()
 
         hasAccess = true
@@ -181,17 +209,44 @@ class SettingsFragmentModeTest {
         idle()
 
         coVerify(exactly = 1) { homeAssistantModeManager.add() }
-        assertTrue(settings.modeSwitch().isChecked)
+        modeSwitch().assertIsOn()
     }
 
     @Test
-    fun `Given the app locked when the switch is changed under the blur then nothing changes`() {
-        val settings = launch()
+    fun `Given the app locked when the Modes screen opens then the switch is unavailable`() {
         coEvery { appLockStateManager.isAppLocked(any()) } returns true
+        launch()
 
-        settings.modeSwitch().callChangeListener(true)
+        modeSwitch().assertDoesNotExist()
+        coVerify(exactly = 0) { homeAssistantModeManager.add() }
+    }
+
+    @Test
+    fun `Given a pending change when an obsolete lock check returns then the change waits for the current check`() {
+        val settings = launch()
+        modeSwitch().performClick()
+        idle()
+        settings.pause().stop().restart().resume()
+        idle()
+        hasAccess = true
+
+        val obsoleteCheck = CompletableDeferred<Boolean>()
+        val currentCheck = CompletableDeferred<Boolean>()
+        coEvery { appLockStateManager.isAppLocked(any()) } coAnswers {
+            withContext(NonCancellable) { obsoleteCheck.await() }
+        }
+        settings.windowFocusChanged(true)
         idle()
 
-        assertNull(shadowOf(settings.get()).nextStartedActivity)
+        coEvery { appLockStateManager.isAppLocked(any()) } coAnswers { currentCheck.await() }
+        settings.windowFocusChanged(false).windowFocusChanged(true)
+        idle()
+        obsoleteCheck.complete(false)
+        idle()
+        coVerify(exactly = 0) { homeAssistantModeManager.add() }
+
+        currentCheck.complete(false)
+        idle()
+        coVerify(exactly = 1) { homeAssistantModeManager.add() }
     }
 }

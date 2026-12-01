@@ -29,6 +29,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 private const val SOURCE = "test"
+private const val COMMAND_DND = "command_dnd"
+private const val DND_PRIORITY_ONLY = "priority_only"
 
 /** Tests the `mode_on` and `mode_off` values of `command_dnd`, through [MessagingManager.handleMessage]. */
 @RunWith(RobolectricTestRunner::class)
@@ -90,7 +92,7 @@ class DndCommandTest {
 
     private fun receive(command: String) {
         messagingManager.handleMessage(
-            mapOf(NotificationData.MESSAGE to MessagingManager.COMMAND_DND, NotificationData.COMMAND to command),
+            mapOf(NotificationData.MESSAGE to COMMAND_DND, NotificationData.COMMAND to command),
             SOURCE,
         )
         shadowOf(Looper.getMainLooper()).idle()
@@ -154,7 +156,7 @@ class DndCommandTest {
     fun `Given no Do Not Disturb access in the background when an existing DND value is received then a notification asks for it`() {
         shadowOf(notificationManager).setNotificationPolicyAccessGranted(false)
 
-        receive(MessagingManager.DND_PRIORITY_ONLY)
+        receive(DND_PRIORITY_ONLY)
 
         assertTrue(postsNotification())
     }
@@ -164,7 +166,7 @@ class DndCommandTest {
         shadowOf(notificationManager).setNotificationPolicyAccessGranted(false)
         setAppImportance(ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND)
 
-        receive(MessagingManager.DND_PRIORITY_ONLY)
+        receive(DND_PRIORITY_ONLY)
 
         assertEquals(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS, openedScreen())
         coVerify(exactly = 0) { homeAssistantModeManager.setActive(any()) }
@@ -172,7 +174,7 @@ class DndCommandTest {
 
     @Test
     fun `Given an existing DND value when received then the mode is not touched`() {
-        receive(MessagingManager.DND_PRIORITY_ONLY)
+        receive(DND_PRIORITY_ONLY)
 
         coVerify(exactly = 0) { homeAssistantModeManager.setActive(any()) }
         assertEquals(NotificationManager.INTERRUPTION_FILTER_PRIORITY, notificationManager.currentInterruptionFilter)

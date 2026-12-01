@@ -25,6 +25,7 @@ import io.homeassistant.companion.android.authenticator.Authenticator
 import io.homeassistant.companion.android.authenticator.Authenticator.Companion.AuthenticationResult
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.modes.HomeAssistantModeFragment
 import io.homeassistant.companion.android.settings.assist.AssistSettingsFragment
 import io.homeassistant.companion.android.settings.developer.DeveloperSettingsFragment
 import io.homeassistant.companion.android.settings.gestures.GesturesFragment
@@ -38,6 +39,8 @@ import io.homeassistant.companion.android.settings.websocket.WebsocketSettingFra
 import io.homeassistant.companion.android.util.applySafeDrawingInsets
 import io.homeassistant.companion.android.util.setRecentsScreenshotProtection
 import javax.inject.Inject
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
 import timber.log.Timber
@@ -56,6 +59,7 @@ class SettingsActivity : BaseActivity() {
     private lateinit var blurView: BlurView
 
     private var authenticating = false
+    private var focusLockCheck: Job? = null
     private var externalAuthCallback: ((AuthenticationResult) -> Boolean)? = null
 
     companion object {
@@ -82,7 +86,7 @@ class SettingsActivity : BaseActivity() {
         data object Gestures : Deeplink
         data object MediaControls : Deeplink
 
-        /** Opens the settings, scrolled to the Home Assistant mode. */
+        /** Opens the Modes settings. */
         data object HomeAssistantMode : Deeplink
     }
 
@@ -128,7 +132,8 @@ class SettingsActivity : BaseActivity() {
                             Deeplink.AssistSettings -> AssistSettingsFragment::class.java
                             Deeplink.Gestures -> GesturesFragment::class.java
                             Deeplink.MediaControls -> MediaControlsSettingsFragment::class.java
-                            Deeplink.HomeAssistantMode, null -> SettingsFragment::class.java
+                            Deeplink.HomeAssistantMode -> HomeAssistantModeFragment::class.java
+                            null -> SettingsFragment::class.java
                         },
                         when (settingsNavigation) {
                             is Deeplink.HomeNetwork -> {
@@ -137,10 +142,6 @@ class SettingsActivity : BaseActivity() {
 
                             is Deeplink.Sensor -> {
                                 SensorDetailFragment.newInstance(settingsNavigation.sensorId).arguments
-                            }
-
-                            Deeplink.HomeAssistantMode -> {
-                                SettingsFragment.scrollTo(SettingsFragment.PREF_HOME_ASSISTANT_MODE)
                             }
 
                             is Deeplink.QSTile -> {
@@ -173,6 +174,7 @@ class SettingsActivity : BaseActivity() {
     }
 
     override fun onPause() {
+        focusLockCheck?.cancel()
         super.onPause()
         setAppActive(false)
     }
@@ -187,10 +189,16 @@ class SettingsActivity : BaseActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        focusLockCheck?.cancel()
+        viewModel.setUnlockedInForeground(false)
         if (hasFocus && !isFinishing) {
-            lifecycleScope.launch {
-                setRecentsScreenshotProtection(isAppLockEnabled())
-                if (isAppLocked()) {
+            focusLockCheck = lifecycleScope.launch {
+                val lockEnabled = isAppLockEnabled()
+                ensureActive()
+                setRecentsScreenshotProtection(lockEnabled)
+                val locked = isAppLocked()
+                ensureActive()
+                if (locked) {
                     authenticating = true
                     authenticator.authenticate(getString(commonR.string.biometric_title))
                     blurView.setBlurEnabled(true)
@@ -217,6 +225,7 @@ class SettingsActivity : BaseActivity() {
             when (result) {
                 AuthenticationResult.SUCCESS -> {
                     Timber.d("Authentication successful, unlocking app")
+                    focusLockCheck?.cancel()
                     blurView.setBlurEnabled(false)
                     setAppActive(true)
                 }

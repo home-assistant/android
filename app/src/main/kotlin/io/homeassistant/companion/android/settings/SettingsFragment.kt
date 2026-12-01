@@ -1,7 +1,6 @@
 package io.homeassistant.companion.android.settings
 
 import android.app.UiModeManager
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -31,7 +30,6 @@ import io.homeassistant.companion.android.WIPFeature
 import io.homeassistant.companion.android.authenticator.Authenticator.Companion.AuthenticationResult
 import io.homeassistant.companion.android.changelog.ChangelogFragment
 import io.homeassistant.companion.android.common.R as commonR
-import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.modes.HomeAssistantModeManager
 import io.homeassistant.companion.android.common.util.SdkVersion
 import io.homeassistant.companion.android.common.util.isAutomotive
@@ -41,7 +39,7 @@ import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.launch.intentLaunchOnboarding
 import io.homeassistant.companion.android.launch.intentLaunchWithNavigateTo
-import io.homeassistant.companion.android.modes.HomeAssistantModeSwitch
+import io.homeassistant.companion.android.modes.HomeAssistantModeFragment
 import io.homeassistant.companion.android.nfc.NfcSetupActivity
 import io.homeassistant.companion.android.settings.assist.AssistSettingsFragment
 import io.homeassistant.companion.android.settings.assist.DefaultAssistantManager
@@ -75,9 +73,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
 
-private const val PREF_HOME_ASSISTANT_MODE_CATEGORY = "home_assistant_mode_category"
-private const val EXTRA_SCROLL_TO_PREFERENCE = "scroll_to_preference"
-private const val STATE_HOME_ASSISTANT_MODE_PENDING_CHANGE = "home_assistant_mode_pending_change"
+private const val PREF_CATEGORY_HOME_ASSISTANT_MODE = "home_assistant_mode_category"
+private const val PREF_HOME_ASSISTANT_MODE = "home_assistant_mode"
 
 class SettingsFragment(
     private val presenter: SettingsPresenter,
@@ -87,21 +84,12 @@ class SettingsFragment(
 ) : PreferenceFragmentCompat(),
     SettingsView {
 
-    companion object {
-        internal const val PREF_HOME_ASSISTANT_MODE = "home_assistant_mode"
-
-        /** @return the arguments to open the settings scrolled to the preference with [key] */
-        internal fun scrollTo(key: String): Bundle = Bundle().apply { putString(EXTRA_SCROLL_TO_PREFERENCE, key) }
-    }
-
     private val activityViewModel: SettingsViewModel by activityViewModels()
 
     private val requestNotificationPermissionResult =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             updateNotificationChannelPrefs()
         }
-
-    private val homeAssistantModeSwitch = HomeAssistantModeSwitch(homeAssistantModeManager)
     private var serverAuth: Int? = null
     private val serverMutex = Mutex()
 
@@ -109,16 +97,6 @@ class SettingsFragment(
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         presenter.init(this)
-        homeAssistantModeSwitch.restore(savedInstanceState?.getString(STATE_HOME_ASSISTANT_MODE_PENDING_CHANGE))
-        if (homeAssistantModeManager.isSupported()) {
-            lifecycleScope.launch {
-                repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                    activityViewModel.unlockedInForeground.collect { unlocked ->
-                        if (unlocked) homeAssistantModeSwitch.onUnlocked()?.let(::showHomeAssistantModeUpdate)
-                    }
-                }
-            }
-        }
 
         preferenceManager.preferenceDataStore = presenter.getPreferenceDataStore()
 
@@ -461,11 +439,6 @@ class SettingsFragment(
         if (!isAutomotive) {
             setupLauncherPrefs()
         }
-
-        // Only when first opened, so recreating the screen does not undo the user's scrolling
-        if (savedInstanceState == null) {
-            arguments?.getString(EXTRA_SCROLL_TO_PREFERENCE)?.let { scrollToPreference(it) }
-        }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -588,56 +561,17 @@ class SettingsFragment(
     }
 
     private fun setupHomeAssistantModePref() {
-        findPreference<PreferenceCategory>(PREF_HOME_ASSISTANT_MODE_CATEGORY)?.isVisible =
+        findPreference<PreferenceCategory>(PREF_CATEGORY_HOME_ASSISTANT_MODE)?.isVisible =
             homeAssistantModeManager.isSupported()
-        findPreference<SwitchPreference>(PREF_HOME_ASSISTANT_MODE)?.setOnPreferenceChangeListener { _, newValue ->
-            lifecycleScope.launch {
-                // The settings can still be touched under the blur of a locked app, where nothing must change
-                if (!activityViewModel.isAppLocked(ServerManager.SERVER_ID_ACTIVE)) {
-                    showHomeAssistantModeUpdate(homeAssistantModeSwitch.onSwitchChanged(newValue == true))
+        findPreference<Preference>(PREF_HOME_ASSISTANT_MODE)?.setOnPreferenceClickListener {
+            if (activityViewModel.unlockedInForeground.value) {
+                parentFragmentManager.commit {
+                    setReorderingAllowed(true)
+                    replace(R.id.content, HomeAssistantModeFragment::class.java, null)
+                    addToBackStack(getString(commonR.string.home_assistant_mode_category))
                 }
             }
-            // Checked once Android added or removed the mode
-            false
-        }
-    }
-
-    /** Shows the current state of the Home Assistant mode, which the user can change in Android meanwhile. */
-    private fun updateHomeAssistantModePref() {
-        if (!homeAssistantModeManager.isSupported()) return
-        lifecycleScope.launch { showHomeAssistantModeUpdate(homeAssistantModeSwitch.onResume()) }
-    }
-
-    private fun showHomeAssistantModeUpdate(update: HomeAssistantModeSwitch.Update) {
-        update.display?.let { display ->
-            findPreference<SwitchPreference>(PREF_HOME_ASSISTANT_MODE)?.apply {
-                // Disabled until the state of the mode was first read, see preferences.xml
-                isEnabled = true
-                isChecked = display.checked
-                setSummary(display.summary)
-            }
-        }
-        when (val action = update.action) {
-            // Not over another screen when the settings were left meanwhile
-            HomeAssistantModeSwitch.Action.RequestAccess -> if (isResumed) {
-                requestHomeAssistantModeAccess()
-            } else {
-                homeAssistantModeSwitch.onAccessScreenUnavailable()
-            }
-            is HomeAssistantModeSwitch.Action.ShowMessage -> view?.let {
-                snackbar = Snackbar.make(it, action.message, Snackbar.LENGTH_LONG).apply { show() }
-            }
-            null -> Unit
-        }
-    }
-
-    /** Opens Android's Do Not Disturb access settings, the change is applied once the user comes back with access. */
-    private fun requestHomeAssistantModeAccess() {
-        try {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-        } catch (e: ActivityNotFoundException) {
-            Timber.w(e, "No screen to grant the Do Not Disturb access required for the Home Assistant mode")
-            showHomeAssistantModeUpdate(homeAssistantModeSwitch.onAccessScreenUnavailable())
+            true
         }
     }
 
@@ -734,14 +668,8 @@ class SettingsFragment(
         super.onResume()
         activity?.title = getString(commonR.string.companion_app)
         context?.let { presenter.updateSuggestions(it) }
-        updateHomeAssistantModePref()
         findPreference<Preference>("set_launcher_app")?.summary =
             getString(commonR.string.default_launcher_prompt_def, getDefaultLauncherInfo())
-    }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putString(STATE_HOME_ASSISTANT_MODE_PENDING_CHANGE, homeAssistantModeSwitch.savedState)
     }
 
     override fun onDestroy() {
