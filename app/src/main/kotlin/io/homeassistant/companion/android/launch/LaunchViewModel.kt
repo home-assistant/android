@@ -196,11 +196,6 @@ internal class LaunchViewModel @VisibleForTesting constructor(
 
     /**
      * Refresh the [appLockState], called when the app becomes visible.
-     *
-     * Covers the content right away while the fresh check runs, so it is never briefly reachable
-     * when the app comes back before the asynchronous check returns. Once the first check has
-     * resolved, this only acts when app lock is on and the content is not already covered, so it
-     * neither affects users without app lock nor re-triggers the prompt while locked.
      */
     fun refreshAppLockState() {
         if (isAppLockEnabled.value && _appLockState.value is AppLockUiState.Unlocked) {
