@@ -658,6 +658,7 @@ class SettingsActivityTest {
         shadowOf(Looper.getMainLooper()).idle()
 
         coVerify(exactly = 0) { appLockStateManager.setAppActive(any(), true) }
+        assertFalse(touchReachesSettings(settings.get()))
     }
 
     @Test

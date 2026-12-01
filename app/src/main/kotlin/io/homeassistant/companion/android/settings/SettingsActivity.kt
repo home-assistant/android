@@ -222,7 +222,11 @@ class SettingsActivity : BaseActivity() {
         setRecentsScreenshotProtection(true)
         // Another server's settings can come on screen, with an app lock of their own
         supportFragmentManager.addOnBackStackChangedListener {
-            if (resumed && !isFinishing && appLock.serverChanged) refreshAppLock()
+            if (resumed && !isFinishing && appLock.serverChanged) {
+                // Out of the Recents screenshot again until that lock was checked
+                setRecentsScreenshotProtection(true)
+                refreshAppLock()
+            }
         }
 
         authenticator = Authenticator(this, ::settingsActivityAuthenticationResult)

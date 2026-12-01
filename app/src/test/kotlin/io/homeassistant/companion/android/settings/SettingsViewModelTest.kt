@@ -6,7 +6,6 @@ import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Exten
 import io.mockk.coEvery
 import io.mockk.coJustRun
 import io.mockk.coVerify
-import io.mockk.coVerifyOrder
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -14,6 +13,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -54,10 +54,10 @@ class SettingsViewModelTest {
     @Test
     fun `Given a write that marks the app inactive behind another when the settings close then both still end`() = runTest {
         val finishWrite = CompletableDeferred<Unit>()
-        var active = false
+        val written = mutableListOf<Boolean>()
         coEvery { appLockStateManager.setAppActive(1, any()) } coAnswers {
             finishWrite.await()
-            active = secondArg()
+            written += secondArg<Boolean>()
         }
         viewModel = SettingsViewModel(appLockStateManager)
 
@@ -68,11 +68,7 @@ class SettingsViewModelTest {
         finishWrite.complete(Unit)
         advanceUntilIdle()
 
-        coVerifyOrder {
-            appLockStateManager.setAppActive(1, true)
-            appLockStateManager.setAppActive(1, false)
-        }
-        assertFalse(active)
+        assertEquals(listOf(true, false), written)
     }
 
     @ParameterizedTest
