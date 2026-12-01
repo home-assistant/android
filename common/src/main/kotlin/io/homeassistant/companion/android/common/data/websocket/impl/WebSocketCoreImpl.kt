@@ -613,7 +613,7 @@ internal class WebSocketCoreImpl(
             return null
         } finally {
             // Tells the send queue the sender left before the command was sent, so it is skipped or
-            // cleaned up. Does nothing once the command was sent or failed to be
+            // cleaned up. Does nothing once the command was sent or its sending failed
             command.sendCompleted.cancel()
         }
 
@@ -894,7 +894,10 @@ internal class WebSocketCoreImpl(
                 channel.consumeAsFlow().collect(::send)
             }
         } finally {
-            wsScope.launch { endSubscription(subscribeMessage, channel) }
+            wsScope.launch {
+                val ended = eventSubscriptionMutex.withLock { endTrackedSubscription(subscribeMessage, channel) }
+                if (ended) closeIfIdle()
+            }
         }
     }
 
@@ -965,20 +968,8 @@ internal class WebSocketCoreImpl(
     }
 
     /**
-     * Unsubscribes the subscription delivering its events to [onEvent] when it is still tracked,
-     * and closes the connection once nothing else uses it. Takes [eventSubscriptionMutex] itself,
-     * so it must not be called while holding it.
-     */
-    private suspend fun endSubscription(subscribeMessage: Map<String, Any?>, onEvent: Channel<*>) {
-        val ended = eventSubscriptionMutex.withLock { endTrackedSubscription(subscribeMessage, onEvent) }
-        if (ended) closeIfIdle()
-    }
-
-    /**
-     * Unsubscribes the subscription delivering its events to [onEvent] and stops tracking it.
-     *
-     * Must be called while holding [eventSubscriptionMutex], so no collector joins the subscription
-     * while it ends. Use [endSubscription] when the mutex isn't held.
+     * Unsubscribes the subscription delivering its events to [onEvent] and stops tracking it. Must be
+     * called while holding [eventSubscriptionMutex], so no collector joins the subscription while it ends.
      *
      * @return whether it was still tracked
      */

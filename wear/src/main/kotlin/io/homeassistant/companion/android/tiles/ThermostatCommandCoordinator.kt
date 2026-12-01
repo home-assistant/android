@@ -526,6 +526,30 @@ internal class ThermostatCommandCoordinator internal constructor(
         }
     }
 
+    // Power and explicit HVAC mode changes share the same ordered pending command lifecycle.
+    suspend fun togglePower(target: Target) {
+        withFreshBaseline(target, CommandKind.HVAC) { entity ->
+            if (entity.rawState in listOf("unknown", "unavailable") || entity.climateControls == null) {
+                return@withFreshBaseline
+            }
+            val current = waiting(target, CommandKind.HVAC)?.value ?: entity.rawState
+            val turnOn = current == "off"
+            submit(
+                target,
+                CommandKind.HVAC,
+                if (turnOn) "turn_on" else "turn_off",
+                mapOf("entity_id" to target.entityId),
+                if (turnOn) "on" else "off",
+            ) { confirmed ->
+                if (turnOn) {
+                    confirmed.rawState !in listOf("off", "unknown", "unavailable")
+                } else {
+                    confirmed.rawState == "off"
+                }
+            }
+        }
+    }
+
     suspend fun submitHvac(target: Target, mode: String) = lock.withLock {
         submit(
             target,

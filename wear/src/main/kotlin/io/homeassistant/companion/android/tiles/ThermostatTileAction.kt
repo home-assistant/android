@@ -5,6 +5,7 @@ import io.homeassistant.companion.android.database.wear.ThermostatLayoutStyle
 import io.homeassistant.companion.android.database.wear.ThermostatTile
 import io.homeassistant.companion.android.tiles.ThermostatCommandCoordinator.TemperatureSlot
 import io.homeassistant.companion.android.tiles.ThermostatTileIds.TAP_ACTION_DOWN
+import io.homeassistant.companion.android.tiles.ThermostatTileIds.TAP_ACTION_TOGGLE
 import io.homeassistant.companion.android.tiles.ThermostatTileIds.TAP_ACTION_UP
 import io.homeassistant.companion.android.tiles.ThermostatTileIds.TAP_FAN
 import io.homeassistant.companion.android.tiles.ThermostatTileIds.TAP_MODE_PREFIX
@@ -17,6 +18,7 @@ private const val MAX_SECONDARY_STEP = 10
 internal sealed interface ThermostatTileAction {
     data class Adjust(val slot: TemperatureSlot, val amount: Float) : ThermostatTileAction
     data class Mode(val mode: String) : ThermostatTileAction
+    data object TogglePower : ThermostatTileAction
     data object Fan : ThermostatTileAction
 }
 
@@ -32,15 +34,18 @@ internal fun resolveThermostatAction(
     }
     val action = clickedId.removePrefix(actionPrefix)
     return when (config.layoutStyle) {
-        ThermostatLayoutStyle.CLASSIC -> classicAction(action, state)
+        ThermostatLayoutStyle.CLASSIC -> classicAction(action, config, state)
         ThermostatLayoutStyle.ENHANCED -> enhancedAction(action, config, controls)
     }
 }
 
-private fun classicAction(action: String, state: String): ThermostatTileAction? {
-    if (action !in listOf(TAP_ACTION_DOWN, TAP_ACTION_UP) || state == "off") return null
-    val slot = if (state == "heat_cool") TemperatureSlot.CLASSIC_RANGE else TemperatureSlot.CLASSIC_SINGLE
-    return ThermostatTileAction.Adjust(slot, if (action == TAP_ACTION_UP) 1f else -1f)
+private fun classicAction(action: String, config: ThermostatTile, state: String): ThermostatTileAction? = when {
+    action == TAP_ACTION_TOGGLE && config.showPowerButton == true -> ThermostatTileAction.TogglePower
+    action !in listOf(TAP_ACTION_DOWN, TAP_ACTION_UP) || state == "off" -> null
+    else -> {
+        val slot = if (state == "heat_cool") TemperatureSlot.CLASSIC_RANGE else TemperatureSlot.CLASSIC_SINGLE
+        ThermostatTileAction.Adjust(slot, if (action == TAP_ACTION_UP) 1f else -1f)
+    }
 }
 
 private fun enhancedAction(action: String, config: ThermostatTile, controls: ClimateControls): ThermostatTileAction? =

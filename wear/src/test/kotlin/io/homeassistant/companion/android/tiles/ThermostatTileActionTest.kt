@@ -34,6 +34,17 @@ class ThermostatTileActionTest {
     }
 
     @Test
+    fun `Given Classic power setting when toggled then accept only visible available controls`() {
+        assertEquals(ThermostatTileAction.TogglePower, resolve("Toggle", classic))
+        assertEquals(ThermostatTileAction.TogglePower, resolve("Toggle", classic, "off"))
+        assertNull(resolve("Toggle", classic.copy(showPowerButton = false)))
+        assertNull(resolve("Toggle", classic.copy(showPowerButton = null)))
+        assertNull(resolve("Toggle", classic, "unavailable"))
+        assertNull(resolve("Toggle", classic, "unknown"))
+        assertNull(resolve("Toggle", enhanced))
+    }
+
+    @Test
     fun `Given Enhanced when adjusted then route individual temperature slots and utility actions`() {
         assertEquals(ThermostatTileAction.Adjust(TemperatureSlot.SINGLE, 1f), resolve("Temp:single:1"))
         assertEquals(ThermostatTileAction.Adjust(TemperatureSlot.HEAT, -1f), resolve("Temp:heat:-1"))

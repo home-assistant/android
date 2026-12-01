@@ -149,6 +149,7 @@ class TemplateWidget : AppWidgetProvider() {
                         }
                         // Only completes when the updates cannot be followed, remove data to make it
                         // retry on the next update, unless a newer job already replaced this one
+                        Timber.w("Template updates ended for widget ${widget.id} not watching")
                         widgetSubscriptions.remove(
                             widget.id,
                             TemplateSubscription(widget.template, coroutineContext.job),

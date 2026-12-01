@@ -14,6 +14,7 @@ import androidx.wear.compose.material3.Text
 import io.github.timoptr.mdiicons.Mdi
 import io.github.timoptr.mdiicons.generated.Alphabetical
 import io.github.timoptr.mdiicons.generated.AlphabeticalOff
+import io.github.timoptr.mdiicons.generated.Power
 import io.github.timoptr.mdiicons.generated.Thermostat
 import io.github.timoptr.mdiicons.generated.TimerCog
 import io.github.timoptr.mdiicons.rememberImageVector
@@ -40,6 +41,7 @@ fun SetThermostatTileView(
     onSelectRefreshInterval: () -> Unit,
     onNameEnabled: (Int, Boolean) -> Unit,
     onPreferencesChanged: (Int, (ThermostatTile) -> ThermostatTile) -> Unit,
+    onPowerButtonEnabled: (Int, Boolean) -> Unit,
 ) {
     WearAppTheme {
         ThemeLazyColumn {
@@ -154,6 +156,24 @@ fun SetThermostatTileView(
                     },
                     colors = getSwitchButtonColors(),
                 )
+            }
+            if (tile?.layoutStyle == ThermostatLayoutStyle.CLASSIC) {
+                item {
+                    SwitchButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        checked = tile.showPowerButton == true,
+                        onCheckedChange = { checked -> onPowerButtonEnabled(tile.id, checked) },
+                        label = { Text(stringResource(commonR.string.setting_thermostat_power_button_on_tile)) },
+                        icon = {
+                            Image(
+                                imageVector = Mdi.Power.rememberImageVector(),
+                                contentDescription = null,
+                                colorFilter = ColorFilter.tint(wearColorScheme.onSurface),
+                            )
+                        },
+                        colors = getSwitchButtonColors(),
+                    )
+                }
             }
         }
     }

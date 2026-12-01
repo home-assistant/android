@@ -251,15 +251,21 @@ private data object IgnoreMiuiTurboSchedMonitorDiskRead : IgnoreViolationRule {
  * `Context.deleteFile` first probing `filesDir` to ensure it exists. The app opts in to this
  * storage via the `AppLocalesMetadataHolderService` manifest entry, so both violations are
  * intrinsic to the library and beyond application control.
+ *
+ * On API 32 and below, where AppCompat stores the locales itself, the sync also reads them via
+ * [androidx.core.app.AppLocalesStorageHelper.readLocales], causing a [DiskReadViolation] from
+ * `Context.openFileInput` probing `filesDir`.
  */
 private data object IgnoreAppCompatPersistLocalesDiskReadWrite : IgnoreViolationRule {
+    private val localesStorageMethods = setOf("persistLocales", "readLocales")
+
     @RequiresApi(Build.VERSION_CODES.P)
     override fun shouldIgnore(violation: Violation): Boolean {
         if (violation !is DiskWriteViolation && violation !is DiskReadViolation) return false
 
         return violation.stackTrace.any {
             it.className == "androidx.core.app.AppLocalesStorageHelper" &&
-                it.methodName == "persistLocales"
+                it.methodName in localesStorageMethods
         } &&
             violation.stackTrace.any {
                 it.className == "androidx.appcompat.app.AppCompatDelegate" &&

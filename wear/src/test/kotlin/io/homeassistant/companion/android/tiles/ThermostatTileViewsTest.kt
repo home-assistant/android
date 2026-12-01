@@ -92,7 +92,7 @@ class ThermostatTileViewsTest {
         }
     }
 
-    private fun classic(state: String = "heat") = views.classicTimeline(config, thermostat(state), "°C", null, prefix)
+    private fun classic(state: String = "heat", showPower: Boolean? = false) = views.classicTimeline(config.copy(showPowerButton = showPower), thermostat(state), "°C", null, prefix)
 
     @Test
     fun `Given Classic layout when rendered then retain adjustment controls without power actions`() {
@@ -101,6 +101,16 @@ class ThermostatTileViewsTest {
         assertTrue(classic(state = "off").actions().isEmpty())
         assertTrue(classic(state = "unavailable").actions().isEmpty())
         assertTrue(classic(state = "unknown").actions().isEmpty())
+    }
+
+    @Test
+    fun `Given Classic power enabled when rendered then allow toggling even while off`() {
+        assertEquals(setOf("Down", "Toggle", "Up"), classic(showPower = true).actions())
+        assertEquals(setOf("Down", "Toggle", "Up"), classic(state = "heat_cool", showPower = true).actions())
+        assertEquals(setOf("Toggle"), classic(state = "off", showPower = true).actions())
+        assertTrue(classic(state = "unavailable", showPower = true).actions().isEmpty())
+        assertTrue(classic(state = "unknown", showPower = true).actions().isEmpty())
+        assertEquals(setOf("Down", "Up"), classic(showPower = null).actions())
     }
 
     private fun compactTimeline(settings: ThermostatTile, entity: EntityDisplayWithoutContext, menu: String = "") = views.enhancedTimeline(settings, entity, "°C", null, prefix, 192, 192, if (menu.isEmpty()) "" else prefix + menu)

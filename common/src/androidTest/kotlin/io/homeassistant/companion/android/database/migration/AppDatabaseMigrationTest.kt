@@ -73,19 +73,34 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
-    fun thermostatMigration56to57PreservesExistingTiles() = runTest {
-        helper.createDatabase(56).use { connection ->
+    fun thermostatMigration56to58PreservesExistingTiles() = runTest {
+        assertThermostatMigration(56)
+    }
+
+    @Test
+    fun thermostatMigration57to58PreservesExistingTiles() = runTest {
+        assertThermostatMigration(57)
+    }
+
+    private suspend fun assertThermostatMigration(startVersion: Int) {
+        helper.createDatabase(startVersion).use { connection ->
             connection.execSQL(
                 "INSERT INTO thermostat_tiles (id, entity_id, refresh_interval, " +
                     "target_temperature, show_entity_name) " +
                     "VALUES (8, 'climate.test', 600, 21.5, 0)",
             )
+            if (startVersion == 57) {
+                connection.execSQL(
+                    "UPDATE thermostat_tiles SET show_power_button = 0, presumed_power_on = 1, " +
+                        "presumed_power_at = 123456789, target_temperature_at = 987654321 WHERE id = 8",
+                )
+            }
         }
         helper.runMigrationsAndValidate(DATABASE_VERSION, migrationPath(context).toList()).use { connection ->
             connection.prepare(
                 "SELECT entity_id, refresh_interval, target_temperature, show_entity_name, layout_style, " +
                     "show_secondary_buttons, secondary_step, temperature_unit, " +
-                    "show_hvac_modes, show_fan_control, show_activity FROM thermostat_tiles WHERE id = 8",
+                    "show_hvac_modes, show_fan_control, show_activity, show_power_button, presumed_power_on, presumed_power_at, target_temperature_at FROM thermostat_tiles WHERE id = 8",
             ).use {
                 assertTrue(it.step())
                 assertEquals("climate.test", it.getText(0))
@@ -99,6 +114,16 @@ class AppDatabaseMigrationTest {
                 assertEquals(1, it.getInt(8))
                 assertEquals(0, it.getInt(9))
                 assertEquals(1, it.getInt(10))
+                if (startVersion == 57) {
+                    assertEquals(0, it.getInt(11))
+                    assertEquals(1, it.getInt(12))
+                    assertEquals(123456789L, it.getLong(13))
+                    assertEquals(987654321L, it.getLong(14))
+                } else {
+                    for (column in 11..14) {
+                        assertTrue(it.isNull(column))
+                    }
+                }
             }
         }
     }

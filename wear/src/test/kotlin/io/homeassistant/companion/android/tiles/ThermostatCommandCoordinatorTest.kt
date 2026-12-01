@@ -106,6 +106,60 @@ class ThermostatCommandCoordinatorTest {
     }
 
     @Test
+    fun `Given a Classic power toggle when confirmed then clear the shared pending state`() = runTest {
+        val coordinator = coordinator()
+        coordinator.rememberEntity(target, EntityDisplayWithoutContext(state(70f)))
+        coEvery { repository.callAction("climate", "turn_off", any()) } returns Unit
+        coEvery { repository.getEntity(target.entityId) } returns state(70f).copy(state = "off")
+
+        coordinator.togglePower(target)
+        assertEquals("off", coordinator.get(target)?.value)
+        runCurrent()
+
+        assertNull(coordinator.get(target))
+        assertEquals("off", coordinator.cachedEntity(target)?.rawState)
+        coVerify(exactly = 1) {
+            repository.callAction("climate", "turn_off", mapOf("entity_id" to target.entityId))
+        }
+    }
+
+    @Test
+    fun `Given rapid Classic power toggles when dispatched then reverse pending intent in order`() = runTest {
+        val coordinator = coordinator()
+        val sent = mutableListOf<String>()
+        coordinator.rememberEntity(target, EntityDisplayWithoutContext(state(70f)))
+        coEvery { repository.callAction("climate", any(), any()) } coAnswers {
+            sent.add(secondArg<String>())
+        }
+        coEvery { repository.getEntity(target.entityId) } returns state(70f).copy(state = "unavailable")
+        coEvery { repository.getEntityChanges(any()) } returns flowOf(
+            EntityChange.StateChanged(state(70f).copy(state = "unknown")),
+            EntityChange.StateChanged(state(70f)),
+        )
+
+        coordinator.togglePower(target)
+        coordinator.togglePower(target)
+        assertEquals("on", coordinator.get(target)?.value)
+        runCurrent()
+
+        assertEquals(listOf("turn_off", "turn_on"), sent)
+        assertNull(coordinator.get(target))
+        assertEquals("heat", coordinator.cachedEntity(target)?.rawState)
+    }
+
+    @Test
+    fun `Given unavailable climate when toggled then do not dispatch a power command`() = runTest {
+        val coordinator = coordinator()
+        for (unavailableState in listOf("unknown", "unavailable")) {
+            coordinator.rememberEntity(target, EntityDisplayWithoutContext(state(70f).copy(state = unavailableState)))
+            coordinator.togglePower(target)
+        }
+        runCurrent()
+        assertNull(coordinator.get(target))
+        coVerify(exactly = 0) { repository.callAction(any(), any(), any()) }
+    }
+
+    @Test
     fun `Given a redraw failure when a command confirms then its pending state is still cleared`() = runTest {
         var redraws = 0
         val coordinator = coordinator {

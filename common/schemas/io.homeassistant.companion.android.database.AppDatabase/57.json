@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 57,
-    "identityHash": "eae5389ddfd097d4b7915724217bbf5e",
+    "identityHash": "42147b1378212e6a0a98667928658b84",
     "entities": [
       {
         "tableName": "sensor_attributes",
@@ -886,7 +886,7 @@
       },
       {
         "tableName": "thermostat_tiles",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `entity_id` TEXT, `refresh_interval` INTEGER, `target_temperature` REAL, `show_entity_name` INTEGER, `show_hvac_modes` INTEGER NOT NULL DEFAULT 1, `show_fan_control` INTEGER NOT NULL DEFAULT 1, `show_activity` INTEGER NOT NULL DEFAULT 1, `show_secondary_buttons` INTEGER NOT NULL DEFAULT 0, `secondary_step` INTEGER NOT NULL DEFAULT 3, `layout_style` TEXT NOT NULL DEFAULT 'classic', `temperature_unit` TEXT NOT NULL DEFAULT 'default', PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `entity_id` TEXT, `refresh_interval` INTEGER, `target_temperature` REAL, `target_temperature_at` INTEGER, `show_entity_name` INTEGER, `show_power_button` INTEGER, `presumed_power_on` INTEGER, `presumed_power_at` INTEGER, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -910,58 +910,29 @@
             "affinity": "REAL"
           },
           {
+            "fieldPath": "targetTemperatureAt",
+            "columnName": "target_temperature_at",
+            "affinity": "INTEGER"
+          },
+          {
             "fieldPath": "showEntityName",
             "columnName": "show_entity_name",
             "affinity": "INTEGER"
           },
           {
-            "fieldPath": "showHvacModes",
-            "columnName": "show_hvac_modes",
-            "affinity": "INTEGER",
-            "notNull": true,
-            "defaultValue": "1"
+            "fieldPath": "showPowerButton",
+            "columnName": "show_power_button",
+            "affinity": "INTEGER"
           },
           {
-            "fieldPath": "showFanControl",
-            "columnName": "show_fan_control",
-            "affinity": "INTEGER",
-            "notNull": true,
-            "defaultValue": "1"
+            "fieldPath": "presumedPowerOn",
+            "columnName": "presumed_power_on",
+            "affinity": "INTEGER"
           },
           {
-            "fieldPath": "showActivity",
-            "columnName": "show_activity",
-            "affinity": "INTEGER",
-            "notNull": true,
-            "defaultValue": "1"
-          },
-          {
-            "fieldPath": "showSecondaryButtons",
-            "columnName": "show_secondary_buttons",
-            "affinity": "INTEGER",
-            "notNull": true,
-            "defaultValue": "0"
-          },
-          {
-            "fieldPath": "secondaryStep",
-            "columnName": "secondary_step",
-            "affinity": "INTEGER",
-            "notNull": true,
-            "defaultValue": "3"
-          },
-          {
-            "fieldPath": "layoutStyle",
-            "columnName": "layout_style",
-            "affinity": "TEXT",
-            "notNull": true,
-            "defaultValue": "'classic'"
-          },
-          {
-            "fieldPath": "temperatureUnit",
-            "columnName": "temperature_unit",
-            "affinity": "TEXT",
-            "notNull": true,
-            "defaultValue": "'default'"
+            "fieldPath": "presumedPowerAt",
+            "columnName": "presumed_power_at",
+            "affinity": "INTEGER"
           }
         ],
         "primaryKey": {
@@ -1231,7 +1202,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'eae5389ddfd097d4b7915724217bbf5e')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '42147b1378212e6a0a98667928658b84')"
     ]
   }
 }

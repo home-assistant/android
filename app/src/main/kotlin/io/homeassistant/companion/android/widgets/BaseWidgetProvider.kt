@@ -142,6 +142,7 @@ abstract class BaseWidgetProvider<T : WidgetEntity<T>, DAO : WidgetDao<T>> : App
                         }
                         // Only completes when the changes cannot be followed, remove data to make it
                         // retry on the next update, unless a newer job already replaced this one
+                        Timber.w("Entity changes ended for widget $id not watching")
                         widgetSubscriptions.remove(id, WidgetSubscription(entities, coroutineContext.job))
                     }
                     widgetSubscriptions[id] = WidgetSubscription(entities, job)

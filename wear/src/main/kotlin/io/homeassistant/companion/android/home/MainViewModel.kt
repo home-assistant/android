@@ -543,8 +543,16 @@ class MainViewModel @Inject constructor(
         )
     }
 
-    fun setThermostatTileEntity(tileId: Int, entityId: String) =
-        updateThermostatTile(tileId) { it.copy(entityId = entityId) }
+    fun setThermostatTileEntity(tileId: Int, entityId: String) = updateThermostatTile(tileId) {
+        // Pending values belong to the previous entity.
+        it.copy(
+            entityId = entityId,
+            targetTemperature = null,
+            targetTemperatureAt = null,
+            presumedPowerOn = null,
+            presumedPowerAt = null,
+        )
+    }
 
     fun setThermostatTileRefreshInterval(tileId: Int, interval: Long) =
         updateThermostatTile(tileId) { it.copy(refreshInterval = interval) }
@@ -554,6 +562,9 @@ class MainViewModel @Inject constructor(
 
     fun setThermostatTileShowName(tileId: Int, showName: Boolean) =
         updateThermostatTile(tileId) { it.copy(showEntityName = showName) }
+
+    fun setThermostatTileShowPowerButton(tileId: Int, showPowerButton: Boolean) =
+        updateThermostatTile(tileId) { it.copy(showPowerButton = showPowerButton) }
 
     fun setTileShortcut(tileId: Int?, index: Int, entity: SimplifiedEntity) {
         viewModelScope.launch {

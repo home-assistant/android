@@ -106,7 +106,7 @@ class ThermostatTile : TileService() {
             }
             val freshness = config?.refreshInterval?.let { if (it <= 1L) 0L else it } ?: DEFAULT_REFRESH_INTERVAL
             val tile = Tile.Builder()
-                .setResourcesVersion("$TAG.resources.v5")
+                .setResourcesVersion("$TAG.resources.v6")
                 .setFreshnessIntervalMillis(TimeUnit.SECONDS.toMillis(freshness))
 
             when {
@@ -185,6 +185,7 @@ class ThermostatTile : TileService() {
                 )
             }
             addDrawable(RESOURCE_REFRESH, R.drawable.ic_refresh)
+            addDrawable(RESOURCE_POWER, R.drawable.ic_power)
             addDrawable(ICON_HEAT, R.drawable.ic_thermostat_flame_two_tone)
             addMdi(ICON_COOL, Mdi.Snowflake.toBitmap(iconSizePx, COOL_ICON_COLOR))
             addMdi(ICON_FAN, Mdi.Fan.toBitmap(iconSizePx, FAN_ICON_COLOR))
@@ -379,6 +380,7 @@ private class ThermostatTileRenderer(
                 action.amount,
             )
             is ThermostatTileAction.Mode -> commandCoordinator.submitHvac(target, action.mode)
+            ThermostatTileAction.TogglePower -> commandCoordinator.togglePower(target)
             ThermostatTileAction.Fan -> commandCoordinator.cycleFan(target)
             null -> Unit
         }

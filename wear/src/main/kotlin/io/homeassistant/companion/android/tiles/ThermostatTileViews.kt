@@ -11,6 +11,7 @@ import androidx.wear.protolayout.ModifiersBuilders.Clickable
 import androidx.wear.protolayout.TimelineBuilders.Timeline
 import androidx.wear.protolayout.material.Button
 import androidx.wear.protolayout.material.ButtonColors
+import androidx.wear.protolayout.material.ButtonDefaults
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.integration.ClimateControls
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplay
@@ -26,6 +27,8 @@ import io.homeassistant.companion.android.tiles.ThermostatTileIds.TAP_FAN
 import io.homeassistant.companion.android.tiles.ThermostatTileIds.TAP_MODE_PREFIX
 import kotlin.math.roundToInt
 
+internal const val RESOURCE_POWER = "power"
+
 private const val ACCESSIBLE_TARGET_DP = 48f
 private const val ACCESSIBLE_GAP_DP = 4f
 private const val ACCESSIBLE_MENU_TEXT_SP = 12f
@@ -33,6 +36,7 @@ private const val ACTIVITY_TEXT_SP = 11f
 private const val BUTTON_CORNER_DP = 14f
 private const val BUTTON_TEXT_SP = 14f
 private const val CLASSIC_BUTTON_GAP_DP = 20f
+private const val CLASSIC_COMPACT_BUTTON_DP = 40f
 private const val CLASSIC_CONTROL_GAP_DP = 10f
 private const val CLASSIC_NAME_ARC_DP = 30f
 private const val CLASSIC_RANGE_TEXT_SP = 22f
@@ -109,6 +113,7 @@ private data class ButtonSize(val width: Float, val height: Float)
 internal object ThermostatTileIds {
     const val TAP_ACTION_UP = "Up"
     const val TAP_ACTION_DOWN = "Down"
+    const val TAP_ACTION_TOGGLE = "Toggle"
     const val TAP_MODE_PREFIX = "Mode:"
     const val TAP_FAN = "CycleFan"
     const val TAP_MODE_MENU = "ModeMenu"
@@ -220,11 +225,12 @@ internal class ThermostatTileViews(private val context: Context) {
                                 .setHeight(DimensionBuilders.dp(CLASSIC_CONTROL_GAP_DP)).build(),
                         )
                         .addContent(
-                            LayoutElementBuilders.Row.Builder()
-                                .addContent(getTempButton(temperatureEnabled, TAP_ACTION_DOWN, actionPrefix))
-                                .addContent(horizontalGap(CLASSIC_BUTTON_GAP_DP))
-                                .addContent(getTempButton(temperatureEnabled, TAP_ACTION_UP, actionPrefix))
-                                .build(),
+                            classicButtons(
+                                temperatureEnabled = temperatureEnabled,
+                                powerEnabled = controls != null && entity.rawState !in listOf("unavailable", "unknown"),
+                                showPowerButton = tileConfig.showPowerButton == true,
+                                actionPrefix = actionPrefix,
+                            ),
                         )
                         .build(),
                 )
@@ -268,7 +274,55 @@ internal class ThermostatTileViews(private val context: Context) {
         )
     }
 
-    private fun getTempButton(enabled: Boolean, action: String, actionPrefix: String): LayoutElement {
+    private fun classicButtons(
+        temperatureEnabled: Boolean,
+        powerEnabled: Boolean,
+        showPowerButton: Boolean,
+        actionPrefix: String,
+    ): LayoutElement {
+        val size = if (showPowerButton) DimensionBuilders.dp(CLASSIC_COMPACT_BUTTON_DP) else ButtonDefaults.DEFAULT_SIZE
+        return LayoutElementBuilders.Row.Builder()
+            .addContent(getTempButton(temperatureEnabled, TAP_ACTION_DOWN, actionPrefix, size))
+            .apply {
+                if (showPowerButton) {
+                    addContent(horizontalGap(CLASSIC_CONTROL_GAP_DP))
+                    addContent(getClassicPowerButton(powerEnabled, actionPrefix))
+                    addContent(horizontalGap(CLASSIC_CONTROL_GAP_DP))
+                } else {
+                    addContent(horizontalGap(CLASSIC_BUTTON_GAP_DP))
+                }
+            }
+            .addContent(getTempButton(temperatureEnabled, TAP_ACTION_UP, actionPrefix, size))
+            .build()
+    }
+
+    private fun getClassicPowerButton(enabled: Boolean, actionPrefix: String): LayoutElement {
+        val clickable = Clickable.Builder()
+        if (enabled) {
+            clickable.setOnClick(ActionBuilders.LoadAction.Builder().build())
+                .setId(actionPrefix + ThermostatTileIds.TAP_ACTION_TOGGLE)
+        }
+        return Button.Builder(context, clickable.build())
+            .setSize(CLASSIC_COMPACT_BUTTON_DP)
+            .setIconContent(RESOURCE_POWER)
+            .setContentDescription(context.getString(commonR.string.thermostat_tile_power_button_description))
+            .setButtonColors(
+                ButtonColors(
+                    ColorBuilders.argb(
+                        context.getColor(if (enabled) android.R.color.white else commonR.color.colorDeviceControlsOff),
+                    ),
+                    ColorBuilders.argb(context.getColor(commonR.color.colorWidgetButtonLabelBlack)),
+                ),
+            )
+            .build()
+    }
+
+    private fun getTempButton(
+        enabled: Boolean,
+        action: String,
+        actionPrefix: String,
+        size: DimensionBuilders.DpProp,
+    ): LayoutElement {
         val clickable = Clickable.Builder()
         if (enabled) {
             clickable.setOnClick(ActionBuilders.LoadAction.Builder().build())
@@ -276,6 +330,7 @@ internal class ThermostatTileViews(private val context: Context) {
         }
 
         return Button.Builder(context, clickable.build())
+            .setSize(size)
             .setTextContent(if (action == TAP_ACTION_DOWN) "−" else "+")
             .setContentDescription(
                 context.getString(
