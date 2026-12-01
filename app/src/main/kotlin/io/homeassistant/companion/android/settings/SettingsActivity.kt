@@ -115,15 +115,15 @@ private class SettingsAppLock(private val viewModel: SettingsViewModel, private 
             return fragment?.getServerId()
         }
 
-    /** The visible server of the last [isEnabled], also of one that is still running. */
+    /** The visible server of the [isEnabled] that started last, which can still be running. */
     private var checkedServerId: Int? = null
 
-    /** Whether the last [isEnabled] found app lock off: `false` until it has ended, and if it was cancelled. */
-    private var disabled = false
+    /** The visible server of the last [isEnabled] that ended, and its result, which holds for that server only. */
+    private var lastEnabled: Pair<Int?, Boolean>? = null
 
-    /** Whether app lock was off at the last [isEnabled], and the same server's settings are still on screen. */
+    /** Whether app lock was off when [isEnabled] last ended, and the same server's settings are still on screen. */
     val knownDisabled: Boolean
-        get() = disabled && checkedServerId == visibleServerId
+        get() = lastEnabled == (visibleServerId to false)
 
     /** Whether another server's settings came on screen, or left it, since [isEnabled] was last called. */
     val serverChanged: Boolean
@@ -137,12 +137,11 @@ private class SettingsAppLock(private val viewModel: SettingsViewModel, private 
     suspend fun isEnabled(): Boolean {
         val serverId = visibleServerId
         checkedServerId = serverId
-        disabled = false
         val serverEnabled = serverId?.let { viewModel.isAppLockEnabled(it) } ?: false
         val enabled = serverEnabled || viewModel.isAppLockEnabled(ServerManager.SERVER_ID_ACTIVE)
         // A cancelled read answers that app lock is off, which must not be remembered
         currentCoroutineContext().ensureActive()
-        disabled = !enabled
+        lastEnabled = serverId to enabled
         return enabled
     }
 
@@ -292,7 +291,11 @@ class SettingsActivity : BaseActivity() {
         resumed = false
         lockCheck?.cancel()
         // With app lock off there is nothing to cover: no input is lost on return, and a screen reader keeps its place
-        if (!appLock.knownDisabled) settingsBlock.coverUntilChecked()
+        if (!appLock.knownDisabled) {
+            settingsBlock.coverUntilChecked()
+            // The first check, which turns this on, may not have ended yet
+            setRecentsScreenshotProtection(true)
+        }
         appLock.setActive(false)
         super.onPause()
     }

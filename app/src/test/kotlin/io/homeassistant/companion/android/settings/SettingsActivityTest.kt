@@ -2,6 +2,7 @@ package io.homeassistant.companion.android.settings
 
 import android.app.Activity
 import android.content.Context
+import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
@@ -11,6 +12,7 @@ import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.EditText
 import android.widget.Switch
 import androidx.activity.OnBackPressedCallback
@@ -47,6 +49,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -176,13 +179,31 @@ class SettingsActivityTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(setting.isImportantForAccessibility)
 
+        // Also while the setting is being read again: what was read before still holds
+        coEvery { appLockStateManager.isAppLockEnabled(any()) } coAnswers { awaitCancellation() }
+        settings.windowFocusChanged(true)
         settings.pause()
         assertTrue(setting.isImportantForAccessibility)
 
-        coEvery { appLockStateManager.isAppLockEnabled(any()) } coAnswers { awaitCancellation() }
         settings.resume()
         assertTrue(setting.isImportantForAccessibility)
         assertTrue(touchReachesSettings(activity))
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.S])
+    fun `Given the first read of the app lock setting still running when the settings are left then they stay out of Recents`() {
+        coEvery { appLockStateManager.isAppLockEnabled(any()) } coAnswers { awaitCancellation() }
+        val settings = launch()
+        val window = settings.get().window
+        assertEquals(0, window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
+
+        settings.pause()
+
+        assertEquals(
+            WindowManager.LayoutParams.FLAG_SECURE,
+            window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE,
+        )
     }
 
     @Test
@@ -479,7 +500,7 @@ class SettingsActivityTest {
         coEvery { appLockStateManager.setAppActive(any(), true) } answers { appLocked = false }
         val settings = launch()
         shadowOf(Looper.getMainLooper()).idle()
-        settings.pause().stop().restart().start()
+        settings.pause().stop().restart()
         ShadowBiometricPrompt.authenticateCurrentSessionSuccessfully()
         shadowOf(Looper.getMainLooper()).idle()
         coVerify(exactly = 0) { appLockStateManager.setAppActive(any(), true) }
