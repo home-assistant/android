@@ -4,11 +4,13 @@ import android.content.Context
 import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.Switch
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.widget.Toolbar
@@ -110,6 +112,36 @@ class SettingsActivityTest {
         activity.dispatchTouchEvent(touch)
         touch.recycle()
         return touched
+    }
+
+    /** @return whether a mouse wheel scrolls a view over the whole settings */
+    private fun scrollReachesSettings(activity: SettingsActivity): Boolean {
+        var scrolled = false
+        activity.findViewById<ViewGroup>(R.id.content_full_screen).addView(
+            View(activity).apply {
+                setOnGenericMotionListener { _, _ ->
+                    scrolled = true
+                    true
+                }
+            },
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val now = SystemClock.uptimeMillis()
+        val pointer = MotionEvent.PointerProperties().apply { id = 0 }
+        val coordinates = MotionEvent.PointerCoords().apply {
+            x = 10f
+            y = 300f
+            setAxisValue(MotionEvent.AXIS_VSCROLL, -1f)
+        }
+        val scroll = MotionEvent.obtain(
+            now, now, MotionEvent.ACTION_SCROLL, 1, arrayOf(pointer), arrayOf(coordinates),
+            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0,
+        )
+        activity.dispatchGenericMotionEvent(scroll)
+        scroll.recycle()
+        return scrolled
     }
 
     /** @return whether accessibility services, which act without touches, see a view of the settings */
@@ -214,14 +246,53 @@ class SettingsActivityTest {
     }
 
     @Test
-    fun `Given a fresh focus check when its result is pending then settings wait for it`() {
+    fun `Given unlocked settings that were not left when their window regains focus then they stay in reach while the lock is checked`() {
         appLocked = false
         val settings = launch()
         settings.windowFocusChanged(false)
         lockCheckNeverEnds()
         settings.windowFocusChanged(true)
 
-        assertFalse(accessibilityReachesSettings(settings.get()))
+        assertTrue(accessibilityReachesSettings(settings.get()))
+        assertTrue(touchReachesSettings(settings.get()))
+    }
+
+    @Test
+    fun `Given a pause that leaves the window focused when the settings resume unlocked then the app is marked active`() {
+        appLocked = false
+        val settings = launch().windowFocusChanged(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        clearMocks(appLockStateManager, answers = false)
+
+        settings.pause().resume()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        coVerify(exactly = 1) { appLockStateManager.setAppActive(any(), true) }
+    }
+
+    @Test
+    fun `Given a focused text field when the settings come back locked then it loses the focus`() {
+        appLocked = false
+        val settings = launch()
+        val textField = EditText(settings.get()).apply { isFocusableInTouchMode = true }
+        settings.get().findViewById<ViewGroup>(R.id.content_full_screen).addView(textField)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(textField.requestFocus())
+
+        appLocked = true
+        settings.pause().resume()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(textField.isFocused)
+    }
+
+    @Test
+    fun `Given the app locked or not when scrolling with a mouse wheel then the settings only scroll unlocked`() {
+        appLocked = true
+        assertFalse(scrollReachesSettings(launch().get()))
+
+        appLocked = false
+        assertTrue(scrollReachesSettings(launch().get()))
     }
 
     @Test

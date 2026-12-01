@@ -59,29 +59,49 @@ private class SettingsBlock(private val blurView: BlurView, private val settings
 
     init {
         blurView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        // A clickable view takes touches and hover, but would let a mouse wheel scroll the settings below it
+        blurView.setOnGenericMotionListener { _, _ -> blocked }
     }
 
     /**
      * Covers the settings until the lock is checked, leaving the blur as it is.
      *
-     * With [appLockOff] they stay visible to accessibility services if they were: there is nothing to protect then,
-     * and hiding them, even for a moment, makes a screen reader lose its place.
+     * Unless [hideFromAccessibility], they stay visible to accessibility services if they were: hiding them, even
+     * for a moment, makes a screen reader lose its place.
      */
-    fun coverUntilChecked(appLockOff: Boolean) {
-        update(blocked = true, keepBlur = true, hideAccessibility = accessibilityHidden || !appLockOff)
+    fun coverUntilChecked(hideFromAccessibility: Boolean) {
+        block(blocked = true, hideFromAccessibility = accessibilityHidden || hideFromAccessibility)
     }
 
-    /** Updates the input and accessibility guards, preserving the current blur when requested. */
-    fun update(blocked: Boolean, keepBlur: Boolean = false, hideAccessibility: Boolean = blocked) {
+    /** Applies the result of a lock check or of an unlock: blurred and out of reach while [locked]. */
+    fun update(locked: Boolean) {
+        blurView.setBlurEnabled(locked)
+        block(blocked = locked, hideFromAccessibility = locked)
+        if (locked) endTextInput()
+    }
+
+    private fun block(blocked: Boolean, hideFromAccessibility: Boolean) {
         this.blocked = blocked
-        accessibilityHidden = hideAccessibility
-        if (!keepBlur) blurView.setBlurEnabled(blocked)
-        settings.importantForAccessibility = if (hideAccessibility) {
+        accessibilityHidden = hideFromAccessibility
+        settings.importantForAccessibility = if (hideFromAccessibility) {
             View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         } else {
             View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         }
         blurView.isClickable = blocked
+    }
+
+    /**
+     * Takes the focus away from a text field: an input method writes into the focused one directly, so what is typed
+     * never passes the activity as keys. Any other view keeps the focus.
+     */
+    private fun endTextInput() {
+        val textField = settings.findFocus()?.takeIf { it.onCheckIsTextEditor() } ?: return
+        // Outside touch mode, clearing the focus hands it to the first view that takes it, which can be this one
+        val focusability = settings.descendantFocusability
+        settings.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        textField.clearFocus()
+        settings.descendantFocusability = focusability
     }
 }
 
@@ -127,7 +147,6 @@ class SettingsActivity : BaseActivity() {
     private var lockCheck: Job? = null
     private var resumed = false
     private var pendingAuthenticationSuccess = false
-    private var windowFocused = false
     private var appLockEnabled: Boolean? = null
     private var externalAuthCallback: ((AuthenticationResult) -> Boolean)? = null
 
@@ -177,7 +196,7 @@ class SettingsActivity : BaseActivity() {
             .setBlurEnabled(false)
         // While the app is locked and until the lock was checked: the blur alone lets touches through
         settingsBlock = SettingsBlock(blurView, blurTarget)
-        settingsBlock.coverUntilChecked(appLockOff = false)
+        settingsBlock.coverUntilChecked(hideFromAccessibility = true)
 
         authenticator = Authenticator(this, ::settingsActivityAuthenticationResult)
 
@@ -247,9 +266,9 @@ class SettingsActivity : BaseActivity() {
 
     override fun onPause() {
         resumed = false
-        windowFocused = false
         lockCheck?.cancel()
-        settingsBlock.coverUntilChecked(appLockOff = appLockEnabled == false)
+        // With app lock off there is nothing to hide, and a screen reader keeps its place
+        settingsBlock.coverUntilChecked(hideFromAccessibility = appLockEnabled != false)
         appLock.setActive(false)
         super.onPause()
     }
@@ -266,7 +285,6 @@ class SettingsActivity : BaseActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        windowFocused = hasFocus
         if (!hasFocus) {
             lockCheck?.cancel()
         } else if (resumed && !isFinishing) {
@@ -274,8 +292,8 @@ class SettingsActivity : BaseActivity() {
         }
     }
 
+    /** Checks the lock again. Until the result the settings stay as they are: covered if they were just opened or left. */
     private fun refreshAppLock() {
-        settingsBlock.coverUntilChecked(appLockOff = appLockEnabled == false)
         lockCheck?.cancel()
         lockCheck = lifecycleScope.launch {
             val enabled = appLock.isEnabled()
@@ -285,8 +303,8 @@ class SettingsActivity : BaseActivity() {
 
             val locked = appLock.isLocked()
             ensureActive()
-            settingsBlock.update(blocked = locked)
-            if (!windowFocused || isFinishing) return@launch
+            settingsBlock.update(locked)
+            if (!hasWindowFocus() || isFinishing) return@launch
 
             if (!locked) {
                 appLock.setActive(true)
@@ -337,7 +355,7 @@ class SettingsActivity : BaseActivity() {
                 AuthenticationResult.SUCCESS -> {
                     Timber.d("Authentication successful, unlocking app")
                     lockCheck?.cancel()
-                    settingsBlock.update(blocked = false)
+                    settingsBlock.update(locked = false)
                     appLock.setActive(true)
                 }
                 AuthenticationResult.CANCELED -> {
