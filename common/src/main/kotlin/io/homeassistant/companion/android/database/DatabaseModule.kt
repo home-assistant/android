@@ -21,6 +21,7 @@ import io.homeassistant.companion.android.database.wear.EntityStateComplications
 import io.homeassistant.companion.android.database.wear.FavoriteCachesDao
 import io.homeassistant.companion.android.database.wear.FavoritesDao
 import io.homeassistant.companion.android.database.wear.ThermostatTileDao
+import io.homeassistant.companion.android.database.wear.TodoCacheDao
 import io.homeassistant.companion.android.database.wear.TodoListTileDao
 import io.homeassistant.companion.android.database.widget.ButtonWidgetDao
 import io.homeassistant.companion.android.database.widget.CameraWidgetDao
@@ -98,6 +99,9 @@ internal object DatabaseModule {
 
     @Provides
     fun provideTodoListTileDao(database: AppDatabase): TodoListTileDao = database.todoListTileDao()
+
+    @Provides
+    fun provideTodoCacheDao(database: AppDatabase): TodoCacheDao = database.todoCacheDao()
 
     @Provides
     fun provideEntityStateComplicationsDao(database: AppDatabase): EntityStateComplicationsDao =

@@ -1,0 +1,173 @@
+package io.homeassistant.companion.android.common.data.todo
+
+import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
+import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.websocket.WebSocketRepository
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoResponse
+import io.homeassistant.companion.android.database.server.Server
+import io.homeassistant.companion.android.database.wear.CachedTodoItem
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.coVerifyOrder
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class TodoSynchronizerTest {
+
+    private val dao = FakeTodoCacheDao()
+    private val server: Server = mockk { coEvery { id } returns SERVER_ID }
+    private val webSocket: WebSocketRepository = mockk(relaxed = true)
+    private val integration: IntegrationRepository = mockk(relaxed = true)
+    private val serverManager: ServerManager = mockk {
+        coEvery { getServer() } returns server
+        coEvery { getServer(SERVER_ID) } returns server
+        coEvery { webSocketRepository(any()) } returns webSocket
+        coEvery { integrationRepository(any()) } returns integration
+    }
+    private val scheduler: TodoSyncScheduler = mockk(relaxed = true)
+    private val repository = TodoRepository(serverManager, dao)
+    private val synchronizer = TodoSynchronizer(serverManager, dao, scheduler)
+
+    private fun serverItems(vararg items: TodoItem) = GetTodosResponse(mapOf(LIST to TodoResponse(items.toList())))
+
+    private suspend fun givenCachedItem(uid: String, summary: String) {
+        dao.addItem(
+            CachedTodoItem(
+                serverId = SERVER_ID,
+                entityId = LIST,
+                uid = uid,
+                summary = summary,
+                status = TodoItem.NEEDS_ACTION_STATUS,
+                sortOrder = 0,
+            ),
+        )
+    }
+
+    @Test
+    fun `Given changes made offline when the server can be reached then they are sent in order and the queue is empty`() = runTest {
+        givenCachedItem("1", "Milk")
+        repository.addItem(LIST, "Butter")
+        repository.setCompleted(LIST, "1", completed = true)
+        coEvery { webSocket.updateTodo(any(), any(), any(), any()) } returns true
+
+        val result = synchronizer.sync()
+
+        assertFalse(result.hasPending)
+        assertTrue(dao.getOperations().isEmpty())
+        coVerifyOrder {
+            integration.callAction("todo", "add_item", mapOf("entity_id" to LIST, "item" to "Butter"))
+            webSocket.updateTodo(LIST, "1", null, TodoItem.COMPLETED_STATUS)
+        }
+    }
+
+    @Test
+    fun `Given the server cannot be reached when syncing then the changes stay queued and a retry is planned`() = runTest {
+        givenCachedItem("1", "Milk")
+        repository.setCompleted(LIST, "1", completed = true)
+        repository.addItem(LIST, "Butter")
+        coEvery { webSocket.updateTodo(any(), any(), any(), any()) } throws IllegalStateException("offline")
+        coEvery { webSocket.getTodos(LIST) } returns null
+
+        val result = synchronizer.sync()
+
+        assertTrue(result.hasPending)
+        assertEquals(2, dao.getOperations().size)
+        verify { scheduler.schedule() }
+        coVerify(exactly = 0) { integration.callAction(any(), any(), any()) }
+    }
+
+    @Test
+    fun `Given a change the server refuses when syncing then it is dropped and the ones after it are still sent`() = runTest {
+        givenCachedItem("1", "Milk")
+        repository.setCompleted(LIST, "1", completed = true)
+        repository.addItem(LIST, "Butter")
+        coEvery { webSocket.updateTodo(any(), any(), any(), any()) } returns false
+        coEvery { webSocket.getTodos(LIST) } returns serverItems()
+
+        val result = synchronizer.sync()
+
+        assertFalse(result.hasPending)
+        assertEquals(1, result.rejected)
+        assertTrue(dao.getOperations().isEmpty())
+        coVerify { integration.callAction("todo", "add_item", mapOf("entity_id" to LIST, "item" to "Butter")) }
+    }
+
+    @Test
+    fun `Given a change of a server that is gone when syncing then it is dropped`() = runTest {
+        givenCachedItem("1", "Milk")
+        repository.setCompleted(LIST, "1", completed = true)
+        coEvery { serverManager.getServer(SERVER_ID) } returns null
+
+        val result = synchronizer.sync()
+
+        assertFalse(result.hasPending)
+        assertTrue(dao.getOperations().isEmpty())
+        coVerify(exactly = 0) { webSocket.updateTodo(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `Given the server has other items when refreshing then the kept items become the ones of the server`() = runTest {
+        givenCachedItem("1", "Milk")
+        coEvery { webSocket.getTodos(LIST) } returns serverItems(
+            TodoItem("2", "Bread", TodoItem.NEEDS_ACTION_STATUS),
+            TodoItem("3", "Eggs", TodoItem.COMPLETED_STATUS),
+        )
+
+        val result = synchronizer.refresh(LIST)
+
+        assertFalse(result.isOffline)
+        assertEquals(listOf("Bread", "Eggs"), repository.observeItems(LIST).first().map { it.summary })
+    }
+
+    @Test
+    fun `Given the server cannot be reached when refreshing then the kept items stay`() = runTest {
+        givenCachedItem("1", "Milk")
+        coEvery { webSocket.getTodos(LIST) } returns null
+
+        val result = synchronizer.refresh(LIST)
+
+        assertTrue(result.isOffline)
+        assertEquals(listOf("Milk"), repository.getItems(LIST).map { it.summary })
+    }
+
+    @Test
+    fun `Given a change waiting offline when refreshing then it stays on screen`() = runTest {
+        givenCachedItem("1", "Milk")
+        repository.addItem(LIST, "Butter")
+        coEvery { webSocket.getTodos(LIST) } returns null
+
+        val result = synchronizer.refresh(LIST)
+
+        assertTrue(result.isOffline)
+        assertEquals(listOf("Milk", "Butter"), repository.getItems(LIST).map { it.summary })
+    }
+
+    @Test
+    fun `Given a change made offline when the server comes back then refreshing sends it and shows the server items`() = runTest {
+        givenCachedItem("1", "Milk")
+        repository.addItem(LIST, "Butter")
+        coEvery { webSocket.getTodos(LIST) } returns serverItems(
+            TodoItem("1", "Milk", TodoItem.NEEDS_ACTION_STATUS),
+            TodoItem("9", "Butter", TodoItem.NEEDS_ACTION_STATUS),
+        )
+
+        val result = synchronizer.refresh(LIST)
+
+        assertFalse(result.isOffline)
+        assertEquals(listOf("1", "9"), repository.getItems(LIST).map { it.uid })
+        assertEquals(0, repository.observePendingCount(LIST).first())
+    }
+
+    private companion object {
+        const val SERVER_ID = 1
+        const val LIST = "todo.shopping"
+    }
+}

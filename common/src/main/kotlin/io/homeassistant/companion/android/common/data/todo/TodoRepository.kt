@@ -1,0 +1,87 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
+package io.homeassistant.companion.android.common.data.todo
+
+import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
+import io.homeassistant.companion.android.database.wear.CachedTodoItem
+import io.homeassistant.companion.android.database.wear.CachedTodoList
+import io.homeassistant.companion.android.database.wear.TodoCacheDao
+import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+
+/** The id of the active server, null when there is none. */
+internal suspend fun ServerManager.activeServerId(): Int? = getServer()?.id
+
+private fun CachedTodoItem.toTodoItem() = TodoItem(uid = uid, summary = summary, status = status)
+
+/**
+ * The to-do lists of the active server as they are kept on the device. Reading never needs the server, and a change
+ * shows right away and is queued until [TodoSynchronizer] has sent it, so the lists can be used without a connection.
+ */
+class TodoRepository @Inject constructor(private val serverManager: ServerManager, private val dao: TodoCacheDao) {
+
+    /** The to-do lists the server had when it was last reachable. */
+    fun observeLists(): Flow<List<CachedTodoList>> = flow { emit(serverManager.activeServerId()) }
+        .flatMapLatest { serverId -> if (serverId == null) flowOf(emptyList()) else dao.observeLists(serverId) }
+
+    /** Keeps the lists, given with their name by entity id, so they can be shown without the server. */
+    suspend fun saveLists(namesByEntityId: Map<String, String>) {
+        val serverId = serverManager.activeServerId() ?: return
+        dao.replaceLists(serverId, namesByEntityId.map { (entityId, name) -> CachedTodoList(serverId, entityId, name) })
+    }
+
+    /** The name kept for the list, null when it was never seen. */
+    suspend fun listName(entityId: String): String? =
+        serverManager.activeServerId()?.let { dao.getListName(it, entityId) }
+
+    /** The items of the list, with the changes that are waiting to be sent. */
+    fun observeItems(entityId: String): Flow<List<TodoItem>> = flow { emit(serverManager.activeServerId()) }
+        .flatMapLatest { serverId ->
+            if (serverId == null) flowOf(emptyList()) else dao.observeItems(serverId, entityId)
+        }
+        .map { items -> items.map { it.toTodoItem() } }
+
+    /** The items of the list once, for what cannot observe them. */
+    suspend fun getItems(entityId: String): List<TodoItem> =
+        serverManager.activeServerId()?.let { serverId -> dao.getItems(serverId, entityId).map { it.toTodoItem() } }
+            .orEmpty()
+
+    /** How many changes of the list wait to be sent to the server. */
+    fun observePendingCount(entityId: String): Flow<Int> = flow { emit(serverManager.activeServerId()) }
+        .flatMapLatest { serverId ->
+            if (serverId == null) flowOf(0) else dao.observeOperationCount(serverId, entityId)
+        }
+
+    /** Ticks or unticks the item identified by [itemKey], its uid or its summary when it has none. */
+    suspend fun setCompleted(entityId: String, itemKey: String, completed: Boolean) {
+        val serverId = serverManager.activeServerId() ?: return
+        val status = if (completed) TodoItem.COMPLETED_STATUS else TodoItem.NEEDS_ACTION_STATUS
+        dao.changeStatus(serverId, entityId, itemKey, status)
+    }
+
+    /** Adds an item with [summary] at the end of the list, nothing is added for a blank one. */
+    suspend fun addItem(entityId: String, summary: String) {
+        val trimmed = summary.trim()
+        val serverId = serverManager.activeServerId()
+        if (trimmed.isEmpty() || serverId == null) return
+        dao.addNewItem(serverId, entityId, trimmed, TodoItem.NEEDS_ACTION_STATUS)
+    }
+
+    /** Removes the item identified by [itemKey], its uid or its summary when it has none. */
+    suspend fun removeItem(entityId: String, itemKey: String) {
+        val serverId = serverManager.activeServerId() ?: return
+        dao.deleteItem(serverId, entityId, itemKey)
+    }
+
+    /** Removes the items that are ticked. */
+    suspend fun clearCompleted(entityId: String) {
+        val serverId = serverManager.activeServerId() ?: return
+        dao.deleteCompleted(serverId, entityId, TodoItem.COMPLETED_STATUS)
+    }
+}

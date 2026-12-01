@@ -23,8 +23,8 @@ import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import dagger.hilt.android.AndroidEntryPoint
-import io.homeassistant.companion.android.common.data.integration.display.EntityDisplay
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.database.wear.CachedTodoList
 import io.homeassistant.companion.android.home.HomeActivity
 import io.homeassistant.companion.android.home.TodoListViewModel
 import io.homeassistant.companion.android.home.views.TodoListView
@@ -127,7 +127,7 @@ class TodoListActivity : ComponentActivity() {
 @Composable
 private fun TodoListDestination(
     entityId: String,
-    lists: List<EntityDisplay>,
+    lists: List<CachedTodoList>,
     state: TodoListViewModel.UiState,
     viewModel: TodoListViewModel,
 ) {

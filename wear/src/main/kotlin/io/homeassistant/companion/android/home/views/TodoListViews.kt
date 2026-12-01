@@ -17,6 +17,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.CheckboxButton
@@ -36,8 +37,8 @@ import io.github.timoptr.mdiicons.generated.ChevronUp
 import io.github.timoptr.mdiicons.generated.Delete
 import io.github.timoptr.mdiicons.rememberImageVector
 import io.homeassistant.companion.android.common.R as commonR
-import io.homeassistant.companion.android.common.data.integration.display.EntityDisplay
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
+import io.homeassistant.companion.android.database.wear.CachedTodoList
 import io.homeassistant.companion.android.home.TodoListViewModel
 import io.homeassistant.companion.android.theme.WearAppTheme
 import io.homeassistant.companion.android.theme.getFilledTonalButtonColors
@@ -49,7 +50,7 @@ private const val REMOTE_INPUT_KEY = "todo_item"
 /** The to-do lists (entities of the `todo` domain) of the server, to pick one to open. */
 @Composable
 fun TodoListsView(
-    lists: List<EntityDisplay>,
+    lists: List<CachedTodoList>,
     status: TodoListViewModel.ListsStatus,
     onSelectList: (entityId: String) -> Unit,
     onRetry: () -> Unit,
@@ -113,25 +114,7 @@ fun TodoListView(
     WearAppTheme {
         ThemeLazyColumn {
             item { ListHeader(listName) }
-            if (state.hasActionError) {
-                item {
-                    Text(
-                        text = stringResource(commonR.string.todo_list_action_failed),
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            }
-            if (state.hasLoadError) {
-                item {
-                    Button(
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(stringResource(commonR.string.todo_list_load_failed)) },
-                        secondaryLabel = { Text(stringResource(commonR.string.refresh)) },
-                        onClick = onRetry,
-                        colors = getFilledTonalButtonColors(),
-                    )
-                }
-            }
+            statusItems(state, onRetry)
             items(open, key = { "open.${it.uid ?: it.summary}" }) { item ->
                 TodoItemRow(item, checked = false, onSetCompleted = onSetCompleted, onRemove = onRemoveItem)
             }
@@ -153,6 +136,30 @@ fun TodoListView(
                 }
             }
         }
+    }
+}
+
+/** What the user should know about the list: a change the server refused, a list that did not load, no connection. */
+private fun ScalingLazyListScope.statusItems(state: TodoListViewModel.UiState, onRetry: () -> Unit) {
+    if (state.hasActionError) {
+        item {
+            Text(text = stringResource(commonR.string.todo_list_action_failed), textAlign = TextAlign.Center)
+        }
+    }
+    if (state.hasLoadError) {
+        item {
+            Button(
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(stringResource(commonR.string.todo_list_load_failed)) },
+                secondaryLabel = { Text(stringResource(commonR.string.refresh)) },
+                onClick = onRetry,
+                colors = getFilledTonalButtonColors(),
+            )
+        }
+    } else if (state.pendingChanges > 0) {
+        item { Text(text = stringResource(commonR.string.todo_list_pending_sync), textAlign = TextAlign.Center) }
+    } else if (state.isOffline) {
+        item { Text(text = stringResource(commonR.string.todo_list_offline), textAlign = TextAlign.Center) }
     }
 }
 

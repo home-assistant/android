@@ -25,6 +25,8 @@ import io.homeassistant.companion.android.common.data.integration.display.Entiti
 import io.homeassistant.companion.android.common.data.integration.display.awaitLoadedOrNull
 import io.homeassistant.companion.android.common.data.prefs.WearPrefsRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.todo.TodoRepository
+import io.homeassistant.companion.android.common.data.todo.TodoSynchronizer
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
 import io.homeassistant.companion.android.database.wear.TodoListTile
 import io.homeassistant.companion.android.database.wear.TodoListTileDao
@@ -80,6 +82,12 @@ class TodoListTile : TileService() {
     lateinit var entitiesForDisplayManager: EntitiesForDisplayManager
 
     @Inject
+    lateinit var todoRepository: TodoRepository
+
+    @Inject
+    lateinit var todoSynchronizer: TodoSynchronizer
+
+    @Inject
     lateinit var clock: Clock
 
     override fun onTileRequest(requestParams: RequestBuilders.TileRequest): ListenableFuture<Tile> =
@@ -120,43 +128,49 @@ class TodoListTile : TileService() {
         return if (interval <= 1) 0 else interval
     }
 
-    /** The items of the list, after completing the one tapped on the previous request. */
+    /**
+     * The open items of the list, after completing the one tapped on the previous request. Without the server they
+     * come from what is kept on the device, and a tap is sent once it can be reached.
+     */
     private suspend fun listTimeline(
         requestParams: RequestBuilders.TileRequest,
         entityId: String,
         lastId: String,
     ): Timeline = try {
-        val webSocket = serverManager.webSocketRepository()
         if (lastId.startsWith(CLICK_COMPLETE_PREFIX)) {
-            webSocket.updateTodo(
-                entityId,
-                lastId.removePrefix(CLICK_COMPLETE_PREFIX),
-                null,
-                TodoItem.COMPLETED_STATUS,
-            )
+            todoRepository.setCompleted(entityId, lastId.removePrefix(CLICK_COMPLETE_PREFIX), completed = true)
         }
-        val items = checkNotNull(webSocket.getTodos(entityId)).response[entityId]?.items.orEmpty()
-            .filter { it.status == TodoItem.NEEDS_ACTION_STATUS }
-        val name = entitiesForDisplayManager
-            .snapshot(ServerManager.SERVER_ID_ACTIVE, EntityFilter(entityIds = setOf(entityId)))
-            .awaitLoadedOrNull()
-            ?.entity(entityId)
-            ?.name ?: entityId
-
-        timeline(entityId, name, items)
+        val refresh = todoSynchronizer.refresh(entityId)
+        val items = todoRepository.getItems(entityId).filter { it.status == TodoItem.NEEDS_ACTION_STATUS }
+        if (refresh.isOffline && items.isEmpty()) {
+            loadFailedTimeline(requestParams)
+        } else {
+            val serverName = if (refresh.isOffline) {
+                null
+            } else {
+                entitiesForDisplayManager
+                    .snapshot(ServerManager.SERVER_ID_ACTIVE, EntityFilter(entityIds = setOf(entityId)))
+                    .awaitLoadedOrNull()
+                    ?.entity(entityId)
+                    ?.name
+            }
+            timeline(entityId, serverName ?: todoRepository.listName(entityId) ?: entityId, items)
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         Timber.e(e, "Unable to fetch to-do list $entityId")
-        primaryLayoutTimeline(
-            this,
-            requestParams,
-            null,
-            commonR.string.todo_list_load_failed,
-            commonR.string.refresh,
-            ActionBuilders.LoadAction.Builder().build(),
-        )
+        loadFailedTimeline(requestParams)
     }
+
+    private fun loadFailedTimeline(requestParams: RequestBuilders.TileRequest): Timeline = primaryLayoutTimeline(
+        this,
+        requestParams,
+        null,
+        commonR.string.todo_list_load_failed,
+        commonR.string.refresh,
+        ActionBuilders.LoadAction.Builder().build(),
+    )
 
     override fun onTileResourcesRequest(requestParams: ResourcesRequest): ListenableFuture<Resources> =
         serviceScope.future {

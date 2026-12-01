@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package io.homeassistant.companion.android.home
 
 import androidx.lifecycle.ViewModel
@@ -6,42 +8,57 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import io.homeassistant.companion.android.common.data.integration.EntityFilter
 import io.homeassistant.companion.android.common.data.integration.IntegrationDomains.TODO_DOMAIN
 import io.homeassistant.companion.android.common.data.integration.display.EntitiesForDisplayManager
-import io.homeassistant.companion.android.common.data.integration.display.EntityDisplay
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayState
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.todo.TodoRepository
+import io.homeassistant.companion.android.common.data.todo.TodoSynchronizer
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
+import io.homeassistant.companion.android.database.wear.CachedTodoList
 import javax.inject.Inject
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import timber.log.Timber
 
-private const val ADD_ITEM_ACTION = "add_item"
-private const val REMOVE_ITEM_ACTION = "remove_item"
-private const val REMOVE_COMPLETED_ACTION = "remove_completed_items"
-private const val KEY_ENTITY_ID = "entity_id"
-private const val KEY_ITEM = "item"
-
-/** What a modification does to the items of the open list, applied on screen right away. */
-private typealias ItemsChange = (List<TodoItem>) -> List<TodoItem>
-
-/** Calls a service of the to-do domain, throwing when Home Assistant does not accept it. */
-private suspend fun ServerManager.callTodoAction(action: String, data: Map<String, Any?>): Boolean {
-    integrationRepository().callAction(TODO_DOMAIN, action, data)
-    return true
-}
+/** What happened the last time the open list was brought up to date with the server. */
+private data class Refresh(
+    val entityId: String? = null,
+    val isRefreshing: Boolean = false,
+    val hasRefreshed: Boolean = false,
+    val isOffline: Boolean = false,
+    val rejected: Int = 0,
+)
 
 /** What Home Assistant identifies an item by: its uid, or its summary when it has none. */
 private fun TodoItem.key(): String? = uid ?: summary
 
-/** Loads and modifies the items of a Home Assistant to-do list for the list screen. */
+private fun toUiState(entityId: String, items: List<TodoItem>, pendingChanges: Int, refresh: Refresh) =
+    TodoListViewModel.UiState(
+        entityId = entityId,
+        items = items,
+        // The kept items are shown at once, a spinner is only for a list that was never loaded
+        isLoading = refresh.isRefreshing && !refresh.hasRefreshed && items.isEmpty(),
+        hasLoadError = refresh.isOffline && items.isEmpty(),
+        hasActionError = refresh.rejected > 0,
+        isOffline = refresh.isOffline,
+        pendingChanges = pendingChanges,
+    )
+
+/**
+ * The to-do lists for their screens. They come from what is kept on the device, so they show without the server and
+ * can be changed offline, the changes are sent once the server can be reached.
+ */
 @HiltViewModel
 class TodoListViewModel @Inject constructor(
-    private val serverManager: ServerManager,
+    private val repository: TodoRepository,
+    private val synchronizer: TodoSynchronizer,
     private val entitiesForDisplayManager: EntitiesForDisplayManager,
 ) : ViewModel() {
 
@@ -60,51 +77,57 @@ class TodoListViewModel @Inject constructor(
         val isLoading: Boolean = false,
         val hasLoadError: Boolean = false,
         val hasActionError: Boolean = false,
+        /** The server could not be reached the last time the list was brought up to date */
+        val isOffline: Boolean = false,
+        /** How many changes wait to be sent to the server */
+        val pendingChanges: Int = 0,
     )
 
-    private val _lists = MutableStateFlow<List<EntityDisplay>>(emptyList())
+    /** The to-do lists, the ones kept on the device until [observeLists] has the ones of the server. */
+    val lists: StateFlow<List<CachedTodoList>> =
+        repository.observeLists().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    /** The to-do list entities of the server, kept current by [observeLists]. */
-    val lists: StateFlow<List<EntityDisplay>> = _lists.asStateFlow()
-
-    private val _listsStatus = MutableStateFlow<ListsStatus>(ListsStatus.Loading)
+    private val serverListsStatus = MutableStateFlow<ListsStatus>(ListsStatus.Loading)
 
     /** Tells lists that are still loading or failed to load from a server without to-do lists. */
-    val listsStatus: StateFlow<ListsStatus> = _listsStatus.asStateFlow()
+    val listsStatus: StateFlow<ListsStatus> = combine(lists, serverListsStatus) { lists, serverStatus ->
+        // Lists kept on the device are shown whatever the server says
+        if (lists.isNotEmpty()) ListsStatus.Loaded else serverStatus
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, ListsStatus.Loading)
 
     private val listsRetry = MutableStateFlow(0)
 
-    private val _uiState = MutableStateFlow(UiState())
-    val uiState: StateFlow<UiState> = _uiState.asStateFlow()
+    private val openEntityId = MutableStateFlow<String?>(null)
+    private val refresh = MutableStateFlow(Refresh())
 
-    // Incremented each time another list is opened, to ignore the late results of the previous one
-    private var generation = 0
+    /** The items of the open list. */
+    val uiState: StateFlow<UiState> = openEntityId.flatMapLatest { entityId ->
+        if (entityId == null) {
+            flowOf(UiState())
+        } else {
+            combine(repository.observeItems(entityId), repository.observePendingCount(entityId), refresh) {
+                    items,
+                    pendingChanges,
+                    lastRefresh,
+                ->
+                toUiState(entityId, items, pendingChanges, lastRefresh)
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, UiState())
 
-    // Incremented by each refresh of the items, only the answer of the latest one is used
-    private var refreshSequence = 0
-
-    // Modifications sent and not yet answered for the open list, their optimistic result is on screen
-    private var pendingModifications = 0
-
-    // The items of the open list as the server last returned them, with the modifications it acknowledged since
-    private var confirmedItems: List<TodoItem> = emptyList()
-
-    /** Keeps [lists] current until cancelled, observing again when [retryLists] is called. */
+    /** Keeps the lists of the device up to date with the ones of the server until cancelled, see [retryLists]. */
     suspend fun observeLists() {
         listsRetry.collectLatest { _ ->
-            if (_listsStatus.value != ListsStatus.Loaded) _listsStatus.value = ListsStatus.Loading
+            if (serverListsStatus.value != ListsStatus.Loaded) serverListsStatus.value = ListsStatus.Loading
             entitiesForDisplayManager
                 .observeInContext(ServerManager.SERVER_ID_ACTIVE, EntityFilter(domains = setOf(TODO_DOMAIN)))
                 .collect { state ->
                     when (state) {
                         is EntityDisplayState.Loaded -> {
-                            _lists.value = state.entities.sortedBy { it.name }
-                            _listsStatus.value = ListsStatus.Loaded
+                            repository.saveLists(state.entities.associate { it.entityId to it.name })
+                            serverListsStatus.value = ListsStatus.Loaded
                         }
-                        // Keep showing the lists already known when only a refresh failed
-                        is EntityDisplayState.Error -> if (_lists.value.isEmpty()) {
-                            _listsStatus.value = ListsStatus.Error
-                        }
+                        EntityDisplayState.Error -> serverListsStatus.value = ListsStatus.Error
                         EntityDisplayState.Loading -> Unit
                     }
                 }
@@ -116,104 +139,56 @@ class TodoListViewModel @Inject constructor(
         listsRetry.update { it + 1 }
     }
 
-    /** Loads the items of [entityId], showing the loading state only when it is another list. */
+    /** Opens the list and brings it up to date with the server, what is kept on the device shows meanwhile. */
     fun load(entityId: String) {
-        val switching = _uiState.value.entityId != entityId
-        if (switching) {
-            generation++
-            pendingModifications = 0
-            confirmedItems = emptyList()
+        if (openEntityId.value != entityId) {
+            refresh.value = Refresh(entityId = entityId)
+            openEntityId.value = entityId
         }
-        _uiState.update {
-            if (switching) UiState(entityId = entityId, isLoading = true) else it.copy(hasLoadError = false)
-        }
-        val requestGeneration = generation
-        viewModelScope.launch { fetch(entityId, requestGeneration) }
+        bringUpToDate(entityId)
     }
 
     fun setCompleted(entityId: String, item: TodoItem, completed: Boolean) {
         val key = item.key() ?: return
-        val status = if (completed) TodoItem.COMPLETED_STATUS else TodoItem.NEEDS_ACTION_STATUS
-        val change: ItemsChange = { items -> items.map { if (it.key() == key) it.copy(status = status) else it } }
-        modify(entityId, change) { serverManager.webSocketRepository().updateTodo(entityId, key, null, status) }
+        change(entityId) { repository.setCompleted(entityId, key, completed) }
     }
 
     fun addItem(entityId: String, summary: String) {
-        val trimmed = summary.trim()
-        if (trimmed.isEmpty()) return
-        modify(entityId) {
-            serverManager.callTodoAction(ADD_ITEM_ACTION, mapOf(KEY_ENTITY_ID to entityId, KEY_ITEM to trimmed))
-        }
+        change(entityId) { repository.addItem(entityId, summary) }
     }
 
     fun removeItem(entityId: String, item: TodoItem) {
         val key = item.key() ?: return
-        val change: ItemsChange = { items -> items.filterNot { it.key() == key } }
-        modify(entityId, change) {
-            serverManager.callTodoAction(REMOVE_ITEM_ACTION, mapOf(KEY_ENTITY_ID to entityId, KEY_ITEM to key))
-        }
+        change(entityId) { repository.removeItem(entityId, key) }
     }
 
     fun clearCompleted(entityId: String) {
-        val change: ItemsChange = { items -> items.filterNot { it.status == TodoItem.COMPLETED_STATUS } }
-        modify(entityId, change) {
-            serverManager.callTodoAction(REMOVE_COMPLETED_ACTION, mapOf(KEY_ENTITY_ID to entityId))
-        }
+        change(entityId) { repository.clearCompleted(entityId) }
     }
 
-    /**
-     * Sends [call], showing [change] on screen right away. Once the server acknowledged it the change is part of the
-     * confirmed items, so a refresh failing afterwards does not undo it, and a refusal is not kept there.
-     */
-    private fun modify(entityId: String, change: ItemsChange? = null, call: suspend () -> Boolean) {
-        val isOpenList = _uiState.value.entityId == entityId
-        if (isOpenList) {
-            pendingModifications++
-            if (change != null) _uiState.update { it.copy(items = change(it.items)) }
-        }
-        val requestGeneration = generation
+    /** Makes the change on the device, which shows it, and then tries to send it to the server. */
+    private fun change(entityId: String, write: suspend () -> Unit) {
         viewModelScope.launch {
-            val success = try {
-                call()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Timber.e(e, "Unable to modify to-do list $entityId")
-                false
-            }
-            // Another list is open now, its state is not ours to change
-            if (!isOpenList || requestGeneration != generation) return@launch
-            pendingModifications = (pendingModifications - 1).coerceAtLeast(0)
-            if (success && change != null) confirmedItems = change(confirmedItems)
-            _uiState.update { it.copy(hasActionError = !success) }
-            fetch(entityId, requestGeneration)
+            write()
+            bringUpToDate(entityId)
         }
     }
 
-    private suspend fun fetch(entityId: String, requestGeneration: Int) {
-        val sequence = ++refreshSequence
-        val items = try {
-            serverManager.webSocketRepository().getTodos(entityId)?.response?.get(entityId)?.items
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Timber.e(e, "Unable to load to-do list $entityId")
-            null
-        }
-        // Another list is open or a newer refresh was started, this answer may be older than what is shown
-        if (requestGeneration != generation || sequence != refreshSequence) return
-        if (items != null) confirmedItems = items
-        // The answer to a modification still waiting would drop its optimistic result, the last one wins
-        if (pendingModifications > 0) {
-            _uiState.update { it.copy(isLoading = false) }
-            return
-        }
-        _uiState.update {
-            if (items == null) {
-                // Show what the server last confirmed instead of edits that were not saved
-                it.copy(items = confirmedItems, isLoading = false, hasLoadError = true)
-            } else {
-                it.copy(items = items, isLoading = false, hasLoadError = false)
+    private fun bringUpToDate(entityId: String) {
+        viewModelScope.launch {
+            refresh.update { if (it.entityId == entityId) it.copy(isRefreshing = true) else it }
+            val result = synchronizer.refresh(entityId)
+            refresh.update {
+                if (it.entityId == entityId) {
+                    it.copy(
+                        isRefreshing = false,
+                        hasRefreshed = true,
+                        isOffline = result.isOffline,
+                        rejected = result.rejected,
+                    )
+                } else {
+                    it
+                }
             }
         }
     }
