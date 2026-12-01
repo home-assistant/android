@@ -13,13 +13,18 @@ import io.mockk.coVerify
 import io.mockk.coVerifyOrder
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class TodoSynchronizerTest {
 
     private val dao = FakeTodoCacheDao()
@@ -164,6 +169,23 @@ class TodoSynchronizerTest {
         assertFalse(result.isOffline)
         assertEquals(listOf("1", "9"), repository.getItems(LIST).map { it.uid })
         assertEquals(0, repository.observePendingCount(LIST).first())
+    }
+
+    @Test
+    fun `Given two refreshes of a list when the older answers last then its items are not kept`() = runTest {
+        val slowAnswer = CompletableDeferred<GetTodosResponse?>()
+        var calls = 0
+        coEvery { webSocket.getTodos(LIST) } coAnswers {
+            if (calls++ == 0) slowAnswer.await() else serverItems(TodoItem("2", "Bread", TodoItem.NEEDS_ACTION_STATUS))
+        }
+
+        val older = async { synchronizer.refresh(LIST) }
+        runCurrent()
+        synchronizer.refresh(LIST)
+        slowAnswer.complete(serverItems(TodoItem("1", "Milk", TodoItem.NEEDS_ACTION_STATUS)))
+        older.await()
+
+        assertEquals(listOf("Bread"), repository.getItems(LIST).map { it.summary })
     }
 
     private companion object {

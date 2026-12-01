@@ -261,7 +261,13 @@ class TodoListTile : TileService() {
         if (items.size > MAX_VISIBLE_ITEMS) {
             column.addContent(
                 LayoutElementBuilders.Text.Builder()
-                    .setText(getString(commonR.string.todo_list_tile_more, items.size - MAX_VISIBLE_ITEMS))
+                    .setText(
+                        resources.getQuantityString(
+                            commonR.plurals.todo_list_tile_more,
+                            items.size - MAX_VISIBLE_ITEMS,
+                            items.size - MAX_VISIBLE_ITEMS,
+                        ),
+                    )
                     .setModifiers(clickModifiers(CLICK_OPEN_LIST, openListAction(packageName, entityId)))
                     .build(),
             )

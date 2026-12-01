@@ -19,6 +19,8 @@ import io.homeassistant.companion.android.common.data.websocket.impl.entities.Ge
 import io.homeassistant.companion.android.database.wear.CachedTodoItem
 import io.homeassistant.companion.android.database.wear.PendingTodoOperation
 import io.homeassistant.companion.android.database.wear.TodoCacheDao
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -80,6 +82,10 @@ class TodoSynchronizer @Inject constructor(
 ) {
     private val syncMutex = Mutex()
 
+    // The newest refresh of each list, the answer of an older one may be older than what the device already has
+    private val refreshCounter = AtomicLong()
+    private val latestRefreshes = ConcurrentHashMap<String, Long>()
+
     /**
      * Sends the queued changes. It stops at the first one the server cannot be reached for, to try again later, and
      * drops one the server answered it does not accept, which would block all the ones after it.
@@ -110,9 +116,11 @@ class TodoSynchronizer @Inject constructor(
      */
     suspend fun refresh(entityId: String): TodoRefreshResult {
         val serverId = serverManager.activeServerId() ?: return TodoRefreshResult(isOffline = true)
+        val refreshId = refreshCounter.incrementAndGet()
+        latestRefreshes[entityId] = refreshId
         val sync = sync()
         val items = if (sync.hasPending) null else fetch(serverId, entityId)
-        if (items != null) {
+        if (items != null && latestRefreshes[entityId] == refreshId) {
             dao.replaceItemsUnlessPending(
                 serverId,
                 entityId,

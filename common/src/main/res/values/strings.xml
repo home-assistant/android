@@ -1485,7 +1485,10 @@
     <string name="todo_list_tile_no_entity_yet">Open the tile settings to select a to-do list</string>
     <string name="todo_list_tile_log_in">Log in to add a to-do list tile</string>
     <string name="todo_list_tile_empty">Nothing to do</string>
-    <string name="todo_list_tile_more">+%d more</string>
+    <plurals name="todo_list_tile_more">
+        <item quantity="one">+%d more</item>
+        <item quantity="other">+%d more</item>
+    </plurals>
     <string name="todo_lists">To-do lists</string>
     <string name="todo_lists_empty">No to-do lists found on your server</string>
     <string name="todo_list_add_item">Add item</string>
