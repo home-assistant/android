@@ -162,6 +162,15 @@ class HomeAssistantModeViewModelTest {
     }
 
     @Test
+    fun `Given the mode removed in Android right after it was added when the switch is turned on then an error is shown`() = runTest {
+        viewModel.onForegroundUnlocked()
+        coEvery { modeManager.add() } returns true
+
+        assertEquals(Action.ShowMessage(commonR.string.home_assistant_mode_add_failed), viewModel.onToggle(add = true))
+        assertEquals(NOT_ADDED, viewModel.uiState.value)
+    }
+
+    @Test
     fun `Given the access lost meanwhile when the switch is turned off then an error is shown`() = runTest {
         added = true
         viewModel.onForegroundUnlocked()

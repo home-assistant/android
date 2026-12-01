@@ -110,8 +110,10 @@ internal class HomeAssistantModeViewModel @Inject constructor(
     private suspend fun applyChange(add: Boolean): Action? {
         val changed = if (add) modeManager.add() else modeManager.remove()
         val state = refreshDisplay()
-        // Not a failure if Android says the mode ended up as asked, for example removed there at the same moment
-        if (changed || state?.added == add) return null
+        // What Android says about the mode afterwards decides, for example when it was removed there at the same
+        // moment. The result of the change only counts if that cannot be read.
+        val done = if (state != null) state.added == add else changed
+        if (done) return null
         val message = if (add) {
             commonR.string.home_assistant_mode_add_failed
         } else {
