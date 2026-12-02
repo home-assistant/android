@@ -22,8 +22,8 @@ interface ServerDao {
     @Query("SELECT * FROM servers ORDER BY `list_order` ASC")
     suspend fun getAll(): List<Server>
 
-    @Query("SELECT id FROM servers ORDER BY id DESC LIMIT 1")
-    suspend fun getLastServerId(): Int?
+    @Query("SELECT id FROM servers WHERE webhook_id IS NOT NULL AND webhook_id != '' ORDER BY id DESC LIMIT 1")
+    suspend fun getLastRegisteredServerId(): Int?
 
     @Query("SELECT * FROM servers ORDER BY `list_order` ASC")
     fun getAllFlow(): Flow<List<Server>>

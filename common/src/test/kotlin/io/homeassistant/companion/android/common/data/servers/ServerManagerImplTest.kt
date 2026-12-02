@@ -31,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -92,13 +93,14 @@ class ServerManagerImplTest {
     inner class ServersTest {
 
         @Test
-        fun `Given servers exist when servers then returns all servers from DAO`() = runTest {
-            val servers = listOf(createServer(id = 1), createServer(id = 2))
-            coEvery { serverDao.getAll() } returns servers
+        fun `Given servers exist when servers then returns only registered servers from DAO`() = runTest {
+            val registeredServer = createServer(id = 1, webhookId = "webhook1")
+            val unregisteredServer = createServer(id = 2, webhookId = null)
+            coEvery { serverDao.getAll() } returns listOf(registeredServer, unregisteredServer)
 
             val result = serverManager.servers()
 
-            assertEquals(servers, result)
+            assertEquals(listOf(registeredServer), result)
         }
 
         @Test
@@ -115,13 +117,151 @@ class ServerManagerImplTest {
     inner class ServersFlowTest {
 
         @Test
-        fun `Given serversFlow then returns flow from DAO`() {
-            val serversFlow = flowOf(listOf(createServer()))
-            every { serverDao.getAllFlow() } returns serversFlow
+        fun `Given serversFlow then emits only registered servers from DAO`() = runTest {
+            val registeredServer = createServer(id = 1, webhookId = "webhook1")
+            val unregisteredServer = createServer(id = 2, webhookId = null)
+            every { serverDao.getAllFlow() } returns flowOf(listOf(registeredServer, unregisteredServer))
 
-            val result = serverManager.serversFlow
+            val result = serverManager.serversFlow.first()
 
-            assertEquals(serversFlow, result)
+            assertEquals(listOf(registeredServer), result)
+        }
+    }
+
+    @Nested
+    inner class RestorationTest {
+
+        @Test
+        fun `Given mixed servers when restorableServers then returns only unregistered servers with valid URLs`() = runTest {
+            val registered = createServer(id = 1, webhookId = "webhook1")
+            val restorable = createServer(id = 2, externalUrl = "https://home.example.com", webhookId = null)
+            val invalid = createServer(id = 3, externalUrl = "", webhookId = null)
+            coEvery { serverDao.getAll() } returns listOf(registered, restorable, invalid)
+
+            val result = serverManager.restorableServers()
+
+            assertEquals(listOf(restorable), result)
+        }
+
+        @Test
+        fun `Given restorable servers when findRestorableServer then matches external internal or cloud URL by origin`() = runTest {
+            val registered = createServer(id = 1, externalUrl = "https://registered.example.com", webhookId = "wh1")
+            val restorable = Server(
+                id = 2,
+                _name = "Home",
+                connection = ServerConnectionInfo(
+                    externalUrl = "https://home.example.com",
+                    internalUrl = "http://192.168.1.10:8123",
+                    cloudUrl = "https://abc.ui.nabu.casa",
+                    webhookId = null,
+                ),
+                session = ServerSessionInfo(),
+                user = ServerUserInfo(),
+            )
+            coEvery { serverDao.getAll() } returns listOf(registered, restorable)
+
+            assertEquals(restorable, serverManager.findRestorableServer("https://home.example.com/"))
+            assertEquals(restorable, serverManager.findRestorableServer("http://192.168.1.10:8123"))
+            assertEquals(restorable, serverManager.findRestorableServer("https://abc.ui.nabu.casa:443"))
+            assertNull(serverManager.findRestorableServer("https://registered.example.com"))
+            assertNull(serverManager.findRestorableServer("https://other.example.com"))
+        }
+
+        @Test
+        fun `Given registered server when prepareServerForRestoration then clears credentials and resets sensors while keeping config`() = runTest {
+            val serverId = 5
+            val server = Server(
+                id = serverId,
+                _name = "Home",
+                nameOverride = "My Home",
+                deviceName = "Pixel 7",
+                deviceRegistryId = "dev-reg-1",
+                connection = ServerConnectionInfo(
+                    externalUrl = "https://home.example.com",
+                    internalUrl = "http://192.168.1.10:8123",
+                    internalSsids = listOf("HomeWifi"),
+                    webhookId = "old-webhook",
+                    secret = "old-secret",
+                    cloudhookUrl = "https://hooks.nabu.casa/old",
+                    prioritizeInternal = true,
+                ),
+                session = ServerSessionInfo(
+                    accessToken = "old-access",
+                    refreshToken = "old-refresh",
+                    tokenExpiration = 1234L,
+                    tokenType = "Bearer",
+                    installId = "old-install",
+                ),
+                user = ServerUserInfo(),
+            )
+            val webSocketRepo: WebSocketRepository = mockk()
+            val updatedSlot = slot<Server>()
+
+            coEvery { serverDao.get(serverId) } returns server
+            coEvery { webSocketRepositoryFactory.create(serverId) } returns webSocketRepo
+            coEvery { webSocketRepo.shutdown() } just Runs
+            coEvery { localStorage.getInt("active_server") } returns serverId
+            coEvery { localStorage.remove("active_server") } just Runs
+            coEvery { serverDao.update(capture(updatedSlot)) } just Runs
+            coEvery { sensorRepository.resetRegistrationForServer(serverId) } just Runs
+
+            serverManager.webSocketRepository(serverId)
+            serverManager.prepareServerForRestoration(serverId)
+
+            coVerify { webSocketRepo.shutdown() }
+            coVerify { localStorage.remove("active_server") }
+            coVerify { sensorRepository.resetRegistrationForServer(serverId) }
+            coVerify(exactly = 0) { serverDao.delete(any<Int>()) }
+
+            val updated = updatedSlot.captured
+            assertNull(updated.deviceRegistryId)
+            assertNull(updated.connection.webhookId)
+            assertNull(updated.connection.secret)
+            assertNull(updated.connection.cloudhookUrl)
+            assertEquals(ServerSessionInfo(), updated.session)
+            assertEquals("Pixel 7", updated.deviceName)
+            assertEquals("My Home", updated.nameOverride)
+            assertEquals("https://home.example.com", updated.connection.externalUrl)
+            assertEquals("http://192.168.1.10:8123", updated.connection.internalUrl)
+            assertEquals(listOf("HomeWifi"), updated.connection.internalSsids)
+            assertTrue(updated.connection.prioritizeInternal)
+        }
+
+        @Test
+        fun `Given already scrubbed server when prepareServerForRestoration then does not rewrite or reset sensors`() = runTest {
+            val serverId = 6
+            val scrubbed = createServer(id = serverId, webhookId = null)
+            coEvery { serverDao.get(serverId) } returns scrubbed
+            coEvery { localStorage.getInt("active_server") } returns null
+
+            serverManager.prepareServerForRestoration(serverId)
+
+            coVerify(exactly = 0) { serverDao.update(any<Server>()) }
+            coVerify(exactly = 0) { sensorRepository.resetRegistrationForServer(any()) }
+        }
+
+        @Test
+        fun `Given server without valid URLs when prepareServerForRestoration then removes server`() = runTest {
+            val serverId = 7
+            val invalid = createServer(id = serverId, externalUrl = "", webhookId = null)
+            val authRepo: AuthenticationRepositoryImpl = mockk()
+            val integrationRepo: IntegrationRepositoryImpl = mockk()
+
+            coEvery { serverDao.get(serverId) } returns invalid
+            coEvery { authenticationRepositoryFactory.create(serverId) } returns authRepo
+            coEvery { integrationRepositoryFactory.create(serverId) } returns integrationRepo
+            coEvery { authRepo.deletePreferences() } just Runs
+            coEvery { integrationRepo.deletePreferences() } just Runs
+            coEvery { prefsRepository.removeServer(serverId) } just Runs
+            coEvery { localStorage.getInt("active_server") } returns null
+            coEvery { settingsDao.delete(serverId) } just Runs
+            coEvery { sensorRepository.removeServer(serverId) } just Runs
+            coEvery { mediaControlsDao.deleteByServerId(serverId) } just Runs
+            coEvery { serverDao.delete(serverId) } just Runs
+
+            serverManager.prepareServerForRestoration(serverId)
+
+            coVerify { serverDao.delete(serverId) }
         }
     }
 
@@ -247,10 +387,10 @@ class ServerManagerImplTest {
         }
 
         @Test
-        fun `Given no active server but servers exist when getServer with SERVER_ID_ACTIVE then returns last server`() = runTest {
+        fun `Given no active server but servers exist when getServer with SERVER_ID_ACTIVE then returns last registered server`() = runTest {
             val server = createServer(id = 7)
             coEvery { localStorage.getInt("active_server") } returns null
-            coEvery { serverDao.getLastServerId() } returns 7
+            coEvery { serverDao.getLastRegisteredServerId() } returns 7
             coEvery { serverDao.get(7) } returns server
 
             val result = serverManager.getServer(SERVER_ID_ACTIVE)
@@ -261,7 +401,7 @@ class ServerManagerImplTest {
         @Test
         fun `Given no active server and no servers when getServer with SERVER_ID_ACTIVE then returns null`() = runTest {
             coEvery { localStorage.getInt("active_server") } returns null
-            coEvery { serverDao.getLastServerId() } returns null
+            coEvery { serverDao.getLastRegisteredServerId() } returns null
 
             val result = serverManager.getServer(SERVER_ID_ACTIVE)
 

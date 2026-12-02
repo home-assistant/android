@@ -5,6 +5,7 @@ import io.homeassistant.companion.android.database.sensor.Attribute
 import io.homeassistant.companion.android.database.sensor.Sensor
 import io.homeassistant.companion.android.database.sensor.SensorDao
 import io.homeassistant.companion.android.database.sensor.SensorSetting
+import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.server.ServerDao
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
@@ -30,16 +31,16 @@ internal class SensorRepositoryImpl @Inject constructor(
         basicSensors.associate { sensor -> sensor.id to sensor.settings.associateBy { it.name } }
 
     // This could in theory return orphan sensors for removed servers where the DB was not cleared properly
-    override suspend fun get(id: String): List<Sensor> = sensorsByServer(id, dao.get(id), configuredServerIds())
+    override suspend fun get(id: String): List<Sensor> = sensorsByServer(id, dao.get(id), serverDao.getAll())
 
     override suspend fun get(id: String, serverId: Int): Sensor? = dao.get(id, serverId) ?: defaultSensor(id, serverId)
 
     override fun getAllFlow(): Flow<List<Sensor>> = combine(dao.getAllFlow(), serverDao.getAllFlow()) { rows, servers ->
-        withDefaults(rows, servers.map { it.id })
+        withDefaults(rows, servers.filter { it.connection.isRegistered }.map { it.id })
     }
 
     override suspend fun getFull(id: String): Map<Sensor, List<Attribute>> =
-        fullByServer(id, dao.getFull(id), configuredServerIds())
+        fullByServer(id, dao.getFull(id), serverDao.getAll())
 
     override suspend fun getFull(id: String, serverId: Int): Map<Sensor, List<Attribute>> {
         val existing = dao.getFull(id, serverId)
@@ -50,7 +51,7 @@ internal class SensorRepositoryImpl @Inject constructor(
 
     override fun getFullFlow(id: String): Flow<Map<Sensor, List<Attribute>>> =
         combine(dao.getFullFlow(id), serverDao.getAllFlow()) { existing, servers ->
-            fullByServer(id, existing, servers.map { it.id })
+            fullByServer(id, existing, servers)
         }
 
     // A default-enabled sensor counts even before it has a stored row, so this is the
@@ -89,6 +90,8 @@ internal class SensorRepositoryImpl @Inject constructor(
 
     override suspend fun removeServer(serverId: Int) = dao.removeServer(serverId)
 
+    override suspend fun resetRegistrationForServer(serverId: Int) = dao.resetRegistrationForServer(serverId)
+
     override suspend fun removeSensorsExceptServers(serverIds: List<Int>) {
         val toRemove = dao.getAllExceptServer(serverIds)
         if (toRemove.isEmpty()) return
@@ -123,7 +126,9 @@ internal class SensorRepositoryImpl @Inject constructor(
     override suspend fun removeSettings(sensorId: String, settingNames: List<String>) =
         dao.removeSettings(sensorId, settingNames)
 
-    private suspend fun configuredServerIds(): List<Int> = serverDao.getAll().map { it.id }
+    private suspend fun configuredServerIds(): List<Int> = serverDao.getAll()
+        .filter { it.connection.isRegistered }
+        .map { it.id }
 
     private fun settingsWithDefaults(id: String, stored: List<SensorSetting>): List<SensorSetting> {
         val definitions = settingDefinitionsBySensorId[id].orEmpty()
@@ -171,13 +176,16 @@ internal class SensorRepositoryImpl @Inject constructor(
     }
 
     /**
-     * Row-or-default state for [id], one entry per server in [serverIds] plus any server that
-     * already has a stored row, using [rows] where present and the sensor definition otherwise. Empty
-     * when [id] isn't a known sensor (no rows and no defined sensor).
+     * Row-or-default state for [id], one entry per registered server in [servers] plus any stored
+     * row not belonging to an unregistered (restorable) server, using [rows] where present and the
+     * sensor definition otherwise.
      */
-    private fun sensorsByServer(id: String, rows: List<Sensor>, serverIds: Collection<Int>): List<Sensor> {
+    private fun sensorsByServer(id: String, rows: List<Sensor>, servers: List<Server>): List<Sensor> {
+        val registeredServerIds = servers.filter { it.connection.isRegistered }.map { it.id }
+        val unregisteredServerIds = servers.filterNot { it.connection.isRegistered }.map { it.id }.toSet()
         val byServer = rows.associateBy { it.serverId }
-        return (serverIds + byServer.keys).toSet()
+        return (registeredServerIds + byServer.keys).toSet()
+            .filterNot { it in unregisteredServerIds }
             .mapNotNull { serverId -> byServer[serverId] ?: defaultSensor(id, serverId) }
     }
 
@@ -185,8 +193,8 @@ internal class SensorRepositoryImpl @Inject constructor(
     private fun fullByServer(
         id: String,
         existing: Map<Sensor, List<Attribute>>,
-        serverIds: Collection<Int>,
-    ): Map<Sensor, List<Attribute>> = sensorsByServer(id, existing.keys.toList(), serverIds)
+        servers: List<Server>,
+    ): Map<Sensor, List<Attribute>> = sensorsByServer(id, existing.keys.toList(), servers)
         .associateWith { sensor -> existing[sensor] ?: emptyList() }
 
     /**

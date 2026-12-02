@@ -11,6 +11,7 @@ import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.testing.HiltTestApplication
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.util.CheckLocalNetworkPermissionUseCase
+import io.homeassistant.companion.android.database.server.Server
 import io.mockk.coEvery
 import io.mockk.coJustRun
 import io.mockk.coVerify
@@ -43,6 +44,7 @@ class SensorWorkerTest {
     private val entryPoint = object : SensorWorker.SensorWorkerEntryPoint {
         val serverManager = mockk<ServerManager> {
             coEvery { servers() } returns emptyList()
+            coEvery { restorableServers() } returns emptyList()
         }
         val checkLocalNetworkPermission = mockk<CheckLocalNetworkPermissionUseCase> {
             coEvery { this@mockk.invoke() } returns true
@@ -100,6 +102,20 @@ class SensorWorkerTest {
             )
         }
         coVerify(exactly = 1) { sensorUpdater.updateSensors() }
+    }
+
+    @Test
+    fun `Given registered and restorable servers when doing work then preserves sensors for both`() = runTest {
+        val registeredServer = mockk<Server> { every { id } returns 1 }
+        val restorableServer = mockk<Server> { every { id } returns 2 }
+        coEvery { entryPoint.serverManager.servers() } returns listOf(registeredServer)
+        coEvery { entryPoint.serverManager.restorableServers() } returns listOf(restorableServer)
+        isAlreadyInForeground = true
+
+        val result = sensorWorker().doWork()
+
+        assertEquals(ListenableWorker.Result.success(), result)
+        coVerify { entryPoint.sensorRepository.removeSensorsExceptServers(listOf(1, 2)) }
     }
 
     private fun sensorWorker(): SensorWorker = TestListenableWorkerBuilder<SensorWorker>(context)

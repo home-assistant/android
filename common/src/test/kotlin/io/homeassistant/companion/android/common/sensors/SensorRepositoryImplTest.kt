@@ -48,7 +48,10 @@ class SensorRepositoryImplTest {
     )
     private val repository: SensorRepository = SensorRepositoryImpl(dao, serverDao, basicSensors)
 
-    private fun serverMock(id: Int): Server = mockk<Server>(relaxed = true).also { every { it.id } returns id }
+    private fun serverMock(id: Int, registered: Boolean = true): Server = mockk<Server>(relaxed = true).also {
+        every { it.id } returns id
+        every { it.connection.isRegistered } returns registered
+    }
 
     @Test
     fun `Given a stored row when get by id and server then returns the row without writing`() = runTest {
@@ -229,6 +232,44 @@ class SensorRepositoryImplTest {
         repository.removeServer(serverId = 2)
 
         coVerify { dao.removeServer(2) }
+    }
+
+    @Test
+    fun `Given resetRegistrationForServer when called then delegates to dao`() = runTest {
+        repository.resetRegistrationForServer(serverId = 2)
+
+        coVerify { dao.resetRegistrationForServer(2) }
+    }
+
+    @Test
+    fun `Given unregistered restorable server when reading sensors then excludes unregistered server`() = runTest {
+        val registeredServer = serverMock(1, registered = true)
+        val restorableServer = serverMock(2, registered = false)
+        val storedRegistered = Sensor("last_update", 1, enabled = true, state = "on")
+        val storedRestorable = Sensor("last_update", 2, enabled = true, state = "old")
+
+        coEvery { serverDao.getAll() } returns listOf(registeredServer, restorableServer)
+        every { serverDao.getAllFlow() } returns flowOf(listOf(registeredServer, restorableServer))
+        coEvery { dao.get("last_update") } returns listOf(storedRegistered, storedRestorable)
+        coEvery { dao.getAll() } returns listOf(storedRegistered, storedRestorable)
+        every { dao.getAllFlow() } returns flowOf(listOf(storedRegistered, storedRestorable))
+        every { dao.getFullFlow("last_update") } returns flowOf(
+            mapOf(storedRegistered to emptyList(), storedRestorable to emptyList()),
+        )
+
+        assertEquals(listOf(storedRegistered), repository.get("last_update"))
+        assertEquals(1, repository.getEnabledCount())
+
+        repository.getAllFlow().test {
+            val ids = awaitItem().map { it.serverId }.toSet()
+            assertEquals(setOf(1), ids)
+            awaitComplete()
+        }
+
+        repository.getFullFlow("last_update").test {
+            assertEquals(setOf(storedRegistered), awaitItem().keys)
+            awaitComplete()
+        }
     }
 
     @Test

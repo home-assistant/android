@@ -262,12 +262,13 @@ class LaunchViewModelTest {
     }
 
     @Test
-    fun `given invalid servers, when creating viewModel, then cleanup servers`() = runTest {
-        val invalidServer = Server(
+    fun `given anonymous server, when creating viewModel, then prepare server for restoration instead of removing`() = runTest {
+        val anonymousServer = Server(
             id = 1,
-            _name = "Invalid Server",
+            _name = "Restored Server",
             connection = ServerConnectionInfo(
-                externalUrl = "http://invalid.com",
+                externalUrl = "http://restored.com",
+                webhookId = "old-webhook",
             ),
             session = ServerSessionInfo(),
             user = ServerUserInfo(
@@ -282,6 +283,7 @@ class LaunchViewModelTest {
             _name = "Valid Server",
             connection = ServerConnectionInfo(
                 externalUrl = "http://valid.com",
+                webhookId = "valid-webhook",
             ),
             session = ServerSessionInfo(),
             user = ServerUserInfo(
@@ -291,15 +293,16 @@ class LaunchViewModelTest {
                 isAdmin = false,
             ),
         )
-        coEvery { serverManager.servers() } returns listOf(invalidServer, connectedServer)
-        coEvery { serverManager.authenticationRepository(invalidServer.id).getSessionState() } returns SessionState.ANONYMOUS
+        coEvery { serverManager.servers() } returns listOf(anonymousServer, connectedServer)
+        coEvery { serverManager.authenticationRepository(anonymousServer.id).getSessionState() } returns SessionState.ANONYMOUS
         coEvery { serverManager.authenticationRepository(connectedServer.id).getSessionState() } returns SessionState.CONNECTED
 
         createViewModel()
         advanceUntilIdle()
 
-        coVerify { serverManager.removeServer(1) }
-        coVerify(exactly = 1) { serverManager.removeServer(any()) }
+        coVerify { serverManager.prepareServerForRestoration(1) }
+        coVerify(exactly = 1) { serverManager.prepareServerForRestoration(any()) }
+        coVerify(exactly = 0) { serverManager.removeServer(any()) }
     }
 
     @Test
@@ -542,6 +545,7 @@ class LaunchViewModelTest {
         createViewModel()
         advanceUntilIdle()
 
+        coVerify(exactly = 0) { serverManager.prepareServerForRestoration(any()) }
         coVerify(exactly = 0) { serverManager.removeServer(any()) }
     }
 

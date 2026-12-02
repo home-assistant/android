@@ -14,12 +14,17 @@ import io.homeassistant.companion.android.common.data.integration.DeviceRegistra
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.util.AppVersion
 import io.homeassistant.companion.android.common.util.MessagingTokenProvider
+import io.homeassistant.companion.android.database.server.Server
+import io.homeassistant.companion.android.database.server.ServerConnectionInfo
+import io.homeassistant.companion.android.database.server.TemporaryServer
 import io.homeassistant.companion.android.onboarding.nameyourdevice.navigation.NameYourDeviceRoute
+import io.homeassistant.companion.android.util.hasSameOrigin
 import io.homeassistant.companion.android.util.isPubliclyAccessible
 import java.net.URL
 import javax.inject.Inject
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLHandshakeException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +32,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import retrofit2.HttpException
 import timber.log.Timber
 
@@ -91,7 +97,23 @@ internal class NameYourDeviceViewModel @VisibleForTesting constructor(
         !isSaving && isValidName
     }
 
+    private var userEditedDeviceName = false
+    private var matchedRestoredServer: Server? = null
+
+    init {
+        viewModelScope.launch {
+            val restoredServer = serverManager.findRestorableServer(route.url)
+            matchedRestoredServer = restoredServer
+            val restoredName = restoredServer?.deviceName?.takeIf { it.isNotBlank() }
+            if (restoredName != null && !userEditedDeviceName) {
+                _deviceNameFlow.value = restoredName
+                validateName(restoredName)
+            }
+        }
+    }
+
     fun onDeviceNameChange(name: String) {
+        userEditedDeviceName = true
         _deviceNameFlow.update { name }
         validateName(name)
     }
@@ -136,6 +158,7 @@ internal class NameYourDeviceViewModel @VisibleForTesting constructor(
 
     private suspend fun addServer(hasPlainTextAccess: Boolean): Int {
         var serverId: Int? = null
+        var restoredServer: Server? = null
         try {
             val temporaryServer = checkNotNull(
                 serverRegistrationRepository.registerAuthorizationCode(
@@ -145,7 +168,9 @@ internal class NameYourDeviceViewModel @VisibleForTesting constructor(
                 ),
             ) { "Registration failed" }
 
-            serverId = serverManager.addServer(temporaryServer)
+            restoredServer = matchedRestoredServer ?: serverManager.findRestorableServer(route.url)
+            serverId = persistServerForRegistration(restoredServer, temporaryServer)
+
             serverManager.integrationRepository(serverId).registerDevice(
                 DeviceRegistration(
                     appVersion,
@@ -153,25 +178,92 @@ internal class NameYourDeviceViewModel @VisibleForTesting constructor(
                     messagingTokenProvider(),
                 ),
             )
-            // Active the newly added server
-            serverManager.activateServer(serverId)
 
+            if (restoredServer != null) {
+                mergeRestoredConnection(
+                    serverId = serverId,
+                    restoredConnection = restoredServer.connection,
+                    temporaryServer = temporaryServer,
+                    hasPlainTextAccess = hasPlainTextAccess,
+                )
+            }
+
+            serverManager.activateServer(serverId)
             return serverId
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // Fatal errors: if one of these calls fail, the app cannot proceed.
             // Show an error, clean up the session and require new registration.
-            // Because this runs after the webview, the only expected errors are:
-            // - missing mobile_app integration
-            // - system version related in OkHttp (cryptography)
-            // - general connection issues (offline/unknown)
             if (serverId != null) {
-                Timber.e("Error while adding server and registering device. Reverting")
-                runCatching { serverManager.authenticationRepository(serverId).revokeSession() }
-                    .onFailure { Timber.e(it, "Failed to revoke session") }
-                runCatching { serverManager.removeServer(serverId) }
-                    .onFailure { Timber.e(it, "Failed to remove temporary server") }
+                revertFailedRegistration(serverId, restoredServer)
             }
             throw e
         }
+    }
+
+    private suspend fun persistServerForRegistration(restoredServer: Server?, temporaryServer: TemporaryServer): Int {
+        if (restoredServer == null) {
+            return serverManager.addServer(temporaryServer)
+        }
+        // Temporarily bind to the authenticated URL so registerDevice() reaches the exact
+        // endpoint that just completed OAuth, then merge preserved connection settings back.
+        serverManager.updateServer(
+            restoredServer.copy(
+                connection = ServerConnectionInfo(
+                    externalUrl = temporaryServer.externalUrl,
+                    allowInsecureConnection = temporaryServer.allowInsecureConnection,
+                ),
+                session = temporaryServer.session,
+            ),
+        )
+        return restoredServer.id
+    }
+
+    private suspend fun revertFailedRegistration(serverId: Int, restoredServer: Server?) {
+        Timber.e("Error while adding server and registering device. Reverting")
+        runCatching { serverManager.authenticationRepository(serverId).revokeSession() }
+            .onFailure { Timber.e(it, "Failed to revoke session") }
+        if (restoredServer != null) {
+            runCatching { serverManager.updateServer(restoredServer) }
+                .onFailure { Timber.e(it, "Failed to revert restored server") }
+        } else {
+            runCatching { serverManager.removeServer(serverId) }
+                .onFailure { Timber.e(it, "Failed to remove temporary server") }
+        }
+    }
+
+    private suspend fun mergeRestoredConnection(
+        serverId: Int,
+        restoredConnection: ServerConnectionInfo,
+        temporaryServer: TemporaryServer,
+        hasPlainTextAccess: Boolean,
+    ) {
+        val registeredServer = serverManager.getServer(serverId) ?: return
+        val authenticatedHttpUrl = temporaryServer.externalUrl.toHttpUrlOrNull()
+        val matchedExternal = authenticatedHttpUrl != null &&
+            restoredConnection.externalUrl.toHttpUrlOrNull()?.let { authenticatedHttpUrl.hasSameOrigin(it) } == true
+        val matchedInternal = authenticatedHttpUrl != null &&
+            restoredConnection.internalUrl?.toHttpUrlOrNull()?.let { authenticatedHttpUrl.hasSameOrigin(it) } == true
+
+        val mergedConnection = registeredServer.connection.copy(
+            externalUrl = if (matchedExternal) temporaryServer.externalUrl else restoredConnection.externalUrl,
+            internalUrl = if (matchedInternal) temporaryServer.externalUrl else restoredConnection.internalUrl,
+            useCloud = if (registeredServer.connection.cloudUrl != null && restoredConnection.cloudUrl != null) {
+                restoredConnection.useCloud
+            } else {
+                registeredServer.connection.useCloud
+            },
+            internalSsids = restoredConnection.internalSsids,
+            internalEthernet = restoredConnection.internalEthernet,
+            internalVpn = restoredConnection.internalVpn,
+            prioritizeInternal = restoredConnection.prioritizeInternal,
+            allowInsecureConnection = if (!hasPlainTextAccess) {
+                restoredConnection.allowInsecureConnection ?: false
+            } else {
+                null
+            },
+        )
+        serverManager.updateServer(registeredServer.copy(connection = mergedConnection))
     }
 }

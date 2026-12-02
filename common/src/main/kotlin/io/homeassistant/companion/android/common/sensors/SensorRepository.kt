@@ -59,6 +59,12 @@ interface SensorRepository {
     /** Forgets all data for the sensors of [serverId]. */
     suspend fun removeServer(serverId: Int)
 
+    /**
+     * Clears server-side registration state for all sensors of [serverId] while preserving each
+     * sensor's enabled state and settings, so they are re-registered on the next sync.
+     */
+    suspend fun resetRegistrationForServer(serverId: Int)
+
     /** Remove the persisted state of sensors for any server not in [serverIds] */
     suspend fun removeSensorsExceptServers(serverIds: List<Int>)
 

@@ -41,6 +41,7 @@ private object PreviewSensorRepository : SensorRepository {
     override suspend fun updateLastSentStatesAndIcons(sensorId: String, state: String?, icon: String?) =
         error("preview-only")
     override suspend fun removeServer(serverId: Int) = error("preview-only")
+    override suspend fun resetRegistrationForServer(serverId: Int) = error("preview-only")
     override suspend fun removeSensorsExceptServers(serverIds: List<Int>) = error("preview-only")
     override suspend fun add(attribute: Attribute) = error("preview-only")
     override suspend fun add(attributes: List<Attribute>) = error("preview-only")
@@ -60,6 +61,9 @@ private object PreviewSensorRepository : SensorRepository {
 
 private object PreviewServerManager : ServerManager {
     override suspend fun servers(): List<Server> = error("preview-only")
+    override suspend fun restorableServers(): List<Server> = error("preview-only")
+    override suspend fun findRestorableServer(url: String): Server? = error("preview-only")
+    override suspend fun prepareServerForRestoration(id: Int) = error("preview-only")
     override suspend fun isRegistered(): Boolean = error("preview-only")
     override suspend fun addServer(server: TemporaryServer): Int = error("preview-only")
     override suspend fun getServer(id: Int): Server? = error("preview-only")

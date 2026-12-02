@@ -150,6 +150,12 @@ internal interface SensorDao {
     @Query("UPDATE sensors SET last_sent_state = :state, last_sent_icon = :icon WHERE id = :sensorId")
     suspend fun updateLastSentStatesAndIcons(sensorId: String, state: String?, icon: String?)
 
+    @Query(
+        "UPDATE sensors SET registered = NULL, last_sent_state = NULL, last_sent_icon = NULL, " +
+            "core_registration = NULL, app_registration = NULL WHERE server_id = :serverId",
+    )
+    suspend fun resetRegistrationForServer(serverId: Int)
+
     @Transaction
     suspend fun setSensorEnabled(sensorId: String, serverIds: List<Int>, enabled: Boolean) {
         serverIds.forEach {

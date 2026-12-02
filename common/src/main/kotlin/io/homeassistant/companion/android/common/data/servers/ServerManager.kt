@@ -26,6 +26,27 @@ interface ServerManager {
     val serversFlow: Flow<List<Server>>
 
     /**
+     * Returns servers preserved from a backup or previous session whose credentials were cleared
+     * and that can be reattached when the user authenticates to them again.
+     */
+    suspend fun restorableServers(): List<Server>
+
+    /**
+     * Finds a preserved, unregistered server matching [url] by origin (external, internal, or
+     * cloud URL), or `null` if none matches.
+     */
+    suspend fun findRestorableServer(url: String): Server?
+
+    /**
+     * Clears device-specific credentials and registration identifiers from the server with [id]
+     * while preserving its configuration, sensors, and settings so it can be reattached on
+     * re-authentication. Removes the server instead if it has no usable URLs.
+     *
+     * @param id the server ID to prepare for restoration
+     */
+    suspend fun prepareServerForRestoration(id: Int)
+
+    /**
      * @return `true` if the app is registered with any server
      */
     suspend fun isRegistered(): Boolean

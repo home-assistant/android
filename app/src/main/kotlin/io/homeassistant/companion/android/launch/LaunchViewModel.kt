@@ -298,7 +298,8 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     }
 
     private suspend fun cleanupServers() {
-        // Remove any invalid servers (incomplete, partly migrated from another device)
+        // Prepare any unauthenticated servers (for example restored from a backup or device transfer)
+        // for restoration by clearing stale credentials while keeping their configuration and sensors.
         serverManager.servers()
             .filter {
                 try {
@@ -309,7 +310,7 @@ internal class LaunchViewModel @VisibleForTesting constructor(
                     false
                 }
             }
-            .forEach { serverManager.removeServer(it.id) }
+            .forEach { serverManager.prepareServerForRestoration(it.id) }
     }
 
     private fun handleNetworkState(state: NetworkState, target: FrontendTarget, serverId: Int): Boolean {

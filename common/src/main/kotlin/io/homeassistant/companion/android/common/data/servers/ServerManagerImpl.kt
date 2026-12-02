@@ -15,11 +15,13 @@ import io.homeassistant.companion.android.common.util.FailFast
 import io.homeassistant.companion.android.database.mediacontrol.MediaControlsDao
 import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.server.ServerDao
+import io.homeassistant.companion.android.database.server.ServerSessionInfo
 import io.homeassistant.companion.android.database.server.TemporaryServer
 import io.homeassistant.companion.android.database.settings.SettingsDao
 import io.homeassistant.companion.android.di.qualifiers.NamedSessionStorage
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
@@ -87,11 +89,51 @@ internal class ServerManagerImpl @Inject constructor(
         ServerMap<ServerConnectionStateProvider>(serverConnectionStateProviderFactory::create)
 
     override suspend fun servers(): List<Server> {
-        return serverDao.getAll()
+        return serverDao.getAll().filter { it.connection.isRegistered }
     }
 
     override val serversFlow: Flow<List<Server>>
-        get() = serverDao.getAllFlow()
+        get() = serverDao.getAllFlow().map { servers -> servers.filter { it.connection.isRegistered } }
+
+    override suspend fun restorableServers(): List<Server> {
+        return serverDao.getAll().filter { !it.connection.isRegistered && it.connection.hasAtLeastOneUrl }
+    }
+
+    override suspend fun findRestorableServer(url: String): Server? {
+        return restorableServers().firstOrNull { it.connection.isFrontendUrl(url) }
+    }
+
+    override suspend fun prepareServerForRestoration(id: Int) {
+        val server = serverDao.get(id) ?: return
+        if (!server.connection.hasAtLeastOneUrl) {
+            removeServer(id)
+            return
+        }
+        webSocketRepos[id]?.shutdown()
+        webSocketRepos.remove(id)
+        if (localStorage.getInt(PREF_ACTIVE_SERVER) == id) {
+            localStorage.remove(PREF_ACTIVE_SERVER)
+        }
+        val alreadyScrubbed = !server.connection.isRegistered &&
+            server.connection.secret == null &&
+            server.connection.cloudhookUrl == null &&
+            server.deviceRegistryId == null &&
+            server.session == ServerSessionInfo()
+        if (!alreadyScrubbed) {
+            serverDao.update(
+                server.copy(
+                    deviceRegistryId = null,
+                    connection = server.connection.copy(
+                        webhookId = null,
+                        secret = null,
+                        cloudhookUrl = null,
+                    ),
+                    session = ServerSessionInfo(),
+                ),
+            )
+            sensorRepository.resetRegistrationForServer(id)
+        }
+    }
 
     override suspend fun isRegistered(): Boolean {
         return serverDao.getAll().any {
@@ -172,7 +214,7 @@ internal class ServerManagerImpl @Inject constructor(
     private suspend fun getServerIdSanitize(serverId: Int): Int? {
         return if (serverId == SERVER_ID_ACTIVE) {
             localStorage.getInt(PREF_ACTIVE_SERVER)
-                ?: serverDao.getLastServerId()
+                ?: serverDao.getLastRegisteredServerId()
         } else {
             serverId
         }
