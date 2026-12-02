@@ -11,6 +11,7 @@ import android.os.Parcelable
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
@@ -58,6 +59,7 @@ import io.homeassistant.companion.android.util.PlayServicesAvailability
 import io.homeassistant.companion.android.util.compose.HAApp
 import io.homeassistant.companion.android.util.compose.navigateToUri
 import io.homeassistant.companion.android.util.enableEdgeToEdgeCompat
+import io.homeassistant.companion.android.util.endTextInput
 import io.homeassistant.companion.android.util.setRecentsScreenshotProtection
 import io.homeassistant.companion.android.websocket.WebsocketManager
 import javax.inject.Inject
@@ -302,7 +304,7 @@ class LaunchActivity : AppCompatActivity() {
         }
         // While covered, the content is hidden from accessibility services, which act on views without touches. It
         // is hidden as a view, embedded views like the WebView included: hiding a Compose node leaves its children.
-        val content = findViewById<View>(android.R.id.content)
+        val content = findViewById<ViewGroup>(android.R.id.content)
         lifecycleScope.launch {
             viewModel.appLockState.collect { state ->
                 content.importantForAccessibility = if (state.isCovered) {
@@ -310,6 +312,7 @@ class LaunchActivity : AppCompatActivity() {
                 } else {
                     View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                 }
+                if (state.isCovered) content.endTextInput()
             }
         }
     }

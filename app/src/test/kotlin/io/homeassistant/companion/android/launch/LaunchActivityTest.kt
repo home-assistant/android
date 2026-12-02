@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.EditText
 import androidx.core.view.children
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
@@ -292,6 +293,27 @@ class LaunchActivityTest {
             shadowOf(Looper.getMainLooper()).idle()
 
             assertTrue(activity.viewsSeenByAccessibility().isNotEmpty())
+        }
+    }
+
+    @Test
+    fun `Given a focused text field when the content gets covered then it loses the focus`() {
+        launchLocked { activity ->
+            viewModelOf(activity).onAuthenticated()
+            shadowOf(Looper.getMainLooper()).idle()
+            val textField = EditText(activity)
+            activity.addContentView(
+                textField,
+                ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(textField.requestFocus())
+
+            viewModelOf(activity).refreshAppLockState()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertTrue(viewModelOf(activity).appLockState.value.isCovered)
+            assertFalse(textField.hasFocus())
         }
     }
 
