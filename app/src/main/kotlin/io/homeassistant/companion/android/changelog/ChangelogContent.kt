@@ -67,6 +67,10 @@ internal val currentChangelog = Changelog(
             action = ChangelogAction.OpenWidgetConfig(WidgetType.MediaPlayer),
         ),
         ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_fix_notification_icon_color,
+            platforms = setOf(ChangelogPlatform.APP),
+        ),
+        ChangelogEntry(
             contentRes = commonR.string.changelog_entry_bug_fixes,
             platforms = setOf(ChangelogPlatform.APP, ChangelogPlatform.AUTOMOTIVE, ChangelogPlatform.WEAR),
         ),
