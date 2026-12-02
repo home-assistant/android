@@ -73,13 +73,13 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
-    fun thermostatMigration56to58PreservesExistingTiles() = runTest {
+    fun thermostatMigration56to59PreservesExistingTiles() = runTest {
         assertThermostatMigration(56)
     }
 
     @Test
-    fun thermostatMigration57to58PreservesExistingTiles() = runTest {
-        assertThermostatMigration(57)
+    fun thermostatMigration58to59PreservesExistingTiles() = runTest {
+        assertThermostatMigration(58)
     }
 
     private suspend fun assertThermostatMigration(startVersion: Int) {
@@ -89,7 +89,7 @@ class AppDatabaseMigrationTest {
                     "target_temperature, show_entity_name) " +
                     "VALUES (8, 'climate.test', 600, 21.5, 0)",
             )
-            if (startVersion == 57) {
+            if (startVersion == 58) {
                 connection.execSQL(
                     "UPDATE thermostat_tiles SET show_power_button = 0, presumed_power_on = 1, " +
                         "presumed_power_at = 123456789, target_temperature_at = 987654321 WHERE id = 8",
@@ -114,7 +114,7 @@ class AppDatabaseMigrationTest {
                 assertEquals(1, it.getInt(8))
                 assertEquals(0, it.getInt(9))
                 assertEquals(1, it.getInt(10))
-                if (startVersion == 57) {
+                if (startVersion == 58) {
                     assertEquals(0, it.getInt(11))
                     assertEquals(1, it.getInt(12))
                     assertEquals(123456789L, it.getLong(13))

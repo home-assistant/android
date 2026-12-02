@@ -50,6 +50,10 @@ internal class TodoWidgetConfigureViewModel @AssistedInject constructor(
         updateState { it.copy(showCompleted = showCompleted) }
     }
 
+    fun onShowDueDateChanged(showDueDate: Boolean) {
+        updateState { it.copy(showDueDate = showDueDate) }
+    }
+
     fun onTextColorSelected(colorHex: String) {
         updateState { it.copy(textColorHex = colorHex) }
     }
@@ -69,6 +73,7 @@ internal class TodoWidgetConfigureViewModel @AssistedInject constructor(
         selectedServerId = widget.serverId,
         selectedEntityId = widget.entityId,
         showCompleted = widget.showCompleted,
+        showDueDate = widget.showDueDate,
         selectedBackgroundType = widget.backgroundType,
         textColorHex = widget.textColor,
         isUpdateWidget = true,
@@ -96,6 +101,7 @@ internal class TodoWidgetConfigureViewModel @AssistedInject constructor(
                     null
                 },
                 showCompleted = current.showCompleted,
+                showDueDate = current.showDueDate,
                 latestUpdateData = TodoWidgetEntity.LastUpdateData(
                     entityName = entity.name,
                     todos = todos,
@@ -145,6 +151,7 @@ private suspend fun ServerManager.loadTodos(serverId: Int, entityId: String): Li
                 uid = it.uid,
                 summary = it.summary,
                 status = it.status,
+                due = it.due,
             )
         }
 } catch (e: CancellationException) {
