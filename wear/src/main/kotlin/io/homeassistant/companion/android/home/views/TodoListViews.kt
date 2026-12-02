@@ -122,7 +122,7 @@ fun TodoListView(
             items(open, key = { "open.${it.uid ?: it.summary}" }) { item ->
                 TodoItemRow(item, checked = false, onSetCompleted = onSetCompleted, onRemove = onRemoveItem)
             }
-            item { AddItemButton(onAddItem) }
+            item { AddItemButton(enabled = !state.isOffline, onAddItem = onAddItem) }
             if (completed.isNotEmpty()) {
                 item { CompletedHeader(completed.size, showCompleted) { showCompleted = !showCompleted } }
                 if (showCompleted) {
@@ -167,9 +167,9 @@ private fun ScalingLazyListScope.statusItems(state: TodoListViewModel.UiState, o
     }
 }
 
-/** The button asking for the text of a new item with the keyboard or the voice input of the watch. */
+/** The button asking for the text of a new item with the keyboard or the voice input, it needs a connection. */
 @Composable
-private fun AddItemButton(onAddItem: (String) -> Unit) {
+private fun AddItemButton(enabled: Boolean, onAddItem: (String) -> Unit) {
     val addLabel = stringResource(commonR.string.todo_list_new_item_hint)
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
@@ -180,6 +180,7 @@ private fun AddItemButton(onAddItem: (String) -> Unit) {
     }
     Button(
         modifier = Modifier.fillMaxWidth(),
+        enabled = enabled,
         label = { Text(stringResource(commonR.string.todo_list_add_item)) },
         onClick = {
             val intent = RemoteInputIntentHelper.createActionRemoteInputIntent()

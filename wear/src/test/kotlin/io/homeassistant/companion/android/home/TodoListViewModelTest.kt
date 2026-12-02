@@ -46,6 +46,7 @@ class TodoListViewModelTest {
     }
     private val synchronizer: TodoSynchronizer = mockk {
         coEvery { refresh(any()) } returns TodoRefreshResult(isOffline = false)
+        coEvery { addItem(any(), any()) } returns true
     }
     private val entitiesForDisplayManager: EntitiesForDisplayManager = mockk()
 
@@ -205,9 +206,32 @@ class TodoListViewModelTest {
         viewModel.clearCompleted("todo.shopping")
         advanceUntilIdle()
 
-        coVerify { repository.addItem("todo.shopping", "Butter") }
+        coVerify { synchronizer.addItem("todo.shopping", "Butter") }
         coVerify { repository.removeItem("todo.shopping", "2") }
         coVerify { repository.clearCompleted("todo.shopping") }
+    }
+
+    @Test
+    fun `Given the server does not add the item when adding then an action error shows`() = runTest {
+        coEvery { synchronizer.addItem(any(), any()) } returns false
+        val viewModel = createViewModel()
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+
+        viewModel.addItem("todo.shopping", "Butter")
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.hasActionError)
+    }
+
+    @Test
+    fun `Given blank text when adding then nothing is sent`() = runTest {
+        val viewModel = createViewModel()
+
+        viewModel.addItem("todo.shopping", "  ")
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { synchronizer.addItem(any(), any()) }
     }
 
     @Test

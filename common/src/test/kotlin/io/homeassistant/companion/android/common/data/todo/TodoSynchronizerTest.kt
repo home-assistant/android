@@ -62,7 +62,8 @@ class TodoSynchronizerTest {
     @Test
     fun `Given changes made offline when the server can be reached then they are sent in order and the queue is empty`() = runTest {
         givenCachedItem("1", "Milk")
-        repository.addItem(LIST, "Butter")
+        givenCachedItem("2", "Bread")
+        repository.removeItem(LIST, "2")
         repository.setCompleted(LIST, "1", completed = true)
         coEvery { webSocket.updateTodo(any(), any(), any(), any()) } returns true
 
@@ -71,7 +72,7 @@ class TodoSynchronizerTest {
         assertFalse(result.hasPending)
         assertTrue(dao.getOperations().isEmpty())
         coVerifyOrder {
-            integration.callAction("todo", "add_item", mapOf("entity_id" to LIST, "item" to "Butter"))
+            integration.callAction("todo", "remove_item", mapOf("entity_id" to LIST, "item" to "2"))
             webSocket.updateTodo(LIST, "1", null, TodoItem.COMPLETED_STATUS)
         }
     }
@@ -79,8 +80,9 @@ class TodoSynchronizerTest {
     @Test
     fun `Given the server cannot be reached when syncing then the changes stay queued and a retry is planned`() = runTest {
         givenCachedItem("1", "Milk")
+        givenCachedItem("2", "Bread")
         repository.setCompleted(LIST, "1", completed = true)
-        repository.addItem(LIST, "Butter")
+        repository.removeItem(LIST, "2")
         coEvery { webSocket.updateTodo(any(), any(), any(), any()) } throws IllegalStateException("offline")
         coEvery { webSocket.getTodos(LIST) } returns null
 
@@ -94,9 +96,11 @@ class TodoSynchronizerTest {
 
     @Test
     fun `Given a change the server keeps refusing when syncing then it is dropped after a few tries and the ones after it are sent`() = runTest {
+        coEvery { webSocket.sendPing() } returns true
         givenCachedItem("1", "Milk")
+        givenCachedItem("2", "Bread")
         repository.setCompleted(LIST, "1", completed = true)
-        repository.addItem(LIST, "Butter")
+        repository.removeItem(LIST, "2")
         coEvery { webSocket.updateTodo(any(), any(), any(), any()) } returns false
         coEvery { webSocket.getTodos(LIST) } returns serverItems()
 
@@ -109,11 +113,12 @@ class TodoSynchronizerTest {
         assertTrue(second.hasPending)
         assertFalse(third.hasPending)
         assertTrue(dao.getOperations().isEmpty())
-        coVerify { integration.callAction("todo", "add_item", mapOf("entity_id" to LIST, "item" to "Butter")) }
+        coVerify { integration.callAction("todo", "remove_item", mapOf("entity_id" to LIST, "item" to "2")) }
     }
 
     @Test
     fun `Given a change that failed once while the connection dropped when syncing again then it is sent and not dropped`() = runTest {
+        coEvery { webSocket.sendPing() } returns true
         givenCachedItem("1", "Milk")
         repository.setCompleted(LIST, "1", completed = true)
         coEvery { webSocket.updateTodo(any(), any(), any(), any()) } returnsMany listOf(false, true)
@@ -146,6 +151,7 @@ class TodoSynchronizerTest {
 
     @Test
     fun `Given changes sent in the background when the server is reached then the list shows the server items`() = runTest {
+        coEvery { webSocket.sendPing() } returns true
         givenCachedItem("1", "Milk")
         repository.setCompleted(LIST, "1", completed = true)
         coEvery { webSocket.updateTodo(any(), any(), any(), any()) } returns false
@@ -163,17 +169,86 @@ class TodoSynchronizerTest {
     }
 
     @Test
-    fun `Given an item added and ticked offline when syncing then the server knows it by its text`() = runTest {
-        repository.addItem(LIST, "Butter")
-        repository.setCompleted(LIST, checkNotNull(repository.getItems(LIST).single().uid), completed = true)
-        coEvery { webSocket.updateTodo(any(), any(), any(), any()) } returns true
+    fun `Given a connection when adding an item then the server adds it with the trimmed text`() = runTest {
+        val added = synchronizer.addItem(LIST, "  Butter ")
 
-        synchronizer.sync()
+        assertTrue(added)
+        coVerify { integration.callAction("todo", "add_item", mapOf("entity_id" to LIST, "item" to "Butter")) }
+    }
 
-        coVerifyOrder {
-            integration.callAction("todo", "add_item", mapOf("entity_id" to LIST, "item" to "Butter"))
-            webSocket.updateTodo(LIST, "Butter", null, TodoItem.COMPLETED_STATUS)
-        }
+    @Test
+    fun `Given the server cannot be reached when adding an item then it is not added and not queued`() = runTest {
+        coEvery { integration.callAction(any(), any(), any()) } throws IllegalStateException("offline")
+
+        val added = synchronizer.addItem(LIST, "Butter")
+
+        assertFalse(added)
+        assertTrue(dao.getOperations().isEmpty())
+    }
+
+    @Test
+    fun `Given blank text when adding an item then nothing is sent`() = runTest {
+        val added = synchronizer.addItem(LIST, "   ")
+
+        assertFalse(added)
+        coVerify(exactly = 0) { integration.callAction(any(), any(), any()) }
+    }
+
+    @Test
+    fun `Given a list the server does not answer for when its change keeps failing then it is dropped and does not block the next ones`() = runTest {
+        givenCachedItem("1", "Milk")
+        givenCachedItem("2", "Bread")
+        repository.setCompleted(LIST, "1", completed = true)
+        repository.removeItem(LIST, "2")
+        coEvery { webSocket.sendPing() } returns true
+        coEvery { webSocket.updateTodo(any(), any(), any(), any()) } throws IllegalStateException("not allowed")
+        coEvery { webSocket.getTodos(LIST) } returns null
+
+        repeat(3) { synchronizer.sync() }
+
+        assertTrue(dao.getOperations().isEmpty())
+        coVerify { integration.callAction("todo", "remove_item", mapOf("entity_id" to LIST, "item" to "2")) }
+    }
+
+    @Test
+    fun `Given a change refused in the background when the list is opened then the refusal is in the result once`() = runTest {
+        givenCachedItem("1", "Milk")
+        repository.setCompleted(LIST, "1", completed = true)
+        coEvery { webSocket.sendPing() } returns true
+        coEvery { webSocket.updateTodo(any(), any(), any(), any()) } returns false
+        coEvery { webSocket.getTodos(LIST) } returns serverItems(TodoItem("1", "Milk", TodoItem.NEEDS_ACTION_STATUS))
+        repeat(3) { synchronizer.syncAndRefresh() }
+
+        val first = synchronizer.refresh(LIST)
+        val second = synchronizer.refresh(LIST)
+
+        assertEquals(1, first.rejected)
+        assertEquals(0, second.rejected)
+    }
+
+    @Test
+    fun `Given a change of another list that cannot be sent when refreshing a list then this list is still loaded`() = runTest {
+        dao.addItem(
+            CachedTodoItem(
+                serverId = SERVER_ID,
+                entityId = OTHER_LIST,
+                uid = "9",
+                summary = "Soap",
+                status = TodoItem.NEEDS_ACTION_STATUS,
+                sortOrder = 0,
+            ),
+        )
+        givenCachedItem("2", "Bread")
+        repository.removeItem(LIST, "2")
+        repository.setCompleted(OTHER_LIST, "9", completed = true)
+        coEvery { webSocket.sendPing() } returns false
+        coEvery { webSocket.updateTodo(any(), any(), any(), any()) } throws IllegalStateException("offline")
+        coEvery { webSocket.getTodos(LIST) } returns serverItems(TodoItem("5", "Butter", TodoItem.NEEDS_ACTION_STATUS))
+
+        val pending = synchronizer.syncAndRefresh()
+
+        assertTrue(pending)
+        assertEquals(listOf("5"), repository.getItems(LIST).map { it.uid })
     }
 
     @Test
@@ -226,22 +301,23 @@ class TodoSynchronizerTest {
     @Test
     fun `Given a change waiting offline when refreshing then it stays on screen`() = runTest {
         givenCachedItem("1", "Milk")
-        repository.addItem(LIST, "Butter")
+        repository.setCompleted(LIST, "1", completed = true)
         coEvery { webSocket.getTodos(LIST) } returns null
 
         val result = synchronizer.refresh(LIST)
 
         assertTrue(result.isOffline)
-        assertEquals(listOf("Milk", "Butter"), repository.getItems(LIST).map { it.summary })
+        assertEquals(listOf(TodoItem.COMPLETED_STATUS), repository.getItems(LIST).map { it.status })
     }
 
     @Test
     fun `Given a change made offline when the server comes back then refreshing sends it and shows the server items`() = runTest {
         givenCachedItem("1", "Milk")
-        repository.addItem(LIST, "Butter")
+        repository.setCompleted(LIST, "1", completed = true)
+        coEvery { webSocket.updateTodo(any(), any(), any(), any()) } returns true
         coEvery { webSocket.getTodos(LIST) } returns serverItems(
-            TodoItem("1", "Milk", TodoItem.NEEDS_ACTION_STATUS),
-            TodoItem("9", "Butter", TodoItem.NEEDS_ACTION_STATUS),
+            TodoItem("1", "Milk", TodoItem.COMPLETED_STATUS),
+            TodoItem("9", "Eggs", TodoItem.NEEDS_ACTION_STATUS),
         )
 
         val result = synchronizer.refresh(LIST)
@@ -271,5 +347,6 @@ class TodoSynchronizerTest {
     private companion object {
         const val SERVER_ID = 1
         const val LIST = "todo.shopping"
+        const val OTHER_LIST = "todo.other"
     }
 }

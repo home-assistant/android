@@ -50,8 +50,6 @@ class FakeTodoCacheDao : TodoCacheDao {
         items.value = items.value + item.copy(id = nextId++)
     }
 
-    override suspend fun nextSortOrder(serverId: Int, entityId: String): Int = (items.value.filter { it.matches(serverId, entityId) }.maxOfOrNull { it.sortOrder } ?: -1) + 1
-
     override suspend fun setStatus(serverId: Int, entityId: String, itemKey: String, status: String) {
         items.value = items.value.map {
             if (it.matches(serverId, entityId) && it.hasKey(itemKey)) it.copy(status = status) else it
@@ -84,9 +82,23 @@ class FakeTodoCacheDao : TodoCacheDao {
         operations.value = operations.value.map { if (it.id == id) it.copy(attempts = it.attempts + 1) else it }
     }
 
-    override suspend fun getItemSummary(serverId: Int, entityId: String, itemKey: String): String? = items.value.firstOrNull { it.matches(serverId, entityId) && it.hasKey(itemKey) }?.summary
+    override suspend fun getLists(serverId: Int): List<CachedTodoList> = lists.value.filter { it.serverId == serverId }
 
-    override suspend fun getSyncedEntityIds(serverId: Int): List<String> = lists.value.filter { it.serverId == serverId && it.itemsSynced }.map { it.entityId }
+    override suspend fun getListsNeedingRefresh(): List<CachedTodoList> = lists.value.filter { it.needsRefresh }
+
+    private fun updateList(serverId: Int, entityId: String, change: (CachedTodoList) -> CachedTodoList) {
+        lists.value = lists.value.map { if (it.serverId == serverId && it.entityId == entityId) change(it) else it }
+    }
+
+    override suspend fun markNeedsRefresh(serverId: Int, entityId: String) = updateList(serverId, entityId) { it.copy(needsRefresh = true) }
+
+    override suspend fun clearNeedsRefresh(serverId: Int, entityId: String) = updateList(serverId, entityId) { it.copy(needsRefresh = false) }
+
+    override suspend fun addRejectedChanges(serverId: Int, entityId: String, count: Int) = updateList(serverId, entityId) { it.copy(rejectedChanges = it.rejectedChanges + count) }
+
+    override suspend fun getRejectedChanges(serverId: Int, entityId: String): Int? = lists.value.firstOrNull { it.serverId == serverId && it.entityId == entityId }?.rejectedChanges
+
+    override suspend fun clearRejectedChanges(serverId: Int, entityId: String) = updateList(serverId, entityId) { it.copy(rejectedChanges = 0) }
 
     override fun observeItemsSynced(serverId: Int, entityId: String): Flow<Boolean?> = lists.map { all -> all.firstOrNull { it.serverId == serverId && it.entityId == entityId }?.itemsSynced }
 

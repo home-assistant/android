@@ -17,7 +17,6 @@ import io.homeassistant.companion.android.common.data.integration.IntegrationDom
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
 import io.homeassistant.companion.android.database.wear.CachedTodoItem
-import io.homeassistant.companion.android.database.wear.LOCAL_UID_PREFIX
 import io.homeassistant.companion.android.database.wear.PendingTodoOperation
 import io.homeassistant.companion.android.database.wear.TodoCacheDao
 import java.util.concurrent.ConcurrentHashMap
@@ -92,11 +91,12 @@ class TodoSynchronizer @Inject constructor(
     private val latestRefreshes = ConcurrentHashMap<Pair<Int, String>, Long>()
     private val replaceMutex = Mutex()
 
-    private enum class Delivery { SENT, REJECTED, BLOCKED }
+    private enum class Delivery { SENT, DROPPED, REJECTED, BLOCKED }
 
     /**
      * Sends the queued changes. It stops at the first one that cannot be sent, to try again later, and drops one the
-     * server keeps refusing while it can be reached, which would block all the ones after it.
+     * server keeps refusing while it can be reached, which would block all the ones after it. The list of every change
+     * that left the queue is noted to be loaded again, and the refused ones are noted for the screen of the list.
      */
     suspend fun sync(): TodoSyncResult = syncMutex.withLock {
         val operations = dao.getOperations()
@@ -106,8 +106,12 @@ class TodoSynchronizer @Inject constructor(
         var blocked = false
         for (operation in operations) {
             when (deliver(operation)) {
-                Delivery.SENT -> Unit
-                Delivery.REJECTED -> rejected++
+                Delivery.SENT -> dao.recordDelivery(operation.serverId, operation.entityId, rejected = false)
+                Delivery.DROPPED -> Unit
+                Delivery.REJECTED -> {
+                    dao.recordDelivery(operation.serverId, operation.entityId, rejected = true)
+                    rejected++
+                }
                 Delivery.BLOCKED -> {
                     blocked = true
                     break
@@ -118,31 +122,35 @@ class TodoSynchronizer @Inject constructor(
     }
 
     /**
-     * Sends the queued changes in the background, and brings the lists they were for up to date with the server so a
-     * change it refused does not stay on the screen. Returns whether changes are still waiting to be sent.
+     * Sends the queued changes in the background, and loads again the lists whose changes were sent, so a change the
+     * server refused does not stay on the screen. A list that could not be loaded stays noted for the next run, and
+     * so do changes that are still queued after this, which is what the result tells: whether changes are waiting.
      */
     suspend fun syncAndRefresh(): Boolean {
-        val lists = dao.getOperations().map { it.serverId to it.entityId }.distinct()
-        val sync = sync()
-        if (!sync.hasPending) lists.forEach { (serverId, entityId) -> refresh(serverId, entityId) }
-        return sync.hasPending
+        sync()
+        for (list in dao.getListsNeedingRefresh()) {
+            refresh(list.serverId, list.entityId, consumeRejections = false)
+        }
+        return dao.getOperations().isNotEmpty()
     }
 
     /**
      * Sends the queued changes and then replaces the kept items of the list with the ones of the server. Nothing is
-     * replaced while a change is still queued, so that it does not disappear from the screen.
+     * replaced while a change of the list is still queued, so that it does not disappear from the screen. With
+     * [consumeRejections] the changes of the list that the server refused, also in the background, are in the result.
      */
-    suspend fun refresh(entityId: String): TodoRefreshResult {
+    suspend fun refresh(entityId: String, consumeRejections: Boolean = true): TodoRefreshResult {
         val serverId = serverManager.activeServerId() ?: return TodoRefreshResult(isOffline = true)
-        return refresh(serverId, entityId)
+        return refresh(serverId, entityId, consumeRejections)
     }
 
-    private suspend fun refresh(serverId: Int, entityId: String): TodoRefreshResult {
+    private suspend fun refresh(serverId: Int, entityId: String, consumeRejections: Boolean): TodoRefreshResult {
         val key = serverId to entityId
         val refreshId = refreshCounter.incrementAndGet()
         latestRefreshes[key] = refreshId
-        val sync = sync()
-        val items = if (sync.hasPending) null else fetch(serverId, entityId)
+        sync()
+        // A change of another list that cannot be sent does not keep this one from being loaded
+        val items = if (dao.countOperations(serverId, entityId) > 0) null else fetch(serverId, entityId)
         if (items != null) {
             val cachedItems = items.mapIndexed { index, item ->
                 CachedTodoItem(
@@ -160,11 +168,36 @@ class TodoSynchronizer @Inject constructor(
                 }
             }
         }
-        return TodoRefreshResult(isOffline = items == null, rejected = sync.rejected)
+        val rejected = if (consumeRejections) dao.takeRejectedChanges(serverId, entityId) else 0
+        return TodoRefreshResult(isOffline = items == null, rejected = rejected)
+    }
+
+    /**
+     * Adds an item to the list on the server, which gives it its identity. Unlike the other changes this is not
+     * queued, so it needs a connection. Returns whether the server added it, nothing is added for a blank text.
+     */
+    suspend fun addItem(entityId: String, summary: String): Boolean {
+        val trimmed = summary.trim()
+        val serverId = serverManager.activeServerId()
+        if (trimmed.isEmpty() || serverId == null) return false
+        return try {
+            serverManager.integrationRepository(serverId)
+                .callAction(TODO_DOMAIN, ADD_ITEM_ACTION, mapOf(KEY_ENTITY_ID to entityId, KEY_ITEM to trimmed))
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "Unable to add an item to to-do list $entityId")
+            false
+        }
     }
 
     private suspend fun deliver(operation: PendingTodoOperation): Delivery = when {
-        serverManager.getServer(operation.serverId) == null || send(operation) -> {
+        serverManager.getServer(operation.serverId) == null -> {
+            dao.removeOperation(operation.id)
+            Delivery.DROPPED
+        }
+        send(operation) -> {
             dao.removeOperation(operation.id)
             Delivery.SENT
         }
@@ -201,24 +234,18 @@ class TodoSynchronizer @Inject constructor(
 
     private suspend fun sendOperation(operation: PendingTodoOperation): Boolean {
         val entityData = mapOf(KEY_ENTITY_ID to operation.entityId)
-        // The server does not know the uid of an item added here, it knows it by its text
-        val itemKey = operation.itemKey?.let { key ->
-            if (key.startsWith(LOCAL_UID_PREFIX)) operation.itemSummary else key
-        }
-        val integration = serverManager.integrationRepository(operation.serverId)
+        val itemKey = operation.itemKey
         return when {
             operation.type == PendingTodoOperation.TYPE_CLEAR_COMPLETED -> {
-                integration.callAction(TODO_DOMAIN, REMOVE_COMPLETED_ACTION, entityData)
+                serverManager.integrationRepository(operation.serverId)
+                    .callAction(TODO_DOMAIN, REMOVE_COMPLETED_ACTION, entityData)
                 true
             }
             // Nothing to send for an item without key
             itemKey == null -> true
-            operation.type == PendingTodoOperation.TYPE_ADD -> {
-                integration.callAction(TODO_DOMAIN, ADD_ITEM_ACTION, entityData + (KEY_ITEM to itemKey))
-                true
-            }
             operation.type == PendingTodoOperation.TYPE_REMOVE -> {
-                integration.callAction(TODO_DOMAIN, REMOVE_ITEM_ACTION, entityData + (KEY_ITEM to itemKey))
+                serverManager.integrationRepository(operation.serverId)
+                    .callAction(TODO_DOMAIN, REMOVE_ITEM_ACTION, entityData + (KEY_ITEM to itemKey))
                 true
             }
             operation.type == PendingTodoOperation.TYPE_SET_STATUS ->
@@ -228,9 +255,12 @@ class TodoSynchronizer @Inject constructor(
         }
     }
 
-    /** Whether the server answers, to tell a change it refuses from a server that cannot be reached. */
+    /**
+     * Whether the server answers, to tell a change it refuses from a server that cannot be reached. This does not
+     * depend on the list, so one the user may not access any more does not look like a server that is gone.
+     */
     private suspend fun isReachable(operation: PendingTodoOperation): Boolean = try {
-        serverManager.webSocketRepository(operation.serverId).getTodos(operation.entityId) != null
+        serverManager.webSocketRepository(operation.serverId).sendPing()
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

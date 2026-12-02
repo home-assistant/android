@@ -148,7 +148,7 @@ class TodoListTile : TileService() {
             todoRepository.setCompleted(entityId, lastId.removePrefix(CLICK_COMPLETE_PREFIX), completed = true)
         }
         // A tile has to answer within seconds, what is kept on the device shows when the server is too slow
-        val refresh = withTimeoutOrNull(REFRESH_TIMEOUT_MS) { todoSynchronizer.refresh(entityId) }
+        val refresh = withTimeoutOrNull(REFRESH_TIMEOUT_MS) { todoSynchronizer.refresh(entityId, consumeRejections = false) }
             ?: TodoRefreshResult(isOffline = true)
         val cachedItems = todoRepository.getItems(entityId)
         val items = cachedItems.filter { it.status == TodoItem.NEEDS_ACTION_STATUS }

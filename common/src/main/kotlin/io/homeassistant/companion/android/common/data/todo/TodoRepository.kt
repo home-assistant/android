@@ -82,14 +82,6 @@ class TodoRepository @Inject constructor(private val serverManager: ServerManage
         dao.changeStatus(serverId, entityId, itemKey, status)
     }
 
-    /** Adds an item with [summary] at the end of the list, nothing is added for a blank one. */
-    suspend fun addItem(entityId: String, summary: String) {
-        val trimmed = summary.trim()
-        val serverId = serverManager.activeServerId()
-        if (trimmed.isEmpty() || serverId == null) return
-        dao.addNewItem(serverId, entityId, trimmed, TodoItem.NEEDS_ACTION_STATUS)
-    }
-
     /** Removes the item identified by [itemKey], its uid or its summary when it has none. */
     suspend fun removeItem(entityId: String, itemKey: String) {
         val serverId = serverManager.activeServerId() ?: return

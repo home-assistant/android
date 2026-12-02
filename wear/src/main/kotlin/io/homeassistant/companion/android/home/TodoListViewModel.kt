@@ -34,6 +34,7 @@ private data class Refresh(
     val hasRefreshed: Boolean = false,
     val isOffline: Boolean = false,
     val rejected: Int = 0,
+    val addFailed: Boolean = false,
 )
 
 /** What Home Assistant identifies an item by: its uid, or its summary when it has none. */
@@ -52,7 +53,7 @@ private fun toUiState(
     isLoading = refresh.isRefreshing && !refresh.hasRefreshed && items.isEmpty(),
     // An empty list that was loaded before is empty, only one never loaded is an error
     hasLoadError = refresh.isOffline && items.isEmpty() && !hasLoaded,
-    hasActionError = refresh.rejected > 0,
+    hasActionError = refresh.rejected > 0 || refresh.addFailed,
     isOffline = refresh.isOffline,
     pendingChanges = pendingChanges,
 )
@@ -163,8 +164,18 @@ class TodoListViewModel @Inject constructor(
         change(entityId) { repository.setCompleted(entityId, key, completed) }
     }
 
+    /** Adds the item on the server, which needs a connection: adding is the one change that is not kept for later. */
     fun addItem(entityId: String, summary: String) {
-        change(entityId) { repository.addItem(entityId, summary) }
+        if (summary.isBlank()) return
+        viewModelScope.launch {
+            setAddFailed(entityId, failed = false)
+            if (!synchronizer.addItem(entityId, summary)) setAddFailed(entityId, failed = true)
+            bringUpToDate(entityId)
+        }
+    }
+
+    private fun setAddFailed(entityId: String, failed: Boolean) {
+        refresh.update { if (it.entityId == entityId) it.copy(addFailed = failed) else it }
     }
 
     fun removeItem(entityId: String, item: TodoItem) {
@@ -179,6 +190,7 @@ class TodoListViewModel @Inject constructor(
     /** Makes the change on the device, which shows it, and then tries to send it to the server. */
     private fun change(entityId: String, write: suspend () -> Unit) {
         viewModelScope.launch {
+            setAddFailed(entityId, failed = false)
             write()
             bringUpToDate(entityId)
         }

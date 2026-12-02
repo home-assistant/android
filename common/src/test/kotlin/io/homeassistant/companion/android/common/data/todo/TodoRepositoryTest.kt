@@ -90,33 +90,6 @@ class TodoRepositoryTest {
     }
 
     @Test
-    fun `Given an item added offline when adding the same text again then both show with their own key`() = runTest {
-        repository.addItem(LIST, "Butter")
-
-        repository.addItem(LIST, "Butter")
-
-        val items = repository.getItems(LIST)
-        assertEquals(listOf("Butter", "Butter"), items.map { it.summary })
-        assertEquals(2, items.map { it.uid }.toSet().size)
-        assertEquals(2, dao.getOperations().size)
-    }
-
-    @Test
-    fun `Given two items with the same text added offline when ticking one then only that one changes`() = runTest {
-        repository.addItem(LIST, "Butter")
-        repository.addItem(LIST, "Butter")
-        val second = repository.getItems(LIST).last()
-
-        repository.setCompleted(LIST, checkNotNull(second.uid), completed = true)
-
-        assertEquals(
-            listOf(TodoItem.NEEDS_ACTION_STATUS, TodoItem.COMPLETED_STATUS),
-            repository.getItems(LIST).map { it.status },
-        )
-        assertEquals("Butter", dao.getOperations().last().itemSummary)
-    }
-
-    @Test
     fun `Given a list never loaded when saving the lists then it is not known to have its items`() = runTest {
         repository.saveLists(mapOf(LIST to "Shopping"))
 
@@ -135,27 +108,6 @@ class TodoRepositoryTest {
     }
 
     @Test
-    fun `Given a list when adding an item then it shows at the end and its addition is queued`() = runTest {
-        givenCachedItems(cachedItem("1", "Milk", order = 0), cachedItem("2", "Bread", order = 1))
-
-        repository.addItem(LIST, "  Butter ")
-
-        assertEquals(listOf("Milk", "Bread", "Butter"), repository.observeItems(LIST).first().map { it.summary })
-        val operation = dao.getOperations().single()
-        assertEquals(PendingTodoOperation.TYPE_ADD, operation.type)
-        assertEquals("Butter", operation.itemSummary)
-        assertEquals(repository.getItems(LIST).last().uid, operation.itemKey)
-    }
-
-    @Test
-    fun `Given blank text when adding an item then nothing is added or queued`() = runTest {
-        repository.addItem(LIST, "   ")
-
-        assertTrue(repository.getItems(LIST).isEmpty())
-        assertTrue(dao.getOperations().isEmpty())
-    }
-
-    @Test
     fun `Given an item the server has when removing it then it hides and its removal is queued`() = runTest {
         givenCachedItems(cachedItem("1", "Milk"), cachedItem("2", "Bread", order = 1))
 
@@ -165,19 +117,6 @@ class TodoRepositoryTest {
         val operation = dao.getOperations().single()
         assertEquals(PendingTodoOperation.TYPE_REMOVE, operation.type)
         assertEquals("1", operation.itemKey)
-    }
-
-    @Test
-    fun `Given an item added offline when removing it before it was sent then its removal is queued after its addition`() = runTest {
-        repository.addItem(LIST, "Butter")
-
-        repository.removeItem(LIST, checkNotNull(repository.getItems(LIST).single().uid))
-
-        assertTrue(repository.getItems(LIST).isEmpty())
-        assertEquals(
-            listOf(PendingTodoOperation.TYPE_ADD, PendingTodoOperation.TYPE_REMOVE),
-            dao.getOperations().map { it.type },
-        )
     }
 
     @Test

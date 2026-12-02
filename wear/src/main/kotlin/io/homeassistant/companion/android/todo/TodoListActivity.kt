@@ -16,7 +16,6 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
@@ -92,7 +91,8 @@ class TodoListActivity : ComponentActivity() {
                 newLaunchRequest?.let { request ->
                     val route = request.entityId?.let { "$ROUTE_LIST/$it" } ?: ROUTE_LISTS
                     navController.navigate(route) {
-                        popUpTo(navController.graph.findStartDestination().id) { inclusive = true }
+                        // Back to an empty stack, whatever the earlier launches left on it
+                        popUpTo(navController.graph.id)
                     }
                 }
             }

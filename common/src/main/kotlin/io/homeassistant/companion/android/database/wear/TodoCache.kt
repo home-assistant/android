@@ -5,9 +5,6 @@ import androidx.room3.Entity
 import androidx.room3.Index
 import androidx.room3.PrimaryKey
 
-/** Start of the uid an item added on this device has until the server returns the item with its own */
-const val LOCAL_UID_PREFIX = "local-"
-
 /** A to-do list of a server, kept to show the lists when the server cannot be reached. */
 @Entity(tableName = "todo_lists", primaryKeys = ["server_id", "entity_id"])
 data class CachedTodoList(
@@ -20,6 +17,12 @@ data class CachedTodoList(
     /** Whether the items of the list were ever loaded from the server, an empty list is then really empty */
     @ColumnInfo(name = "items_synced", defaultValue = "0")
     val itemsSynced: Boolean = false,
+    /** Whether changes of this list were sent, so its items must be loaded again from the server */
+    @ColumnInfo(name = "needs_refresh", defaultValue = "0")
+    val needsRefresh: Boolean = false,
+    /** How many changes the server refused that the screen of the list did not show yet */
+    @ColumnInfo(name = "rejected_changes", defaultValue = "0")
+    val rejectedChanges: Int = 0,
 )
 
 /**
@@ -35,10 +38,7 @@ data class CachedTodoItem(
     val serverId: Int,
     @ColumnInfo(name = "entity_id")
     val entityId: String,
-    /**
-     * The uid given by the server. An item added on this device gets a unique one starting with [LOCAL_UID_PREFIX]
-     * until the server returns it, so items with the same text can be told apart.
-     */
+    /** The uid given by the server, null for the rare item it gives none, which is then known by its summary */
     @ColumnInfo(name = "uid")
     val uid: String? = null,
     @ColumnInfo(name = "summary")
@@ -61,7 +61,7 @@ data class PendingTodoOperation(
     val serverId: Int,
     @ColumnInfo(name = "entity_id")
     val entityId: String,
-    /** One of [TYPE_ADD], [TYPE_SET_STATUS], [TYPE_REMOVE] and [TYPE_CLEAR_COMPLETED] */
+    /** One of [TYPE_SET_STATUS], [TYPE_REMOVE] and [TYPE_CLEAR_COMPLETED] */
     @ColumnInfo(name = "type")
     val type: String,
     /** What identifies the item for the server: its uid, or its summary when it has none */
@@ -73,12 +73,8 @@ data class PendingTodoOperation(
     /** How many times the server could be reached but did not accept this change */
     @ColumnInfo(name = "attempts", defaultValue = "0")
     val attempts: Int = 0,
-    /** The text of the item, what the server knows an item added here by, as its [itemKey] is only a local uid */
-    @ColumnInfo(name = "item_summary")
-    val itemSummary: String? = null,
 ) {
     companion object {
-        const val TYPE_ADD = "add"
         const val TYPE_SET_STATUS = "set_status"
         const val TYPE_REMOVE = "remove"
         const val TYPE_CLEAR_COMPLETED = "clear_completed"
