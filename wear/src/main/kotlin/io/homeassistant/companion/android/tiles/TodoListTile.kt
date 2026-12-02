@@ -2,6 +2,7 @@
 
 package io.homeassistant.companion.android.tiles
 
+import android.content.Context
 import androidx.wear.protolayout.ActionBuilders
 import androidx.wear.protolayout.ColorBuilders
 import androidx.wear.protolayout.DimensionBuilders
@@ -166,7 +167,12 @@ class TodoListTile : TileService() {
                         ?.name
                 }
             }
-            timeline(entityId, serverName ?: todoRepository.listName(entityId) ?: entityId, items)
+            todoListTimeline(
+                this,
+                entityId,
+                serverName ?: todoRepository.listName(entityId) ?: entityId,
+                items,
+            )
         }
     } catch (e: CancellationException) {
         throw e
@@ -242,57 +248,6 @@ class TodoListTile : TileService() {
         super.onDestroy()
         serviceScope.cancel()
     }
-
-    private fun timeline(entityId: String, listName: String, items: List<TodoItem>): Timeline {
-        val column = LayoutElementBuilders.Column.Builder()
-            .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_START)
-            .addContent(
-                LayoutElementBuilders.Text.Builder()
-                    .setText(listName)
-                    .setMaxLines(1)
-                    .setOverflow(LayoutElementBuilders.TEXT_OVERFLOW_ELLIPSIZE_END)
-                    .setFontStyle(
-                        LayoutElementBuilders.FontStyle.Builder()
-                            .setSize(DimensionBuilders.sp(16f))
-                            .setColor(ColorBuilders.argb(getColor(commonR.color.colorPrimary)))
-                            .build(),
-                    )
-                    .setModifiers(clickModifiers(CLICK_OPEN_LIST, openListAction(packageName, entityId)))
-                    .build(),
-            )
-            .addContent(LayoutElementBuilders.Spacer.Builder().setHeight(DimensionBuilders.dp(6f)).build())
-
-        if (items.isEmpty()) {
-            column.addContent(
-                LayoutElementBuilders.Text.Builder()
-                    .setText(getString(commonR.string.todo_list_tile_empty))
-                    .build(),
-            )
-        }
-        items.take(MAX_VISIBLE_ITEMS).forEach { column.addContent(itemRow(it)) }
-        if (items.size > MAX_VISIBLE_ITEMS) {
-            column.addContent(
-                LayoutElementBuilders.Text.Builder()
-                    .setText(
-                        resources.getQuantityString(
-                            commonR.plurals.todo_list_tile_more,
-                            items.size - MAX_VISIBLE_ITEMS,
-                            items.size - MAX_VISIBLE_ITEMS,
-                        ),
-                    )
-                    .setModifiers(clickModifiers(CLICK_OPEN_LIST, openListAction(packageName, entityId)))
-                    .build(),
-            )
-        }
-
-        return Timeline.fromLayoutElement(
-            LayoutElementBuilders.Box.Builder()
-                .addContent(column.build())
-                .addContent(getRefreshButton())
-                .setModifiers(getRefreshModifiers())
-                .build(),
-        )
-    }
 }
 
 private fun itemRow(item: TodoItem): LayoutElementBuilders.Text {
@@ -337,3 +292,55 @@ private fun clickModifiers(id: String, action: ActionBuilders.Action, paddingDp:
                 .build(),
         )
         .build()
+
+/** The layout of the tile: the list name above the open items, a tap on an item completes it. */
+internal fun todoListTimeline(context: Context, entityId: String, listName: String, items: List<TodoItem>): Timeline {
+    val column = LayoutElementBuilders.Column.Builder()
+        .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_START)
+        .addContent(
+            LayoutElementBuilders.Text.Builder()
+                .setText(listName)
+                .setMaxLines(1)
+                .setOverflow(LayoutElementBuilders.TEXT_OVERFLOW_ELLIPSIZE_END)
+                .setFontStyle(
+                    LayoutElementBuilders.FontStyle.Builder()
+                        .setSize(DimensionBuilders.sp(16f))
+                        .setColor(ColorBuilders.argb(context.getColor(commonR.color.colorPrimary)))
+                        .build(),
+                )
+                .setModifiers(clickModifiers(CLICK_OPEN_LIST, openListAction(context.packageName, entityId)))
+                .build(),
+        )
+        .addContent(LayoutElementBuilders.Spacer.Builder().setHeight(DimensionBuilders.dp(6f)).build())
+
+    if (items.isEmpty()) {
+        column.addContent(
+            LayoutElementBuilders.Text.Builder()
+                .setText(context.getString(commonR.string.todo_list_tile_empty))
+                .build(),
+        )
+    }
+    items.take(MAX_VISIBLE_ITEMS).forEach { column.addContent(itemRow(it)) }
+    if (items.size > MAX_VISIBLE_ITEMS) {
+        column.addContent(
+            LayoutElementBuilders.Text.Builder()
+                .setText(
+                    context.resources.getQuantityString(
+                        commonR.plurals.todo_list_tile_more,
+                        items.size - MAX_VISIBLE_ITEMS,
+                        items.size - MAX_VISIBLE_ITEMS,
+                    ),
+                )
+                .setModifiers(clickModifiers(CLICK_OPEN_LIST, openListAction(context.packageName, entityId)))
+                .build(),
+        )
+    }
+
+    return Timeline.fromLayoutElement(
+        LayoutElementBuilders.Box.Builder()
+            .addContent(column.build())
+            .addContent(getRefreshButton())
+            .setModifiers(getRefreshModifiers())
+            .build(),
+    )
+}
