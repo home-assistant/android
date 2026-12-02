@@ -25,6 +25,7 @@ import io.homeassistant.companion.android.common.data.integration.display.Entiti
 import io.homeassistant.companion.android.common.data.integration.display.awaitLoadedOrNull
 import io.homeassistant.companion.android.common.data.prefs.WearPrefsRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.todo.TodoRefreshResult
 import io.homeassistant.companion.android.common.data.todo.TodoRepository
 import io.homeassistant.companion.android.common.data.todo.TodoSynchronizer
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
@@ -43,12 +44,17 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 
 private const val MAX_VISIBLE_ITEMS = 4
 private const val ITEM_PADDING_DP = 3f
 private const val CLICK_COMPLETE_PREFIX = "complete:"
 private const val CLICK_OPEN_LIST = "open_list"
+
+// Together well under the 10 seconds a tile has to respond in
+private const val REFRESH_TIMEOUT_MS = 5_000L
+private const val NAME_TIMEOUT_MS = 2_000L
 
 /** A tile showing the open items of a Home Assistant to-do list, tap an item to complete it. */
 @AndroidEntryPoint
@@ -140,19 +146,25 @@ class TodoListTile : TileService() {
         if (lastId.startsWith(CLICK_COMPLETE_PREFIX)) {
             todoRepository.setCompleted(entityId, lastId.removePrefix(CLICK_COMPLETE_PREFIX), completed = true)
         }
-        val refresh = todoSynchronizer.refresh(entityId)
-        val items = todoRepository.getItems(entityId).filter { it.status == TodoItem.NEEDS_ACTION_STATUS }
-        if (refresh.isOffline && items.isEmpty()) {
+        // A tile has to answer within seconds, what is kept on the device shows when the server is too slow
+        val refresh = withTimeoutOrNull(REFRESH_TIMEOUT_MS) { todoSynchronizer.refresh(entityId) }
+            ?: TodoRefreshResult(isOffline = true)
+        val cachedItems = todoRepository.getItems(entityId)
+        val items = cachedItems.filter { it.status == TodoItem.NEEDS_ACTION_STATUS }
+        // Only a list without any item that was never loaded is a failure, one with only ticked items is not
+        if (refresh.isOffline && cachedItems.isEmpty() && !todoRepository.hasLoaded(entityId)) {
             loadFailedTimeline(requestParams)
         } else {
             val serverName = if (refresh.isOffline) {
                 null
             } else {
-                entitiesForDisplayManager
-                    .snapshot(ServerManager.SERVER_ID_ACTIVE, EntityFilter(entityIds = setOf(entityId)))
-                    .awaitLoadedOrNull()
-                    ?.entity(entityId)
-                    ?.name
+                withTimeoutOrNull(NAME_TIMEOUT_MS) {
+                    entitiesForDisplayManager
+                        .snapshot(ServerManager.SERVER_ID_ACTIVE, EntityFilter(entityIds = setOf(entityId)))
+                        .awaitLoadedOrNull()
+                        ?.entity(entityId)
+                        ?.name
+                }
             }
             timeline(entityId, serverName ?: todoRepository.listName(entityId) ?: entityId, items)
         }

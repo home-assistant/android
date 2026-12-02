@@ -10,13 +10,17 @@ import io.homeassistant.companion.android.database.wear.TodoCacheDao
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 /** The id of the active server, null when there is none. */
 internal suspend fun ServerManager.activeServerId(): Int? = getServer()?.id
+
+// Follows the servers, so what is observed switches when the active server changes or goes away
+private fun ServerManager.observeActiveServerId(): Flow<Int?> =
+    serversFlow.map { activeServerId() }.distinctUntilChanged()
 
 private fun CachedTodoItem.toTodoItem() = TodoItem(uid = uid, summary = summary, status = status)
 
@@ -24,10 +28,13 @@ private fun CachedTodoItem.toTodoItem() = TodoItem(uid = uid, summary = summary,
  * The to-do lists of the active server as they are kept on the device. Reading never needs the server, and a change
  * shows right away and is queued until [TodoSynchronizer] has sent it, so the lists can be used without a connection.
  */
+@Suppress("TooManyFunctions")
 class TodoRepository @Inject constructor(private val serverManager: ServerManager, private val dao: TodoCacheDao) {
 
+    private fun observeActiveServerId() = serverManager.observeActiveServerId()
+
     /** The to-do lists the server had when it was last reachable. */
-    fun observeLists(): Flow<List<CachedTodoList>> = flow { emit(serverManager.activeServerId()) }
+    fun observeLists(): Flow<List<CachedTodoList>> = observeActiveServerId()
         .flatMapLatest { serverId -> if (serverId == null) flowOf(emptyList()) else dao.observeLists(serverId) }
 
     /** Keeps the lists, given with their name by entity id, so they can be shown without the server. */
@@ -41,7 +48,7 @@ class TodoRepository @Inject constructor(private val serverManager: ServerManage
         serverManager.activeServerId()?.let { dao.getListName(it, entityId) }
 
     /** The items of the list, with the changes that are waiting to be sent. */
-    fun observeItems(entityId: String): Flow<List<TodoItem>> = flow { emit(serverManager.activeServerId()) }
+    fun observeItems(entityId: String): Flow<List<TodoItem>> = observeActiveServerId()
         .flatMapLatest { serverId ->
             if (serverId == null) flowOf(emptyList()) else dao.observeItems(serverId, entityId)
         }
@@ -53,10 +60,20 @@ class TodoRepository @Inject constructor(private val serverManager: ServerManage
             .orEmpty()
 
     /** How many changes of the list wait to be sent to the server. */
-    fun observePendingCount(entityId: String): Flow<Int> = flow { emit(serverManager.activeServerId()) }
+    fun observePendingCount(entityId: String): Flow<Int> = observeActiveServerId()
         .flatMapLatest { serverId ->
             if (serverId == null) flowOf(0) else dao.observeOperationCount(serverId, entityId)
         }
+
+    /** Whether the items of the list were ever loaded from the server, so an empty list is really empty. */
+    fun observeHasLoaded(entityId: String): Flow<Boolean> = observeActiveServerId()
+        .flatMapLatest { serverId ->
+            if (serverId == null) flowOf(false) else dao.observeItemsSynced(serverId, entityId).map { it == true }
+        }
+
+    /** [observeHasLoaded] once. */
+    suspend fun hasLoaded(entityId: String): Boolean =
+        serverManager.activeServerId()?.let { dao.getItemsSynced(it, entityId) } == true
 
     /** Ticks or unticks the item identified by [itemKey], its uid or its summary when it has none. */
     suspend fun setCompleted(entityId: String, itemKey: String, completed: Boolean) {

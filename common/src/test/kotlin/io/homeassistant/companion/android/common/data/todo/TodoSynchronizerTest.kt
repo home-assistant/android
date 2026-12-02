@@ -11,12 +11,14 @@ import io.homeassistant.companion.android.database.wear.CachedTodoItem
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -34,6 +36,7 @@ class TodoSynchronizerTest {
     private val serverManager: ServerManager = mockk {
         coEvery { getServer() } returns server
         coEvery { getServer(SERVER_ID) } returns server
+        every { serversFlow } returns flowOf(listOf(server))
         coEvery { webSocketRepository(any()) } returns webSocket
         coEvery { integrationRepository(any()) } returns integration
     }
@@ -90,19 +93,96 @@ class TodoSynchronizerTest {
     }
 
     @Test
-    fun `Given a change the server refuses when syncing then it is dropped and the ones after it are still sent`() = runTest {
+    fun `Given a change the server keeps refusing when syncing then it is dropped after a few tries and the ones after it are sent`() = runTest {
         givenCachedItem("1", "Milk")
         repository.setCompleted(LIST, "1", completed = true)
         repository.addItem(LIST, "Butter")
         coEvery { webSocket.updateTodo(any(), any(), any(), any()) } returns false
         coEvery { webSocket.getTodos(LIST) } returns serverItems()
 
+        val first = synchronizer.sync()
+        val second = synchronizer.sync()
+        val third = synchronizer.sync()
+
+        assertTrue(first.hasPending)
+        assertEquals(1, first.rejected + second.rejected + third.rejected)
+        assertTrue(second.hasPending)
+        assertFalse(third.hasPending)
+        assertTrue(dao.getOperations().isEmpty())
+        coVerify { integration.callAction("todo", "add_item", mapOf("entity_id" to LIST, "item" to "Butter")) }
+    }
+
+    @Test
+    fun `Given a change that failed once while the connection dropped when syncing again then it is sent and not dropped`() = runTest {
+        givenCachedItem("1", "Milk")
+        repository.setCompleted(LIST, "1", completed = true)
+        coEvery { webSocket.updateTodo(any(), any(), any(), any()) } returnsMany listOf(false, true)
+        coEvery { webSocket.getTodos(LIST) } returns serverItems()
+
+        synchronizer.sync()
         val result = synchronizer.sync()
 
         assertFalse(result.hasPending)
-        assertEquals(1, result.rejected)
+        assertEquals(0, result.rejected)
         assertTrue(dao.getOperations().isEmpty())
-        coVerify { integration.callAction("todo", "add_item", mapOf("entity_id" to LIST, "item" to "Butter")) }
+    }
+
+    @Test
+    fun `Given queued changes when syncing then a retry is planned before they are sent`() = runTest {
+        givenCachedItem("1", "Milk")
+        repository.setCompleted(LIST, "1", completed = true)
+        var scheduled = false
+        every { scheduler.schedule() } answers { scheduled = true }
+        var scheduledWhenSending = false
+        coEvery { webSocket.updateTodo(any(), any(), any(), any()) } coAnswers {
+            scheduledWhenSending = scheduled
+            true
+        }
+
+        synchronizer.sync()
+
+        assertTrue(scheduledWhenSending)
+    }
+
+    @Test
+    fun `Given changes sent in the background when the server is reached then the list shows the server items`() = runTest {
+        givenCachedItem("1", "Milk")
+        repository.setCompleted(LIST, "1", completed = true)
+        coEvery { webSocket.updateTodo(any(), any(), any(), any()) } returns false
+        coEvery { webSocket.getTodos(LIST) } returns serverItems(TodoItem("1", "Milk", TodoItem.NEEDS_ACTION_STATUS))
+
+        synchronizer.syncAndRefresh()
+        synchronizer.syncAndRefresh()
+        val pending = synchronizer.syncAndRefresh()
+
+        assertFalse(pending)
+        assertEquals(
+            listOf(TodoItem("1", "Milk", TodoItem.NEEDS_ACTION_STATUS)),
+            repository.getItems(LIST),
+        )
+    }
+
+    @Test
+    fun `Given an item added and ticked offline when syncing then the server knows it by its text`() = runTest {
+        repository.addItem(LIST, "Butter")
+        repository.setCompleted(LIST, checkNotNull(repository.getItems(LIST).single().uid), completed = true)
+        coEvery { webSocket.updateTodo(any(), any(), any(), any()) } returns true
+
+        synchronizer.sync()
+
+        coVerifyOrder {
+            integration.callAction("todo", "add_item", mapOf("entity_id" to LIST, "item" to "Butter"))
+            webSocket.updateTodo(LIST, "Butter", null, TodoItem.COMPLETED_STATUS)
+        }
+    }
+
+    @Test
+    fun `Given a list loaded from the server without items when refreshing then it is known to be loaded`() = runTest {
+        coEvery { webSocket.getTodos(LIST) } returns serverItems()
+
+        synchronizer.refresh(LIST)
+
+        assertTrue(repository.hasLoaded(LIST))
     }
 
     @Test

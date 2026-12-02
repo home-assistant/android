@@ -16,6 +16,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -36,10 +37,12 @@ class TodoListViewModelTest {
     private val lists = MutableStateFlow<List<CachedTodoList>>(emptyList())
     private val items = MutableStateFlow<List<TodoItem>>(emptyList())
     private val pendingChanges = MutableStateFlow(0)
+    private val hasLoaded = MutableStateFlow(false)
     private val repository: TodoRepository = mockk(relaxed = true) {
         every { observeLists() } returns lists
         every { observeItems(any()) } returns items
         every { observePendingCount(any()) } returns pendingChanges
+        every { observeHasLoaded(any()) } returns hasLoaded
     }
     private val synchronizer: TodoSynchronizer = mockk {
         coEvery { refresh(any()) } returns TodoRefreshResult(isOffline = false)
@@ -101,6 +104,41 @@ class TodoListViewModelTest {
         assertEquals(listOf(milk), state.items)
         assertFalse(state.hasLoadError)
         assertTrue(state.isOffline)
+    }
+
+    @Test
+    fun `Given an empty list that was loaded before when the server cannot be reached then it is empty and not an error`() = runTest {
+        hasLoaded.value = true
+        coEvery { synchronizer.refresh(any()) } returns TodoRefreshResult(isOffline = true)
+        val viewModel = createViewModel()
+
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertFalse(state.hasLoadError)
+        assertTrue(state.isOffline)
+    }
+
+    @Test
+    fun `Given two refreshes when the older answers last then its answer is ignored`() = runTest {
+        val olderAnswer = CompletableDeferred<TodoRefreshResult>()
+        var calls = 0
+        coEvery { synchronizer.refresh(any()) } coAnswers {
+            if (calls++ == 0) olderAnswer.await() else TodoRefreshResult(isOffline = false)
+        }
+        val viewModel = createViewModel()
+
+        viewModel.load("todo.shopping")
+        runCurrent()
+        viewModel.load("todo.shopping")
+        runCurrent()
+        olderAnswer.complete(TodoRefreshResult(isOffline = true, rejected = 1))
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertFalse(state.isOffline)
+        assertFalse(state.hasActionError)
     }
 
     @Test

@@ -5,6 +5,9 @@ import androidx.room3.Entity
 import androidx.room3.Index
 import androidx.room3.PrimaryKey
 
+/** Start of the uid an item added on this device has until the server returns the item with its own */
+const val LOCAL_UID_PREFIX = "local-"
+
 /** A to-do list of a server, kept to show the lists when the server cannot be reached. */
 @Entity(tableName = "todo_lists", primaryKeys = ["server_id", "entity_id"])
 data class CachedTodoList(
@@ -14,6 +17,9 @@ data class CachedTodoList(
     val entityId: String,
     @ColumnInfo(name = "name")
     val name: String,
+    /** Whether the items of the list were ever loaded from the server, an empty list is then really empty */
+    @ColumnInfo(name = "items_synced", defaultValue = "0")
+    val itemsSynced: Boolean = false,
 )
 
 /**
@@ -29,7 +35,10 @@ data class CachedTodoItem(
     val serverId: Int,
     @ColumnInfo(name = "entity_id")
     val entityId: String,
-    /** The uid given by the server, null for an item added on this device and not sent yet */
+    /**
+     * The uid given by the server. An item added on this device gets a unique one starting with [LOCAL_UID_PREFIX]
+     * until the server returns it, so items with the same text can be told apart.
+     */
     @ColumnInfo(name = "uid")
     val uid: String? = null,
     @ColumnInfo(name = "summary")
@@ -61,6 +70,12 @@ data class PendingTodoOperation(
     /** The status to set for [TYPE_SET_STATUS] */
     @ColumnInfo(name = "value")
     val value: String? = null,
+    /** How many times the server could be reached but did not accept this change */
+    @ColumnInfo(name = "attempts", defaultValue = "0")
+    val attempts: Int = 0,
+    /** The text of the item, what the server knows an item added here by, as its [itemKey] is only a local uid */
+    @ColumnInfo(name = "item_summary")
+    val itemSummary: String? = null,
 ) {
     companion object {
         const val TYPE_ADD = "add"

@@ -80,19 +80,27 @@ class FakeTodoCacheDao : TodoCacheDao {
         operations.value = operations.value.filterNot { it.id == id }
     }
 
-    override suspend fun removeOperations(serverId: Int, entityId: String, type: String, itemKey: String) {
-        operations.value = operations.value.filterNot {
-            it.serverId == serverId && it.entityId == entityId && it.type == type && it.itemKey == itemKey
+    override suspend fun addAttempt(id: Long) {
+        operations.value = operations.value.map { if (it.id == id) it.copy(attempts = it.attempts + 1) else it }
+    }
+
+    override suspend fun getItemSummary(serverId: Int, entityId: String, itemKey: String): String? = items.value.firstOrNull { it.matches(serverId, entityId) && it.hasKey(itemKey) }?.summary
+
+    override suspend fun getSyncedEntityIds(serverId: Int): List<String> = lists.value.filter { it.serverId == serverId && it.itemsSynced }.map { it.entityId }
+
+    override fun observeItemsSynced(serverId: Int, entityId: String): Flow<Boolean?> = lists.map { all -> all.firstOrNull { it.serverId == serverId && it.entityId == entityId }?.itemsSynced }
+
+    override suspend fun getItemsSynced(serverId: Int, entityId: String): Boolean? = lists.value.firstOrNull { it.serverId == serverId && it.entityId == entityId }?.itemsSynced
+
+    override suspend fun addListIfMissing(list: CachedTodoList) {
+        if (lists.value.none { it.serverId == list.serverId && it.entityId == list.entityId }) {
+            lists.value = lists.value + list
         }
     }
 
-    override suspend fun removeOperationsOfItem(serverId: Int, entityId: String, itemKey: String) {
-        operations.value = operations.value.filterNot {
-            it.serverId == serverId && it.entityId == entityId && it.itemKey == itemKey
+    override suspend fun markItemsSynced(serverId: Int, entityId: String) {
+        lists.value = lists.value.map {
+            if (it.serverId == serverId && it.entityId == entityId) it.copy(itemsSynced = true) else it
         }
-    }
-
-    override suspend fun countOperations(serverId: Int, entityId: String, type: String, itemKey: String): Int = operations.value.count {
-        it.serverId == serverId && it.entityId == entityId && it.type == type && it.itemKey == itemKey
     }
 }

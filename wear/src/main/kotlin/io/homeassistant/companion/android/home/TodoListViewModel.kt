@@ -39,17 +39,23 @@ private data class Refresh(
 /** What Home Assistant identifies an item by: its uid, or its summary when it has none. */
 private fun TodoItem.key(): String? = uid ?: summary
 
-private fun toUiState(entityId: String, items: List<TodoItem>, pendingChanges: Int, refresh: Refresh) =
-    TodoListViewModel.UiState(
-        entityId = entityId,
-        items = items,
-        // The kept items are shown at once, a spinner is only for a list that was never loaded
-        isLoading = refresh.isRefreshing && !refresh.hasRefreshed && items.isEmpty(),
-        hasLoadError = refresh.isOffline && items.isEmpty(),
-        hasActionError = refresh.rejected > 0,
-        isOffline = refresh.isOffline,
-        pendingChanges = pendingChanges,
-    )
+private fun toUiState(
+    entityId: String,
+    items: List<TodoItem>,
+    pendingChanges: Int,
+    hasLoaded: Boolean,
+    refresh: Refresh,
+) = TodoListViewModel.UiState(
+    entityId = entityId,
+    items = items,
+    // The kept items are shown at once, a spinner is only for a list that was never loaded
+    isLoading = refresh.isRefreshing && !refresh.hasRefreshed && items.isEmpty(),
+    // An empty list that was loaded before is empty, only one never loaded is an error
+    hasLoadError = refresh.isOffline && items.isEmpty() && !hasLoaded,
+    hasActionError = refresh.rejected > 0,
+    isOffline = refresh.isOffline,
+    pendingChanges = pendingChanges,
+)
 
 /**
  * The to-do lists for their screens. They come from what is kept on the device, so they show without the server and
@@ -100,17 +106,21 @@ class TodoListViewModel @Inject constructor(
     private val openEntityId = MutableStateFlow<String?>(null)
     private val refresh = MutableStateFlow(Refresh())
 
+    // Only used on the main thread, where the view model scope runs
+    private var refreshSequence = 0L
+
     /** The items of the open list. */
     val uiState: StateFlow<UiState> = openEntityId.flatMapLatest { entityId ->
         if (entityId == null) {
             flowOf(UiState())
         } else {
-            combine(repository.observeItems(entityId), repository.observePendingCount(entityId), refresh) {
-                    items,
-                    pendingChanges,
-                    lastRefresh,
-                ->
-                toUiState(entityId, items, pendingChanges, lastRefresh)
+            combine(
+                repository.observeItems(entityId),
+                repository.observePendingCount(entityId),
+                repository.observeHasLoaded(entityId),
+                refresh,
+            ) { items, pendingChanges, hasLoaded, lastRefresh ->
+                toUiState(entityId, items, pendingChanges, hasLoaded, lastRefresh)
             }
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, UiState())
@@ -176,10 +186,12 @@ class TodoListViewModel @Inject constructor(
 
     private fun bringUpToDate(entityId: String) {
         viewModelScope.launch {
+            val sequence = ++refreshSequence
             refresh.update { if (it.entityId == entityId) it.copy(isRefreshing = true) else it }
             val result = synchronizer.refresh(entityId)
+            // Only the newest refresh tells where things stand, an older one may have been answered after it
             refresh.update {
-                if (it.entityId == entityId) {
+                if (it.entityId == entityId && sequence == refreshSequence) {
                     it.copy(
                         isRefreshing = false,
                         hasRefreshed = true,

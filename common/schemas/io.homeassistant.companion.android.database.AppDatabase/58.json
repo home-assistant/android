@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 58,
-    "identityHash": "0b4ff5492daa247d0e68419030d57cbc",
+    "identityHash": "818faa77b40a6957437782c171d7707c",
     "entities": [
       {
         "tableName": "sensor_attributes",
@@ -972,7 +972,7 @@
       },
       {
         "tableName": "todo_lists",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`server_id` INTEGER NOT NULL, `entity_id` TEXT NOT NULL, `name` TEXT NOT NULL, PRIMARY KEY(`server_id`, `entity_id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`server_id` INTEGER NOT NULL, `entity_id` TEXT NOT NULL, `name` TEXT NOT NULL, `items_synced` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`server_id`, `entity_id`))",
         "fields": [
           {
             "fieldPath": "serverId",
@@ -991,6 +991,13 @@
             "columnName": "name",
             "affinity": "TEXT",
             "notNull": true
+          },
+          {
+            "fieldPath": "itemsSynced",
+            "columnName": "items_synced",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
           }
         ],
         "primaryKey": {
@@ -1068,7 +1075,7 @@
       },
       {
         "tableName": "todo_operations",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `server_id` INTEGER NOT NULL, `entity_id` TEXT NOT NULL, `type` TEXT NOT NULL, `item_key` TEXT, `value` TEXT)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `server_id` INTEGER NOT NULL, `entity_id` TEXT NOT NULL, `type` TEXT NOT NULL, `item_key` TEXT, `value` TEXT, `attempts` INTEGER NOT NULL DEFAULT 0, `item_summary` TEXT)",
         "fields": [
           {
             "fieldPath": "id",
@@ -1102,6 +1109,18 @@
           {
             "fieldPath": "value",
             "columnName": "value",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "attempts",
+            "columnName": "attempts",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "itemSummary",
+            "columnName": "item_summary",
             "affinity": "TEXT"
           }
         ],
@@ -1384,7 +1403,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '0b4ff5492daa247d0e68419030d57cbc')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '818faa77b40a6957437782c171d7707c')"
     ]
   }
 }

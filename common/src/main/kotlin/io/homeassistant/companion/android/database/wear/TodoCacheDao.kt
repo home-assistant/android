@@ -5,6 +5,7 @@ import androidx.room3.Insert
 import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
 import androidx.room3.Transaction
+import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -27,10 +28,27 @@ interface TodoCacheDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun addLists(lists: List<CachedTodoList>)
 
+    @Query("SELECT entity_id FROM todo_lists WHERE server_id = :serverId AND items_synced = 1")
+    suspend fun getSyncedEntityIds(serverId: Int): List<String>
+
+    @Query("SELECT items_synced FROM todo_lists WHERE server_id = :serverId AND entity_id = :entityId")
+    fun observeItemsSynced(serverId: Int, entityId: String): Flow<Boolean?>
+
+    @Query("SELECT items_synced FROM todo_lists WHERE server_id = :serverId AND entity_id = :entityId")
+    suspend fun getItemsSynced(serverId: Int, entityId: String): Boolean?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addListIfMissing(list: CachedTodoList)
+
+    @Query("UPDATE todo_lists SET items_synced = 1 WHERE server_id = :serverId AND entity_id = :entityId")
+    suspend fun markItemsSynced(serverId: Int, entityId: String)
+
+    /** Replaces the lists with the ones of the server, a list that stays keeps its mark of having loaded its items. */
     @Transaction
     suspend fun replaceLists(serverId: Int, lists: List<CachedTodoList>) {
+        val synced = getSyncedEntityIds(serverId).toSet()
         clearLists(serverId)
-        addLists(lists)
+        addLists(lists.map { it.copy(itemsSynced = it.itemsSynced || it.entityId in synced) })
     }
 
     @Query("SELECT * FROM todo_items WHERE server_id = :serverId AND entity_id = :entityId ORDER BY sort_order, id")
@@ -53,6 +71,12 @@ interface TodoCacheDao {
             "WHERE server_id = :serverId AND entity_id = :entityId",
     )
     suspend fun nextSortOrder(serverId: Int, entityId: String): Int
+
+    @Query(
+        "SELECT summary FROM todo_items WHERE server_id = :serverId AND entity_id = :entityId " +
+            "AND COALESCE(uid, summary) = :itemKey LIMIT 1",
+    )
+    suspend fun getItemSummary(serverId: Int, entityId: String, itemKey: String): String?
 
     @Query(
         "UPDATE todo_items SET status = :status WHERE server_id = :serverId AND entity_id = :entityId " +
@@ -84,37 +108,36 @@ interface TodoCacheDao {
     @Query("DELETE FROM todo_operations WHERE id = :id")
     suspend fun removeOperation(id: Long)
 
-    @Query(
-        "DELETE FROM todo_operations WHERE server_id = :serverId AND entity_id = :entityId " +
-            "AND type = :type AND item_key = :itemKey",
-    )
-    suspend fun removeOperations(serverId: Int, entityId: String, type: String, itemKey: String)
+    @Query("UPDATE todo_operations SET attempts = attempts + 1 WHERE id = :id")
+    suspend fun addAttempt(id: Long)
 
-    @Query(
-        "DELETE FROM todo_operations WHERE server_id = :serverId AND entity_id = :entityId AND item_key = :itemKey",
-    )
-    suspend fun removeOperationsOfItem(serverId: Int, entityId: String, itemKey: String)
-
-    @Query(
-        "SELECT COUNT(*) FROM todo_operations WHERE server_id = :serverId AND entity_id = :entityId " +
-            "AND type = :type AND item_key = :itemKey",
-    )
-    suspend fun countOperations(serverId: Int, entityId: String, type: String, itemKey: String): Int
-
-    /** Replaces the items with what the server returned, unless a change made here is still waiting to be sent. */
+    /**
+     * Replaces the items with what the server returned, unless a change made here is still waiting to be sent.
+     * The list is then known to have been loaded, also when it has no items.
+     */
     @Transaction
-    suspend fun replaceItemsUnlessPending(serverId: Int, entityId: String, items: List<CachedTodoItem>): Boolean {
+    suspend fun replaceItemsUnlessPending(
+        serverId: Int,
+        entityId: String,
+        items: List<CachedTodoItem>,
+        listName: String,
+    ): Boolean {
         if (countOperations(serverId, entityId) > 0) return false
         clearItems(serverId, entityId)
         addItems(items)
+        addListIfMissing(CachedTodoList(serverId, entityId, listName))
+        markItemsSynced(serverId, entityId)
         return true
     }
 
-    /** Shows the new status of the item and queues sending it, only the last status of an item needs sending. */
+    /**
+     * Shows the new status of the item and queues sending it. Every change is kept, because the order of the queue
+     * matters: a status that came before a removal of the completed items must still be sent before it.
+     */
     @Transaction
     suspend fun changeStatus(serverId: Int, entityId: String, itemKey: String, status: String) {
+        val summary = getItemSummary(serverId, entityId, itemKey)
         setStatus(serverId, entityId, itemKey, status)
-        removeOperations(serverId, entityId, PendingTodoOperation.TYPE_SET_STATUS, itemKey)
         addOperation(
             PendingTodoOperation(
                 serverId = serverId,
@@ -122,17 +145,23 @@ interface TodoCacheDao {
                 type = PendingTodoOperation.TYPE_SET_STATUS,
                 itemKey = itemKey,
                 value = status,
+                itemSummary = summary,
             ),
         )
     }
 
-    /** Shows the new item at the end of the list and queues sending it. */
+    /**
+     * Shows the new item at the end of the list and queues sending it. The item gets a unique local uid, so items
+     * with the same text stay apart until the server returns them with their own.
+     */
     @Transaction
     suspend fun addNewItem(serverId: Int, entityId: String, summary: String, status: String) {
+        val localUid = LOCAL_UID_PREFIX + UUID.randomUUID()
         addItem(
             CachedTodoItem(
                 serverId = serverId,
                 entityId = entityId,
+                uid = localUid,
                 summary = summary,
                 status = status,
                 sortOrder = nextSortOrder(serverId, entityId),
@@ -143,31 +172,29 @@ interface TodoCacheDao {
                 serverId = serverId,
                 entityId = entityId,
                 type = PendingTodoOperation.TYPE_ADD,
-                itemKey = summary,
+                itemKey = localUid,
+                itemSummary = summary,
             ),
         )
     }
 
     /**
-     * Hides the item and queues removing it. An item added here that the server never got is just forgotten,
-     * together with everything that was queued for it.
+     * Hides the item and queues removing it. This is also queued for an item that was added here and not sent yet,
+     * the addition may already be on its way to the server and would bring the item back.
      */
     @Transaction
     suspend fun deleteItem(serverId: Int, entityId: String, itemKey: String) {
-        val notSentYet = countOperations(serverId, entityId, PendingTodoOperation.TYPE_ADD, itemKey) > 0
+        val summary = getItemSummary(serverId, entityId, itemKey)
         removeItem(serverId, entityId, itemKey)
-        if (notSentYet) {
-            removeOperationsOfItem(serverId, entityId, itemKey)
-        } else {
-            addOperation(
-                PendingTodoOperation(
-                    serverId = serverId,
-                    entityId = entityId,
-                    type = PendingTodoOperation.TYPE_REMOVE,
-                    itemKey = itemKey,
-                ),
-            )
-        }
+        addOperation(
+            PendingTodoOperation(
+                serverId = serverId,
+                entityId = entityId,
+                type = PendingTodoOperation.TYPE_REMOVE,
+                itemKey = itemKey,
+                itemSummary = summary,
+            ),
+        )
     }
 
     /** Hides the items with [completedStatus] and queues removing them. */

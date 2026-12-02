@@ -6,10 +6,13 @@ import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.wear.CachedTodoItem
 import io.homeassistant.companion.android.database.wear.PendingTodoOperation
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -17,7 +20,10 @@ class TodoRepositoryTest {
 
     private val dao = FakeTodoCacheDao()
     private val server: Server = mockk { coEvery { id } returns SERVER_ID }
-    private val serverManager: ServerManager = mockk { coEvery { getServer() } returns server }
+    private val serverManager: ServerManager = mockk {
+        coEvery { getServer() } returns server
+        every { serversFlow } returns flowOf(listOf(server))
+    }
     private val repository = TodoRepository(serverManager, dao)
 
     private suspend fun givenCachedItems(vararg items: CachedTodoItem) {
@@ -66,15 +72,66 @@ class TodoRepositoryTest {
     }
 
     @Test
-    fun `Given an item ticked and unticked offline when looking at the queue then only the last status is queued`() = runTest {
+    fun `Given an item ticked, cleared and ticked again offline when looking at the queue then every change is kept in order`() = runTest {
         givenCachedItems(cachedItem("1", "Milk"))
 
         repository.setCompleted(LIST, "1", completed = true)
+        repository.clearCompleted(LIST)
         repository.setCompleted(LIST, "1", completed = false)
 
-        val operations = dao.getOperations()
-        assertEquals(1, operations.size)
-        assertEquals(TodoItem.NEEDS_ACTION_STATUS, operations.single().value)
+        assertEquals(
+            listOf(
+                PendingTodoOperation.TYPE_SET_STATUS,
+                PendingTodoOperation.TYPE_CLEAR_COMPLETED,
+                PendingTodoOperation.TYPE_SET_STATUS,
+            ),
+            dao.getOperations().map { it.type },
+        )
+    }
+
+    @Test
+    fun `Given an item added offline when adding the same text again then both show with their own key`() = runTest {
+        repository.addItem(LIST, "Butter")
+
+        repository.addItem(LIST, "Butter")
+
+        val items = repository.getItems(LIST)
+        assertEquals(listOf("Butter", "Butter"), items.map { it.summary })
+        assertEquals(2, items.map { it.uid }.toSet().size)
+        assertEquals(2, dao.getOperations().size)
+    }
+
+    @Test
+    fun `Given two items with the same text added offline when ticking one then only that one changes`() = runTest {
+        repository.addItem(LIST, "Butter")
+        repository.addItem(LIST, "Butter")
+        val second = repository.getItems(LIST).last()
+
+        repository.setCompleted(LIST, checkNotNull(second.uid), completed = true)
+
+        assertEquals(
+            listOf(TodoItem.NEEDS_ACTION_STATUS, TodoItem.COMPLETED_STATUS),
+            repository.getItems(LIST).map { it.status },
+        )
+        assertEquals("Butter", dao.getOperations().last().itemSummary)
+    }
+
+    @Test
+    fun `Given a list never loaded when saving the lists then it is not known to have its items`() = runTest {
+        repository.saveLists(mapOf(LIST to "Shopping"))
+
+        assertFalse(repository.hasLoaded(LIST))
+    }
+
+    @Test
+    fun `Given a list whose items were loaded when saving the lists again then it is still known to have them`() = runTest {
+        repository.saveLists(mapOf(LIST to "Shopping"))
+        dao.markItemsSynced(SERVER_ID, LIST)
+
+        repository.saveLists(mapOf(LIST to "Shopping list"))
+
+        assertTrue(repository.hasLoaded(LIST))
+        assertTrue(repository.observeHasLoaded(LIST).first())
     }
 
     @Test
@@ -86,7 +143,8 @@ class TodoRepositoryTest {
         assertEquals(listOf("Milk", "Bread", "Butter"), repository.observeItems(LIST).first().map { it.summary })
         val operation = dao.getOperations().single()
         assertEquals(PendingTodoOperation.TYPE_ADD, operation.type)
-        assertEquals("Butter", operation.itemKey)
+        assertEquals("Butter", operation.itemSummary)
+        assertEquals(repository.getItems(LIST).last().uid, operation.itemKey)
     }
 
     @Test
@@ -110,14 +168,16 @@ class TodoRepositoryTest {
     }
 
     @Test
-    fun `Given an item added offline when removing it before it was sent then nothing is queued any more`() = runTest {
+    fun `Given an item added offline when removing it before it was sent then its removal is queued after its addition`() = runTest {
         repository.addItem(LIST, "Butter")
-        repository.setCompleted(LIST, "Butter", completed = true)
 
-        repository.removeItem(LIST, "Butter")
+        repository.removeItem(LIST, checkNotNull(repository.getItems(LIST).single().uid))
 
         assertTrue(repository.getItems(LIST).isEmpty())
-        assertTrue(dao.getOperations().isEmpty())
+        assertEquals(
+            listOf(PendingTodoOperation.TYPE_ADD, PendingTodoOperation.TYPE_REMOVE),
+            dao.getOperations().map { it.type },
+        )
     }
 
     @Test
