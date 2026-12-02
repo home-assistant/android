@@ -102,7 +102,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.Fire,
             "energy",
             unitOfMeasurement = "kcal",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -114,7 +113,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.Thermometer,
             deviceClass = "temperature",
             unitOfMeasurement = "°C",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -125,7 +123,6 @@ class HealthConnectSensorManager @Inject constructor(
             commonR.string.sensor_description_basal_metabolic_rate,
             Mdi.Fire,
             unitOfMeasurement = "kcal/day",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -137,7 +134,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.Diabetes,
             deviceClass = "blood_glucose_concentration",
             unitOfMeasurement = "mg/dL",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -148,7 +144,6 @@ class HealthConnectSensorManager @Inject constructor(
             commonR.string.sensor_description_body_fat,
             Mdi.ScaleBathroom,
             unitOfMeasurement = "%",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -160,7 +155,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.Water,
             deviceClass = "weight",
             unitOfMeasurement = "g",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -172,7 +166,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.Thermometer,
             deviceClass = "temperature",
             unitOfMeasurement = "°C",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -184,7 +177,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.Bone,
             deviceClass = "weight",
             unitOfMeasurement = "g",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -196,7 +188,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.HeartPulse,
             deviceClass = "pressure",
             unitOfMeasurement = "mmHg",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -209,7 +200,6 @@ class HealthConnectSensorManager @Inject constructor(
             deviceClass = "distance",
             unitOfMeasurement = "m",
             stateClass = SensorManager.STATE_CLASS_TOTAL_INCREASING,
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -222,7 +212,6 @@ class HealthConnectSensorManager @Inject constructor(
             deviceClass = "distance",
             unitOfMeasurement = "m",
             stateClass = SensorManager.STATE_CLASS_TOTAL_INCREASING,
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -234,7 +223,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.Stairs,
             unitOfMeasurement = "floors",
             stateClass = SensorManager.STATE_CLASS_TOTAL_INCREASING,
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -245,7 +233,6 @@ class HealthConnectSensorManager @Inject constructor(
             commonR.string.sensor_description_health_connect_heart_rate,
             Mdi.HeartPulse,
             unitOfMeasurement = "bpm",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -257,7 +244,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.HeartPulse,
             deviceClass = "duration",
             unitOfMeasurement = "ms",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -269,7 +255,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.HumanMaleHeight,
             deviceClass = "distance",
             unitOfMeasurement = "m",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -282,7 +267,6 @@ class HealthConnectSensorManager @Inject constructor(
             unitOfMeasurement = "mL",
             deviceClass = "volume",
             stateClass = SensorManager.STATE_CLASS_TOTAL_INCREASING,
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -294,7 +278,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.ScaleBathroom,
             deviceClass = "weight",
             unitOfMeasurement = "g",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -305,7 +288,6 @@ class HealthConnectSensorManager @Inject constructor(
             commonR.string.sensor_description_oxygen_saturation,
             Mdi.Sleep,
             unitOfMeasurement = "%",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -316,7 +298,6 @@ class HealthConnectSensorManager @Inject constructor(
             commonR.string.sensor_description_respiratory_rate,
             Mdi.AccountVoice,
             unitOfMeasurement = "bpm",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -327,7 +308,6 @@ class HealthConnectSensorManager @Inject constructor(
             commonR.string.sensor_description_resting_heart_rate,
             Mdi.HeartPulse,
             unitOfMeasurement = "bpm",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -339,7 +319,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.Sleep,
             deviceClass = "duration",
             unitOfMeasurement = "min",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -350,7 +329,6 @@ class HealthConnectSensorManager @Inject constructor(
             commonR.string.sensor_description_sleep_start,
             Mdi.Sleep,
             deviceClass = "timestamp",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -361,7 +339,6 @@ class HealthConnectSensorManager @Inject constructor(
             commonR.string.sensor_description_sleep_end,
             Mdi.Sleep,
             deviceClass = "timestamp",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -373,7 +350,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.Sleep,
             deviceClass = "duration",
             unitOfMeasurement = "min",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -385,7 +361,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.Sleep,
             deviceClass = "duration",
             unitOfMeasurement = "min",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -397,7 +372,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.Sleep,
             deviceClass = "duration",
             unitOfMeasurement = "min",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -409,7 +383,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.Sleep,
             deviceClass = "duration",
             unitOfMeasurement = "min",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -421,7 +394,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.Sleep,
             deviceClass = "duration",
             unitOfMeasurement = "min",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -433,7 +405,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.Sleep,
             deviceClass = "duration",
             unitOfMeasurement = "min",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -445,7 +416,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.Sleep,
             deviceClass = "duration",
             unitOfMeasurement = "min",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -457,7 +427,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.Sleep,
             deviceClass = "duration",
             unitOfMeasurement = "min",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -469,7 +438,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.Walk,
             unitOfMeasurement = "steps",
             stateClass = SensorManager.STATE_CLASS_TOTAL_INCREASING,
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -481,7 +449,6 @@ class HealthConnectSensorManager @Inject constructor(
             Mdi.HeartPulse,
             deviceClass = "pressure",
             unitOfMeasurement = "mmHg",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -506,7 +473,6 @@ class HealthConnectSensorManager @Inject constructor(
             "energy",
             unitOfMeasurement = "kcal",
             stateClass = SensorManager.STATE_CLASS_TOTAL_INCREASING,
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -517,7 +483,6 @@ class HealthConnectSensorManager @Inject constructor(
             commonR.string.sensor_description_vo2_max,
             Mdi.Heart,
             unitOfMeasurement = "mL/kg/min",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
         )
 
         @ProvidesSensor
@@ -528,7 +493,6 @@ class HealthConnectSensorManager @Inject constructor(
             commonR.string.sensor_description_weight,
             Mdi.ScaleBathroom,
             unitOfMeasurement = "g",
-            entityCategory = SensorManager.ENTITY_CATEGORY_DIAGNOSTIC,
             deviceClass = "weight",
         )
 

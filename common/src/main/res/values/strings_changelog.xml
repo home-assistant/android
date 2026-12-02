@@ -14,4 +14,5 @@
     <string name="changelog_entry_two_way_audio">&lt;b&gt;Two-way audio&lt;/b&gt; with cameras now also works when connected to Home Assistant over HTTP</string>
     <string name="changelog_entry_progress_style_notifications">Added support for &lt;b&gt;styling progress notifications&lt;/b&gt; with segments, points, and icons (Android 16+)</string>
     <string name="changelog_entry_total_active_calories_burned">A new &lt;b&gt;Total active calories burned&lt;/b&gt; sensor reports all active calories recorded today, not just for the last activity</string>
+    <string name="changelog_entry_fix_notification_icon_color">If set, custom notification icon and color are shown instead of the app icon again in the notifications list on Android 17</string>
 </resources>
