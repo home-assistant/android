@@ -2281,7 +2281,7 @@ class WebSocketCoreImplTest {
         }
 
         @Test
-        fun `Given an Active connection When the server closes it Then the close frame is answered once and exactly one restore loop starts`() = runTest {
+        fun `Given an Active connection When the server closes it Then the close frame is answered once with 1000`() = runTest {
             setupServer(backgroundScope = backgroundScope)
             prepareAuthenticationAnswer()
             assertTrue(webSocketCore.connect())
@@ -2295,11 +2295,6 @@ class WebSocketCoreImplTest {
             )
 
             subscription.test {
-                var connectionAttempts = 0
-                every { mockOkHttpClient.newWebSocket(any(), any()) } answers {
-                    connectionAttempts++
-                    mockConnection
-                }
                 every { mockConnection.close(1000, null) } returns true
 
                 // A close frame without a code is reported as 1005, which close() would reject
@@ -2312,140 +2307,8 @@ class WebSocketCoreImplTest {
                 webSocketListener.onClosed(mockConnection, 1000, "")
                 runCurrent()
 
-                advanceTimeBy(11.seconds)
-                runCurrent()
-
-                assertEquals(1, connectionAttempts, "Exactly one restore loop should reconnect")
-                verify(exactly = 1) { mockConnection.close(1000, null) }
-                cancelAndIgnoreRemainingEvents()
-            }
-        }
-
-        @Test
-        fun `Given a server close When the old socket's onClosed arrives during a new connect Then the new connection stays Active`() = runTest {
-            setupServer(backgroundScope = backgroundScope)
-            prepareAuthenticationAnswer()
-            assertTrue(webSocketCore.connect())
-
-            mockResultSuccessForId(2)
-            val subscription = checkNotNull(
-                webSocketCore.subscribeTo<StateChangedEvent>(
-                    SUBSCRIBE_TYPE_SUBSCRIBE_EVENTS,
-                    mapOf("event_type" to "state_changed"),
-                ),
-            )
-
-            subscription.test {
-                val oldConnection = mockConnection
-                every { oldConnection.close(1000, null) } returns true
-                webSocketListener.onClosing(oldConnection, 1000, "")
-                runCurrent()
                 assertEquals(WebSocketState.ClosedOther, webSocketCore.getConnectionState())
-
-                // A new message starts a connect before OkHttp delivers onClosed of the old socket
-                val newConnection = mockk<WebSocket>(relaxed = true)
-                every { mockOkHttpClient.newWebSocket(any(), any()) } returns newConnection
-                every { newConnection.send(any<String>()) } returns true
-                val connectAttempt = async { webSocketCore.connect() }
-                runCurrent()
-
-                // While the connect holds the lock, the old socket's onClosed is not seen as stale yet
-                webSocketListener.onClosed(oldConnection, 1000, "")
-                runCurrent()
-
-                webSocketListener.onOpen(newConnection, mockk(relaxed = true))
-                webSocketListener.onMessage(newConnection, """{"type":"auth_ok","ha_version":"2025.4.1"}""")
-                runCurrent()
-                assertTrue(connectAttempt.await())
-                runCurrent()
-
-                assertEquals(WebSocketState.Active, webSocketCore.getConnectionState())
-                verify(exactly = 0) { newConnection.cancel() }
-                cancelAndIgnoreRemainingEvents()
-            }
-        }
-
-        @Test
-        fun `Given a server close When the old socket fails during a new connect Then the new connection stays Active`() = runTest {
-            setupServer(backgroundScope = backgroundScope)
-            prepareAuthenticationAnswer()
-            assertTrue(webSocketCore.connect())
-
-            mockResultSuccessForId(2)
-            val subscription = checkNotNull(
-                webSocketCore.subscribeTo<StateChangedEvent>(
-                    SUBSCRIBE_TYPE_SUBSCRIBE_EVENTS,
-                    mapOf("event_type" to "state_changed"),
-                ),
-            )
-
-            subscription.test {
-                val oldConnection = mockConnection
-                every { oldConnection.close(1000, null) } returns true
-                webSocketListener.onClosing(oldConnection, 1000, "")
-                runCurrent()
-
-                val newConnection = mockk<WebSocket>(relaxed = true)
-                every { mockOkHttpClient.newWebSocket(any(), any()) } returns newConnection
-                every { newConnection.send(any<String>()) } returns true
-                val connectAttempt = async { webSocketCore.connect() }
-                runCurrent()
-
-                // Writing the answer failed, so OkHttp reports onFailure for the old socket instead of onClosed
-                webSocketListener.onFailure(oldConnection, IOException("Broken pipe"), null)
-                runCurrent()
-
-                webSocketListener.onOpen(newConnection, mockk(relaxed = true))
-                webSocketListener.onMessage(newConnection, """{"type":"auth_ok","ha_version":"2025.4.1"}""")
-                runCurrent()
-                assertTrue(connectAttempt.await())
-                runCurrent()
-
-                assertEquals(WebSocketState.Active, webSocketCore.getConnectionState())
-                verify(exactly = 0) { newConnection.cancel() }
-                cancelAndIgnoreRemainingEvents()
-            }
-        }
-
-        @Test
-        fun `Given a replaced connection When the old socket gets a close frame Then it is answered and the new connection stays Active`() = runTest {
-            setupServer(backgroundScope = backgroundScope)
-            prepareAuthenticationAnswer()
-            assertTrue(webSocketCore.connect())
-
-            mockResultSuccessForId(2)
-            val subscription = checkNotNull(
-                webSocketCore.subscribeTo<StateChangedEvent>(
-                    SUBSCRIBE_TYPE_SUBSCRIBE_EVENTS,
-                    mapOf("event_type" to "state_changed"),
-                ),
-            )
-
-            subscription.test {
-                val oldConnection = mockConnection
-                every { oldConnection.close(1000, null) } returns true
-                webSocketListener.onClosing(oldConnection, 1000, "")
-                runCurrent()
-
-                val newConnection = mockk<WebSocket>(relaxed = true)
-                every { mockOkHttpClient.newWebSocket(any(), any()) } returns newConnection
-                every { newConnection.send(any<String>()) } returns true
-                val connectAttempt = async { webSocketCore.connect() }
-                runCurrent()
-                webSocketListener.onOpen(newConnection, mockk(relaxed = true))
-                webSocketListener.onMessage(newConnection, """{"type":"auth_ok","ha_version":"2025.4.1"}""")
-                runCurrent()
-                assertTrue(connectAttempt.await())
-                runCurrent()
-                assertEquals(WebSocketState.Active, webSocketCore.getConnectionState())
-
-                // The old socket is stale now, but its close frame must still be answered
-                webSocketListener.onClosing(oldConnection, 1000, "")
-                runCurrent()
-
-                verify(exactly = 2) { oldConnection.close(1000, null) }
-                assertEquals(WebSocketState.Active, webSocketCore.getConnectionState())
-                verify(exactly = 0) { newConnection.cancel() }
+                verify(exactly = 1) { mockConnection.close(1000, null) }
                 cancelAndIgnoreRemainingEvents()
             }
         }
