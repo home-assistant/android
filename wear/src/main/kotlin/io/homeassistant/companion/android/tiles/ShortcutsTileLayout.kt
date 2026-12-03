@@ -23,7 +23,7 @@ internal data class ShortcutCenter(val x: Float, val y: Float)
  * The position and size of the shortcuts on a round screen.
  *
  * @property circleSize diameter in dp of the circle behind each shortcut
- * @property centers the center of each shortcut relative to the center of the screen, in reading order
+ * @property centers the center of each shortcut relative to the center of the screen, first to last
  */
 internal data class ShortcutLayout(val circleSize: Float, val centers: List<ShortcutCenter>)
 
