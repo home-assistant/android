@@ -89,7 +89,7 @@ class PowerSensorManager @Inject constructor(
             interactiveDevice,
             interactiveState,
             icon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -124,7 +124,7 @@ class PowerSensorManager @Inject constructor(
             powerSave,
             powerSaveState,
             powerSave.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
     }
 }

@@ -1,4 +1,6 @@
+import com.google.devtools.ksp.gradle.KspAATask
 import dev.detekt.gradle.Detekt
+import dev.detekt.gradle.DetektCreateBaselineTask
 import org.jlleitschuh.gradle.ktlint.reporter.ReporterType
 
 val kotlinVersion = libs.versions.kotlin.get()
@@ -91,6 +93,12 @@ allprojects {
                 sarif.required.set(true)
             }
         }
+
+        // The detekt classpath contains the KSP class output directory without declaring the task
+        // producing it, which Gradle rejects when both tasks are part of the same build.
+        val kspTasks = tasks.withType<KspAATask>()
+        tasks.withType<Detekt>().configureEach { mustRunAfter(kspTasks) }
+        tasks.withType<DetektCreateBaselineTask>().configureEach { mustRunAfter(kspTasks) }
 
         // Only the type-resolved detektMain tasks are enforced and baselined. The plain detekt task
         // (which `check` depends on) has no baseline, so it would re-report every baselined finding.

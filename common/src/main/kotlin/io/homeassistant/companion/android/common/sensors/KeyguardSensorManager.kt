@@ -97,7 +97,7 @@ class KeyguardSensorManager @Inject constructor(
             deviceLocked,
             isLocked,
             icon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -113,7 +113,7 @@ class KeyguardSensorManager @Inject constructor(
             deviceSecure,
             isSecure,
             icon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -129,7 +129,7 @@ class KeyguardSensorManager @Inject constructor(
             keyguardLocked,
             isLocked,
             icon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -145,7 +145,7 @@ class KeyguardSensorManager @Inject constructor(
             keyguardSecure,
             isSecure,
             icon,
-            mapOf(),
+            emptyMap(),
         )
     }
 }

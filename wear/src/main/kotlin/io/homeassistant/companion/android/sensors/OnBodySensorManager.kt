@@ -106,7 +106,7 @@ class OnBodySensorManager @Inject constructor(
                     onBodySensor,
                     state,
                     if (state) onBodySensor.statelessIcon else Mdi.AccountOff,
-                    mapOf(),
+                    emptyMap(),
                 )
             }
         }

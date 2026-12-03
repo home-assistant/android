@@ -69,6 +69,10 @@ internal val currentChangelog = Changelog(
             action = ChangelogAction.OpenWidgetConfig(WidgetType.Todo),
             actionRequiresPlatform = true,
         ),
+        ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_wear_shortcuts_tile,
+            platforms = setOf(ChangelogPlatform.WEAR),
+        ),
     ),
     fixed = listOf(
         ChangelogEntry(

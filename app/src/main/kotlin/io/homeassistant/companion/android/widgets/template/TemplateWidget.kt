@@ -257,7 +257,7 @@ class TemplateWidget : AppWidgetProvider() {
                         suggestedTemplate
                             ?: serverManager.integrationRepository(
                                 widget.serverId,
-                            ).renderTemplate(widget.template, mapOf()).toString()
+                            ).renderTemplate(widget.template, emptyMap()).toString()
                     templateWidgetDao.updateTemplateWidgetLastUpdate(
                         appWidgetId,
                         renderedTemplate,
