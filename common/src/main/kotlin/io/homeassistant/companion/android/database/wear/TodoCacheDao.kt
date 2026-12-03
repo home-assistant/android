@@ -70,13 +70,13 @@ interface TodoCacheDao {
     /**
      * Replaces the lists with the ones of the server, a list that stays keeps what is known about its items. The items
      * of a list the server does not have any more are forgotten. The queued changes of such a list stay, so a change
-     * the user made is never lost to an answer that was incomplete: the server refuses it if the list is really gone.
-     * Nothing changes when the server gave no lists at all, which is more likely a partial answer, or when the server
-     * was removed meanwhile, as this would bring back what was removed with it.
+     * the user made is never lost: the server refuses it if the list is really gone. An answer without lists is final
+     * too, a failure to load the lists is not an answer. Nothing changes when the server was removed meanwhile, as
+     * this would bring back what was removed with it.
      */
     @Transaction
     suspend fun replaceLists(serverId: Int, lists: List<CachedTodoList>) {
-        if (lists.isEmpty() || countServers(serverId) == 0) return
+        if (countServers(serverId) == 0) return
         val known = getLists(serverId).associateBy { it.entityId }
         (known.keys - lists.map { it.entityId }.toSet()).forEach { entityId -> clearItems(serverId, entityId) }
         clearLists(serverId)

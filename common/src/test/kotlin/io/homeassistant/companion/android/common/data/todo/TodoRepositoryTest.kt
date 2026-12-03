@@ -69,14 +69,26 @@ class TodoRepositoryTest {
     }
 
     @Test
-    fun `Given kept lists and items when the server gives no lists at all then both are kept`() = runTest {
+    fun `Given kept lists and items when the server gives no lists at all then both are cleared`() = runTest {
         repository.saveLists(mapOf(LIST to "Groceries"))
         givenCachedItems(cachedItem("1", "Milk"))
 
         repository.saveLists(emptyMap())
 
-        assertEquals(1, repository.getItems(LIST).size)
-        assertEquals("Groceries", repository.listName(LIST))
+        assertTrue(repository.getItems(LIST).isEmpty())
+        assertEquals(null, repository.listName(LIST))
+        assertTrue(repository.observeLists().first().isEmpty())
+    }
+
+    @Test
+    fun `Given a change made offline when the server gives no lists at all then the change stays queued`() = runTest {
+        repository.saveLists(mapOf(LIST to "Groceries"))
+        givenCachedItems(cachedItem("1", "Milk"))
+        repository.setCompleted(LIST, "1", completed = true)
+
+        repository.saveLists(emptyMap())
+
+        assertEquals(1, repository.observePendingCount(LIST).first())
     }
 
     @Test
