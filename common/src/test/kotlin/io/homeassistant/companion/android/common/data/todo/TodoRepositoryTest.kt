@@ -57,7 +57,7 @@ class TodoRepositoryTest {
     }
 
     @Test
-    fun `Given a list the server drops when saving the lists then its items and queued changes are forgotten`() = runTest {
+    fun `Given a list the server drops when saving the lists then its items are forgotten but its queued changes stay`() = runTest {
         repository.saveLists(mapOf(LIST to "Groceries", "todo.other" to "Other"))
         givenCachedItems(cachedItem("1", "Milk"))
         repository.setCompleted(LIST, "1", completed = true)
@@ -65,7 +65,17 @@ class TodoRepositoryTest {
         repository.saveLists(mapOf("todo.other" to "Other"))
 
         assertTrue(repository.getItems(LIST).isEmpty())
-        assertEquals(0, repository.observePendingCount(LIST).first())
+        assertEquals(1, repository.observePendingCount(LIST).first())
+    }
+
+    @Test
+    fun `Given kept items when the server gives no lists at all then the items are kept`() = runTest {
+        repository.saveLists(mapOf(LIST to "Groceries"))
+        givenCachedItems(cachedItem("1", "Milk"))
+
+        repository.saveLists(emptyMap())
+
+        assertEquals(1, repository.getItems(LIST).size)
     }
 
     @Test

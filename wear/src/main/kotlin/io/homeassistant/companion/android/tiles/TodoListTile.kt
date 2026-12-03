@@ -151,9 +151,11 @@ class TodoListTile : TileService() {
         lastId: String,
     ): Timeline = try {
         // The id is made of the prefix, the id of the rendering the item was on, and the key of the item
-        if (lastId.startsWith(CLICK_COMPLETE_PREFIX) && handledTaps.put(requestParams.tileId, lastId) != lastId) {
+        if (lastId.startsWith(CLICK_COMPLETE_PREFIX) && handledTaps[requestParams.tileId] != lastId) {
             val key = lastId.removePrefix(CLICK_COMPLETE_PREFIX).substringAfter(CLICK_ID_SEPARATOR)
             todoRepository.setCompleted(entityId, key, completed = true)
+            // Only a tap that was done counts as handled, one that failed is tried again when it is asked again
+            handledTaps[requestParams.tileId] = lastId
         }
         // A tile has to answer within seconds, what is kept on the device shows when the server is too slow
         val refresh = withTimeoutOrNull(REFRESH_TIMEOUT_MS) {
@@ -225,6 +227,7 @@ class TodoListTile : TileService() {
     }
 
     override fun onTileRemoveEvent(requestParams: EventBuilders.TileRemoveEvent) {
+        handledTaps.remove(requestParams.tileId)
         writeConfig { todoListTileDao.delete(requestParams.tileId) }
     }
 
