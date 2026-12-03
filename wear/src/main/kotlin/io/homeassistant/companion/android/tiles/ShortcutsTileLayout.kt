@@ -68,8 +68,8 @@ private val PACKED_ROWS: Map<Int, List<List<Int>>> = mapOf(
  * Up to 7 shortcuts use the normal circle size ([CIRCLE_SIZE]) and spacing ([SPACING]). More shortcuts are
  * placed in rows with equally sized circles, as large as possible while staying inside the screen, since the
  * tile cannot scroll. These circles are never larger than the normal size. Counts above
- * [MAX_SHORTCUTS_PER_TILE] are capped. The shortcuts are in reading order: from top to bottom, and from left to
- * right within a row.
+ * [MAX_SHORTCUTS_PER_TILE] are capped. The shortcuts are shown from left to right within a row and
+ * top to bottom for rows.
  */
 internal fun shortcutLayout(count: Int, screenDiameterDp: Float = DEFAULT_SCREEN_DIAMETER_DP): ShortcutLayout {
     val shortcuts = count.coerceIn(1, MAX_SHORTCUTS_PER_TILE)
