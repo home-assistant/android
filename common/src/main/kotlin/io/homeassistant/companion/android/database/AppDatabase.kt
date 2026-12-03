@@ -63,7 +63,7 @@ import io.homeassistant.companion.android.database.widget.WidgetTapActionColumnT
 import io.homeassistant.companion.android.database.widget.converters.TodoLastUpdateDataConverter
 
 @VisibleForTesting
-const val DATABASE_VERSION = 58
+const val DATABASE_VERSION = 59
 
 @Database(
     entities = [
@@ -126,6 +126,7 @@ const val DATABASE_VERSION = 58
         AutoMigration(from = 54, to = 55),
         AutoMigration(from = 56, to = 57),
         AutoMigration(from = 57, to = 58),
+        AutoMigration(from = 58, to = 59),
     ],
 )
 @ColumnTypeConverters(
