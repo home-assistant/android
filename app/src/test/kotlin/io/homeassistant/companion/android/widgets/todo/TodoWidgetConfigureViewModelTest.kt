@@ -66,7 +66,7 @@ class TodoWidgetConfigureViewModelTest {
         coEvery { serverManager.getServer(any<Int>()) } returns server
         coEvery { dao.get(any()) } returns null
         coEvery { webSocketRepository.getTodos(any()) } returns GetTodosResponse(emptyMap())
-        every { entitiesForDisplayManager.snapshotInContext(any(), any<(Entity) -> Boolean>()) } returns
+        every { entitiesForDisplayManager.snapshotInContext(any(), any()) } returns
             flowOf(displayStateOf(shoppingList.toDisplayItem("Shopping List"), chores.toDisplayItem("Chores")))
     }
 
@@ -82,6 +82,7 @@ class TodoWidgetConfigureViewModelTest {
         assertEquals(serverId, state.selectedServerId)
         assertEquals(chores.entityId, state.selectedEntityId)
         assertFalse(state.showCompleted)
+        assertFalse(state.showDueDate)
         assertEquals(WidgetBackgroundType.TRANSPARENT, state.selectedBackgroundType)
         assertEquals(BLACK_HEX, state.textColorHex)
         assertEquals(commonR.string.update_widget, state.actionButtonLabel)
@@ -109,7 +110,14 @@ class TodoWidgetConfigureViewModelTest {
         coEvery { webSocketRepository.getTodos(chores.entityId) } returns GetTodosResponse(
             mapOf(
                 chores.entityId to GetTodosResponse.TodoResponse(
-                    listOf(GetTodosResponse.TodoItem(uid = "1", summary = "Vacuum", status = "needs_action")),
+                    listOf(
+                        GetTodosResponse.TodoItem(
+                            uid = "1",
+                            summary = "Vacuum",
+                            status = "needs_action",
+                            due = "2026-09-17",
+                        ),
+                    ),
                 ),
             ),
         )
@@ -118,6 +126,7 @@ class TodoWidgetConfigureViewModelTest {
 
         viewModel.onEntitySelected(chores.entityId)
         viewModel.onShowCompletedChanged(false)
+        viewModel.onShowDueDateChanged(false)
         viewModel.onBackgroundTypeSelected(WidgetBackgroundType.TRANSPARENT)
         viewModel.onTextColorSelected(BLACK_HEX)
 
@@ -138,9 +147,17 @@ class TodoWidgetConfigureViewModelTest {
                     backgroundType = WidgetBackgroundType.TRANSPARENT,
                     textColor = BLACK_HEX,
                     showCompleted = false,
+                    showDueDate = false,
                     latestUpdateData = TodoWidgetEntity.LastUpdateData(
                         entityName = "Chores",
-                        todos = listOf(TodoWidgetEntity.TodoItem(uid = "1", summary = "Vacuum", status = "needs_action")),
+                        todos = listOf(
+                            TodoWidgetEntity.TodoItem(
+                                uid = "1",
+                                summary = "Vacuum",
+                                status = "needs_action",
+                                due = "2026-09-17",
+                            ),
+                        ),
                     ),
                 ),
             )
@@ -204,6 +221,7 @@ class TodoWidgetConfigureViewModelTest {
         backgroundType = WidgetBackgroundType.TRANSPARENT,
         textColor = BLACK_HEX,
         showCompleted = false,
+        showDueDate = false,
     )
 
     private fun createEntity(entityId: String) = Entity(

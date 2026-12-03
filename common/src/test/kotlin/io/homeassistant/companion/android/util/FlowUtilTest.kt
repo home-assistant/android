@@ -4,7 +4,6 @@ import app.cash.turbine.test
 import io.homeassistant.companion.android.testing.unit.FakeClock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.ExperimentalTime
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.consumeAsFlow
@@ -32,7 +31,6 @@ class FlowUtilTest {
             }
     }
 
-    @OptIn(ExperimentalTime::class)
     @Test
     fun `Given event sent before delay and after delay when consuming a flow with delayFirstThrottle then emits at the right time`() = runTest {
         val channel = Channel<Int>(Channel.UNLIMITED)
@@ -83,7 +81,6 @@ class FlowUtilTest {
             }
     }
 
-    @OptIn(ExperimentalTime::class)
     @Test
     fun `Given events after delay when consuming a flow with delayFirstThrottle then no delay apply`() = runTest {
         val channel = Channel<Int>(Channel.UNLIMITED)

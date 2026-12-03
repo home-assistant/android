@@ -12,19 +12,24 @@ import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.updateAll
 import io.homeassistant.companion.android.common.data.integration.Entity
+import io.homeassistant.companion.android.common.data.integration.EntityChange
+import io.homeassistant.companion.android.common.data.integration.EntityFilter
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.util.FailFast
 import io.homeassistant.companion.android.common.util.SdkVersion
 import io.homeassistant.companion.android.database.widget.WidgetDao
 import io.homeassistant.companion.android.database.widget.WidgetEntity
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
@@ -113,7 +118,7 @@ abstract class BaseGlanceEntityWidgetReceiver<T : WidgetEntity<T>, DAO : WidgetD
 
     private var widgetScope: CoroutineScope = widgetScopeProvider()
 
-    private val widgetJobs = mutableMapOf<Int, Job>()
+    private val widgetJobs = ConcurrentHashMap<Int, Job>()
 
     // Helper to identify the widget in the logs
     private val widgetClassName by lazy { glanceAppWidget.javaClass.name }
@@ -241,23 +246,35 @@ abstract class BaseGlanceEntityWidgetReceiver<T : WidgetEntity<T>, DAO : WidgetD
             val serverId = entitiesPerServer.serverId
             val entitiesId = entitiesPerServer.entityIds
 
-            val entityUpdatesFlow = if (serverManager.getServer(serverId) != null) {
-                serverManager.integrationRepository(serverId).getEntityUpdates(entitiesId)
+            val entityChangesFlow = if (serverManager.getServer(serverId) != null) {
+                serverManager.integrationRepository(
+                    serverId,
+                ).getEntityChanges(EntityFilter(entityIds = entitiesId.toSet()))
             } else {
                 null
             }
-            if (entityUpdatesFlow != null) {
-                widgetJobs[appWidgetId] = widgetScope.launch {
+            if (entityChangesFlow != null) {
+                val job = widgetScope.launch(start = CoroutineStart.LAZY) {
                     Timber.tag(
                         widgetClassName,
-                    ).d("Watching updates of entities($entitiesId) for widget $appWidgetId")
-                    entityUpdatesFlow.collect {
-                        onEntityUpdate(context, appWidgetId, it)
+                    ).d("Watching changes of entities($entitiesId) for widget $appWidgetId")
+                    entityChangesFlow.collect { change ->
+                        when (change) {
+                            is EntityChange.StateChanged -> onEntityUpdate(context, appWidgetId, change.entity)
+                            // The view renders the entity being gone itself
+                            is EntityChange.Removed -> Unit
+                        }
                         updateView(context, appWidgetId)
                     }
+                    // Only completes when the changes cannot be followed
+                    Timber.tag(widgetClassName).w("Entity changes ended for widget $appWidgetId not watching")
+                    // A newer job may already have replaced this one
+                    widgetJobs.remove(appWidgetId, coroutineContext.job)
                 }
+                widgetJobs[appWidgetId] = job
+                job.start()
             } else {
-                Timber.tag(widgetClassName).w("Entity updates is null for widget $appWidgetId not watching")
+                Timber.tag(widgetClassName).w("Entity changes is null for widget $appWidgetId not watching")
                 // Shouldn't do anything since the job should have been canceled already
                 removeSubscription(appWidgetId)
             }

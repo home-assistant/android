@@ -9,6 +9,8 @@ import io.github.timoptr.mdiicons.generated.Heart
 import io.github.timoptr.mdiicons.generated.Robot
 import io.github.timoptr.mdiicons.generated.RobotOff
 import io.homeassistant.companion.android.common.data.integration.Entity
+import io.homeassistant.companion.android.common.data.integration.EntityChange
+import io.homeassistant.companion.android.common.data.integration.EntityFilter
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.integration.getIcon
 import io.homeassistant.companion.android.common.data.servers.ServerManager
@@ -16,6 +18,7 @@ import io.homeassistant.companion.android.common.data.websocket.WebSocketReposit
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AreaRegistryResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AreaRegistryUpdatedEvent
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.DeviceRegistryResponse
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.DeviceRegistryUpdatedEvent
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.EntityRegistryDisplayEntry
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.EntityRegistryDisplayResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.EntityRegistryOptions
@@ -29,9 +32,15 @@ import io.mockk.coVerify
 import io.mockk.mockk
 import io.mockk.unmockkAll
 import java.time.LocalDateTime
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -69,7 +78,7 @@ class EntitiesForDisplayManagerTest {
      */
     private suspend fun MutableSharedFlow<*>.awaitSubscribed() = subscriptionCount.first { it > 0 }
 
-    private val entityUpdates = MutableSharedFlow<Entity>()
+    private val entityChanges = MutableSharedFlow<EntityChange>()
     private val entityRegistryUpdates = MutableSharedFlow<EntityRegistryUpdatedEvent>()
     private val entityIds = listOf("light.bed")
 
@@ -79,9 +88,23 @@ class EntitiesForDisplayManagerTest {
         coEvery { serverManager.isRegistered() } returns true
         coEvery { serverManager.webSocketRepository(serverId) } returns webSocketRepository
         coEvery { serverManager.integrationRepository(serverId) } returns integrationRepository
+        coEvery { integrationRepository.getEntities(any()) } coAnswers {
+            val filter = firstArg<EntityFilter>()
+            integrationRepository.getEntities()?.filter { filter.matches(it.entityId) }
+        }
         coEvery { integrationRepository.getEntities() } returns listOf(entity("light.bed", "Bed Light"))
-        coEvery { integrationRepository.getEntityUpdates(entityIds) } returns entityUpdates
+        coEvery { integrationRepository.getEntityChanges(EntityFilter(entityIds = entityIds.toSet())) } returns entityChanges
         coEvery { webSocketRepository.getEntityRegistryUpdates() } returns entityRegistryUpdates
+        coEvery { webSocketRepository.getEntityRegistryDisplay(any()) } coAnswers {
+            val filter = firstArg<EntityFilter>()
+            if (filter.isEmpty) {
+                null
+            } else {
+                webSocketRepository.getEntityRegistryDisplay()?.let { response ->
+                    response.copy(entities = response.entities.filter { filter.matches(it.entityId) })
+                }
+            }
+        }
     }
 
     private fun givenRegistryName(name: String) {
@@ -108,7 +131,7 @@ class EntitiesForDisplayManagerTest {
     fun `Given a registry name when snapshotting then it is used over the friendly name`() = runTest {
         givenRegistryName("Bed")
 
-        val items = manager.snapshot(serverId, listOf("light.bed")).awaitLoadedOrNull()?.entities.orEmpty()
+        val items = manager.snapshot(serverId, EntityFilter(entityIds = setOf("light.bed"))).awaitLoadedOrNull()?.entities.orEmpty()
 
         assertEquals(listOf("Bed"), items.map { it.name })
     }
@@ -117,7 +140,7 @@ class EntitiesForDisplayManagerTest {
     fun `Given no display registry when snapshotting then the friendly name is used`() = runTest {
         coEvery { webSocketRepository.getEntityRegistryDisplay() } returns null
 
-        val items = manager.snapshot(serverId, listOf("light.bed")).awaitLoadedOrNull()?.entities.orEmpty()
+        val items = manager.snapshot(serverId, EntityFilter(entityIds = setOf("light.bed"))).awaitLoadedOrNull()?.entities.orEmpty()
 
         assertEquals(listOf("Bed Light"), items.map { it.name })
     }
@@ -127,7 +150,7 @@ class EntitiesForDisplayManagerTest {
         givenRegistryName("Bed")
         coEvery { integrationRepository.getEntities() } returns listOf(entity("switch.fan", "Fan"))
 
-        val items = manager.snapshot(serverId, listOf("switch.fan")).awaitLoadedOrNull()?.entities.orEmpty()
+        val items = manager.snapshot(serverId, EntityFilter(entityIds = setOf("switch.fan"))).awaitLoadedOrNull()?.entities.orEmpty()
 
         assertEquals(listOf("Fan"), items.map { it.name })
     }
@@ -137,7 +160,7 @@ class EntitiesForDisplayManagerTest {
         givenRegistryName("Bed")
         coEvery { integrationRepository.getEntities() } returns listOf(entity("light.bed"), entity("switch.fan", "Fan"))
 
-        val items = manager.snapshot(serverId, listOf("light.bed", "switch.fan")).awaitLoadedOrNull()?.entities.orEmpty()
+        val items = manager.snapshot(serverId, EntityFilter(entityIds = setOf("light.bed", "switch.fan"))).awaitLoadedOrNull()?.entities.orEmpty()
 
         assertEquals(listOf("Bed", "Fan"), items.map { it.name })
         coVerify(exactly = 1) { webSocketRepository.getEntityRegistryDisplay() }
@@ -148,7 +171,7 @@ class EntitiesForDisplayManagerTest {
     fun `Given no registered server when snapshotting then the flow completes with Error`() = runTest {
         coEvery { serverManager.isRegistered() } returns false
 
-        manager.snapshot(serverId, listOf("light.bed")).test {
+        manager.snapshot(serverId, EntityFilter(entityIds = setOf("light.bed"))).test {
             assertEquals(EntityDisplayState.Loading, awaitItem())
             assertEquals(EntityDisplayState.Error, awaitItem())
             awaitComplete()
@@ -161,7 +184,7 @@ class EntitiesForDisplayManagerTest {
     fun `Given no entity that can be retrieved when snapshotting then the flow completes with Error`() = runTest {
         coEvery { integrationRepository.getEntities() } returns emptyList()
 
-        manager.snapshot(serverId, listOf("light.bed")).test {
+        manager.snapshot(serverId, EntityFilter(entityIds = setOf("light.bed"))).test {
             assertEquals(EntityDisplayState.Loading, awaitItem())
             assertEquals(EntityDisplayState.Error, awaitItem())
             awaitComplete()
@@ -172,7 +195,7 @@ class EntitiesForDisplayManagerTest {
     fun `Given no registered server when observing then the flow completes with Error without asking the server`() = runTest {
         coEvery { serverManager.isRegistered() } returns false
 
-        manager.observe(serverId, entityIds).test {
+        manager.observe(serverId, EntityFilter(entityIds = entityIds.toSet())).test {
             assertEquals(EntityDisplayState.Loading, awaitItem())
             assertEquals(EntityDisplayState.Error, awaitItem())
             awaitComplete()
@@ -187,7 +210,7 @@ class EntitiesForDisplayManagerTest {
             "Impossible to determine the serverID from -1",
         )
 
-        manager.observe(serverId, entityIds).test {
+        manager.observe(serverId, EntityFilter(entityIds = entityIds.toSet())).test {
             assertEquals(EntityDisplayState.Loading, awaitItem())
             assertEquals(EntityDisplayState.Error, awaitItem())
             awaitComplete()
@@ -198,7 +221,7 @@ class EntitiesForDisplayManagerTest {
     fun `Given a registry name when observing then it is emitted over the friendly name`() = runTest {
         givenRegistryName("Bed")
 
-        manager.observe(serverId, entityIds).test {
+        manager.observe(serverId, EntityFilter(entityIds = entityIds.toSet())).test {
             assertEquals("Bed", awaitInitialLoad().entities.single().name)
             cancelAndIgnoreRemainingEvents()
         }
@@ -208,7 +231,7 @@ class EntitiesForDisplayManagerTest {
     fun `Given no display registry when observing then the friendly name is emitted`() = runTest {
         coEvery { webSocketRepository.getEntityRegistryDisplay() } returns null
 
-        manager.observe(serverId, entityIds).test {
+        manager.observe(serverId, EntityFilter(entityIds = entityIds.toSet())).test {
             assertEquals("Bed Light", awaitInitialLoad().entity("light.bed")?.name)
             cancelAndIgnoreRemainingEvents()
         }
@@ -218,13 +241,12 @@ class EntitiesForDisplayManagerTest {
     fun `Given an entity state change when observing then a snapshot is emitted again`() = runTest {
         givenRegistryName("Bed")
 
-        manager.observe(serverId, entityIds).test {
+        manager.observe(serverId, EntityFilter(entityIds = entityIds.toSet())).test {
             awaitInitialLoad()
-            entityUpdates.awaitSubscribed()
+            entityChanges.awaitSubscribed()
 
             // The name is unchanged, the snapshot is emitted again so consumers refresh
-            entityUpdates.emit(entity("light.bed", "Ignored friendly name").copy(state = "off"))
-
+            entityChanges.emit(EntityChange.StateChanged(entity("light.bed", "Ignored friendly name").copy(state = "off")))
             assertEquals("Bed", awaitLoaded().entities.single().name)
             cancelAndIgnoreRemainingEvents()
         }
@@ -234,7 +256,7 @@ class EntitiesForDisplayManagerTest {
     fun `Given a registry rename when observing then the tracked entity is emitted again`() = runTest {
         givenRegistryName("Bed")
 
-        manager.observe(serverId, entityIds).test {
+        manager.observe(serverId, EntityFilter(entityIds = entityIds.toSet())).test {
             assertEquals("Bed", awaitInitialLoad().entities.single().name)
             entityRegistryUpdates.awaitSubscribed()
             givenRegistryName("Renamed bed")
@@ -247,10 +269,41 @@ class EntitiesForDisplayManagerTest {
     }
 
     @Test
+    fun `Given an entity registry refetch in flight when a state changes while observing then it is emitted without waiting for the refetch`() = runTest {
+        val refetchStarted = CompletableDeferred<Unit>()
+        val refetch = CompletableDeferred<EntityRegistryDisplayResponse>()
+        coEvery { webSocketRepository.getEntityRegistryDisplay() } returns
+            EntityRegistryDisplayResponse() coAndThen {
+                refetchStarted.complete(Unit)
+                refetch.await()
+            }
+
+        manager.observe(serverId, EntityFilter(entityIds = entityIds.toSet())).test {
+            assertEquals("Bed Light", awaitInitialLoad().entities.single().name)
+            entityChanges.awaitSubscribed()
+            entityRegistryUpdates.awaitSubscribed()
+
+            entityRegistryUpdates.emit(EntityRegistryUpdatedEvent(action = "update", entityId = "light.bed"))
+            refetchStarted.await()
+
+            entityChanges.emit(EntityChange.StateChanged(entity("light.bed", "Bed Light changed")))
+            assertEquals("Bed Light changed", awaitLoaded().entities.single().name)
+
+            refetch.complete(
+                EntityRegistryDisplayResponse(
+                    entities = listOf(EntityRegistryDisplayEntry(entityId = "light.bed", name = "Bed renamed")),
+                ),
+            )
+            assertEquals("Bed renamed", awaitLoaded().entities.single().name)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
     fun `Given a registry update that renames nothing when observing then the same snapshot is emitted`() = runTest {
         givenRegistryName("Bed")
 
-        manager.observe(serverId, entityIds).test {
+        manager.observe(serverId, EntityFilter(entityIds = entityIds.toSet())).test {
             val initial = awaitInitialLoad()
             entityRegistryUpdates.awaitSubscribed()
 
@@ -266,14 +319,14 @@ class EntitiesForDisplayManagerTest {
     fun `Given entity ids when observing then the devices areas and floors are not fetched`() = runTest {
         givenRegistryName("Bed")
 
-        manager.observe(serverId, entityIds).test {
+        manager.observe(serverId, EntityFilter(entityIds = entityIds.toSet())).test {
             awaitInitialLoad()
-            entityUpdates.awaitSubscribed()
+            entityChanges.awaitSubscribed()
             cancelAndIgnoreRemainingEvents()
         }
 
         coVerify(exactly = 0) {
-            integrationRepository.getEntityUpdates()
+            integrationRepository.getEntityChanges()
             webSocketRepository.getDeviceRegistry()
             webSocketRepository.getAreaRegistry()
             webSocketRepository.getFloorRegistry()
@@ -286,22 +339,30 @@ class EntitiesForDisplayManagerTest {
     fun `Given no entity ids when observing then every entity of the server is observed`() = runTest {
         givenRegistryName("Bed")
         coEvery { integrationRepository.getEntities() } returns listOf(entity("light.bed", "Bed Light"))
-        coEvery { integrationRepository.getEntityUpdates() } returns entityUpdates
+        coEvery { integrationRepository.getEntityChanges() } returns entityChanges
 
         manager.observe(serverId).test {
             assertEquals(listOf("light.bed"), awaitInitialLoad().entities.map { it.entityId })
-            entityUpdates.awaitSubscribed()
+            entityChanges.awaitSubscribed()
 
             // A new entity of the server is picked up, not only the initially fetched ones
-            entityUpdates.emit(entity("switch.fan", "Fan"))
-
+            entityChanges.emit(EntityChange.StateChanged(entity("switch.fan", "Fan")))
             assertEquals(listOf("light.bed", "switch.fan"), awaitLoaded().entities.map { it.entityId })
             cancelAndIgnoreRemainingEvents()
         }
 
         // Subscribed to every entity, not to a filtered id list
-        coVerify(exactly = 1) { integrationRepository.getEntityUpdates() }
-        coVerify(exactly = 0) { integrationRepository.getEntityUpdates(any<List<String>>()) }
+        coVerify(exactly = 1) { integrationRepository.getEntityChanges() }
+    }
+
+    @Test
+    fun `Given entity ids when snapshotting then only their states and registry entries are requested`() = runTest {
+        givenRegistryName("Bed")
+
+        manager.snapshot(serverId, EntityFilter(entityIds = entityIds.toSet())).awaitLoadedOrNull()
+
+        coVerify(exactly = 1) { integrationRepository.getEntities(EntityFilter(entityIds = setOf("light.bed"))) }
+        coVerify(exactly = 1) { webSocketRepository.getEntityRegistryDisplay(EntityFilter(entityIds = entityIds.toSet())) }
     }
 
     @Test
@@ -309,7 +370,7 @@ class EntitiesForDisplayManagerTest {
         givenRegistryName("Bed")
         coEvery { integrationRepository.getEntities() } returns null
 
-        manager.observe(serverId, entityIds).test {
+        manager.observe(serverId, EntityFilter(entityIds = entityIds.toSet())).test {
             assertEquals(EntityDisplayState.Loading, awaitItem())
             assertEquals(EntityDisplayState.Error, awaitItem())
             awaitComplete()
@@ -321,10 +382,28 @@ class EntitiesForDisplayManagerTest {
         givenRegistryName("Bed")
         coEvery { integrationRepository.getEntities() } returns listOf(entity("light.other"))
 
-        manager.observe(serverId, entityIds).test {
+        manager.observe(serverId, EntityFilter(entityIds = entityIds.toSet())).test {
             assertEquals(EntityDisplayState.Loading, awaitItem())
             assertEquals(EntityDisplayState.Error, awaitItem())
             awaitComplete()
+        }
+    }
+
+    @Test
+    fun `Given an entity removal when observing then it leaves the snapshot`() = runTest {
+        givenRegistryName("Bed")
+        val ids = listOf("light.bed", "switch.fan")
+        coEvery { integrationRepository.getEntities() } returns listOf(entity("light.bed", "Bed Light"), entity("switch.fan"))
+        coEvery { integrationRepository.getEntityChanges(EntityFilter(entityIds = ids.toSet())) } returns entityChanges
+
+        manager.observe(serverId, EntityFilter(entityIds = ids.toSet())).test {
+            assertEquals(ids, awaitInitialLoad().entities.map { it.entityId })
+            entityChanges.awaitSubscribed()
+
+            entityChanges.emit(EntityChange.Removed("switch.fan"))
+
+            assertEquals(listOf("light.bed"), awaitLoaded().entities.map { it.entityId })
+            cancelAndIgnoreRemainingEvents()
         }
     }
 
@@ -338,14 +417,13 @@ class EntitiesForDisplayManagerTest {
             ),
         )
         coEvery { integrationRepository.getEntities() } returns listOf(entity("light.bed", "Bed Light"), entity("switch.fan"))
-        coEvery { integrationRepository.getEntityUpdates(ids) } returns entityUpdates
+        coEvery { integrationRepository.getEntityChanges(EntityFilter(entityIds = ids.toSet())) } returns entityChanges
 
-        manager.observe(serverId, ids).test {
+        manager.observe(serverId, EntityFilter(entityIds = ids.toSet())).test {
             assertEquals(listOf("Bed", "Fan"), awaitInitialLoad().entities.map { it.name })
-            entityUpdates.awaitSubscribed()
+            entityChanges.awaitSubscribed()
 
-            entityUpdates.emit(entity("switch.fan").copy(state = "off"))
-
+            entityChanges.emit(EntityChange.StateChanged(entity("switch.fan").copy(state = "off")))
             // The snapshot still holds both entities
             val updated = awaitLoaded()
             assertEquals(listOf("Bed", "Fan"), updated.entities.map { it.name })
@@ -536,16 +614,19 @@ class EntitiesForDisplayManagerTest {
         }
 
         @Test
-        fun `Given a filter when invoking without list then only matching entities are resolved`() = runTest {
+        fun `Given domains when invoking then only their states are requested and resolved`() = runTest {
+            val filter = EntityFilter(domains = setOf("light"))
             coEvery { serverManager.integrationRepository(serverId) } returns integrationRepository
             coEvery { integrationRepository.getEntities() } returns listOf(
                 entity("light.bed", "Bed Light"),
                 entity("switch.fan", "Fan"),
             )
 
-            val items = manager.snapshotInContext(serverId = serverId) { it.domain == "light" }.awaitLoaded()
+            val items = manager.snapshotInContext(serverId = serverId, filter = filter).awaitLoaded()
 
             assertEquals(listOf("light.bed"), items.map { it.entityId })
+            coVerify(exactly = 1) { integrationRepository.getEntities(filter) }
+            coVerify(exactly = 1) { webSocketRepository.getEntityRegistryDisplay(filter) }
         }
 
         @Test
@@ -997,16 +1078,16 @@ class EntitiesForDisplayManagerTest {
         @Nested
         inner class Observe {
 
-            private val entityUpdates = MutableSharedFlow<Entity>()
+            private val entityChanges = MutableSharedFlow<EntityChange>()
             private val entityRegistryUpdates = MutableSharedFlow<EntityRegistryUpdatedEvent>()
 
             @BeforeEach
             fun setUpObserve() {
                 coEvery { serverManager.integrationRepository(serverId) } returns integrationRepository
                 coEvery { integrationRepository.getEntities() } returns listOf(entity("light.bed", "Bed Light"))
-                coEvery { integrationRepository.getEntityUpdates() } returns entityUpdates
-                coEvery { webSocketRepository.getAreaRegistryUpdates() } returns null
-                coEvery { webSocketRepository.getDeviceRegistryUpdates() } returns null
+                coEvery { integrationRepository.getEntityChanges() } returns entityChanges
+                coEvery { webSocketRepository.getAreaRegistryUpdates() } returns emptyFlow()
+                coEvery { webSocketRepository.getDeviceRegistryUpdates() } returns emptyFlow()
                 coEvery { webSocketRepository.getEntityRegistryUpdates() } returns entityRegistryUpdates
             }
 
@@ -1017,13 +1098,30 @@ class EntitiesForDisplayManagerTest {
             }
 
             @Test
+            fun `Given an entity removal when observing then it leaves the loaded state`() = runTest {
+                coEvery { integrationRepository.getEntities() } returns listOf(
+                    entity("light.bed", "Bed Light"),
+                    entity("switch.fan", "Fan"),
+                )
+
+                manager.observeInContext(serverId).test {
+                    assertEquals(listOf("light.bed", "switch.fan"), awaitInitialLoad().map { it.entityId })
+                    entityChanges.awaitSubscribed()
+
+                    entityChanges.emit(EntityChange.Removed("switch.fan"))
+
+                    assertEquals(listOf("light.bed"), awaitLoaded().map { it.entityId })
+                    cancelAndIgnoreRemainingEvents()
+                }
+            }
+
+            @Test
             fun `Given an entity state change when observing then a new loaded state is emitted`() = runTest {
                 manager.observeInContext(serverId).test {
                     assertEquals("Bed Light", awaitInitialLoad().single().name)
-                    entityUpdates.awaitSubscribed()
+                    entityChanges.awaitSubscribed()
 
-                    entityUpdates.emit(entity("light.bed", "Renamed Light"))
-
+                    entityChanges.emit(EntityChange.StateChanged(entity("light.bed", "Renamed Light")))
                     val updated = EntityDisplayState.Loaded(awaitLoaded().toList())
                     assertEquals("Renamed Light", updated.entities.single().name)
                     cancelAndIgnoreRemainingEvents()
@@ -1034,11 +1132,10 @@ class EntitiesForDisplayManagerTest {
             fun `Given an update that does not change the items when observing then nothing is emitted`() = runTest {
                 manager.observeInContext(serverId).test {
                     awaitInitialLoad()
-                    entityUpdates.awaitSubscribed()
+                    entityChanges.awaitSubscribed()
 
-                    entityUpdates.emit(entity("light.bed", "Bed Light"))
-                    entityUpdates.emit(entity("light.bed", "Renamed Light"))
-
+                    entityChanges.emit(EntityChange.StateChanged(entity("light.bed", "Bed Light")))
+                    entityChanges.emit(EntityChange.StateChanged(entity("light.bed", "Renamed Light")))
                     // Only the renaming update emits: the unchanged one before it was skipped
                     val updated = EntityDisplayState.Loaded(awaitLoaded().toList())
                     assertEquals("Renamed Light", updated.entities.single().name)
@@ -1050,10 +1147,9 @@ class EntitiesForDisplayManagerTest {
             fun `Given a new entity when observing then it is appended to the items`() = runTest {
                 manager.observeInContext(serverId).test {
                     awaitInitialLoad()
-                    entityUpdates.awaitSubscribed()
+                    entityChanges.awaitSubscribed()
 
-                    entityUpdates.emit(entity("switch.fan", "Fan"))
-
+                    entityChanges.emit(EntityChange.StateChanged(entity("switch.fan", "Fan")))
                     val updated = EntityDisplayState.Loaded(awaitLoaded().toList())
                     assertEquals(listOf("light.bed", "switch.fan"), updated.entities.map { it.entityId })
                     cancelAndIgnoreRemainingEvents()
@@ -1061,19 +1157,25 @@ class EntitiesForDisplayManagerTest {
             }
 
             @Test
-            fun `Given a filter when observing then non matching updates are ignored`() = runTest {
-                manager.observeInContext(serverId) { it.domain == "light" }.test {
-                    awaitInitialLoad()
-                    entityUpdates.awaitSubscribed()
+            fun `Given domains when observing then only their states are requested and followed`() = runTest {
+                val filter = EntityFilter(domains = setOf("light"))
+                coEvery { integrationRepository.getEntities() } returns listOf(
+                    entity("light.bed", "Bed Light"),
+                    entity("switch.fan", "Fan"),
+                )
+                coEvery { integrationRepository.getEntityChanges(filter) } returns entityChanges
 
-                    entityUpdates.emit(entity("switch.fan", "Fan"))
-                    entityUpdates.emit(entity("light.bed", "Renamed Light"))
+                manager.observeInContext(serverId, filter).test {
+                    assertEquals(listOf("light.bed"), awaitInitialLoad().map { it.entityId })
+                    entityChanges.awaitSubscribed()
 
-                    // Only the light update emits: the switch was filtered out
-                    val updated = EntityDisplayState.Loaded(awaitLoaded().toList())
-                    assertEquals(listOf("Renamed Light"), updated.entities.map { it.name })
+                    entityChanges.emit(EntityChange.StateChanged(entity("light.bed", "Renamed Light")))
+                    assertEquals(listOf("Renamed Light"), awaitLoaded().map { it.name })
                     cancelAndIgnoreRemainingEvents()
                 }
+                coVerify(exactly = 1) { integrationRepository.getEntities(filter) }
+                coVerify(exactly = 1) { integrationRepository.getEntityChanges(filter) }
+                coVerify(exactly = 0) { integrationRepository.getEntityChanges() }
             }
 
             @Test
@@ -1082,19 +1184,19 @@ class EntitiesForDisplayManagerTest {
                     entity("light.bed", "Bed Light"),
                     entity("switch.fan", "Fan"),
                 )
-                coEvery { integrationRepository.getEntityUpdates(entityIds) } returns entityUpdates
+                coEvery { integrationRepository.getEntityChanges(EntityFilter(entityIds = entityIds.toSet())) } returns entityChanges
 
-                manager.observeInContext(serverId, entityIds).test {
+                manager.observeInContext(serverId, EntityFilter(entityIds = entityIds.toSet())).test {
                     assertEquals(listOf("light.bed"), awaitInitialLoad().map { it.entityId })
-                    entityUpdates.awaitSubscribed()
+                    entityChanges.awaitSubscribed()
 
-                    entityUpdates.emit(entity("light.bed", "Renamed Light"))
-
+                    entityChanges.emit(EntityChange.StateChanged(entity("light.bed", "Renamed Light")))
                     assertEquals(listOf("Renamed Light"), awaitLoaded().map { it.name })
                     cancelAndIgnoreRemainingEvents()
                 }
-                coVerify(exactly = 1) { integrationRepository.getEntityUpdates(entityIds) }
-                coVerify(exactly = 0) { integrationRepository.getEntityUpdates() }
+                coVerify(exactly = 1) { integrationRepository.getEntityChanges(EntityFilter(entityIds = entityIds.toSet())) }
+                coVerify(exactly = 0) { integrationRepository.getEntityChanges() }
+                coVerify(exactly = 1) { webSocketRepository.getEntityRegistryDisplay(EntityFilter(entityIds = entityIds.toSet())) }
             }
 
             @Test
@@ -1150,6 +1252,127 @@ class EntitiesForDisplayManagerTest {
             }
 
             @Test
+            fun `Given an area registry refetch in flight when the device registry updates then both refetches are applied`() = runTest {
+                val areaUpdates = MutableSharedFlow<AreaRegistryUpdatedEvent>()
+                val deviceUpdates = MutableSharedFlow<DeviceRegistryUpdatedEvent>()
+                val areaRefetchStarted = CompletableDeferred<Unit>()
+                val areaRefetch = CompletableDeferred<List<AreaRegistryResponse>>()
+                coEvery { webSocketRepository.getAreaRegistryUpdates() } returns areaUpdates
+                coEvery { webSocketRepository.getDeviceRegistryUpdates() } returns deviceUpdates
+                coEvery { webSocketRepository.getEntityRegistryDisplay() } returns EntityRegistryDisplayResponse(
+                    entities = listOf(
+                        EntityRegistryDisplayEntry(entityId = "light.bed", areaId = "bedroom", deviceId = "device1"),
+                    ),
+                )
+                coEvery { webSocketRepository.getAreaRegistry() } returns
+                    listOf(AreaRegistryResponse(areaId = "bedroom", name = "Bedroom")) coAndThen {
+                        areaRefetchStarted.complete(Unit)
+                        areaRefetch.await()
+                    }
+                coEvery { webSocketRepository.getDeviceRegistry() } returns
+                    listOf(DeviceRegistryResponse(id = "device1", name = "Hub")) andThen
+                    listOf(DeviceRegistryResponse(id = "device1", name = "Hub renamed"))
+
+                manager.observeInContext(serverId).test {
+                    awaitInitialLoad()
+                    areaUpdates.awaitSubscribed()
+                    deviceUpdates.awaitSubscribed()
+
+                    areaUpdates.emit(AreaRegistryUpdatedEvent("update", "bedroom"))
+                    areaRefetchStarted.await()
+
+                    deviceUpdates.emit(DeviceRegistryUpdatedEvent("update", "device1"))
+                    val duringAreaRefetch = awaitLoaded().single()
+                    assertEquals("Hub renamed", duringAreaRefetch.deviceName)
+                    assertEquals("Bedroom", duringAreaRefetch.areaName)
+
+                    areaRefetch.complete(listOf(AreaRegistryResponse(areaId = "bedroom", name = "Bedroom renamed")))
+                    val afterAreaRefetch = awaitLoaded().single()
+                    assertEquals("Hub renamed", afterAreaRefetch.deviceName)
+                    assertEquals("Bedroom renamed", afterAreaRefetch.areaName)
+                    cancelAndIgnoreRemainingEvents()
+                }
+            }
+
+            @Test
+            fun `Given an entity registry refetch in flight when a state changes then it is emitted without waiting for the refetch`() = runTest {
+                val refetchStarted = CompletableDeferred<Unit>()
+                val refetch = CompletableDeferred<EntityRegistryDisplayResponse>()
+                coEvery { webSocketRepository.getEntityRegistryDisplay() } returns
+                    EntityRegistryDisplayResponse() coAndThen {
+                        refetchStarted.complete(Unit)
+                        refetch.await()
+                    }
+
+                manager.observeInContext(serverId).test {
+                    assertEquals("Bed Light", awaitInitialLoad().single().name)
+                    entityChanges.awaitSubscribed()
+                    entityRegistryUpdates.awaitSubscribed()
+
+                    entityRegistryUpdates.emit(EntityRegistryUpdatedEvent("update", "light.bed"))
+                    refetchStarted.await()
+
+                    entityChanges.emit(EntityChange.StateChanged(entity("light.bed", "Bed Light changed")))
+                    assertEquals("Bed Light changed", awaitLoaded().single().name)
+
+                    refetch.complete(
+                        EntityRegistryDisplayResponse(
+                            entities = listOf(EntityRegistryDisplayEntry(entityId = "light.bed", name = "Bed renamed")),
+                        ),
+                    )
+                    assertEquals("Bed renamed", awaitLoaded().single().name)
+                    cancelAndIgnoreRemainingEvents()
+                }
+            }
+
+            @Test
+            fun `Given entity registry updates during a refetch when observing then a single refetch answers them`() = runTest {
+                val refetchStarted = CompletableDeferred<Unit>()
+                val updatesReceived = CompletableDeferred<Unit>()
+                val refetch = CompletableDeferred<EntityRegistryDisplayResponse>()
+                val update = EntityRegistryUpdatedEvent("update", "light.bed")
+                // A SharedFlow returns from emit before its update is kept as the pending one, so
+                // the updates come from a Flow whose emit only returns once it is
+                coEvery { webSocketRepository.getEntityRegistryUpdates() } returns flow {
+                    emit(update)
+                    refetchStarted.await()
+                    repeat(3) { emit(update) }
+                    updatesReceived.complete(Unit)
+                    awaitCancellation()
+                }
+                coEvery { webSocketRepository.getEntityRegistryDisplay() } returns
+                    EntityRegistryDisplayResponse() coAndThen {
+                        refetchStarted.complete(Unit)
+                        refetch.await()
+                    } andThen
+                    EntityRegistryDisplayResponse(
+                        entities = listOf(EntityRegistryDisplayEntry(entityId = "light.bed", name = "Bed renamed twice")),
+                    )
+
+                // Runs on the test dispatcher, so the refetches still pending can be run before counting them
+                val manager = EntitiesForDisplayManager(serverManager, StandardTestDispatcher(testScheduler))
+
+                manager.observeInContext(serverId).test {
+                    awaitInitialLoad()
+                    updatesReceived.await()
+
+                    refetch.complete(
+                        EntityRegistryDisplayResponse(
+                            entities = listOf(EntityRegistryDisplayEntry(entityId = "light.bed", name = "Bed renamed")),
+                        ),
+                    )
+                    assertEquals("Bed renamed", awaitLoaded().single().name)
+                    assertEquals("Bed renamed twice", awaitLoaded().single().name)
+
+                    advanceUntilIdle()
+                    // The initial fetch, the refetch in flight, and one for the three updates received meanwhile
+                    coVerify(exactly = 3) { webSocketRepository.getEntityRegistryDisplay() }
+                    expectNoEvents()
+                    cancel()
+                }
+            }
+
+            @Test
             fun `Given entities fetch failure when observing then flow completes with error`() = runTest {
                 coEvery { integrationRepository.getEntities() } throws IllegalStateException("boom")
 
@@ -1162,8 +1385,8 @@ class EntitiesForDisplayManagerTest {
 
             @Test
             fun `Given no update subscriptions when observing then flow completes after the loaded state`() = runTest {
-                coEvery { integrationRepository.getEntityUpdates() } returns null
-                coEvery { webSocketRepository.getEntityRegistryUpdates() } returns null
+                coEvery { integrationRepository.getEntityChanges() } returns emptyFlow()
+                coEvery { webSocketRepository.getEntityRegistryUpdates() } returns emptyFlow()
 
                 manager.observeInContext(serverId).test {
                     awaitInitialLoad()
@@ -1173,13 +1396,13 @@ class EntitiesForDisplayManagerTest {
 
             @Test
             fun `Given no state subscription when observing then flow completes without following the registries`() = runTest {
-                coEvery { integrationRepository.getEntityUpdates() } returns null
+                coEvery { integrationRepository.getEntityChanges() } returns emptyFlow()
 
                 manager.observeInContext(serverId).test {
                     awaitInitialLoad()
                     awaitComplete()
                 }
-                coVerify(exactly = 0) { webSocketRepository.getEntityRegistryUpdates() }
+                assertEquals(0, entityRegistryUpdates.subscriptionCount.value)
             }
         }
     }
