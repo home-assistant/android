@@ -78,7 +78,7 @@ private fun PreviewSensorManagerUI() {
     val batterySensorManager = batterySensorManager(LocalContext.current)
     CompositionLocalProvider {
         SensorManagerUi(
-            allSensors = listOf(),
+            allSensors = emptyList(),
             allAvailSensors = sensorList,
             sensorManager = batterySensorManager,
         ) { _, _ -> }

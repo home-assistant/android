@@ -147,7 +147,7 @@ class FoldableSensorManager @VisibleForTesting internal constructor(
             return
         }
 
-        onSensorUpdated(hingeStatus, status.state, status.icon, mapOf())
+        onSensorUpdated(hingeStatus, status.state, status.icon, emptyMap())
     }
 
     override fun docsLink(): String {

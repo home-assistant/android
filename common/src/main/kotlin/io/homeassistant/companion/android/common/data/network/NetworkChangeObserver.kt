@@ -39,8 +39,8 @@ interface NetworkChangeObserver {
 
 @Singleton
 internal class NetworkChangeObserverImpl @VisibleForTesting constructor(
-    private val connectivityManager: ConnectivityManager,
-    private val scope: CoroutineScope,
+    connectivityManager: ConnectivityManager,
+    scope: CoroutineScope,
 ) : NetworkChangeObserver {
 
     @Inject

@@ -271,7 +271,7 @@ class BatterySensorManager @Inject constructor(
             batteryLevel,
             percentage,
             icon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -311,7 +311,7 @@ class BatterySensorManager @Inject constructor(
             isChargingState,
             isCharging,
             icon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -370,7 +370,7 @@ class BatterySensorManager @Inject constructor(
             batteryTemperature,
             batteryTemp,
             batteryTemperature.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -424,7 +424,7 @@ class BatterySensorManager @Inject constructor(
                 remainingCharge
             },
             remainingChargeTime.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -440,7 +440,7 @@ class BatterySensorManager @Inject constructor(
             batteryCycles,
             if (cycles != -1) cycles else STATE_UNAVAILABLE,
             batteryCycles.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
