@@ -90,7 +90,7 @@ class LocationSensorManager @Inject constructor(
         get() = commonR.string.sensor_name_location
 
     override suspend fun getAvailableSensors(): List<SensorManager.BasicSensor> {
-        return listOf()
+        return emptyList()
     }
 
     override fun requiredPermissions(sensorId: String): Array<String> {

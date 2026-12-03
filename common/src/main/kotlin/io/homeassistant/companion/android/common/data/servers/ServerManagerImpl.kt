@@ -68,10 +68,10 @@ private class ServerMap<T>(private val creator: suspend (Int) -> T) {
 }
 
 internal class ServerManagerImpl @Inject constructor(
-    private val authenticationRepositoryFactory: AuthenticationRepositoryFactory,
-    private val integrationRepositoryFactory: IntegrationRepositoryFactory,
-    private val webSocketRepositoryFactory: WebSocketRepositoryFactory,
-    private val serverConnectionStateProviderFactory: ServerConnectionStateProviderFactory,
+    authenticationRepositoryFactory: AuthenticationRepositoryFactory,
+    integrationRepositoryFactory: IntegrationRepositoryFactory,
+    webSocketRepositoryFactory: WebSocketRepositoryFactory,
+    serverConnectionStateProviderFactory: ServerConnectionStateProviderFactory,
     private val prefsRepository: PrefsRepository,
     private val serverDao: ServerDao,
     private val sensorRepository: SensorRepository,

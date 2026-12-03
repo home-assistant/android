@@ -39,7 +39,7 @@ class MapVehicleScreen(
 ) : Screen(carContext) {
 
     private var loading = true
-    var entities: Set<EntityDisplay> = setOf()
+    var entities = emptySet<EntityDisplay>()
 
     init {
         lifecycleScope.launch {

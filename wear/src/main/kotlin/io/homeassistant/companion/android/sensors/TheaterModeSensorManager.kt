@@ -79,7 +79,7 @@ class TheaterModeSensorManager @Inject constructor(
             theaterMode,
             state,
             if (!state) Mdi.MovieOpenOff else theaterMode.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
     }
 }

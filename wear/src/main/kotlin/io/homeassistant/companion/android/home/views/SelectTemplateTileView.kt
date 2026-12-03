@@ -65,7 +65,7 @@ private fun PreviewSelectTemplateTileView() {
 @Composable
 private fun PreviewSelectTemplateTileEmptyView() {
     SelectTemplateTileView(
-        templateTiles = mapOf(),
+        templateTiles = emptyMap(),
         onSelectTemplateTile = {},
     )
 }

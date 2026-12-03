@@ -67,10 +67,10 @@ class SettingsWearViewModel @Inject constructor(
     val isAuthenticated = _isAuthenticated.asStateFlow()
 
     @VisibleForTesting(otherwise = VisibleForTesting.PRIVATE)
-    val wearNodesWithApp: MutableStateFlow<Set<Node>> = MutableStateFlow(setOf<Node>())
+    val wearNodesWithApp: MutableStateFlow<Set<Node>> = MutableStateFlow(emptySet())
 
     @VisibleForTesting(otherwise = VisibleForTesting.PRIVATE)
-    val allConnectedNodes: MutableStateFlow<List<Node>> = MutableStateFlow(listOf<Node>())
+    val allConnectedNodes: MutableStateFlow<List<Node>> = MutableStateFlow(emptyList())
 
     val settingsWearOnboardingViewUiState =
         combine(wearNodesWithApp, allConnectedNodes) { nodesWithApp, connectedNodes ->

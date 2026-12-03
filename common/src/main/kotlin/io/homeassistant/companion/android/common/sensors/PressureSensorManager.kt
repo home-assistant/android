@@ -112,7 +112,7 @@ class PressureSensorManager @Inject constructor(
                         pressureSensor,
                         event.values[0].toBigDecimal().setScale(1, RoundingMode.HALF_EVEN).toString(),
                         pressureSensor.statelessIcon,
-                        mapOf(),
+                        emptyMap(),
                     )
                 }
             }

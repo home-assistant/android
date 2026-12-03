@@ -109,7 +109,7 @@ class LightSensorManager @Inject constructor(
                     lightSensor,
                     event.values[0].roundToInt().toString(),
                     lightSensor.statelessIcon,
-                    mapOf(),
+                    emptyMap(),
                 )
             }
         }
