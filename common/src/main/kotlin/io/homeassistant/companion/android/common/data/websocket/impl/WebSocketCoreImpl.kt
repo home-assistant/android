@@ -780,6 +780,7 @@ internal class WebSocketCoreImpl(
 
     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
         Timber.d("Websocket: onClosing code: $code, reason: $reason")
+        webSocket.close(CLOSE_CODE_NORMAL, null)
         if (isStaleConnection(webSocket)) {
             Timber.w("Ignoring onClosing from stale connection")
             return
