@@ -31,6 +31,8 @@ import retrofit2.Response
 
 private const val SERVER_ID = 1
 private const val INSTALL_ID = "install-id"
+private const val SERVER_URL = "http://homeassistant:8123"
+private const val CURRENT_REFRESH_TOKEN = "old-refresh"
 private const val LOCK_ENABLED_KEY = "${SERVER_ID}_biometric_enabled"
 
 class AuthenticationRepositoryImplTest {
@@ -46,18 +48,15 @@ class AuthenticationRepositoryImplTest {
         }
     }
 
-    private lateinit var repository: AuthenticationRepositoryImpl
-
-    @BeforeEach
-    fun setup() {
-        repository = AuthenticationRepositoryImpl(
-            authenticationService = mockk(relaxed = true),
-            serverManager = mockk<ServerManager>(relaxed = true),
-            serverId = SERVER_ID,
-            localStorage = localStorage,
-            installId = INSTALL_ID,
-        )
-    }
+    private val authenticationService = mockk<AuthenticationService>()
+    private val serverManager = mockk<ServerManager>(relaxed = true)
+    private val repository = AuthenticationRepositoryImpl(
+        authenticationService = authenticationService,
+        serverManager = serverManager,
+        serverId = SERVER_ID,
+        localStorage = localStorage,
+        installId = INSTALL_ID,
+    )
 
     @Nested
     inner class LockEnabledRawFlow {
@@ -91,15 +90,13 @@ class AuthenticationRepositoryImplTest {
     @Nested
     inner class RefreshSession {
 
-        private val authenticationService = mockk<AuthenticationService>()
-        private val serverManager = mockk<ServerManager>(relaxed = true)
         private val server = Server(
             id = SERVER_ID,
             _name = "Home",
-            connection = ServerConnectionInfo(externalUrl = "http://homeassistant:8123"),
+            connection = ServerConnectionInfo(externalUrl = SERVER_URL),
             session = ServerSessionInfo(
                 accessToken = "old-access",
-                refreshToken = "old-refresh",
+                refreshToken = CURRENT_REFRESH_TOKEN,
                 tokenExpiration = 0,
                 tokenType = "Bearer",
                 installId = INSTALL_ID,
@@ -110,23 +107,16 @@ class AuthenticationRepositoryImplTest {
         @BeforeEach
         fun setup() {
             val connectionStateProvider = mockk<ServerConnectionStateProvider> {
-                every { urlFlow(any()) } returns
-                    flowOf(UrlState.HasUrl("http://homeassistant:8123".toHttpUrl().toUrl()))
+                every { urlFlow(any()) } returns flowOf(UrlState.HasUrl(SERVER_URL.toHttpUrl().toUrl()))
             }
             coEvery { serverManager.getServer(SERVER_ID) } returns server
             coEvery { serverManager.connectionStateProvider(SERVER_ID) } returns connectionStateProvider
-            repository = AuthenticationRepositoryImpl(
-                authenticationService = authenticationService,
-                serverManager = serverManager,
-                serverId = SERVER_ID,
-                localStorage = localStorage,
-                installId = INSTALL_ID,
-            )
         }
 
         private suspend fun refreshWith(token: Token): ServerSessionInfo {
-            coEvery { authenticationService.refreshToken(any(), any(), "old-refresh", any()) } returns
-                Response.success(token)
+            coEvery {
+                authenticationService.refreshToken(any(), any(), CURRENT_REFRESH_TOKEN, any())
+            } returns Response.success(token)
             val updated = slot<Server>()
 
             repository.retrieveExternalAuthentication(forceRefresh = true)
@@ -140,7 +130,7 @@ class AuthenticationRepositoryImplTest {
             val session = refreshWith(Token(accessToken = "new-access", expiresIn = 1800, tokenType = "Bearer"))
 
             assertEquals("new-access", session.accessToken)
-            assertEquals("old-refresh", session.refreshToken)
+            assertEquals(CURRENT_REFRESH_TOKEN, session.refreshToken)
         }
 
         @Test
