@@ -34,6 +34,7 @@ import io.homeassistant.companion.android.database.wear.TodoListTile
 import io.homeassistant.companion.android.database.wear.TodoListTileDao
 import io.homeassistant.companion.android.home.HomeActivity
 import io.homeassistant.companion.android.todo.TodoListActivity
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import kotlin.time.Clock
@@ -51,7 +52,12 @@ import timber.log.Timber
 private const val MAX_VISIBLE_ITEMS = 4
 private const val ITEM_PADDING_DP = 3f
 private const val CLICK_COMPLETE_PREFIX = "complete:"
+private const val CLICK_ID_SEPARATOR = ':'
 private const val CLICK_OPEN_LIST = "open_list"
+
+// The last tap each tile acted on. The tile can be asked again with the same last tap, for example when it refreshes
+// on its own, and a tap must not be done twice. Kept for the process, not per service, as the system recreates it.
+private val handledTaps = ConcurrentHashMap<Int, String>()
 
 // Together well under the 10 seconds a tile has to respond in
 private const val REFRESH_TIMEOUT_MS = 5_000L
@@ -144,8 +150,10 @@ class TodoListTile : TileService() {
         entityId: String,
         lastId: String,
     ): Timeline = try {
-        if (lastId.startsWith(CLICK_COMPLETE_PREFIX)) {
-            todoRepository.setCompleted(entityId, lastId.removePrefix(CLICK_COMPLETE_PREFIX), completed = true)
+        // The id is made of the prefix, the id of the rendering the item was on, and the key of the item
+        if (lastId.startsWith(CLICK_COMPLETE_PREFIX) && handledTaps.put(requestParams.tileId, lastId) != lastId) {
+            val key = lastId.removePrefix(CLICK_COMPLETE_PREFIX).substringAfter(CLICK_ID_SEPARATOR)
+            todoRepository.setCompleted(entityId, key, completed = true)
         }
         // A tile has to answer within seconds, what is kept on the device shows when the server is too slow
         val refresh = withTimeoutOrNull(REFRESH_TIMEOUT_MS) {
@@ -173,6 +181,7 @@ class TodoListTile : TileService() {
                 entityId,
                 serverName ?: todoRepository.listName(entityId) ?: entityId,
                 items,
+                renderId = clock.now().toEpochMilliseconds(),
             )
         }
     } catch (e: CancellationException) {
@@ -251,11 +260,11 @@ class TodoListTile : TileService() {
     }
 }
 
-private fun itemRow(item: TodoItem): LayoutElementBuilders.Text {
+private fun itemRow(item: TodoItem, renderId: Long): LayoutElementBuilders.Text {
     val key = item.uid ?: item.summary
     val modifiers = if (key != null) {
         clickModifiers(
-            "$CLICK_COMPLETE_PREFIX$key",
+            "$CLICK_COMPLETE_PREFIX$renderId$CLICK_ID_SEPARATOR$key",
             ActionBuilders.LoadAction.Builder().build(),
             paddingDp = ITEM_PADDING_DP,
         )
@@ -294,8 +303,17 @@ private fun clickModifiers(id: String, action: ActionBuilders.Action, paddingDp:
         )
         .build()
 
-/** The layout of the tile: the list name above the open items, a tap on an item completes it. */
-internal fun todoListTimeline(context: Context, entityId: String, listName: String, items: List<TodoItem>): Timeline {
+/**
+ * The layout of the tile: the list name above the open items, a tap on an item completes it. The [renderId] tells this
+ * layout from the ones before it, so a tap that is asked again is not mistaken for a new one.
+ */
+internal fun todoListTimeline(
+    context: Context,
+    entityId: String,
+    listName: String,
+    items: List<TodoItem>,
+    renderId: Long = 0L,
+): Timeline {
     val column = LayoutElementBuilders.Column.Builder()
         .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_START)
         .addContent(
@@ -321,7 +339,7 @@ internal fun todoListTimeline(context: Context, entityId: String, listName: Stri
                 .build(),
         )
     }
-    items.take(MAX_VISIBLE_ITEMS).forEach { column.addContent(itemRow(it)) }
+    items.take(MAX_VISIBLE_ITEMS).forEach { column.addContent(itemRow(it, renderId)) }
     if (items.size > MAX_VISIBLE_ITEMS) {
         column.addContent(
             LayoutElementBuilders.Text.Builder()

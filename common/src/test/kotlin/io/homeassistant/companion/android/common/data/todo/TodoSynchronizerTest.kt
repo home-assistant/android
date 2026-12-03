@@ -8,6 +8,7 @@ import io.homeassistant.companion.android.common.data.websocket.impl.entities.Ge
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoResponse
 import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.wear.CachedTodoItem
+import io.homeassistant.companion.android.database.wear.CachedTodoList
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
@@ -16,9 +17,11 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -41,7 +44,7 @@ class TodoSynchronizerTest {
         coEvery { integrationRepository(any()) } returns integration
     }
     private val scheduler: TodoSyncScheduler = mockk(relaxed = true)
-    private val repository = TodoRepository(serverManager, dao)
+    private val repository = TodoRepository(serverManager, dao, scheduler)
     private val synchronizer = TodoSynchronizer(serverManager, dao, scheduler)
 
     private fun serverItems(vararg items: TodoItem) = GetTodosResponse(mapOf(LIST to TodoResponse(items.toList())))
@@ -147,6 +150,35 @@ class TodoSynchronizerTest {
         synchronizer.sync()
 
         assertTrue(scheduledWhenSending)
+    }
+
+    @Test
+    fun `Given a sync cut short right after the server got a change when it ends then the change left the queue`() = runTest {
+        givenCachedItem("1", "Milk")
+        repository.setCompleted(LIST, "1", completed = true)
+        lateinit var syncJob: Job
+        coEvery { webSocket.updateTodo(any(), any(), any(), any()) } coAnswers {
+            syncJob.cancel()
+            true
+        }
+
+        syncJob = launch { synchronizer.sync() }
+        syncJob.join()
+
+        assertTrue(dao.getOperations().isEmpty())
+        assertTrue(dao.getListsNeedingRefresh().any { it.entityId == LIST })
+    }
+
+    @Test
+    fun `Given a list that cannot be loaded when syncing in the background then it is waited for but no change is`() = runTest {
+        coEvery { webSocket.getTodos(LIST) } returns null
+        dao.addListIfMissing(CachedTodoList(SERVER_ID, LIST, LIST))
+        dao.markNeedsRefresh(SERVER_ID, LIST)
+
+        val isWorkWaiting = synchronizer.syncAndRefresh()
+
+        assertTrue(isWorkWaiting)
+        assertFalse(synchronizer.hasQueuedChanges())
     }
 
     @Test

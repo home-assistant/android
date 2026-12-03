@@ -63,10 +63,17 @@ interface TodoCacheDao {
     @Query("UPDATE todo_lists SET items_synced = 1 WHERE server_id = :serverId AND entity_id = :entityId")
     suspend fun markItemsSynced(serverId: Int, entityId: String)
 
-    /** Replaces the lists with the ones of the server, a list that stays keeps what is known about its items. */
+    /**
+     * Replaces the lists with the ones of the server, a list that stays keeps what is known about its items. The items
+     * and the queued changes of a list the server does not have any more are forgotten, they can never be sent.
+     */
     @Transaction
     suspend fun replaceLists(serverId: Int, lists: List<CachedTodoList>) {
         val known = getLists(serverId).associateBy { it.entityId }
+        (known.keys - lists.map { it.entityId }.toSet()).forEach { entityId ->
+            clearItems(serverId, entityId)
+            clearOperations(serverId, entityId)
+        }
         clearLists(serverId)
         addLists(
             lists.map { list ->
@@ -135,6 +142,23 @@ interface TodoCacheDao {
 
     @Query("DELETE FROM todo_items WHERE server_id = :serverId AND entity_id = :entityId AND status = :status")
     suspend fun removeItemsWithStatus(serverId: Int, entityId: String, status: String)
+
+    @Query("DELETE FROM todo_items WHERE server_id = :serverId")
+    suspend fun clearItemsOfServer(serverId: Int)
+
+    @Query("DELETE FROM todo_operations WHERE server_id = :serverId")
+    suspend fun clearOperationsOfServer(serverId: Int)
+
+    @Query("DELETE FROM todo_operations WHERE server_id = :serverId AND entity_id = :entityId")
+    suspend fun clearOperations(serverId: Int, entityId: String)
+
+    /** Forgets everything kept for a server that was removed: its lists, their items and the queued changes. */
+    @Transaction
+    suspend fun deleteServer(serverId: Int) {
+        clearOperationsOfServer(serverId)
+        clearItemsOfServer(serverId)
+        clearLists(serverId)
+    }
 
     @Query("SELECT * FROM todo_operations ORDER BY id")
     suspend fun getOperations(): List<PendingTodoOperation>

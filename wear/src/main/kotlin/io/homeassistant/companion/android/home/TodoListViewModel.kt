@@ -160,6 +160,7 @@ class TodoListViewModel @Inject constructor(
         bringUpToDate(entityId)
     }
 
+    /** Ticks or unticks the item of the list, which shows at once and is sent to the server when it can be. */
     fun setCompleted(entityId: String, item: TodoItem, completed: Boolean) {
         val key = item.key() ?: return
         change(entityId) { repository.setCompleted(entityId, key, completed) }
@@ -179,11 +180,13 @@ class TodoListViewModel @Inject constructor(
         refresh.update { if (it.entityId == entityId) it.copy(addFailed = failed) else it }
     }
 
+    /** Removes the item from the list, which shows at once and is sent to the server when it can be. */
     fun removeItem(entityId: String, item: TodoItem) {
         val key = item.key() ?: return
         change(entityId) { repository.removeItem(entityId, key) }
     }
 
+    /** Removes the ticked items from the list, which shows at once and is sent to the server when it can be. */
     fun clearCompleted(entityId: String) {
         change(entityId) { repository.clearCompleted(entityId) }
     }

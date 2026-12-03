@@ -27,9 +27,14 @@ private fun CachedTodoItem.toTodoItem() = TodoItem(uid = uid, summary = summary,
 /**
  * The to-do lists of the active server as they are kept on the device. Reading never needs the server, and a change
  * shows right away and is queued until [TodoSynchronizer] has sent it, so the lists can be used without a connection.
+ * Saving a change also plans the sending, so it does not depend on the screen that made it staying around.
  */
 @Suppress("TooManyFunctions")
-class TodoRepository @Inject constructor(private val serverManager: ServerManager, private val dao: TodoCacheDao) {
+class TodoRepository @Inject constructor(
+    private val serverManager: ServerManager,
+    private val dao: TodoCacheDao,
+    private val syncScheduler: TodoSyncScheduler,
+) {
 
     private fun observeActiveServerId() = serverManager.observeActiveServerId()
 
@@ -80,17 +85,20 @@ class TodoRepository @Inject constructor(private val serverManager: ServerManage
         val serverId = serverManager.activeServerId() ?: return
         val status = if (completed) TodoItem.COMPLETED_STATUS else TodoItem.NEEDS_ACTION_STATUS
         dao.changeStatus(serverId, entityId, itemKey, status)
+        syncScheduler.schedule()
     }
 
     /** Removes the item identified by [itemKey], its uid or its summary when it has none. */
     suspend fun removeItem(entityId: String, itemKey: String) {
         val serverId = serverManager.activeServerId() ?: return
         dao.deleteItem(serverId, entityId, itemKey)
+        syncScheduler.schedule()
     }
 
     /** Removes the items that are ticked. */
     suspend fun clearCompleted(entityId: String) {
         val serverId = serverManager.activeServerId() ?: return
         dao.deleteCompleted(serverId, entityId, TodoItem.COMPLETED_STATUS)
+        syncScheduler.schedule()
     }
 }

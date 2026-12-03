@@ -152,15 +152,7 @@ private fun ScalingLazyListScope.statusItems(state: TodoListViewModel.UiState, o
         }
     }
     if (state.hasLoadError) {
-        item {
-            Button(
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(commonR.string.todo_list_load_failed)) },
-                secondaryLabel = { Text(stringResource(commonR.string.refresh)) },
-                onClick = onRetry,
-                colors = getFilledTonalButtonColors(),
-            )
-        }
+        refreshStatusItems(commonR.string.todo_list_load_failed, onRetry)
     } else if (state.pendingChanges > 0) {
         refreshStatusItems(commonR.string.todo_list_pending_sync, onRetry)
     } else if (state.isOffline) {

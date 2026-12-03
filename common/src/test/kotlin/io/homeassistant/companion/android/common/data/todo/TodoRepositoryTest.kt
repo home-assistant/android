@@ -8,6 +8,7 @@ import io.homeassistant.companion.android.database.wear.PendingTodoOperation
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -24,7 +25,8 @@ class TodoRepositoryTest {
         coEvery { getServer() } returns server
         every { serversFlow } returns flowOf(listOf(server))
     }
-    private val repository = TodoRepository(serverManager, dao)
+    private val scheduler: TodoSyncScheduler = mockk(relaxed = true)
+    private val repository = TodoRepository(serverManager, dao, scheduler)
 
     private suspend fun givenCachedItems(vararg items: CachedTodoItem) {
         dao.addItems(items.toList())
@@ -55,6 +57,18 @@ class TodoRepositoryTest {
     }
 
     @Test
+    fun `Given a list the server drops when saving the lists then its items and queued changes are forgotten`() = runTest {
+        repository.saveLists(mapOf(LIST to "Groceries", "todo.other" to "Other"))
+        givenCachedItems(cachedItem("1", "Milk"))
+        repository.setCompleted(LIST, "1", completed = true)
+
+        repository.saveLists(mapOf("todo.other" to "Other"))
+
+        assertTrue(repository.getItems(LIST).isEmpty())
+        assertEquals(0, repository.observePendingCount(LIST).first())
+    }
+
+    @Test
     fun `Given no server when observing a list then there are no items`() = runTest {
         coEvery { serverManager.getServer() } returns null
 
@@ -69,6 +83,15 @@ class TodoRepositoryTest {
 
         assertEquals(listOf(TodoItem("1", "Milk", TodoItem.COMPLETED_STATUS)), repository.observeItems(LIST).first())
         assertEquals(1, repository.observePendingCount(LIST).first())
+    }
+
+    @Test
+    fun `Given an open item when ticking it then sending the change is planned without a refresh`() = runTest {
+        givenCachedItems(cachedItem("1", "Milk"))
+
+        repository.setCompleted(LIST, "1", completed = true)
+
+        verify { scheduler.schedule() }
     }
 
     @Test

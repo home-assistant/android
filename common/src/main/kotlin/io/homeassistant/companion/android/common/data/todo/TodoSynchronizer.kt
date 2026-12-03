@@ -24,8 +24,10 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 private const val ADD_ITEM_ACTION = "add_item"
@@ -38,9 +40,13 @@ private const val SYNC_WORK_NAME = "todo_sync"
 // How often a change may fail while the server can be reached, before it is considered refused
 private const val MAX_ATTEMPTS = 3
 
+// How often the background work tries again to load a list, when no change is waiting to be sent
+private const val MAX_REFRESH_ATTEMPTS = 5
+
 /** Plans another try to send the changes of the to-do lists once the device is online. */
 class TodoSyncScheduler @Inject constructor(@ApplicationContext private val context: Context) {
 
+    /** Plans the sending of the queued changes for when there is a network, unless it is already planned. */
     fun schedule() {
         val request = OneTimeWorkRequestBuilder<TodoSyncWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
@@ -61,9 +67,15 @@ class TodoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
+    /**
+     * Tries again while changes are queued. A list that only has to be loaded again is tried a few times, as one that
+     * was deleted on the server can never be loaded, the next change or visit of the list tries it again.
+     */
     override suspend fun doWork(): Result {
         val synchronizer = EntryPoints.get(applicationContext, TodoSyncWorkerEntryPoint::class.java).todoSynchronizer()
-        return if (synchronizer.syncAndRefresh()) Result.retry() else Result.success()
+        val isWorkWaiting = synchronizer.syncAndRefresh()
+        val tryAgain = isWorkWaiting && (synchronizer.hasQueuedChanges() || runAttemptCount < MAX_REFRESH_ATTEMPTS)
+        return if (tryAgain) Result.retry() else Result.success()
     }
 }
 
@@ -105,19 +117,21 @@ class TodoSynchronizer @Inject constructor(
         var rejected = 0
         var blocked = false
         for (operation in operations) {
-            when (deliver(operation)) {
-                Delivery.SENT ->
-                    dao.finishOperation(operation.id, operation.serverId, operation.entityId, rejected = false)
-                Delivery.DROPPED -> dao.removeOperation(operation.id)
-                Delivery.REJECTED -> {
-                    dao.finishOperation(operation.id, operation.serverId, operation.entityId, rejected = true)
-                    rejected++
-                }
-                Delivery.BLOCKED -> {
-                    blocked = true
-                    break
+            val delivery = deliver(operation)
+            // Once the server has the change it must also leave the queue, or a cut short sync sends it twice
+            withContext(NonCancellable) {
+                when (delivery) {
+                    Delivery.SENT ->
+                        dao.finishOperation(operation.id, operation.serverId, operation.entityId, rejected = false)
+                    Delivery.DROPPED -> dao.removeOperation(operation.id)
+                    Delivery.REJECTED -> {
+                        dao.finishOperation(operation.id, operation.serverId, operation.entityId, rejected = true)
+                        rejected++
+                    }
+                    Delivery.BLOCKED -> blocked = true
                 }
             }
+            if (blocked) break
         }
         TodoSyncResult(hasPending = blocked, rejected = rejected)
     }
@@ -125,25 +139,23 @@ class TodoSynchronizer @Inject constructor(
     /**
      * Sends the queued changes in the background, and loads again the lists whose changes were sent, so a change the
      * server refused does not stay on the screen. A list that could not be loaded stays noted for the next run, and
-     * so do changes that are still queued after this, which is what the result tells: whether work is waiting. A list
-     * that cannot be loaded for good, because its server is gone or answers but does not give the list, is not waited
-     * for any more.
+     * so do changes that are still queued after this, which is what the result tells: whether work is waiting. A
+     * failed load never counts as final, as it can be a timeout, only a server that is gone is not waited for.
      */
     suspend fun syncAndRefresh(): Boolean {
         sync()
         for (list in dao.getListsNeedingRefresh()) {
             if (serverManager.getServer(list.serverId) == null) {
                 dao.clearNeedsRefresh(list.serverId, list.entityId)
-                continue
-            }
-            val result = refresh(list.serverId, list.entityId, consumeRejections = false)
-            val hasQueuedChanges = dao.countOperations(list.serverId, list.entityId) > 0
-            if (result.isOffline && !hasQueuedChanges && isReachable(list.serverId)) {
-                dao.clearNeedsRefresh(list.serverId, list.entityId)
+            } else {
+                refresh(list.serverId, list.entityId, consumeRejections = false)
             }
         }
-        return dao.getOperations().isNotEmpty() || dao.getListsNeedingRefresh().isNotEmpty()
+        return hasQueuedChanges() || dao.getListsNeedingRefresh().isNotEmpty()
     }
+
+    /** Whether a change made on this device still waits to be sent to a server. */
+    suspend fun hasQueuedChanges(): Boolean = dao.getOperations().isNotEmpty()
 
     /**
      * Sends the queued changes and then replaces the kept items of the list with the ones of the server. Nothing is

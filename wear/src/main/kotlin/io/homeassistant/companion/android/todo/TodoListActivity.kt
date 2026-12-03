@@ -135,9 +135,15 @@ private fun TodoListDestination(
         viewModel.load(entityId)
         onPauseOrDispose {}
     }
+    // The state is the one of the list opened last until the items of this one arrive, they are not for this list
+    val shownState = if (state.entityId == entityId) {
+        state
+    } else {
+        TodoListViewModel.UiState(entityId = entityId, isLoading = true)
+    }
     TodoListView(
         listName = lists.firstOrNull { it.entityId == entityId }?.name ?: entityId,
-        state = state,
+        state = shownState,
         onSetCompleted = { item, completed -> viewModel.setCompleted(entityId, item, completed) },
         onAddItem = { viewModel.addItem(entityId, it) },
         onRemoveItem = { viewModel.removeItem(entityId, it) },

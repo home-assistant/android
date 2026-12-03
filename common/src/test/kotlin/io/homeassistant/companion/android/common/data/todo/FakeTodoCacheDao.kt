@@ -64,6 +64,18 @@ class FakeTodoCacheDao : TodoCacheDao {
         items.value = items.value.filterNot { it.matches(serverId, entityId) && it.status == status }
     }
 
+    override suspend fun clearItemsOfServer(serverId: Int) {
+        items.value = items.value.filterNot { it.serverId == serverId }
+    }
+
+    override suspend fun clearOperations(serverId: Int, entityId: String) {
+        operations.value = operations.value.filterNot { it.serverId == serverId && it.entityId == entityId }
+    }
+
+    override suspend fun clearOperationsOfServer(serverId: Int) {
+        operations.value = operations.value.filterNot { it.serverId == serverId }
+    }
+
     override suspend fun getOperations(): List<PendingTodoOperation> = operations.value.sortedBy { it.id }
 
     override suspend fun countOperations(serverId: Int, entityId: String): Int = operations.value.count { it.serverId == serverId && it.entityId == entityId }
