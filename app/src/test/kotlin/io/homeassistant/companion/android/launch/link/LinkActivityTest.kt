@@ -68,6 +68,17 @@ class LinkActivityTest {
         }
     }
 
+    @Test
+    fun `Given link resolving to OpenApp when launched then opens the app without a deep link`() {
+        coEvery { linkHandler.handleLink(link) } returns LinkDestination.OpenApp
+
+        ActivityScenario.launch<LinkActivity>(linkIntent()).use {
+            val started = shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity
+            assertEquals(LaunchActivity::class.java.name, started.component?.className)
+            assertNull(started.extras)
+        }
+    }
+
     private fun linkIntent(): Intent = Intent(
         Intent.ACTION_VIEW,
         link,
