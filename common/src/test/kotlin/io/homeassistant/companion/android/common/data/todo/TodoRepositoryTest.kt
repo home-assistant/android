@@ -96,12 +96,12 @@ class TodoRepositoryTest {
     }
 
     @Test
-    fun `Given an open item when ticking it then sending the change is planned without a refresh`() = runTest {
+    fun `Given an open item when ticking it then the sending is planned and restarts running work`() = runTest {
         givenCachedItems(cachedItem("1", "Milk"))
 
         repository.setCompleted(LIST, "1", completed = true)
 
-        verify { scheduler.schedule() }
+        verify { scheduler.schedule(restart = true) }
     }
 
     @Test

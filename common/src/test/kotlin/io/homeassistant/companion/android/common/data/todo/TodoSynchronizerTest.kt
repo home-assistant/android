@@ -180,6 +180,24 @@ class TodoSynchronizerTest {
     }
 
     @Test
+    fun `Given a change that came in after the work looked at what is waiting when deciding then it is tried again`() {
+        assertTrue(shouldTryAgain(isWorkWaiting = false, hasQueuedChanges = true, runAttemptCount = 0))
+    }
+
+    @Test
+    fun `Given the server is removed while a list is loaded when refreshing then the answer is not kept`() = runTest {
+        coEvery { webSocket.getTodos(LIST) } coAnswers {
+            coEvery { serverManager.getServer(SERVER_ID) } returns null
+            serverItems(TodoItem("1", "Milk", TodoItem.NEEDS_ACTION_STATUS))
+        }
+
+        synchronizer.refresh(LIST)
+
+        assertTrue(dao.getItems(SERVER_ID, LIST).isEmpty())
+        assertTrue(dao.getLists(SERVER_ID).isEmpty())
+    }
+
+    @Test
     fun `Given only a list to load when deciding about the background work then it is tried again up to the limit`() {
         assertTrue(shouldTryAgain(isWorkWaiting = true, hasQueuedChanges = false, runAttemptCount = MAX_REFRESH_ATTEMPTS - 1))
         assertFalse(shouldTryAgain(isWorkWaiting = true, hasQueuedChanges = false, runAttemptCount = MAX_REFRESH_ATTEMPTS))

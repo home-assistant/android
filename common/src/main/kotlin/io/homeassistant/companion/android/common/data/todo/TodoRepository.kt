@@ -85,20 +85,20 @@ class TodoRepository @Inject constructor(
         val serverId = serverManager.activeServerId() ?: return
         val status = if (completed) TodoItem.COMPLETED_STATUS else TodoItem.NEEDS_ACTION_STATUS
         dao.changeStatus(serverId, entityId, itemKey, status)
-        syncScheduler.schedule()
+        syncScheduler.schedule(restart = true)
     }
 
     /** Removes the item identified by [itemKey], its uid or its summary when it has none. */
     suspend fun removeItem(entityId: String, itemKey: String) {
         val serverId = serverManager.activeServerId() ?: return
         dao.deleteItem(serverId, entityId, itemKey)
-        syncScheduler.schedule()
+        syncScheduler.schedule(restart = true)
     }
 
     /** Removes the items that are ticked. */
     suspend fun clearCompleted(entityId: String) {
         val serverId = serverManager.activeServerId() ?: return
         dao.deleteCompleted(serverId, entityId, TodoItem.COMPLETED_STATUS)
-        syncScheduler.schedule()
+        syncScheduler.schedule(restart = true)
     }
 }

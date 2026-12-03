@@ -46,12 +46,17 @@ internal const val MAX_REFRESH_ATTEMPTS = 5
 /** Plans another try to send the changes of the to-do lists once the device is online. */
 class TodoSyncScheduler @Inject constructor(@ApplicationContext private val context: Context) {
 
-    /** Plans the sending of the queued changes for when there is a network, unless it is already planned. */
-    fun schedule() {
+    /**
+     * Plans the sending of the queued changes for when there is a network, unless it is already planned. With
+     * [restart] work that is already running is replaced, which a new change needs: the running work may be past its
+     * last look at the queue and would not see it, and without this the change gets no run of its own.
+     */
+    fun schedule(restart: Boolean = false) {
         val request = OneTimeWorkRequestBuilder<TodoSyncWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(SYNC_WORK_NAME, ExistingWorkPolicy.KEEP, request)
+        val policy = if (restart) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+        WorkManager.getInstance(context).enqueueUniqueWork(SYNC_WORK_NAME, policy, request)
     }
 }
 
@@ -80,11 +85,12 @@ class TodoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
 }
 
 /**
- * Whether the background work is tried again: always while a change is queued, and for a list that only has to be
- * loaded again until it was run [MAX_REFRESH_ATTEMPTS] times, as such a list may never be loadable.
+ * Whether the background work is tried again: always while a change is queued, also one that came in after the work
+ * looked at what is waiting, and for a list that only has to be loaded again until it was run [MAX_REFRESH_ATTEMPTS]
+ * times, as such a list may never be loadable.
  */
 internal fun shouldTryAgain(isWorkWaiting: Boolean, hasQueuedChanges: Boolean, runAttemptCount: Int): Boolean =
-    isWorkWaiting && (hasQueuedChanges || runAttemptCount < MAX_REFRESH_ATTEMPTS)
+    hasQueuedChanges || (isWorkWaiting && runAttemptCount < MAX_REFRESH_ATTEMPTS)
 
 /** What [TodoSynchronizer.sync] did, [rejected] counts the changes the server answered it does not accept. */
 data class TodoSyncResult(val hasPending: Boolean, val rejected: Int = 0)
@@ -179,7 +185,8 @@ class TodoSynchronizer @Inject constructor(
     private suspend fun refresh(serverId: Int, entityId: String, consumeRejections: Boolean): TodoRefreshResult {
         val key = serverId to entityId
         val refreshId = refreshCounter.incrementAndGet()
-        latestRefreshes[key] = refreshId
+        // The larger one stays: two refreshes can get their ids in one order and note them in the other
+        latestRefreshes.merge(key, refreshId) { noted, new -> maxOf(noted, new) }
         sync()
         // A change of another list that cannot be sent does not keep this one from being loaded
         val items = if (dao.countOperations(serverId, entityId) > 0) null else fetch(serverId, entityId)
@@ -195,7 +202,8 @@ class TodoSynchronizer @Inject constructor(
                 )
             }
             replaceMutex.withLock {
-                if (latestRefreshes[key] == refreshId) {
+                // An answer that comes after the server was removed must not bring its cache back
+                if (latestRefreshes[key] == refreshId && serverManager.getServer(serverId) != null) {
                     dao.replaceItemsUnlessPending(serverId, entityId, cachedItems, entityId)
                 }
             }
