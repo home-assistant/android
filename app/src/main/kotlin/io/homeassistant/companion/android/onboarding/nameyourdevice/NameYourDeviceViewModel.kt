@@ -14,7 +14,6 @@ import io.homeassistant.companion.android.common.data.integration.DeviceRegistra
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.util.AppVersion
 import io.homeassistant.companion.android.common.util.MessagingTokenProvider
-import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.server.ServerConnectionInfo
 import io.homeassistant.companion.android.database.server.TemporaryServer
 import io.homeassistant.companion.android.onboarding.nameyourdevice.navigation.NameYourDeviceRoute
@@ -25,6 +24,7 @@ import javax.inject.Inject
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLHandshakeException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import retrofit2.HttpException
 import timber.log.Timber
@@ -44,9 +45,14 @@ internal sealed interface NameYourDeviceNavigationEvent {
      * @param serverId The ID of the server for which the device name was saved.
      * @param hasPlainTextAccess Boolean that defines if the server has a plain text URL.
      * @param isPubliclyAccessible Boolean that defines if the server is publicly accessible.
+     * @param isRestored Boolean that defines if an existing preserved server configuration was restored.
      */
-    data class DeviceNameSaved(val serverId: Int, val hasPlainTextAccess: Boolean, val isPubliclyAccessible: Boolean) :
-        NameYourDeviceNavigationEvent
+    data class DeviceNameSaved(
+        val serverId: Int,
+        val hasPlainTextAccess: Boolean,
+        val isPubliclyAccessible: Boolean,
+        val isRestored: Boolean = false,
+    ) : NameYourDeviceNavigationEvent
 
     data class Error(@StringRes val messageRes: Int) : NameYourDeviceNavigationEvent
 }
@@ -97,14 +103,15 @@ internal class NameYourDeviceViewModel @VisibleForTesting constructor(
         !isSaving && isValidName
     }
 
+    private data class SavedServerResult(val serverId: Int, val isRestored: Boolean)
+
     private var userEditedDeviceName = false
-    private var matchedRestoredServer: Server? = null
 
     init {
         viewModelScope.launch {
-            val restoredServer = serverManager.findRestorableServer(route.url)
-            matchedRestoredServer = restoredServer
-            val restoredName = restoredServer?.deviceName?.takeIf { it.isNotBlank() }
+            val restoredName = serverManager.findRestorableServer(route.url)
+                ?.deviceName
+                ?.takeIf { it.isNotBlank() }
             if (restoredName != null && !userEditedDeviceName) {
                 _deviceNameFlow.value = restoredName
                 validateName(restoredName)
@@ -124,15 +131,18 @@ internal class NameYourDeviceViewModel @VisibleForTesting constructor(
                 _isSavingFlow.emit(true)
                 val url = route.url
                 val hasPlainTextAccess = url.startsWith("http://")
-                val serverId = addServer(hasPlainTextAccess = hasPlainTextAccess)
+                val saved = addServer(hasPlainTextAccess = hasPlainTextAccess)
 
                 _navigationEventsFlow.send(
                     NameYourDeviceNavigationEvent.DeviceNameSaved(
-                        serverId,
+                        serverId = saved.serverId,
                         hasPlainTextAccess = hasPlainTextAccess,
                         isPubliclyAccessible = runCatching { URL(url).isPubliclyAccessible() }.getOrDefault(false),
+                        isRestored = saved.isRestored,
                     ),
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Timber.e(e, "Error while adding server")
                 val messageRes = when (e) {
@@ -156,9 +166,9 @@ internal class NameYourDeviceViewModel @VisibleForTesting constructor(
         return name.isNotEmpty()
     }
 
-    private suspend fun addServer(hasPlainTextAccess: Boolean): Int {
-        var serverId: Int? = null
-        var restoredServer: Server? = null
+    private suspend fun addServer(hasPlainTextAccess: Boolean): SavedServerResult {
+        var tempServerId: Int? = null
+        var committed = false
         try {
             val temporaryServer = checkNotNull(
                 serverRegistrationRepository.registerAuthorizationCode(
@@ -168,10 +178,12 @@ internal class NameYourDeviceViewModel @VisibleForTesting constructor(
                 ),
             ) { "Registration failed" }
 
-            restoredServer = matchedRestoredServer ?: serverManager.findRestorableServer(route.url)
-            serverId = persistServerForRegistration(restoredServer, temporaryServer)
+            // Stage registration on a fresh row so any preserved server stays untouched until
+            // device registration succeeds and server identity is verified.
+            val stagedServerId = serverManager.addServer(temporaryServer)
+            tempServerId = stagedServerId
 
-            serverManager.integrationRepository(serverId).registerDevice(
+            serverManager.integrationRepository(stagedServerId).registerDevice(
                 DeviceRegistration(
                     appVersion,
                     deviceNameFlow.value,
@@ -179,91 +191,104 @@ internal class NameYourDeviceViewModel @VisibleForTesting constructor(
                 ),
             )
 
-            if (restoredServer != null) {
-                mergeRestoredConnection(
-                    serverId = serverId,
-                    restoredConnection = restoredServer.connection,
+            return withContext(NonCancellable) {
+                val finalized = commitOrReuseRestoredServer(
+                    stagedServerId = stagedServerId,
                     temporaryServer = temporaryServer,
                     hasPlainTextAccess = hasPlainTextAccess,
                 )
+                serverManager.activateServer(finalized.serverId)
+                committed = true
+                finalized
             }
-
-            serverManager.activateServer(serverId)
-            return serverId
         } catch (e: CancellationException) {
+            if (tempServerId != null && !committed) {
+                withContext(NonCancellable) {
+                    revertStagedRegistration(tempServerId)
+                }
+            }
             throw e
         } catch (e: Exception) {
             // Fatal errors: if one of these calls fail, the app cannot proceed.
             // Show an error, clean up the session and require new registration.
-            if (serverId != null) {
-                revertFailedRegistration(serverId, restoredServer)
+            if (tempServerId != null && !committed) {
+                withContext(NonCancellable) {
+                    revertStagedRegistration(tempServerId)
+                }
             }
             throw e
         }
     }
 
-    private suspend fun persistServerForRegistration(restoredServer: Server?, temporaryServer: TemporaryServer): Int {
-        if (restoredServer == null) {
-            return serverManager.addServer(temporaryServer)
+    private suspend fun commitOrReuseRestoredServer(
+        stagedServerId: Int,
+        temporaryServer: TemporaryServer,
+        hasPlainTextAccess: Boolean,
+    ): SavedServerResult {
+        val registeredServer = serverManager.getServer(stagedServerId)
+        val verifiedRestoredServer = registeredServer?.let {
+            serverManager.findVerifiedRestorableServer(
+                url = route.url,
+                userId = it.user.id,
+                cloudUrl = it.connection.cloudUrl,
+            )
         }
-        // Temporarily bind to the authenticated URL so registerDevice() reaches the exact
-        // endpoint that just completed OAuth, then merge preserved connection settings back.
-        serverManager.updateServer(
-            restoredServer.copy(
-                connection = ServerConnectionInfo(
-                    externalUrl = temporaryServer.externalUrl,
-                    allowInsecureConnection = temporaryServer.allowInsecureConnection,
+        return if (registeredServer != null && verifiedRestoredServer != null) {
+            val mergedConnection = mergeRestoredConnection(
+                registeredConnection = registeredServer.connection,
+                restoredConnection = verifiedRestoredServer.connection,
+                temporaryServer = temporaryServer,
+                hasPlainTextAccess = hasPlainTextAccess,
+            )
+            serverManager.updateServer(
+                registeredServer.copy(
+                    id = verifiedRestoredServer.id,
+                    nameOverride = verifiedRestoredServer.nameOverride,
+                    listOrder = verifiedRestoredServer.listOrder,
+                    connection = mergedConnection,
                 ),
-                session = temporaryServer.session,
-            ),
-        )
-        return restoredServer.id
+            )
+            serverManager.removeServer(stagedServerId)
+            SavedServerResult(serverId = verifiedRestoredServer.id, isRestored = true)
+        } else {
+            SavedServerResult(serverId = stagedServerId, isRestored = false)
+        }
     }
 
-    private suspend fun revertFailedRegistration(serverId: Int, restoredServer: Server?) {
+    private suspend fun revertStagedRegistration(serverId: Int) {
         Timber.e("Error while adding server and registering device. Reverting")
         runCatching { serverManager.authenticationRepository(serverId).revokeSession() }
             .onFailure { Timber.e(it, "Failed to revoke session") }
-        if (restoredServer != null) {
-            runCatching { serverManager.updateServer(restoredServer) }
-                .onFailure { Timber.e(it, "Failed to revert restored server") }
-        } else {
-            runCatching { serverManager.removeServer(serverId) }
-                .onFailure { Timber.e(it, "Failed to remove temporary server") }
-        }
+        runCatching { serverManager.removeServer(serverId) }
+            .onFailure { Timber.e(it, "Failed to remove temporary server") }
     }
 
-    private suspend fun mergeRestoredConnection(
-        serverId: Int,
+    private fun mergeRestoredConnection(
+        registeredConnection: ServerConnectionInfo,
         restoredConnection: ServerConnectionInfo,
         temporaryServer: TemporaryServer,
         hasPlainTextAccess: Boolean,
-    ) {
-        val registeredServer = serverManager.getServer(serverId) ?: return
+    ): ServerConnectionInfo {
         val authenticatedHttpUrl = temporaryServer.externalUrl.toHttpUrlOrNull()
         val matchedExternal = authenticatedHttpUrl != null &&
             restoredConnection.externalUrl.toHttpUrlOrNull()?.let { authenticatedHttpUrl.hasSameOrigin(it) } == true
         val matchedInternal = authenticatedHttpUrl != null &&
             restoredConnection.internalUrl?.toHttpUrlOrNull()?.let { authenticatedHttpUrl.hasSameOrigin(it) } == true
 
-        val mergedConnection = registeredServer.connection.copy(
+        return registeredConnection.copy(
             externalUrl = if (matchedExternal) temporaryServer.externalUrl else restoredConnection.externalUrl,
             internalUrl = if (matchedInternal) temporaryServer.externalUrl else restoredConnection.internalUrl,
-            useCloud = if (registeredServer.connection.cloudUrl != null && restoredConnection.cloudUrl != null) {
+            useCloud = if (registeredConnection.cloudUrl != null && restoredConnection.cloudUrl != null) {
                 restoredConnection.useCloud
             } else {
-                registeredServer.connection.useCloud
+                registeredConnection.useCloud
             },
             internalSsids = restoredConnection.internalSsids,
             internalEthernet = restoredConnection.internalEthernet,
             internalVpn = restoredConnection.internalVpn,
             prioritizeInternal = restoredConnection.prioritizeInternal,
-            allowInsecureConnection = if (!hasPlainTextAccess) {
-                restoredConnection.allowInsecureConnection ?: false
-            } else {
-                null
-            },
+            allowInsecureConnection = restoredConnection.allowInsecureConnection
+                ?: if (!hasPlainTextAccess) false else null,
         )
-        serverManager.updateServer(registeredServer.copy(connection = mergedConnection))
     }
 }

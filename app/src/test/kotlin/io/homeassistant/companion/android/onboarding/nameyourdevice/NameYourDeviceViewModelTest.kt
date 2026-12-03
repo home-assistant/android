@@ -87,7 +87,9 @@ class NameYourDeviceViewModelTest {
         coEvery { serverManager.activateServer(any()) } just Runs
         coEvery { serverManager.getServer(any<Int>()) } answers { createServer(firstArg<Int>()) }
         coEvery { serverManager.updateServer(any()) } just Runs
+        coEvery { serverManager.removeServer(any()) } just Runs
         coEvery { serverManager.findRestorableServer(any()) } returns null
+        coEvery { serverManager.findVerifiedRestorableServer(any(), any(), any()) } returns null
 
         viewModel = NameYourDeviceViewModel(
             route,
@@ -570,13 +572,15 @@ class NameYourDeviceViewModelTest {
     }
 
     @Test
-    fun `Given matching restorable server via internal URL when onSaveClick then reuses server id and merges preserved connection`() = runTest {
+    fun `Given verified restorable server via internal URL when onSaveClick then commits into restored id preserving allowInsecureConnection and removes staging server`() = runTest {
         val internalUrl = "http://192.168.1.10:8123"
         val internalRoute = NameYourDeviceRoute(internalUrl, "test_auth_code")
+        val stagedServerId = 42
         val restoredServer = Server(
             id = 9,
             _name = "Home",
             nameOverride = "My Home",
+            listOrder = 2,
             deviceName = "Old Pixel",
             connection = ServerConnectionInfo(
                 externalUrl = "https://home.example.com",
@@ -590,7 +594,7 @@ class NameYourDeviceViewModelTest {
                 allowInsecureConnection = false,
             ),
             session = ServerSessionInfo(),
-            user = ServerUserInfo(),
+            user = ServerUserInfo(id = "user-123"),
         )
         val newSession = ServerSessionInfo(
             accessToken = "new-access",
@@ -598,6 +602,21 @@ class NameYourDeviceViewModelTest {
             tokenExpiration = 9999L,
             tokenType = "Bearer",
             installId = "new-install",
+        )
+        val registeredStagedServer = Server(
+            id = stagedServerId,
+            _name = "Home",
+            deviceName = "Old Pixel",
+            connection = ServerConnectionInfo(
+                externalUrl = internalUrl,
+                webhookId = "new-webhook",
+                cloudhookUrl = "https://hooks.nabu.casa/new",
+                cloudUrl = "https://new.ui.nabu.casa",
+                useCloud = true,
+                secret = "new-secret",
+            ),
+            session = newSession,
+            user = ServerUserInfo(id = "user-123", name = "Erwin"),
         )
         val updatedServers = mutableListOf<Server>()
         coEvery { serverManager.findRestorableServer(internalUrl) } returns restoredServer
@@ -612,21 +631,17 @@ class NameYourDeviceViewModelTest {
             allowInsecureConnection = null,
             session = newSession,
         )
-        coEvery { serverManager.updateServer(capture(updatedServers)) } just Runs
+        coEvery { serverManager.addServer(any()) } returns stagedServerId
         coEvery { integrationRepository.registerDevice(any()) } just Runs
-        // Simulate server state right after registerDevice wrote fresh webhook/cloud URLs
-        coEvery { serverManager.getServer(9) } returns restoredServer.copy(
-            deviceName = "Old Pixel",
-            connection = ServerConnectionInfo(
-                externalUrl = internalUrl,
-                webhookId = "new-webhook",
-                cloudhookUrl = "https://hooks.nabu.casa/new",
+        coEvery { serverManager.getServer(stagedServerId) } returns registeredStagedServer
+        coEvery {
+            serverManager.findVerifiedRestorableServer(
+                url = internalUrl,
+                userId = "user-123",
                 cloudUrl = "https://new.ui.nabu.casa",
-                useCloud = true,
-                secret = "new-secret",
-            ),
-            session = newSession,
-        )
+            )
+        } returns restoredServer
+        coEvery { serverManager.updateServer(capture(updatedServers)) } just Runs
 
         val restoredViewModel = NameYourDeviceViewModel(
             internalRoute,
@@ -646,17 +661,22 @@ class NameYourDeviceViewModelTest {
 
             val event = navEvents.awaitItem()
             assertTrue(event is NameYourDeviceNavigationEvent.DeviceNameSaved)
-            assertEquals(9, (event as NameYourDeviceNavigationEvent.DeviceNameSaved).serverId)
+            val savedEvent = event as NameYourDeviceNavigationEvent.DeviceNameSaved
+            assertEquals(9, savedEvent.serverId)
+            assertTrue(savedEvent.isRestored)
         }
 
-        coVerify(exactly = 0) { serverManager.addServer(any()) }
+        coVerify(exactly = 1) { serverManager.addServer(any()) }
+        coVerify(exactly = 1) { serverManager.removeServer(stagedServerId) }
+        coVerify(exactly = 0) { serverManager.removeServer(9) }
         coVerify(exactly = 1) { serverManager.activateServer(9) }
-        assertEquals(2, updatedServers.size)
-        // First write temporarily targets the authenticated URL so registerDevice succeeds
-        assertEquals(internalUrl, updatedServers[0].connection.externalUrl)
-        assertEquals(newSession, updatedServers[0].session)
-        // Second write merges preserved connection settings with fresh registration values
-        val merged = updatedServers[1].connection
+        assertEquals(1, updatedServers.size)
+        val committed = updatedServers.single()
+        assertEquals(9, committed.id)
+        assertEquals("My Home", committed.nameOverride)
+        assertEquals(2, committed.listOrder)
+        assertEquals(newSession, committed.session)
+        val merged = committed.connection
         assertEquals("https://home.example.com", merged.externalUrl)
         assertEquals(internalUrl, merged.internalUrl)
         assertEquals("new-webhook", merged.webhookId)
@@ -666,11 +686,64 @@ class NameYourDeviceViewModelTest {
         assertEquals(true, merged.internalEthernet)
         assertEquals(false, merged.internalVpn)
         assertTrue(merged.prioritizeInternal)
-        assertEquals(null, merged.allowInsecureConnection)
+        // Saved allowInsecureConnection=false must never be weakened to null on HTTP reauth
+        assertEquals(false, merged.allowInsecureConnection)
     }
 
     @Test
-    fun `Given matching restorable server when registerDevice fails then reverts restored server without removing it`() = runTest {
+    fun `Given unverified server identity on same origin when onSaveClick then keeps fresh server without merging restored endpoints`() = runTest {
+        val stagedServerId = 42
+        val restoredServer = createServer(serverId = 9).copy(
+            deviceName = "Old Pixel",
+            user = ServerUserInfo(id = "old-instance-user"),
+        )
+        val registeredStagedServer = createServer(serverId = stagedServerId).copy(
+            user = ServerUserInfo(id = "different-instance-user"),
+        )
+        coEvery { serverManager.findRestorableServer(route.url) } returns restoredServer
+        coEvery {
+            serverRegistrationRepository.registerAuthorizationCode(
+                url = route.url,
+                authorizationCode = route.authCode,
+                allowInsecureConnection = null,
+            )
+        } returns createTemporaryServer()
+        coEvery { serverManager.addServer(any()) } returns stagedServerId
+        coEvery { integrationRepository.registerDevice(any()) } just Runs
+        coEvery { serverManager.getServer(stagedServerId) } returns registeredStagedServer
+        coEvery {
+            serverManager.findVerifiedRestorableServer(route.url, "different-instance-user", null)
+        } returns null
+
+        val restoredViewModel = NameYourDeviceViewModel(
+            route,
+            serverManager,
+            serverRegistrationRepository,
+            appVersion,
+            messagingTokenProvider,
+            defaultName = DEFAULT_DEVICE_NAME,
+        )
+        advanceUntilIdle()
+
+        turbineScope {
+            val navEvents = restoredViewModel.navigationEventsFlow.testIn(backgroundScope)
+
+            restoredViewModel.onSaveClick()
+            advanceUntilIdle()
+
+            val event = navEvents.awaitItem() as NameYourDeviceNavigationEvent.DeviceNameSaved
+            assertEquals(stagedServerId, event.serverId)
+            assertFalse(event.isRestored)
+        }
+
+        coVerify(exactly = 0) { serverManager.updateServer(any()) }
+        coVerify(exactly = 0) { serverManager.removeServer(any()) }
+        coVerify(exactly = 1) { serverManager.activateServer(stagedServerId) }
+    }
+
+    @Test
+    fun `Given preserved restorable server when registerDevice fails then removes only staging server and leaves restored server untouched`() = runTest {
+        val stagedServerId = 42
         val restoredServer = createServer(serverId = 9).copy(deviceName = "Old Pixel")
         val newSession = ServerSessionInfo(accessToken = "new-access", refreshToken = "new-refresh")
         coEvery { serverManager.findRestorableServer(route.url) } returns restoredServer
@@ -681,6 +754,7 @@ class NameYourDeviceViewModelTest {
                 allowInsecureConnection = null,
             )
         } returns createTemporaryServer().copy(session = newSession)
+        coEvery { serverManager.addServer(any()) } returns stagedServerId
         coEvery { integrationRepository.registerDevice(any()) } throws RuntimeException("Network error")
         coEvery { authenticationRepository.revokeSession() } just Runs
 
@@ -704,8 +778,9 @@ class NameYourDeviceViewModelTest {
         }
 
         coVerify(exactly = 1) { authenticationRepository.revokeSession() }
-        coVerify(exactly = 1) { serverManager.updateServer(restoredServer) }
-        coVerify(exactly = 0) { serverManager.removeServer(any()) }
+        coVerify(exactly = 1) { serverManager.removeServer(stagedServerId) }
+        coVerify(exactly = 0) { serverManager.updateServer(any()) }
+        coVerify(exactly = 0) { serverManager.removeServer(9) }
     }
 
     private fun assertError(event: NameYourDeviceNavigationEvent, expectedResId: Int) {

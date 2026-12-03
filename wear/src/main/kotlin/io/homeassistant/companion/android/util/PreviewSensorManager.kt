@@ -61,8 +61,11 @@ private object PreviewSensorRepository : SensorRepository {
 
 private object PreviewServerManager : ServerManager {
     override suspend fun servers(): List<Server> = error("preview-only")
+    override suspend fun allServers(): List<Server> = error("preview-only")
     override suspend fun restorableServers(): List<Server> = error("preview-only")
     override suspend fun findRestorableServer(url: String): Server? = error("preview-only")
+    override suspend fun findVerifiedRestorableServer(url: String, userId: String?, cloudUrl: String?): Server? =
+        error("preview-only")
     override suspend fun prepareServerForRestoration(id: Int) = error("preview-only")
     override suspend fun isRegistered(): Boolean = error("preview-only")
     override suspend fun addServer(server: TemporaryServer): Int = error("preview-only")

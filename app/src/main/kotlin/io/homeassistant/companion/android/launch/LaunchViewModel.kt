@@ -258,10 +258,10 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     }
 
     private suspend fun getServerConnectedAndRegistered(serverId: Int): Server? {
-        return serverManager.getServer(serverId)?.takeIf {
+        return serverManager.getServer(serverId)?.takeIf { server ->
             try {
-                serverManager.isRegistered() &&
-                    serverManager.authenticationRepository().getSessionState() == SessionState.CONNECTED
+                server.connection.isRegistered &&
+                    serverManager.authenticationRepository(server.id).getSessionState() == SessionState.CONNECTED
             } catch (e: IllegalStateException) {
                 Timber.e(e, "Failed to get server state")
                 false
@@ -300,7 +300,7 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     private suspend fun cleanupServers() {
         // Prepare any unauthenticated servers (for example restored from a backup or device transfer)
         // for restoration by clearing stale credentials while keeping their configuration and sensors.
-        serverManager.servers()
+        serverManager.allServers()
             .filter {
                 try {
                     serverManager.authenticationRepository(it.id)

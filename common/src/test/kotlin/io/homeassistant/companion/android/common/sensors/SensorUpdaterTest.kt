@@ -114,6 +114,20 @@ class SensorUpdaterTest {
     }
 
     @Test
+    fun `Given an unregistered enabled sensor missing runtime permission when updateSensors runs then keeps enabled state and skips registration`() = runTest {
+        val sensor = newEnabledSensor()
+        val integrationRepository = stubbedIntegrationRepository()
+        val serverManager = registeredServerManager(integrationRepository)
+        val manager = sensorManager(hasPermission = false)
+        coEvery { sensorRepository.getFull(basicSensor.id, serverId) } returns mapOf(sensor to emptyList())
+
+        updater(serverManager, setOf(manager)).updateSensors()
+
+        coVerify(exactly = 0) { sensorRepository.update(any()) }
+        coVerify(exactly = 0) { integrationRepository.registerSensor(any()) }
+    }
+
+    @Test
     fun `Given a new enabled sensor with a changed state when updateSensors runs then its state is sent to the server in the same pass`() = runTest {
         val sensor = newEnabledSensor()
         val integrationRepository = stubbedIntegrationRepository()

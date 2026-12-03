@@ -402,9 +402,14 @@ class SensorUpdater @VisibleForTesting internal constructor(
         val fullSensor = sensorRepository.getFull(basicSensor.id, server.id).toSensorWithAttributes() ?: return null
 
         // A sensor enabled in the database but missing its runtime permission isn't really
-        // enabled. Persist that so the reconciliation below unregisters it on the server instead
-        // of leaving a stale entity behind.
+        // enabled. If it was already registered on this server, persist it as disabled so the
+        // reconciliation below unregisters the stale entity. If it has never been registered yet
+        // (for example a restored sensor awaiting permission on a new device), skip syncing
+        // without erasing the user's saved enabled choice.
         if (fullSensor.sensor.enabled && !hasPermission) {
+            if (fullSensor.sensor.registered == null) {
+                return null
+            }
             val disabled = fullSensor.copy(sensor = fullSensor.sensor.copy(enabled = false))
             sensorRepository.update(disabled.sensor)
             return disabled

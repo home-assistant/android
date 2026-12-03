@@ -161,21 +161,27 @@ internal fun NavGraphBuilder.onboarding(
         commonScreens(navController = navController, onShowSnackbar = onShowSnackbar)
         nameYourDeviceScreen(
             onBackClick = navController::popBackStack,
-            onDeviceNamed = { serverId, hasPlainTextAccess, isPubliclyAccessible ->
-                navController.navigateAfterDeviceRegistration(
-                    serverId = serverId,
-                    hasPlainTextAccess = hasPlainTextAccess,
-                    isPubliclyAccessible = isPubliclyAccessible,
-                    hasLocationTracking = hasLocationTracking,
-                    navOptions = navOptions {
-                        // We don't want to come back to name your device once the device
-                        // is named since the auth_code has already been used.
-                        popUpTo(startDestination) {
-                            inclusive = true
-                        }
-                    },
-                    onOnboardingDone = onOnboardingDone,
-                )
+            onDeviceNamed = { serverId, hasPlainTextAccess, isPubliclyAccessible, isRestored ->
+                if (isRestored) {
+                    // Preserved server configuration already carries the user's location and
+                    // network preferences; skip fresh-install screens to avoid overwriting them.
+                    onOnboardingDone()
+                } else {
+                    navController.navigateAfterDeviceRegistration(
+                        serverId = serverId,
+                        hasPlainTextAccess = hasPlainTextAccess,
+                        isPubliclyAccessible = isPubliclyAccessible,
+                        hasLocationTracking = hasLocationTracking,
+                        navOptions = navOptions {
+                            // We don't want to come back to name your device once the device
+                            // is named since the auth_code has already been used.
+                            popUpTo(startDestination) {
+                                inclusive = true
+                            }
+                        },
+                        onOnboardingDone = onOnboardingDone,
+                    )
+                }
             },
             onShowSnackbar = onShowSnackbar,
             onHelpClick = {

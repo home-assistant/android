@@ -113,7 +113,7 @@ class SensorWorker(private val context: Context, workerParams: WorkerParameters)
 
         // Cleanup orphaned sensors that may have been created by a slow or long running update
         // writing data when deleting the server, while keeping sensors of preserved restored servers.
-        val currentServerIds = (serverManager.servers() + serverManager.restorableServers()).map { it.id }
+        val currentServerIds = serverManager.allServers().map { it.id }
         sensorRepository.removeSensorsExceptServers(currentServerIds)
 
         Result.success()

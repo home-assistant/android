@@ -144,7 +144,7 @@ class ServerManagerImplTest {
         }
 
         @Test
-        fun `Given restorable servers when findRestorableServer then matches external internal or cloud URL by origin`() = runTest {
+        fun `Given restorable servers when findRestorableServer then matches unique origin and returns null when ambiguous`() = runTest {
             val registered = createServer(id = 1, externalUrl = "https://registered.example.com", webhookId = "wh1")
             val restorable = Server(
                 id = 2,
@@ -156,7 +156,7 @@ class ServerManagerImplTest {
                     webhookId = null,
                 ),
                 session = ServerSessionInfo(),
-                user = ServerUserInfo(),
+                user = ServerUserInfo(id = "user-home"),
             )
             coEvery { serverDao.getAll() } returns listOf(registered, restorable)
 
@@ -165,6 +165,42 @@ class ServerManagerImplTest {
             assertEquals(restorable, serverManager.findRestorableServer("https://abc.ui.nabu.casa:443"))
             assertNull(serverManager.findRestorableServer("https://registered.example.com"))
             assertNull(serverManager.findRestorableServer("https://other.example.com"))
+
+            // Ambiguous match across two saved servers sharing the same LAN origin must return null
+            val secondSameOrigin = restorable.copy(id = 3, user = ServerUserInfo(id = "user-guest"))
+            coEvery { serverDao.getAll() } returns listOf(restorable, secondSameOrigin)
+            assertNull(serverManager.findRestorableServer("http://192.168.1.10:8123"))
+        }
+
+        @Test
+        fun `Given restorable servers when findVerifiedRestorableServer then requires matching user id and origin`() = runTest {
+            val homeAdmin = Server(
+                id = 2,
+                _name = "Home",
+                connection = ServerConnectionInfo(
+                    externalUrl = "https://home.example.com",
+                    internalUrl = "http://homeassistant.local:8123",
+                    webhookId = null,
+                ),
+                session = ServerSessionInfo(),
+                user = ServerUserInfo(id = "user-admin"),
+            )
+            val homeGuest = homeAdmin.copy(id = 3, user = ServerUserInfo(id = "user-guest"))
+            coEvery { serverDao.getAll() } returns listOf(homeAdmin, homeGuest)
+
+            assertEquals(homeAdmin, serverManager.findVerifiedRestorableServer("http://homeassistant.local:8123", "user-admin"))
+            assertEquals(homeGuest, serverManager.findVerifiedRestorableServer("http://homeassistant.local:8123", "user-guest"))
+            assertNull(serverManager.findVerifiedRestorableServer("http://homeassistant.local:8123", "different-instance-user"))
+            assertNull(serverManager.findVerifiedRestorableServer("http://homeassistant.local:8123", null))
+        }
+
+        @Test
+        fun `Given all servers when allServers then returns unfiltered DAO rows`() = runTest {
+            val registered = createServer(id = 1, webhookId = "wh1")
+            val unregistered = createServer(id = 2, webhookId = null)
+            coEvery { serverDao.getAll() } returns listOf(registered, unregistered)
+
+            assertEquals(listOf(registered, unregistered), serverManager.allServers())
         }
 
         @Test
@@ -208,9 +244,12 @@ class ServerManagerImplTest {
             serverManager.webSocketRepository(serverId)
             serverManager.prepareServerForRestoration(serverId)
 
-            coVerify { webSocketRepo.shutdown() }
-            coVerify { localStorage.remove("active_server") }
-            coVerify { sensorRepository.resetRegistrationForServer(serverId) }
+            coVerifyOrder {
+                webSocketRepo.shutdown()
+                localStorage.remove("active_server")
+                sensorRepository.resetRegistrationForServer(serverId)
+                serverDao.update(any<Server>())
+            }
             coVerify(exactly = 0) { serverDao.delete(any<Int>()) }
 
             val updated = updatedSlot.captured
@@ -388,9 +427,11 @@ class ServerManagerImplTest {
 
         @Test
         fun `Given no active server but servers exist when getServer with SERVER_ID_ACTIVE then returns last registered server`() = runTest {
-            val server = createServer(id = 7)
+            val server = createServer(id = 7, webhookId = "wh7")
+            val unregistered = createServer(id = 9, webhookId = null)
+            val urlLess = createServer(id = 10, externalUrl = "", webhookId = "wh10")
             coEvery { localStorage.getInt("active_server") } returns null
-            coEvery { serverDao.getLastRegisteredServerId() } returns 7
+            coEvery { serverDao.getAll() } returns listOf(server, unregistered, urlLess)
             coEvery { serverDao.get(7) } returns server
 
             val result = serverManager.getServer(SERVER_ID_ACTIVE)
@@ -401,7 +442,7 @@ class ServerManagerImplTest {
         @Test
         fun `Given no active server and no servers when getServer with SERVER_ID_ACTIVE then returns null`() = runTest {
             coEvery { localStorage.getInt("active_server") } returns null
-            coEvery { serverDao.getLastRegisteredServerId() } returns null
+            coEvery { serverDao.getAll() } returns emptyList()
 
             val result = serverManager.getServer(SERVER_ID_ACTIVE)
 

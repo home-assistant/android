@@ -58,6 +58,11 @@ class LaunchViewModelTest {
 
     private lateinit var viewModel: LaunchViewModel
 
+    private fun registeredServerMock(id: Int = 0): Server = mockk(relaxed = true) {
+        every { this@mockk.id } returns id
+        every { connection.isRegistered } returns true
+    }
+
     private fun createViewModel(
         initialDeepLink: LaunchActivity.DeepLink? = null,
         hasLocationTrackingSupport: Boolean = false,
@@ -82,16 +87,15 @@ class LaunchViewModelTest {
     fun `Given active server connected and registered, when network is READY, then navigate to frontend and resync registration`(
         state: NetworkState,
     ) = runTest {
-        val activeServer = mockk<Server>(relaxed = true)
-        val notActiveServer = mockk<Server>(relaxed = true)
+        val activeServer = registeredServerMock(id = 0)
+        val notActiveServer = registeredServerMock(id = 1)
 
         every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
 
-        every { notActiveServer.id } returns 1
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns activeServer
-        coEvery { serverManager.servers() } returns listOf(activeServer, notActiveServer)
-        coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.allServers() } returns listOf(activeServer, notActiveServer)
+        coEvery { serverManager.authenticationRepository(activeServer.id).getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository(notActiveServer.id).getSessionState() } returns SessionState.CONNECTED
         val networkStateFlow = MutableStateFlow(state)
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
 
@@ -112,10 +116,9 @@ class LaunchViewModelTest {
 
     @Test
     fun `Given active server connected and registered, when network is CONNECTING, then do not navigate but continue observing network changes`() = runTest {
-        val server = mockk<Server>(relaxed = true)
+        val server = registeredServerMock()
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
-        coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository(server.id).getSessionState() } returns SessionState.CONNECTED
         val networkStateFlow = MutableStateFlow(NetworkState.CONNECTING)
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
 
@@ -128,10 +131,9 @@ class LaunchViewModelTest {
 
     @Test
     fun `Given active server connected and registered, when network is UNAVAILABLE, then show network unavailable but continue observing network changes`() = runTest {
-        val server = mockk<Server>(relaxed = true)
+        val server = registeredServerMock()
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
-        coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository(server.id).getSessionState() } returns SessionState.CONNECTED
         val networkStateFlow = MutableStateFlow(NetworkState.UNAVAILABLE)
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
 
@@ -144,13 +146,12 @@ class LaunchViewModelTest {
 
     @Test
     fun `Given active server connected and registered, when network is CONNECTING then READY, then navigate to frontend and resync registrations`() = runTest {
-        val server = mockk<Server>(relaxed = true)
+        val server = registeredServerMock()
 
         every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
 
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
-        coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository(server.id).getSessionState() } returns SessionState.CONNECTED
         val networkStateFlow = MutableStateFlow(NetworkState.CONNECTING)
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
 
@@ -196,9 +197,10 @@ class LaunchViewModelTest {
 
     @Test
     fun `Given server not registered, when creating viewModel, then navigate to onboarding`() = runTest {
-        val server = mockk<Server>(relaxed = true)
+        val server = mockk<Server>(relaxed = true) {
+            every { connection.isRegistered } returns false
+        }
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
-        coEvery { serverManager.isRegistered() } returns false
 
         createViewModel()
         advanceUntilIdle()
@@ -218,10 +220,9 @@ class LaunchViewModelTest {
 
     @Test
     fun `Given session not connected, when creating viewModel, then navigate to onboarding`() = runTest {
-        val server = mockk<Server>(relaxed = true)
+        val server = registeredServerMock()
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
-        coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.ANONYMOUS
+        coEvery { serverManager.authenticationRepository(server.id).getSessionState() } returns SessionState.ANONYMOUS
 
         createViewModel()
         advanceUntilIdle()
@@ -241,9 +242,9 @@ class LaunchViewModelTest {
 
     @Test
     fun `Given IllegalStateException thrown while getting auth repository, when creating viewModel, then navigate to onboarding`() = runTest {
-        coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns null
-        coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository().getSessionState() } throws IllegalStateException("server not found")
+        val server = registeredServerMock(id = 1)
+        coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
+        coEvery { serverManager.authenticationRepository(server.id).getSessionState() } throws IllegalStateException("server not found")
 
         createViewModel()
         advanceUntilIdle()
@@ -293,7 +294,7 @@ class LaunchViewModelTest {
                 isAdmin = false,
             ),
         )
-        coEvery { serverManager.servers() } returns listOf(anonymousServer, connectedServer)
+        coEvery { serverManager.allServers() } returns listOf(anonymousServer, connectedServer)
         coEvery { serverManager.authenticationRepository(anonymousServer.id).getSessionState() } returns SessionState.ANONYMOUS
         coEvery { serverManager.authenticationRepository(connectedServer.id).getSessionState() } returns SessionState.CONNECTED
 
@@ -303,6 +304,38 @@ class LaunchViewModelTest {
         coVerify { serverManager.prepareServerForRestoration(1) }
         coVerify(exactly = 1) { serverManager.prepareServerForRestoration(any()) }
         coVerify(exactly = 0) { serverManager.removeServer(any()) }
+    }
+
+    @Test
+    fun `Given deep link to preserved unregistered server while another server is connected, when creating viewModel, then navigate to onboarding`() = runTest {
+        val activeServer = registeredServerMock(id = 1)
+        val preservedServer = Server(
+            id = 2,
+            _name = "Cabin",
+            connection = ServerConnectionInfo(externalUrl = "https://cabin.example.com", webhookId = null),
+            session = ServerSessionInfo(),
+            user = ServerUserInfo(),
+        )
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.getServer(1) } returns activeServer
+        coEvery { serverManager.getServer(2) } returns preservedServer
+        coEvery { serverManager.authenticationRepository(1).getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository(2).getSessionState() } returns SessionState.ANONYMOUS
+
+        createViewModel(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 2))
+        advanceUntilIdle()
+
+        assertEquals(
+            LaunchUiState.Ready(
+                OnboardingRoute(
+                    hasLocationTracking = false,
+                    urlToOnboard = null,
+                    hideExistingServers = false,
+                    skipWelcome = false,
+                ),
+            ),
+            viewModel.uiState.value,
+        )
     }
 
     @Test
@@ -379,12 +412,11 @@ class LaunchViewModelTest {
     @Test
     fun `Given initial deep link is NavigateTo when creating viewModel, then navigate to frontend with the server id and path`() = runTest {
         val serverId = 42
-        val server = mockk<Server>(relaxed = true)
+        val server = registeredServerMock(id = serverId)
         every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
 
         coEvery { serverManager.getServer(serverId) } returns server
-        coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository(serverId).getSessionState() } returns SessionState.CONNECTED
         val networkStateFlow = MutableStateFlow(NetworkState.READY_NET_VALIDATED)
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
 
@@ -424,13 +456,12 @@ class LaunchViewModelTest {
 
     @Test
     fun `Given isAutomotive is true, when network is READY, then navigate to automotive route`() = runTest {
-        val server = mockk<Server>(relaxed = true)
+        val server = registeredServerMock()
 
         every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
 
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
-        coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository(server.id).getSessionState() } returns SessionState.CONNECTED
         val networkStateFlow = MutableStateFlow(NetworkState.READY_NET_VALIDATED)
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
 
@@ -445,13 +476,12 @@ class LaunchViewModelTest {
 
     @Test
     fun `Given isAutomotive is true but isFullFlavor is false, when network is READY, then navigate to frontend route`() = runTest {
-        val server = mockk<Server>(relaxed = true)
+        val server = registeredServerMock()
 
         every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
 
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
-        coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository(server.id).getSessionState() } returns SessionState.CONNECTED
         val networkStateFlow = MutableStateFlow(NetworkState.READY_NET_VALIDATED)
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
 
@@ -466,13 +496,12 @@ class LaunchViewModelTest {
 
     @Test
     fun `Given network is UNAVAILABLE then READY, when observing network, then navigate to frontend after recovery`() = runTest {
-        val server = mockk<Server>(relaxed = true)
+        val server = registeredServerMock()
 
         every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
 
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
-        coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository(server.id).getSessionState() } returns SessionState.CONNECTED
         val networkStateFlow = MutableStateFlow(NetworkState.UNAVAILABLE)
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
 
@@ -538,7 +567,7 @@ class LaunchViewModelTest {
             user = ServerUserInfo(id = null, name = null, isOwner = false, isAdmin = false),
         )
 
-        coEvery { serverManager.servers() } returns listOf(connectedServer1, connectedServer2)
+        coEvery { serverManager.allServers() } returns listOf(connectedServer1, connectedServer2)
         coEvery { serverManager.authenticationRepository(connectedServer1.id).getSessionState() } returns SessionState.CONNECTED
         coEvery { serverManager.authenticationRepository(connectedServer2.id).getSessionState() } returns SessionState.CONNECTED
 
@@ -552,12 +581,11 @@ class LaunchViewModelTest {
     @Test
     fun `Given initial deep link is NavigateTo with null path, when server is connected, then navigate to frontend without path`() = runTest {
         val serverId = 5
-        val server = mockk<Server>(relaxed = true)
+        val server = registeredServerMock(id = serverId)
         every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
 
         coEvery { serverManager.getServer(serverId) } returns server
-        coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository(serverId).getSessionState() } returns SessionState.CONNECTED
         val networkStateFlow = MutableStateFlow(NetworkState.READY_NET_VALIDATED)
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
 

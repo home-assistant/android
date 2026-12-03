@@ -95,12 +95,27 @@ internal class ServerManagerImpl @Inject constructor(
     override val serversFlow: Flow<List<Server>>
         get() = serverDao.getAllFlow().map { servers -> servers.filter { it.connection.isRegistered } }
 
+    override suspend fun allServers(): List<Server> {
+        return serverDao.getAll()
+    }
+
     override suspend fun restorableServers(): List<Server> {
         return serverDao.getAll().filter { !it.connection.isRegistered && it.connection.hasAtLeastOneUrl }
     }
 
     override suspend fun findRestorableServer(url: String): Server? {
-        return restorableServers().firstOrNull { it.connection.isFrontendUrl(url) }
+        return restorableServers().singleOrNull { it.connection.isFrontendUrl(url) }
+    }
+
+    override suspend fun findVerifiedRestorableServer(url: String, userId: String?, cloudUrl: String?): Server? {
+        if (userId.isNullOrBlank()) return null
+        return restorableServers().singleOrNull { server ->
+            server.user.id == userId &&
+                (
+                    server.connection.isFrontendUrl(url) ||
+                        (cloudUrl != null && server.connection.isFrontendUrl(cloudUrl))
+                    )
+        }
     }
 
     override suspend fun prepareServerForRestoration(id: Int) {
@@ -120,6 +135,9 @@ internal class ServerManagerImpl @Inject constructor(
             server.deviceRegistryId == null &&
             server.session == ServerSessionInfo()
         if (!alreadyScrubbed) {
+            // Reset sensors before clearing webhook_id so an interruption between the two writes
+            // still leaves the server eligible to retry on the next launch.
+            sensorRepository.resetRegistrationForServer(id)
             serverDao.update(
                 server.copy(
                     deviceRegistryId = null,
@@ -131,7 +149,6 @@ internal class ServerManagerImpl @Inject constructor(
                     session = ServerSessionInfo(),
                 ),
             )
-            sensorRepository.resetRegistrationForServer(id)
         }
     }
 
@@ -214,7 +231,7 @@ internal class ServerManagerImpl @Inject constructor(
     private suspend fun getServerIdSanitize(serverId: Int): Int? {
         return if (serverId == SERVER_ID_ACTIVE) {
             localStorage.getInt(PREF_ACTIVE_SERVER)
-                ?: serverDao.getLastRegisteredServerId()
+                ?: servers().maxByOrNull { it.id }?.id
         } else {
             serverId
         }

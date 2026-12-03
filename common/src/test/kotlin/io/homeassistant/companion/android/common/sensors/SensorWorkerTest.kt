@@ -44,7 +44,7 @@ class SensorWorkerTest {
     private val entryPoint = object : SensorWorker.SensorWorkerEntryPoint {
         val serverManager = mockk<ServerManager> {
             coEvery { servers() } returns emptyList()
-            coEvery { restorableServers() } returns emptyList()
+            coEvery { allServers() } returns emptyList()
         }
         val checkLocalNetworkPermission = mockk<CheckLocalNetworkPermissionUseCase> {
             coEvery { this@mockk.invoke() } returns true
@@ -105,11 +105,10 @@ class SensorWorkerTest {
     }
 
     @Test
-    fun `Given registered and restorable servers when doing work then preserves sensors for both`() = runTest {
+    fun `Given registered and restorable servers when doing work then preserves sensors for all servers from one snapshot`() = runTest {
         val registeredServer = mockk<Server> { every { id } returns 1 }
         val restorableServer = mockk<Server> { every { id } returns 2 }
-        coEvery { entryPoint.serverManager.servers() } returns listOf(registeredServer)
-        coEvery { entryPoint.serverManager.restorableServers() } returns listOf(restorableServer)
+        coEvery { entryPoint.serverManager.allServers() } returns listOf(registeredServer, restorableServer)
         isAlreadyInForeground = true
 
         val result = sensorWorker().doWork()

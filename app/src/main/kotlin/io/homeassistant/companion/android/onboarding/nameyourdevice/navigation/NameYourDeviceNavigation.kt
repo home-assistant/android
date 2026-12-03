@@ -24,7 +24,12 @@ internal fun NavController.navigateToNameYourDevice(url: String, authCode: Strin
 
 internal fun NavGraphBuilder.nameYourDeviceScreen(
     onBackClick: () -> Unit,
-    onDeviceNamed: (serverId: Int, hasPlainTextAccess: Boolean, isPubliclyAccessible: Boolean) -> Unit,
+    onDeviceNamed: (
+        serverId: Int,
+        hasPlainTextAccess: Boolean,
+        isPubliclyAccessible: Boolean,
+        isRestored: Boolean,
+    ) -> Unit,
     onShowSnackbar: suspend (message: String, action: String?) -> Boolean,
     onHelpClick: suspend () -> Unit,
 ) {
@@ -50,7 +55,12 @@ internal fun NavGraphBuilder.nameYourDeviceScreen(
 @VisibleForTesting
 internal fun HandleNameYourDeviceNavigationEvents(
     viewModel: NameYourDeviceViewModel,
-    onDeviceNamed: (serverId: Int, hasPlainTextAccess: Boolean, isPubliclyAccessible: Boolean) -> Unit,
+    onDeviceNamed: (
+        serverId: Int,
+        hasPlainTextAccess: Boolean,
+        isPubliclyAccessible: Boolean,
+        isRestored: Boolean,
+    ) -> Unit,
     onShowSnackbar: suspend (message: String, action: String?) -> Boolean,
     onBackClick: () -> Unit,
 ) {
@@ -63,6 +73,7 @@ internal fun HandleNameYourDeviceNavigationEvents(
                     it.serverId,
                     it.hasPlainTextAccess,
                     it.isPubliclyAccessible,
+                    it.isRestored,
                 )
 
                 is NameYourDeviceNavigationEvent.Error -> {

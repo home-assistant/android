@@ -26,16 +26,29 @@ interface ServerManager {
     val serversFlow: Flow<List<Server>>
 
     /**
+     * Returns every [Server] row currently stored, including unregistered servers preserved for
+     * restoration, from a single snapshot. Intended for maintenance and cleanup tasks.
+     */
+    suspend fun allServers(): List<Server>
+
+    /**
      * Returns servers preserved from a backup or previous session whose credentials were cleared
      * and that can be reattached when the user authenticates to them again.
      */
     suspend fun restorableServers(): List<Server>
 
     /**
-     * Finds a preserved, unregistered server matching [url] by origin (external, internal, or
-     * cloud URL), or `null` if none matches.
+     * Finds the unique preserved, unregistered server matching [url] by origin (external, internal,
+     * or cloud URL), or `null` if none or more than one matches.
      */
     suspend fun findRestorableServer(url: String): Server?
+
+    /**
+     * Finds the unique preserved, unregistered server matching both an authenticated [userId] and
+     * either [url] or [cloudUrl] by origin, or `null` if server identity cannot be verified
+     * unambiguously.
+     */
+    suspend fun findVerifiedRestorableServer(url: String, userId: String?, cloudUrl: String? = null): Server?
 
     /**
      * Clears device-specific credentials and registration identifiers from the server with [id]

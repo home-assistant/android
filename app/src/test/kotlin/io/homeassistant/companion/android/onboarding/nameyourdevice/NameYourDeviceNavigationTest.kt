@@ -44,14 +44,16 @@ class NameYourDeviceNavigationTest {
         var serverIdSet: Int? = null
         var hasPlainTextAccessSet: Boolean? = null
         var isPubliclyAccessibleSet: Boolean? = null
+        var isRestoredSet: Boolean? = null
 
         composeTestRule.setContent {
             HandleNameYourDeviceNavigationEvents(
                 viewModel,
-                onDeviceNamed = { serverId, hasPlainTextAccess, isPubliclyAccessible ->
+                onDeviceNamed = { serverId, hasPlainTextAccess, isPubliclyAccessible, isRestored ->
                     serverIdSet = serverId
                     hasPlainTextAccessSet = hasPlainTextAccess
                     isPubliclyAccessibleSet = isPubliclyAccessible
+                    isRestoredSet = isRestored
                 },
                 onShowSnackbar = { message, _ ->
                     true
@@ -60,7 +62,12 @@ class NameYourDeviceNavigationTest {
             )
         }
 
-        val event = NameYourDeviceNavigationEvent.DeviceNameSaved(42, hasPlainTextAccess = true, isPubliclyAccessible = true).apply {
+        val event = NameYourDeviceNavigationEvent.DeviceNameSaved(
+            42,
+            hasPlainTextAccess = true,
+            isPubliclyAccessible = true,
+            isRestored = true,
+        ).apply {
             sharedFlow.emit(this)
         }
 
@@ -69,6 +76,7 @@ class NameYourDeviceNavigationTest {
         assertEquals(event.serverId, serverIdSet)
         assertEquals(event.hasPlainTextAccess, hasPlainTextAccessSet)
         assertEquals(event.isPubliclyAccessible, isPubliclyAccessibleSet)
+        assertEquals(event.isRestored, isRestoredSet)
     }
 
     @Test
@@ -84,7 +92,7 @@ class NameYourDeviceNavigationTest {
         composeTestRule.setContent {
             HandleNameYourDeviceNavigationEvents(
                 viewModel,
-                onDeviceNamed = { _, _, _ -> },
+                onDeviceNamed = { _, _, _, _ -> },
                 onShowSnackbar = { message, _ ->
                     errorMessage = message
                     true

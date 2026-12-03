@@ -190,4 +190,30 @@ internal class NameYourDeviceNavigationTest : BaseOnboardingNavigationTest() {
             )
         }
     }
+
+    @Test
+    fun `Given restored server when device named then onboarding completes directly without overwriting settings`() {
+        every { nameYourDeviceViewModel.onSaveClick() } answers {
+            nameYourDeviceNavigationFlow.emit(
+                NameYourDeviceNavigationEvent.DeviceNameSaved(
+                    serverId = 42,
+                    hasPlainTextAccess = true,
+                    isPubliclyAccessible = false,
+                    isRestored = true,
+                ),
+            )
+        }
+        testNavigation(hasLocationTracking = true) {
+            navController.navigateToNameYourDevice("http://homeassistant.local", "code")
+            assertTrue(navController.currentBackStackEntry?.destination?.hasRoute<NameYourDeviceRoute>() == true)
+
+            onNodeWithText(stringResource(commonR.string.name_your_device_save))
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assertIsEnabled()
+                .performClick()
+
+            assertTrue(onboardingDone)
+        }
+    }
 }
