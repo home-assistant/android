@@ -291,7 +291,19 @@ internal class WebSocketCoreImpl(
     @VisibleForTesting
     suspend fun connect(): Boolean {
         val current = connectedMutex.withLock { connection ?: startConnection() }
-        return current.awaitAuthentication()
+        return when {
+            !current.awaitAuthentication() -> false
+
+            current.openSocket != null -> true
+
+            // Its socket ended but what follows from it is not applied yet, which takes the time to
+            // handle the messages already received: wait for it, then connect again. Only once, so a
+            // server closing every socket it accepts is not hammered
+            else -> {
+                current.job.join()
+                connectedMutex.withLock { connection ?: startConnection() }.awaitAuthentication()
+            }
+        }
     }
 
     @GuardedBy("connectedMutex")
@@ -359,7 +371,7 @@ internal class WebSocketCoreImpl(
         .mapLatest { url ->
             when {
                 running.wasAuthenticated -> {
-                    Timber.w("URL changed or insecure state, disconnecting immediately.")
+                    Timber.w("URL changed or insecure state, disconnecting immediately")
                     ConnectionEnd.UrlChanged
                 }
 
@@ -843,10 +855,10 @@ internal class WebSocketCoreImpl(
             // In this order: a sender is tracked in activeMessages before it stops being counted,
             // the other way around it could be missed by both checks while it moves from one to the other
             if (pendingSends.get() == 0 && activeMessages.isEmpty()) {
-                Timber.i("No more subscriptions, closing connection.")
+                Timber.i("No more subscriptions, closing connection")
                 closeConnection(GOING_AWAY_CLOSE_CODE, "Done listening to subscriptions.")
             } else {
-                Timber.i("Connection still in use, not closing it.")
+                Timber.i("Connection still in use, not closing it")
             }
         }
     }

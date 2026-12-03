@@ -743,6 +743,33 @@ class WebSocketCoreImplTest {
         }
 
         @Test
+        fun `Given a socket closing whose end is not handled yet When sendMessage is invoked Then it is answered on a new connection`() = runTest {
+            // A standard dispatcher of its own: the end of the connection is only handled when asked to
+            val background = TestScope(StandardTestDispatcher())
+            fun runAll() = repeat(5) {
+                background.runCurrent()
+                runCurrent()
+            }
+            setupServer(backgroundScope = background)
+            prepareAuthenticationAnswer()
+            val connected = async { webSocketCore.connect() }
+            runAll()
+            assertTrue(connected.await())
+
+            webSocketListener.onClosing(mockConnection, 1000, "")
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
+
+            mockResultSuccessForId(3)
+            val response = async { webSocketCore.sendMessage(mapOf("type" to "message")) }
+            // The sender asks for the connection before its end is handled
+            runCurrent()
+            runAll()
+
+            assertNotNull(response.await())
+            verify(exactly = 2) { mockOkHttpClient.newWebSocket(any(), any()) }
+        }
+
+        @Test
         fun `Given a disconnection When sendMessage is invoked Then it returns null`() = runTest {
             setupServer()
             prepareAuthenticationAnswer()
@@ -1513,6 +1540,42 @@ class WebSocketCoreImplTest {
         }
 
         @Test
+        fun `Given the connection closed for being idle When a message is sent Then it is answered on a new connection`() = runTest {
+            val background = TestScope(StandardTestDispatcher())
+            fun runAll() = repeat(5) {
+                background.runCurrent()
+                runCurrent()
+            }
+            setupServer(backgroundScope = background)
+            prepareAuthenticationAnswer()
+            val connected = async { webSocketCore.connect() }
+            runAll()
+            assertTrue(connected.await())
+
+            mockResultSuccessForId(2)
+            val collector = launch {
+                webSocketCore.subscribeTo<String>(
+                    "test",
+                    emptyMap(),
+                    reconnectPolicy = SubscriptionReconnectPolicy.Complete,
+                ).collect {}
+            }
+            runAll()
+            mockResultSuccessForId(3)
+            collector.cancel()
+            runAll()
+            verify(exactly = 1) { mockConnection.close(1001, "Done listening to subscriptions.") }
+
+            // The new connection used an ID for its supported_features message
+            mockResultSuccessForId(5)
+            val response = async { webSocketCore.sendMessage(mapOf("type" to "message")) }
+            runAll()
+
+            assertNotNull(response.await())
+            verify(exactly = 2) { mockOkHttpClient.newWebSocket(any(), any()) }
+        }
+
+        @Test
         fun `Given a connection When subscribeTo is invoked Then it emits events`() = runTest {
             setupServer()
             prepareAuthenticationAnswer()
@@ -2019,15 +2082,17 @@ class WebSocketCoreImplTest {
         }
 
         @Test
-        fun `Given a shutdown connection When connect is invoked before onClosed Then it reconnects`() = runTest {
+        fun `Given a shutdown connection When connect is invoked before onClosed Then it reconnects and stays Active after the late onClosed`() = runTest {
             setupServer(backgroundScope = backgroundScope)
             every {
                 mockConnection.close(1001, "Session removed from app.")
             } answers {
+                // The listener of the socket being closed: by the time onClosed comes a new socket has its own
+                val closedListener = webSocketListener
                 backgroundScope.launch {
                     // Simulate queue delay before onClosed is called after close
                     delay(100)
-                    webSocketListener.onClosed(mockConnection, 1001, "Session removed from app.")
+                    closedListener.onClosed(mockConnection, 1001, "Session removed from app.")
                 }
                 true
             }
@@ -2049,6 +2114,18 @@ class WebSocketCoreImplTest {
             advanceUntilIdle()
             // Should connect again
             verify(exactly = 2) { mockOkHttpClient.newWebSocket(any(), any()) }
+            val newListener = webSocketListener
+
+            // The onClosed of the first socket comes now, and must not touch the new connection
+            advanceTimeBy(50)
+            runCurrent()
+            assertEquals(WebSocketState.Active, webSocketCore.getConnectionState())
+            verify(exactly = 2) { mockOkHttpClient.newWebSocket(any(), any()) }
+
+            // Control: the same callback on the listener of the new socket does end the connection
+            newListener.onClosed(mockConnection, 1001, "Session removed from app.")
+            runCurrent()
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
         }
 
         @Test
