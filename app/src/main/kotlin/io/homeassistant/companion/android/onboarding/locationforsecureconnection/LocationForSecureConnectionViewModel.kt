@@ -41,14 +41,8 @@ class LocationForSecureConnectionViewModel @AssistedInject constructor(
 
     suspend fun allowInsecureConnection(allowInsecureConnection: Boolean) {
         try {
-            getServer()?.let { server ->
-                serverManager.updateServer(
-                    server.copy(
-                        connection = server.connection.copy(
-                            allowInsecureConnection = allowInsecureConnection,
-                        ),
-                    ),
-                )
+            serverManager.updateServer(serverId) {
+                connection { this.allowInsecureConnection = allowInsecureConnection }
             }
         } catch (e: CancellationException) {
             throw e
