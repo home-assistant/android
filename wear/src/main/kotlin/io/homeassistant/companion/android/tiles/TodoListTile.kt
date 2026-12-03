@@ -53,6 +53,11 @@ private const val MAX_VISIBLE_ITEMS = 4
 private const val ITEM_PADDING_DP = 3f
 private const val CLICK_COMPLETE_PREFIX = "complete:"
 private const val CLICK_ID_SEPARATOR = ':'
+
+// A tap id is the rendering, the list and the item key, in this order
+private const val TAP_ID_PARTS = 3
+private const val TAP_ID_LIST_INDEX = 1
+private const val TAP_ID_KEY_INDEX = 2
 private const val CLICK_OPEN_LIST = "open_list"
 
 // The last tap each tile acted on. The tile can be asked again with the same last tap, for example when it refreshes
@@ -150,11 +155,14 @@ class TodoListTile : TileService() {
         entityId: String,
         lastId: String,
     ): Timeline = try {
-        // The id is made of the prefix, the id of the rendering the item was on, and the key of the item
+        // The id is made of the prefix, the id of the rendering, the list the item was rendered for and its key
         if (lastId.startsWith(CLICK_COMPLETE_PREFIX) && handledTaps[requestParams.tileId] != lastId) {
-            val key = lastId.removePrefix(CLICK_COMPLETE_PREFIX).substringAfter(CLICK_ID_SEPARATOR)
-            todoRepository.setCompleted(entityId, key, completed = true)
-            // Only a tap that was done counts as handled, one that failed is tried again when it is asked again
+            val parts = lastId.removePrefix(CLICK_COMPLETE_PREFIX).split(CLICK_ID_SEPARATOR, limit = TAP_ID_PARTS)
+            // A tap on a rendering of another list, the tile was set to another one since, completes nothing
+            if (parts.size == TAP_ID_PARTS && parts[TAP_ID_LIST_INDEX] == entityId) {
+                todoRepository.setCompleted(entityId, parts[TAP_ID_KEY_INDEX], completed = true)
+            }
+            // Only a tap that was dealt with counts as handled, one that failed is tried again when asked again
             handledTaps[requestParams.tileId] = lastId
         }
         // A tile has to answer within seconds, what is kept on the device shows when the server is too slow
@@ -263,11 +271,11 @@ class TodoListTile : TileService() {
     }
 }
 
-private fun itemRow(item: TodoItem, renderId: Long): LayoutElementBuilders.Text {
+private fun itemRow(item: TodoItem, entityId: String, renderId: Long): LayoutElementBuilders.Text {
     val key = item.uid ?: item.summary
     val modifiers = if (key != null) {
         clickModifiers(
-            "$CLICK_COMPLETE_PREFIX$renderId$CLICK_ID_SEPARATOR$key",
+            "$CLICK_COMPLETE_PREFIX$renderId$CLICK_ID_SEPARATOR$entityId$CLICK_ID_SEPARATOR$key",
             ActionBuilders.LoadAction.Builder().build(),
             paddingDp = ITEM_PADDING_DP,
         )
@@ -342,7 +350,7 @@ internal fun todoListTimeline(
                 .build(),
         )
     }
-    items.take(MAX_VISIBLE_ITEMS).forEach { column.addContent(itemRow(it, renderId)) }
+    items.take(MAX_VISIBLE_ITEMS).forEach { column.addContent(itemRow(it, entityId, renderId)) }
     if (items.size > MAX_VISIBLE_ITEMS) {
         column.addContent(
             LayoutElementBuilders.Text.Builder()

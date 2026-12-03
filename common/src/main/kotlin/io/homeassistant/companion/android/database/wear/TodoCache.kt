@@ -61,7 +61,7 @@ data class PendingTodoOperation(
     val serverId: Int,
     @ColumnInfo(name = "entity_id")
     val entityId: String,
-    /** One of [TYPE_SET_STATUS], [TYPE_REMOVE] and [TYPE_CLEAR_COMPLETED] */
+    /** One of [TYPE_SET_STATUS] and [TYPE_REMOVE] */
     @ColumnInfo(name = "type")
     val type: String,
     /** What identifies the item for the server: its uid, or its summary when it has none */
@@ -77,6 +77,5 @@ data class PendingTodoOperation(
     companion object {
         const val TYPE_SET_STATUS = "set_status"
         const val TYPE_REMOVE = "remove"
-        const val TYPE_CLEAR_COMPLETED = "clear_completed"
     }
 }

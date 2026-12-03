@@ -185,6 +185,19 @@ class TodoSynchronizerTest {
     }
 
     @Test
+    fun `Given the cache of the server is removed after the check when replacing the items then the answer is not kept`() = runTest {
+        coEvery { webSocket.getTodos(LIST) } coAnswers {
+            dao.serverExists = false
+            serverItems(TodoItem("1", "Milk", TodoItem.NEEDS_ACTION_STATUS))
+        }
+
+        synchronizer.refresh(LIST)
+
+        assertTrue(dao.getItems(SERVER_ID, LIST).isEmpty())
+        assertTrue(dao.getLists(SERVER_ID).isEmpty())
+    }
+
+    @Test
     fun `Given the server is removed while a list is loaded when refreshing then the answer is not kept`() = runTest {
         coEvery { webSocket.getTodos(LIST) } coAnswers {
             coEvery { serverManager.getServer(SERVER_ID) } returns null

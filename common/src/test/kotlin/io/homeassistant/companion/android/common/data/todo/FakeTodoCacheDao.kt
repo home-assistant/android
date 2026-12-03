@@ -64,6 +64,11 @@ class FakeTodoCacheDao : TodoCacheDao {
         items.value = items.value.filterNot { it.matches(serverId, entityId) && it.status == status }
     }
 
+    /** Whether the server of the cache is still there, a test sets it to false to remove the server. */
+    var serverExists = true
+
+    override suspend fun countServers(serverId: Int): Int = if (serverExists) 1 else 0
+
     override suspend fun clearItemsOfServer(serverId: Int) {
         items.value = items.value.filterNot { it.serverId == serverId }
     }

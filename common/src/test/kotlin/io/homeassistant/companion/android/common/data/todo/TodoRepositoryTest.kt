@@ -69,13 +69,36 @@ class TodoRepositoryTest {
     }
 
     @Test
-    fun `Given kept items when the server gives no lists at all then the items are kept`() = runTest {
+    fun `Given kept lists and items when the server gives no lists at all then both are kept`() = runTest {
         repository.saveLists(mapOf(LIST to "Groceries"))
         givenCachedItems(cachedItem("1", "Milk"))
 
         repository.saveLists(emptyMap())
 
         assertEquals(1, repository.getItems(LIST).size)
+        assertEquals("Groceries", repository.listName(LIST))
+    }
+
+    @Test
+    fun `Given the server was removed when saving its lists then nothing is kept`() = runTest {
+        dao.serverExists = false
+
+        repository.saveLists(mapOf(LIST to "Groceries"))
+
+        assertEquals(null, repository.listName(LIST))
+    }
+
+    @Test
+    fun `Given several ticked items when clearing then a removal of each by its key is queued and no list-wide clear`() = runTest {
+        givenCachedItems(
+            cachedItem("1", "Milk", status = TodoItem.COMPLETED_STATUS),
+            cachedItem("2", "Bread", status = TodoItem.COMPLETED_STATUS, order = 1),
+        )
+
+        repository.clearCompleted(LIST)
+
+        assertEquals(listOf("1", "2"), dao.getOperations().map { it.itemKey })
+        assertTrue(dao.getOperations().all { it.type == PendingTodoOperation.TYPE_REMOVE })
     }
 
     @Test
@@ -115,7 +138,7 @@ class TodoRepositoryTest {
         assertEquals(
             listOf(
                 PendingTodoOperation.TYPE_SET_STATUS,
-                PendingTodoOperation.TYPE_CLEAR_COMPLETED,
+                PendingTodoOperation.TYPE_REMOVE,
                 PendingTodoOperation.TYPE_SET_STATUS,
             ),
             dao.getOperations().map { it.type },
@@ -153,7 +176,7 @@ class TodoRepositoryTest {
     }
 
     @Test
-    fun `Given ticked items when clearing the completed ones then they hide and one removal is queued`() = runTest {
+    fun `Given ticked items when clearing the completed ones then they hide and a removal of each is queued`() = runTest {
         givenCachedItems(
             cachedItem("1", "Milk"),
             cachedItem("3", "Eggs", status = TodoItem.COMPLETED_STATUS, order = 1),
@@ -162,7 +185,9 @@ class TodoRepositoryTest {
         repository.clearCompleted(LIST)
 
         assertEquals(listOf("Milk"), repository.getItems(LIST).map { it.summary })
-        assertEquals(PendingTodoOperation.TYPE_CLEAR_COMPLETED, dao.getOperations().single().type)
+        val removal = dao.getOperations().single()
+        assertEquals(PendingTodoOperation.TYPE_REMOVE, removal.type)
+        assertEquals("3", removal.itemKey)
     }
 
     private companion object {

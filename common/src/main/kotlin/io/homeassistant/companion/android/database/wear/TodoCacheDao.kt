@@ -30,6 +30,10 @@ interface TodoCacheDao {
     @Query("SELECT * FROM todo_lists WHERE server_id = :serverId")
     suspend fun getLists(serverId: Int): List<CachedTodoList>
 
+    /** How many servers there are with this id, 0 once it was removed. */
+    @Query("SELECT COUNT(*) FROM servers WHERE id = :serverId")
+    suspend fun countServers(serverId: Int): Int
+
     @Query("SELECT * FROM todo_lists WHERE needs_refresh = 1")
     suspend fun getListsNeedingRefresh(): List<CachedTodoList>
 
@@ -65,16 +69,16 @@ interface TodoCacheDao {
 
     /**
      * Replaces the lists with the ones of the server, a list that stays keeps what is known about its items. The items
-     * of a list the server does not have any more are forgotten, unless the server gave no lists at all, which is more
-     * likely a partial answer. The queued changes of such a list stay, so a change the user made is never lost to an
-     * answer that was incomplete: the server refuses it if the list is really gone.
+     * of a list the server does not have any more are forgotten. The queued changes of such a list stay, so a change
+     * the user made is never lost to an answer that was incomplete: the server refuses it if the list is really gone.
+     * Nothing changes when the server gave no lists at all, which is more likely a partial answer, or when the server
+     * was removed meanwhile, as this would bring back what was removed with it.
      */
     @Transaction
     suspend fun replaceLists(serverId: Int, lists: List<CachedTodoList>) {
+        if (lists.isEmpty() || countServers(serverId) == 0) return
         val known = getLists(serverId).associateBy { it.entityId }
-        if (lists.isNotEmpty()) {
-            (known.keys - lists.map { it.entityId }.toSet()).forEach { entityId -> clearItems(serverId, entityId) }
-        }
+        (known.keys - lists.map { it.entityId }.toSet()).forEach { entityId -> clearItems(serverId, entityId) }
         clearLists(serverId)
         addLists(
             lists.map { list ->
@@ -91,6 +95,8 @@ interface TodoCacheDao {
     /** Notes that a queued change of the list left the queue, the list must be loaded again from the server. */
     @Transaction
     suspend fun recordDelivery(serverId: Int, entityId: String, rejected: Boolean) {
+        // Nothing is noted for a server that was removed, or its cache would come back
+        if (countServers(serverId) == 0) return
         // A refused change of a list the saved lists do not have is one of a list the server dropped, noting it would
         // bring the list back under its id. A change that was sent is always noted, the list can be a new one.
         val knownLists = getLists(serverId)
@@ -194,7 +200,8 @@ interface TodoCacheDao {
         items: List<CachedTodoItem>,
         listName: String,
     ): Boolean {
-        if (countOperations(serverId, entityId) > 0) return false
+        // The server can have been removed while the answer was on its way, it must not bring its cache back
+        if (countServers(serverId) == 0 || countOperations(serverId, entityId) > 0) return false
         clearItems(serverId, entityId)
         addItems(items)
         addListIfMissing(CachedTodoList(serverId, entityId, listName))
@@ -235,16 +242,23 @@ interface TodoCacheDao {
         )
     }
 
-    /** Hides the items with [completedStatus] and queues removing them. */
+    /**
+     * Hides the items with [completedStatus] and queues removing each of them. The server's own way to clear a list
+     * of its completed items is not used, as it would also remove an item that was completed on another device.
+     */
     @Transaction
     suspend fun deleteCompleted(serverId: Int, entityId: String, completedStatus: String) {
+        val completed = getItems(serverId, entityId).filter { it.status == completedStatus }
         removeItemsWithStatus(serverId, entityId, completedStatus)
-        addOperation(
-            PendingTodoOperation(
-                serverId = serverId,
-                entityId = entityId,
-                type = PendingTodoOperation.TYPE_CLEAR_COMPLETED,
-            ),
-        )
+        completed.forEach { item ->
+            addOperation(
+                PendingTodoOperation(
+                    serverId = serverId,
+                    entityId = entityId,
+                    type = PendingTodoOperation.TYPE_REMOVE,
+                    itemKey = item.uid ?: item.summary,
+                ),
+            )
+        }
     }
 }

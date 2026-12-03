@@ -34,7 +34,6 @@ import timber.log.Timber
 
 private const val ADD_ITEM_ACTION = "add_item"
 private const val REMOVE_ITEM_ACTION = "remove_item"
-private const val REMOVE_COMPLETED_ACTION = "remove_completed_items"
 private const val KEY_ENTITY_ID = "entity_id"
 private const val KEY_ITEM = "item"
 private const val SYNC_WORK_NAME = "todo_sync"
@@ -286,11 +285,6 @@ class TodoSynchronizer @Inject constructor(
         val entityData = mapOf(KEY_ENTITY_ID to operation.entityId)
         val itemKey = operation.itemKey
         return when {
-            operation.type == PendingTodoOperation.TYPE_CLEAR_COMPLETED -> {
-                serverManager.integrationRepository(operation.serverId)
-                    .callAction(TODO_DOMAIN, REMOVE_COMPLETED_ACTION, entityData)
-                true
-            }
             // Nothing to send for an item without key
             itemKey == null -> true
             operation.type == PendingTodoOperation.TYPE_REMOVE -> {

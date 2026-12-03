@@ -9,11 +9,13 @@ import io.homeassistant.companion.android.database.wear.CachedTodoList
 import io.homeassistant.companion.android.database.wear.TodoCacheDao
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 /** The id of the active server, null when there is none. */
 internal suspend fun ServerManager.activeServerId(): Int? = getServer()?.id
@@ -37,6 +39,9 @@ class TodoRepository @Inject constructor(
 ) {
 
     private fun observeActiveServerId() = serverManager.observeActiveServerId()
+
+    // The change is saved already, so planning its sending must not be cut short with the screen that made it
+    private suspend fun planSending() = withContext(NonCancellable) { syncScheduler.scheduleForChange() }
 
     /** The to-do lists the server had when it was last reachable. */
     fun observeLists(): Flow<List<CachedTodoList>> = observeActiveServerId()
@@ -85,20 +90,20 @@ class TodoRepository @Inject constructor(
         val serverId = serverManager.activeServerId() ?: return
         val status = if (completed) TodoItem.COMPLETED_STATUS else TodoItem.NEEDS_ACTION_STATUS
         dao.changeStatus(serverId, entityId, itemKey, status)
-        syncScheduler.scheduleForChange()
+        planSending()
     }
 
     /** Removes the item identified by [itemKey], its uid or its summary when it has none. */
     suspend fun removeItem(entityId: String, itemKey: String) {
         val serverId = serverManager.activeServerId() ?: return
         dao.deleteItem(serverId, entityId, itemKey)
-        syncScheduler.scheduleForChange()
+        planSending()
     }
 
     /** Removes the items that are ticked. */
     suspend fun clearCompleted(entityId: String) {
         val serverId = serverManager.activeServerId() ?: return
         dao.deleteCompleted(serverId, entityId, TodoItem.COMPLETED_STATUS)
-        syncScheduler.scheduleForChange()
+        planSending()
     }
 }
