@@ -1,7 +1,6 @@
 package io.homeassistant.companion.android.common.data.websocket.impl
 
 import io.homeassistant.companion.android.common.data.HomeAssistantVersion
-import io.homeassistant.companion.android.common.data.authentication.AuthorizationException
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AuthInvalidSocketResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AuthOkSocketResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.SocketResponse
@@ -37,6 +36,9 @@ private val AUTHENTICATION_TIMEOUT = 30.seconds
 private const val CLOSE_CODE_NORMAL = 1000
 
 internal class AuthenticationTimeoutException : IOException("Authentication timed out")
+
+/** The server answered the authentication with `auth_invalid`: it does not accept the access token. */
+internal class AuthenticationRejectedException : IOException("Authentication rejected by the server")
 
 /** What a single socket reports while it is alive. Its end is the end of the flow. */
 internal sealed interface SocketEvent {
@@ -167,7 +169,7 @@ internal fun OkHttpClient.openWebSocket(request: Request): Flow<SocketEvent> = c
  * Emits at most one [AuthenticatedSocket]. The socket lives for as long as the collector's block
  * for that emission runs: when the block returns or is cancelled, the socket is cancelled unless
  * it is being closed.
- * Fails with [AuthorizationException] when the token is rejected, [AuthenticationTimeoutException]
+ * Fails with [AuthenticationRejectedException] when the token is rejected, [AuthenticationTimeoutException]
  * when the server does not answer in time, or the socket's own failure.
  */
 internal fun Flow<SocketEvent>.authenticated(accessToken: String): Flow<AuthenticatedSocket> = flow {
@@ -199,7 +201,7 @@ private suspend fun authenticate(events: ReceiveChannel<SocketEvent>, accessToke
                     messages = events.receiveAsFlow().filterIsInstance<SocketEvent.Message>().map { it.text },
                 )
 
-                is AuthInvalidSocketResponse -> throw AuthorizationException()
+                is AuthInvalidSocketResponse -> throw AuthenticationRejectedException()
 
                 // auth_required, or anything the server sends before the authentication is done
                 else -> Timber.d("Waiting for the authentication result")

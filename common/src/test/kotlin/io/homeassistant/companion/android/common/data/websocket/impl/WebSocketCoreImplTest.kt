@@ -3,6 +3,7 @@ package io.homeassistant.companion.android.common.data.websocket.impl
 import app.cash.turbine.test
 import app.cash.turbine.turbineScope
 import io.homeassistant.companion.android.common.data.authentication.AuthenticationRepository
+import io.homeassistant.companion.android.common.data.authentication.AuthorizationException
 import io.homeassistant.companion.android.common.data.servers.ServerConnectionStateProvider
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.servers.UrlState
@@ -47,9 +48,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -87,6 +90,7 @@ private const val MANY_EVENTS = 400
 class WebSocketCoreImplTest {
     private lateinit var mockOkHttpClient: OkHttpClient
     private lateinit var mockConnection: WebSocket
+    private lateinit var mockAuthenticationRepository: AuthenticationRepository
     private lateinit var webSocketCore: WebSocketCoreImpl
     private lateinit var webSocketListener: WebSocketListener
 
@@ -109,7 +113,7 @@ class WebSocketCoreImplTest {
     ) {
         mockOkHttpClient = mockk<OkHttpClient>(relaxed = true)
         val mockServerManager = mockk<ServerManager>(relaxed = true)
-        val mockAuthenticationRepository = mockk<AuthenticationRepository>(relaxed = true)
+        mockAuthenticationRepository = mockk<AuthenticationRepository>(relaxed = true)
         val mockConnectionStateProvider = mockk<ServerConnectionStateProvider>(relaxed = true)
 
         val testServerId = 1
@@ -311,6 +315,18 @@ class WebSocketCoreImplTest {
 
             assertFalse(result)
             assertEquals(WebSocketState.Unauthorized, webSocketCore.getConnectionState())
+        }
+
+        @Test
+        fun `Given an access token that cannot be retrieved When connect is invoked Then it returns false and connection state is Inactive`() = runTest {
+            setupServer()
+            // Thrown for a rejected refresh token, but also when the URL or the server is temporarily unavailable
+            coEvery { mockAuthenticationRepository.retrieveAccessToken() } throws AuthorizationException()
+
+            assertFalse(webSocketCore.connect())
+
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
+            verify(exactly = 0) { mockOkHttpClient.newWebSocket(any(), any()) }
         }
 
         @Test
@@ -1451,6 +1467,52 @@ class WebSocketCoreImplTest {
         }
 
         @Test
+        fun `Given the last subscription ended When a message is waiting to be sent Then the connection is kept and the message is answered`() = runTest {
+            // A standard dispatcher of its own: what runs in the background, like the queue sending
+            // the messages, only advances when asked to
+            val background = TestScope(StandardTestDispatcher())
+            fun runAll() = repeat(5) {
+                background.runCurrent()
+                runCurrent()
+            }
+            setupServer(backgroundScope = background)
+            prepareAuthenticationAnswer()
+            val connected = async { webSocketCore.connect() }
+            runAll()
+            assertTrue(connected.await())
+
+            mockResultSuccessForId(2)
+            val collector = launch {
+                webSocketCore.subscribeTo<String>(
+                    "test",
+                    emptyMap(),
+                    reconnectPolicy = SubscriptionReconnectPolicy.Complete,
+                ).collect {}
+            }
+            runAll()
+            assertEquals(1, webSocketCore.activeMessages.size)
+
+            // The unsubscribe is sent and answered, but its sender has not seen the answer yet
+            mockResultSuccessForId(3)
+            collector.cancel()
+            runCurrent()
+            background.runCurrent()
+            assertEquals(1, webSocketCore.activeMessages.size)
+
+            // A message arrives: by the time the idle close runs it is connected, but still in the queue
+            mockResultSuccessForId(4)
+            val response = async { webSocketCore.sendMessage(mapOf("type" to "message")) }
+            runCurrent()
+            assertTrue(webSocketCore.activeMessages.isEmpty())
+            verify(exactly = 0) { mockConnection.send(match<String> { it.contains(""""type":"message"""") }) }
+
+            runAll()
+            assertNotNull(response.await())
+            verify(exactly = 0) { mockConnection.close(any(), any()) }
+            verify(exactly = 1) { mockOkHttpClient.newWebSocket(any(), any()) }
+        }
+
+        @Test
         fun `Given a connection When subscribeTo is invoked Then it emits events`() = runTest {
             setupServer()
             prepareAuthenticationAnswer()
@@ -2139,6 +2201,38 @@ class WebSocketCoreImplTest {
                 // Clean up
                 closeConnection()
                 advanceUntilIdle()
+            }
+        }
+
+        @Test
+        fun `Given an Active subscription When observing the URL fails Then it reconnects`() = runTest {
+            val urlFailure = CompletableDeferred<Unit>()
+            val urls = flow {
+                emit(UrlState.HasUrl("https://io.ha".toHttpUrlOrNull()?.toUrl()))
+                urlFailure.await()
+                throw IllegalStateException("Unable to observe the URL")
+            }
+            setupServer(backgroundScope = backgroundScope, urlFlow = urls)
+            prepareAuthenticationAnswer()
+            assertTrue(webSocketCore.connect())
+
+            mockResultSuccessForId(2)
+            webSocketCore.subscribeTo<StateChangedEvent>(
+                SUBSCRIBE_TYPE_SUBSCRIBE_EVENTS,
+                mapOf("event_type" to "state_changed"),
+            ).test {
+                establishSubscription()
+
+                urlFailure.complete(Unit)
+                runCurrent()
+                assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
+                verify(exactly = 1) { mockOkHttpClient.newWebSocket(any(), any()) }
+
+                advanceTimeBy(11.seconds)
+                runCurrent()
+                verify(exactly = 2) { mockOkHttpClient.newWebSocket(any(), any()) }
+
+                cancelAndIgnoreRemainingEvents()
             }
         }
 

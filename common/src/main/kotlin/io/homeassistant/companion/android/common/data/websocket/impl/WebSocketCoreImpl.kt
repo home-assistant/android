@@ -4,7 +4,6 @@ import androidx.annotation.GuardedBy
 import androidx.annotation.VisibleForTesting
 import io.homeassistant.companion.android.common.data.HomeAssistantApis.Companion.USER_AGENT
 import io.homeassistant.companion.android.common.data.HomeAssistantApis.Companion.USER_AGENT_STRING
-import io.homeassistant.companion.android.common.data.authentication.AuthorizationException
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.servers.UrlState
 import io.homeassistant.companion.android.common.data.websocket.HAWebSocketException
@@ -337,6 +336,11 @@ internal class WebSocketCoreImpl(
         var end: ConnectionEnd = ConnectionEnd.Cancelled
         try {
             end = serveOnLatestUrl(running)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e(e, "Unable to observe the URL of the server")
+            end = ConnectionEnd.Failed
         } finally {
             withContext(NonCancellable) { onConnectionEnded(running, end) }
         }
@@ -384,10 +388,11 @@ internal class WebSocketCoreImpl(
             ConnectionEnd.SocketClosed
         } catch (e: CancellationException) {
             throw e
-        } catch (e: AuthorizationException) {
+        } catch (e: AuthenticationRejectedException) {
             Timber.e(e, "Unable to authenticate")
             ConnectionEnd.AuthInvalid
         } catch (e: Exception) {
+            // Includes a token that could not be retrieved: unlike a rejection by the server, it can be temporary
             Timber.e(e, "Connection failed")
             ConnectionEnd.Failed
         }
@@ -835,7 +840,9 @@ internal class WebSocketCoreImpl(
      */
     private fun closeIfIdle() = wsScope.launch {
         connectedMutex.withLock {
-            if (activeMessages.isEmpty() && pendingSends.get() == 0) {
+            // In this order: a sender is tracked in activeMessages before it stops being counted,
+            // the other way around it could be missed by both checks while it moves from one to the other
+            if (pendingSends.get() == 0 && activeMessages.isEmpty()) {
                 Timber.i("No more subscriptions, closing connection.")
                 closeConnection(GOING_AWAY_CLOSE_CODE, "Done listening to subscriptions.")
             } else {
@@ -1257,7 +1264,7 @@ private sealed interface ConnectionEnd {
     /** The socket was closed by the server. */
     data object SocketClosed : ConnectionEnd
 
-    /** The socket could not be created, failed, or its authentication got no answer. */
+    /** The access token could not be retrieved, or the socket could not be created, failed, or its authentication got no answer. */
     data object Failed : ConnectionEnd
 
     /** The job of the connection was cancelled, by [WebSocketCoreImpl] closing it or with its scope. */
