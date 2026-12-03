@@ -72,6 +72,7 @@ import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.servers.UrlState
+import io.homeassistant.companion.android.common.modes.HomeAssistantModeManager
 import io.homeassistant.companion.android.common.notifications.DeviceCommandData
 import io.homeassistant.companion.android.common.notifications.NotificationData
 import io.homeassistant.companion.android.common.notifications.clearNotification
@@ -153,6 +154,35 @@ import okhttp3.Request
 import okio.sink
 import timber.log.Timber
 
+// The `command_dnd` values for the Home Assistant mode, see HomeAssistantModeManager
+private const val DND_MODE_ON = "mode_on"
+private const val DND_MODE_OFF = "mode_off"
+private val DND_MODE_COMMANDS = listOf(DND_MODE_ON, DND_MODE_OFF)
+
+/**
+ * Turns the Home Assistant mode on for [DND_MODE_ON] and off for [DND_MODE_OFF].
+ * Logs when the mode did not change, for example because the user did not add it. Unlike the other `command_dnd`
+ * values, this never asks for a missing Do Not Disturb access: the user opts in to the mode with its setting in the
+ * app, which asks for the access, and a command sent to several devices must not bother the ones that did not.
+ */
+private suspend fun applyHomeAssistantModeCommand(
+    command: String?,
+    homeAssistantModeManager: HomeAssistantModeManager,
+) {
+    val result = homeAssistantModeManager.setActive(command == DND_MODE_ON)
+    when (result) {
+        HomeAssistantModeManager.ChangeResult.Applied -> Unit
+        // Expected where the user did not add the mode, or turned it off in Android
+        HomeAssistantModeManager.ChangeResult.NotAdded,
+        HomeAssistantModeManager.ChangeResult.NoAccess,
+        HomeAssistantModeManager.ChangeResult.DisabledInAndroid,
+        -> Timber.d("The Home Assistant mode did not change for $command: $result")
+        HomeAssistantModeManager.ChangeResult.NotApplied,
+        HomeAssistantModeManager.ChangeResult.Failed,
+        -> Timber.w("The Home Assistant mode did not change for $command: $result")
+    }
+}
+
 class MessagingManager @Inject constructor(
     @ApplicationContext val context: Context,
     private val okHttpClientProvider: SuspendProvider<OkHttpClient>,
@@ -167,6 +197,7 @@ class MessagingManager @Inject constructor(
     private val assistConfigManager: AssistConfigManager,
     private val defaultAssistantManager: DefaultAssistantManager,
     private val bluetoothSensorManager: BluetoothSensorManager,
+    private val homeAssistantModeManager: HomeAssistantModeManager,
     private val clock: Clock,
 ) {
     companion object {
@@ -303,7 +334,7 @@ class MessagingManager @Inject constructor(
             COMMAND_FLASHLIGHT,
             COMMAND_WAKE_WORD_DETECTION,
         )
-        private val DND_COMMANDS = listOf(DND_ALARMS_ONLY, DND_ALL, DND_NONE, DND_PRIORITY_ONLY)
+        private val DND_COMMANDS = listOf(DND_ALARMS_ONLY, DND_ALL, DND_NONE, DND_PRIORITY_ONLY) + DND_MODE_COMMANDS
         private val RM_COMMANDS = listOf(RM_NORMAL, RM_SILENT, RM_VIBRATE)
         private val CHANNEL_VOLUME_STREAM = listOf(
             NotificationData.ALARM_STREAM,
@@ -445,13 +476,17 @@ class MessagingManager @Inject constructor(
                     Timber.d("Processing device command")
                     when (jsonData[NotificationData.MESSAGE]) {
                         COMMAND_DND -> {
-                            if (jsonData[NotificationData.COMMAND] in DND_COMMANDS) {
-                                handleDeviceCommands(jsonData)
-                            } else {
-                                Timber.d(
-                                    "Invalid DND command received, posting notification to device",
+                            val command = jsonData[NotificationData.COMMAND]
+                            when {
+                                // Not a notification on the devices without the mode, when sent to several devices
+                                command in DND_MODE_COMMANDS && !homeAssistantModeManager.isSupported() -> Timber.i(
+                                    "Ignoring $command, this device does not support the Home Assistant mode",
                                 )
-                                sendNotification(jsonData)
+                                command in DND_COMMANDS -> handleDeviceCommands(jsonData)
+                                else -> {
+                                    Timber.d("Invalid DND command received, posting notification to device")
+                                    sendNotification(jsonData)
+                                }
                             }
                         }
 
@@ -729,7 +764,9 @@ class MessagingManager @Inject constructor(
             COMMAND_DND -> {
                 val notificationManager =
                     context.getSystemService<NotificationManager>()
-                if (notificationManager?.isNotificationPolicyAccessGranted == false) {
+                if (command in DND_MODE_COMMANDS) {
+                    applyHomeAssistantModeCommand(command, homeAssistantModeManager)
+                } else if (notificationManager?.isNotificationPolicyAccessGranted == false) {
                     notifyMissingPermission(message, serverId)
                 } else {
                     when (command) {
