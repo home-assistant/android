@@ -83,7 +83,8 @@ class TodoListViewModel @Inject constructor(
     /** Keeps the lists up to date with the ones of the server until cancelled, see [retryLists]. */
     suspend fun observeLists() {
         listsRetry.collectLatest { _ ->
-            _listsStatus.value = ListsStatus.Loading
+            // Lists that are already known stay on the screen while the server is asked again or cannot be reached
+            if (_lists.value.isEmpty()) _listsStatus.value = ListsStatus.Loading
             entitiesForDisplayManager
                 .observeInContext(ServerManager.SERVER_ID_ACTIVE, EntityFilter(domains = setOf(TODO_DOMAIN)))
                 .collect { state ->
@@ -92,7 +93,7 @@ class TodoListViewModel @Inject constructor(
                             _lists.value = state.entities.map { TodoList(it.entityId, it.name) }
                             _listsStatus.value = ListsStatus.Loaded
                         }
-                        EntityDisplayState.Error -> _listsStatus.value = ListsStatus.Error
+                        EntityDisplayState.Error -> if (_lists.value.isEmpty()) _listsStatus.value = ListsStatus.Error
                         EntityDisplayState.Loading -> Unit
                     }
                 }

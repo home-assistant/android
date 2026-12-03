@@ -235,6 +235,20 @@ class TodoListViewModelTest {
     }
 
     @Test
+    fun `Given lists that were loaded when the server cannot be reached later then they stay and no error shows`() = runTest {
+        givenServerListsStates(EntityDisplayState.Loaded(listOf(fakeList("todo.a", "Home"))), EntityDisplayState.Error)
+        val viewModel = createViewModel()
+
+        backgroundScope.launch { viewModel.observeLists() }
+        runCurrent()
+        viewModel.retryLists()
+        runCurrent()
+
+        assertEquals(listOf("Home"), viewModel.lists.value.map { it.name })
+        assertEquals(TodoListViewModel.ListsStatus.Loaded, viewModel.listsStatus.value)
+    }
+
+    @Test
     fun `Given the server cannot be reached when retrying the lists then they are loaded`() = runTest {
         givenServerListsStates(EntityDisplayState.Error, EntityDisplayState.Loaded(listOf(fakeList("todo.a", "Home"))))
         val viewModel = createViewModel()
