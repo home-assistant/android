@@ -114,6 +114,9 @@ private val DELAY_BEFORE_RECONNECT = 10.seconds
 /** Upper bound for the backoff between reconnection attempts while the server stays unreachable. */
 private val MAX_DELAY_BEFORE_RECONNECT = 2.minutes
 
+/** Close code sent back when the server closes the connection (normal closure, RFC 6455 section 7.4.1). */
+private const val CLOSE_CODE_NORMAL = 1000
+
 /**
  * Implementation of the [WebSocketCore] interface for managing WebSocket connections to a Home Assistant server.
  *
@@ -797,6 +800,7 @@ internal class WebSocketCoreImpl(
 
     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
         Timber.d("Websocket: onClosing code: $code, reason: $reason")
+        webSocket.close(CLOSE_CODE_NORMAL, null)
         if (isStaleConnection(webSocket)) {
             Timber.w("Ignoring onClosing from stale connection")
             return
