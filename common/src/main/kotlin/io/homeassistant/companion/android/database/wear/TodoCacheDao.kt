@@ -91,6 +91,10 @@ interface TodoCacheDao {
     /** Notes that a queued change of the list left the queue, the list must be loaded again from the server. */
     @Transaction
     suspend fun recordDelivery(serverId: Int, entityId: String, rejected: Boolean) {
+        // A list the server dropped is not noted, it would come back as a list named by its id. Nothing is known
+        // about the lists of the server before they were saved, then the list is noted as it is.
+        val knownLists = getLists(serverId)
+        if (knownLists.isNotEmpty() && knownLists.none { it.entityId == entityId }) return
         addListIfMissing(CachedTodoList(serverId, entityId, entityId))
         markNeedsRefresh(serverId, entityId)
         if (rejected) addRejectedChanges(serverId, entityId, 1)

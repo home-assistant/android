@@ -170,6 +170,51 @@ class TodoSynchronizerTest {
     }
 
     @Test
+    fun `Given nothing is waiting when deciding about the background work then it is not tried again`() {
+        assertFalse(shouldTryAgain(isWorkWaiting = false, hasQueuedChanges = false, runAttemptCount = 0))
+    }
+
+    @Test
+    fun `Given a queued change when deciding about the background work then it is tried again however often it ran`() {
+        assertTrue(shouldTryAgain(isWorkWaiting = true, hasQueuedChanges = true, runAttemptCount = 100))
+    }
+
+    @Test
+    fun `Given only a list to load when deciding about the background work then it is tried again up to the limit`() {
+        assertTrue(shouldTryAgain(isWorkWaiting = true, hasQueuedChanges = false, runAttemptCount = MAX_REFRESH_ATTEMPTS - 1))
+        assertFalse(shouldTryAgain(isWorkWaiting = true, hasQueuedChanges = false, runAttemptCount = MAX_REFRESH_ATTEMPTS))
+    }
+
+    @Test
+    fun `Given a list the server dropped when its change is refused then the list does not come back`() = runTest {
+        coEvery { webSocket.sendPing() } returns true
+        dao.addListIfMissing(CachedTodoList(SERVER_ID, "todo.other", "Other"))
+        givenCachedItem("1", "Milk")
+        repository.setCompleted(LIST, "1", completed = true)
+        coEvery { webSocket.updateTodo(any(), any(), any(), any()) } returns false
+
+        repeat(3) { synchronizer.sync() }
+
+        assertTrue(dao.getOperations().isEmpty())
+        assertFalse(dao.getLists(SERVER_ID).any { it.entityId == LIST })
+    }
+
+    @Test
+    fun `Given the server is removed while a change is sent when syncing then nothing is noted for it`() = runTest {
+        givenCachedItem("1", "Milk")
+        repository.setCompleted(LIST, "1", completed = true)
+        coEvery { webSocket.updateTodo(any(), any(), any(), any()) } coAnswers {
+            coEvery { serverManager.getServer(SERVER_ID) } returns null
+            true
+        }
+
+        synchronizer.sync()
+
+        assertTrue(dao.getOperations().isEmpty())
+        assertTrue(dao.getLists(SERVER_ID).isEmpty())
+    }
+
+    @Test
     fun `Given a list that cannot be loaded when syncing in the background then it is waited for but no change is`() = runTest {
         coEvery { webSocket.getTodos(LIST) } returns null
         dao.addListIfMissing(CachedTodoList(SERVER_ID, LIST, LIST))

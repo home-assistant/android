@@ -148,8 +148,9 @@ internal class ServerManagerImpl @Inject constructor(
         settingsDao.delete(id)
         sensorRepository.removeServer(id)
         mediaControlsDao.deleteByServerId(id)
-        todoCacheDao.deleteServer(id)
         serverDao.delete(id)
+        // After the server itself, so a sync that is running finds it gone and does not note anything for it
+        todoCacheDao.deleteServer(id)
     }
 
     override suspend fun authenticationRepository(serverId: Int): AuthenticationRepository {

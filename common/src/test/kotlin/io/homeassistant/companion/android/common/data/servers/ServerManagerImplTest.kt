@@ -365,8 +365,8 @@ class ServerManagerImplTest {
                 settingsDao.delete(serverId)
                 sensorRepository.removeServer(serverId)
                 mediaControlsDao.deleteByServerId(serverId)
-                todoCacheDao.deleteServer(serverId)
                 serverDao.delete(serverId)
+                todoCacheDao.deleteServer(serverId)
             }
         }
 

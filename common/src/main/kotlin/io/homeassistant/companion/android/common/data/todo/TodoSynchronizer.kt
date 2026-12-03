@@ -41,7 +41,7 @@ private const val SYNC_WORK_NAME = "todo_sync"
 private const val MAX_ATTEMPTS = 3
 
 // How often the background work tries again to load a list, when no change is waiting to be sent
-private const val MAX_REFRESH_ATTEMPTS = 5
+internal const val MAX_REFRESH_ATTEMPTS = 5
 
 /** Plans another try to send the changes of the to-do lists once the device is online. */
 class TodoSyncScheduler @Inject constructor(@ApplicationContext private val context: Context) {
@@ -74,10 +74,17 @@ class TodoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
     override suspend fun doWork(): Result {
         val synchronizer = EntryPoints.get(applicationContext, TodoSyncWorkerEntryPoint::class.java).todoSynchronizer()
         val isWorkWaiting = synchronizer.syncAndRefresh()
-        val tryAgain = isWorkWaiting && (synchronizer.hasQueuedChanges() || runAttemptCount < MAX_REFRESH_ATTEMPTS)
+        val tryAgain = shouldTryAgain(isWorkWaiting, synchronizer.hasQueuedChanges(), runAttemptCount)
         return if (tryAgain) Result.retry() else Result.success()
     }
 }
+
+/**
+ * Whether the background work is tried again: always while a change is queued, and for a list that only has to be
+ * loaded again until it was run [MAX_REFRESH_ATTEMPTS] times, as such a list may never be loadable.
+ */
+internal fun shouldTryAgain(isWorkWaiting: Boolean, hasQueuedChanges: Boolean, runAttemptCount: Int): Boolean =
+    isWorkWaiting && (hasQueuedChanges || runAttemptCount < MAX_REFRESH_ATTEMPTS)
 
 /** What [TodoSynchronizer.sync] did, [rejected] counts the changes the server answered it does not accept. */
 data class TodoSyncResult(val hasPending: Boolean, val rejected: Int = 0)
@@ -117,10 +124,12 @@ class TodoSynchronizer @Inject constructor(
         var rejected = 0
         var blocked = false
         for (operation in operations) {
-            val delivery = deliver(operation)
+            val delivered = deliver(operation)
             // Once the server has the change it must also leave the queue, or a cut short sync sends it twice
             withContext(NonCancellable) {
-                when (delivery) {
+                // A server removed meanwhile gets nothing noted, or the cache of the removed server would come back
+                val serverGone = delivered != Delivery.BLOCKED && serverManager.getServer(operation.serverId) == null
+                when (if (serverGone) Delivery.DROPPED else delivered) {
                     Delivery.SENT ->
                         dao.finishOperation(operation.id, operation.serverId, operation.entityId, rejected = false)
                     Delivery.DROPPED -> dao.removeOperation(operation.id)
