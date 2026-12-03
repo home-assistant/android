@@ -148,7 +148,7 @@ class WakeWordListener(
         var cooldownChunksRemaining = 0
 
         try {
-            voiceAudioRecorder.audioData().collect { buffer ->
+            voiceAudioRecorder.audioData.collect { buffer ->
                 if (cooldownChunksRemaining > 0) {
                     cooldownChunksRemaining--
                 } else {
@@ -159,7 +159,7 @@ class WakeWordListener(
                 }
             }
         } catch (e: VoiceRecordingException) {
-            Timber.e(e, "Recording failed, stopping wake word detection")
+            Timber.e(e, "Failed to record audio for wake word detection")
         }
     }
 

@@ -40,7 +40,7 @@ class WakeWordListenerTest {
         microWakeWord = mockk(relaxed = true)
         audioFlow = MutableSharedFlow()
         voiceAudioRecorder = mockk {
-            coEvery { audioData() } returns audioFlow
+            coEvery { audioData } returns audioFlow
         }
     }
 
@@ -142,7 +142,7 @@ class WakeWordListenerTest {
 
         @Test
         fun `Given recording fails then it is not listening anymore and the listener is stopped`() = runTest {
-            coEvery { voiceAudioRecorder.audioData() } returns flow { throw VoiceRecordingException("No microphone") }
+            coEvery { voiceAudioRecorder.audioData } returns flow { throw VoiceRecordingException("No microphone") }
             var stopped = false
             val listener = createListener(onListenerStopped = { stopped = true })
 

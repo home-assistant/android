@@ -53,7 +53,7 @@ class VoiceAudioRecorderTest {
                 sharingScope = backgroundScope,
             )
 
-            val flow = voiceAudioRecorder.audioData()
+            val flow = voiceAudioRecorder.audioData
 
             turbineScope {
                 val turbine1 = flow.testIn(this)
@@ -92,7 +92,7 @@ class VoiceAudioRecorderTest {
             // The default scope runs on the recorder dispatcher, like in production
             val voiceAudioRecorder = VoiceAudioRecorder(audioRecordFactory = { recorder })
 
-            voiceAudioRecorder.audioData().test {
+            voiceAudioRecorder.audioData.test {
                 awaitItem()
                 cancelAndConsumeRemainingEvents()
             }
@@ -114,7 +114,7 @@ class VoiceAudioRecorderTest {
                 sharingScope = backgroundScope,
             )
 
-            val flow = voiceAudioRecorder.audioData()
+            val flow = voiceAudioRecorder.audioData
 
             turbineScope {
                 val turbine = flow.testIn(this)
@@ -156,7 +156,7 @@ class VoiceAudioRecorderTest {
                 },
             )
 
-            val flow = voiceAudioRecorder.audioData()
+            val flow = voiceAudioRecorder.audioData
 
             turbineScope {
                 val turbine = flow.testIn(this)
@@ -186,7 +186,7 @@ class VoiceAudioRecorderTest {
                 sharingScope = backgroundScope,
             )
 
-            val flow = voiceAudioRecorder.audioData()
+            val flow = voiceAudioRecorder.audioData
 
             turbineScope {
                 val turbine = flow.testIn(this)
@@ -234,7 +234,7 @@ class VoiceAudioRecorderTest {
                 sharingScope = backgroundScope,
             )
 
-            val flow = voiceAudioRecorder.audioData()
+            val flow = voiceAudioRecorder.audioData
 
             turbineScope {
                 val turbine = flow.testIn(this)
@@ -258,7 +258,7 @@ class VoiceAudioRecorderTest {
                 audioRecordFactory = { recorders.removeFirst() },
                 sharingScope = backgroundScope,
             )
-            val flow = voiceAudioRecorder.audioData()
+            val flow = voiceAudioRecorder.audioData
 
             flow.test { assertInstanceOf(VoiceRecordingException::class.java, awaitError()) }
             flow.test {
@@ -278,8 +278,8 @@ class VoiceAudioRecorderTest {
                 audioRecordFactory = { recorder },
             )
 
-            val flow1 = voiceAudioRecorder.audioData()
-            val flow2 = voiceAudioRecorder.audioData()
+            val flow1 = voiceAudioRecorder.audioData
+            val flow2 = voiceAudioRecorder.audioData
 
             assertSame(flow1, flow2, "Multiple audioData() calls should return the same shared flow")
         }
@@ -303,7 +303,7 @@ class VoiceAudioRecorderTest {
                 audioRecordFactory = { recorder },
             )
 
-            val flow = voiceAudioRecorder.audioData()
+            val flow = voiceAudioRecorder.audioData
 
             turbineScope {
                 val turbine1 = flow.testIn(this)
@@ -337,7 +337,7 @@ class VoiceAudioRecorderTest {
                 audioRecordFactory = { recorder },
                 sharingScope = backgroundScope,
             )
-            val flow = voiceAudioRecorder.audioData()
+            val flow = voiceAudioRecorder.audioData
 
             // A collector that takes one chunk and then never consumes again
             val stalledCollectorStarted = CompletableDeferred<Unit>()
@@ -425,7 +425,7 @@ class VoiceAudioRecorderTest {
                 audioRecordFactory = { recorder },
             )
 
-            val flow = voiceAudioRecorder.audioData()
+            val flow = voiceAudioRecorder.audioData
 
             turbineScope {
                 val turbine = flow.testIn(this)

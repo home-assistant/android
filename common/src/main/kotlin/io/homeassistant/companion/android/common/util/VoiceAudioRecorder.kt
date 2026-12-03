@@ -110,13 +110,8 @@ class VoiceAudioRecorder(
     private val mutex = Mutex()
     private var currentSession: RecordingSession? = null
 
-    private val sharedAudio: Flow<ShortArray> = flow {
-        val session = mutex.withLock { currentSession ?: startSession().also { currentSession = it } }
-        emitAll(session.audioData)
-    }
-
     /**
-     * Returns a shared flow of audio samples as [ShortArray] chunks.
+     * A shared flow of audio samples as [ShortArray] chunks.
      *
      * The underlying [AudioRecord] read loop runs on [recorderDispatcher] (defaults to
      * [Dispatchers.IO]) because [AudioRecord.read] is a blocking call. Each emission
@@ -129,7 +124,10 @@ class VoiceAudioRecorder(
      * - A collector lagging by more than [SHARED_BUFFER_CHUNKS] loses its oldest chunks
      * - When the recording fails, the collectors fail with a [VoiceRecordingException]
      */
-    fun audioData(): Flow<ShortArray> = sharedAudio
+    val audioData: Flow<ShortArray> = flow {
+        val session = mutex.withLock { currentSession ?: startSession().also { currentSession = it } }
+        emitAll(session.audioData)
+    }
 
     /**
      * Creates a session and the coroutine that records into it while there are subscribers,

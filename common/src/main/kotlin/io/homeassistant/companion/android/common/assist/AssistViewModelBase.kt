@@ -355,7 +355,7 @@ abstract class AssistViewModelBase(
 
         producerJob = viewModelScope.launch(audioDispatcher) {
             beforeRecording()
-            audioStrategy.audioData().catch {
+            audioStrategy.audioData.catch {
                 Timber.e(it, "Error collecting audio data")
                 onError(it)
             }.collect { samples ->
