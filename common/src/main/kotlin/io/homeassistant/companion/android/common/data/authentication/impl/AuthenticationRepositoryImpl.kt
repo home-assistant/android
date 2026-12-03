@@ -10,9 +10,13 @@ import io.homeassistant.companion.android.common.data.servers.firstUrlOrNull
 import io.homeassistant.companion.android.common.util.MapAnySerializer
 import io.homeassistant.companion.android.common.util.kotlinJsonMapper
 import io.homeassistant.companion.android.database.server.Server
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import timber.log.Timber
@@ -29,6 +33,12 @@ class AuthenticationRepositoryImpl internal constructor(
         private const val PREF_BIOMETRIC_ENABLED = "biometric_enabled"
         private const val PREF_BIOMETRIC_HOME_BYPASS_ENABLED = "biometric_home_bypass_enabled"
     }
+
+    /**
+     * Serializes everything that uses or changes the refresh token, so it is never sent twice by
+     * concurrent callers and never revoked while a refresh is in flight.
+     */
+    private val sessionMutex = Mutex()
 
     private suspend fun server(): Server {
         return checkNotNull(serverManager.getServer(serverId)) { "No server found for id $serverId" }
@@ -50,31 +60,35 @@ class AuthenticationRepositoryImpl internal constructor(
 
     override suspend fun retrieveAccessToken(): String {
         ensureValidSession(false)
-        return server().session.accessToken!!
+        return server().session.accessToken ?: throw AuthorizationException()
     }
 
-    override suspend fun revokeSession() {
+    override suspend fun revokeSession() = sessionMutex.withLock { revokeCurrentSession() }
+
+    /** Must be called with [sessionMutex] held. */
+    private suspend fun revokeCurrentSession() {
         val server = server()
         val url = connectionStateProvider().urlFlow().firstUrlOrNull {
             "No URL available to revoke session"
         }?.toHttpUrlOrNull()
-        if (!server.session.isComplete() || url == null) {
+        val refreshToken = server.session.refreshToken
+        if (refreshToken == null || !server.session.isComplete() || url == null) {
             Timber.e("Unable to revoke session.")
             return
         }
         if (server.version?.isAtLeast(2022, 9, 0) == true) {
             authenticationService.revokeToken(
                 url.newBuilder().addPathSegments("auth/revoke").build(),
-                server.session.refreshToken!!,
+                refreshToken,
             )
         } else {
             authenticationService.revokeTokenLegacy(
                 url.newBuilder().addPathSegments(SEGMENT_AUTH_TOKEN).build(),
-                server.session.refreshToken!!,
+                refreshToken,
                 AuthenticationService.REVOKE_ACTION,
             )
         }
-        serverManager.updateServer(serverId) { session { refreshToken = null } }
+        serverManager.updateServer(serverId) { session { this.refreshToken = null } }
     }
 
     override suspend fun deletePreferences() {
@@ -100,18 +114,31 @@ class AuthenticationRepositoryImpl internal constructor(
     }
 
     private suspend fun ensureValidSession(forceRefresh: Boolean = false) {
-        val server = server()
         val url = connectionStateProvider().urlFlow().firstUrlOrNull()?.toHttpUrlOrNull()
-        if (!server.session.isComplete() || server.session.installId != installId || url == null) {
-            Timber.e("Unable to ensure valid session.")
-            throw AuthorizationException()
-        }
+        sessionMutex.withLock {
+            // Read the session with the lock held: a caller that waited for a refresh sees its result.
+            val server = server()
+            val refreshToken = server.session.refreshToken
+            if (refreshToken == null ||
+                !server.session.isComplete() ||
+                server.session.installId != installId ||
+                url == null
+            ) {
+                Timber.e("Unable to ensure valid session.")
+                throw AuthorizationException()
+            }
 
-        if (server.session.isExpired() || forceRefresh) {
-            refreshSessionWithToken(url, server.session.refreshToken!!)
+            if (server.session.isExpired() || forceRefresh) {
+                // A new refresh token only exists in the response, so once the request is sent the
+                // result has to be stored even when the caller is cancelled.
+                withContext(NonCancellable) {
+                    refreshSessionWithToken(url, refreshToken)
+                }
+            }
         }
     }
 
+    /** Must be called with [sessionMutex] held. */
     private suspend fun refreshSessionWithToken(baseUrl: HttpUrl, refreshToken: String) {
         return authenticationService.refreshToken(
             baseUrl.newBuilder().addPathSegments(SEGMENT_AUTH_TOKEN).build(),
@@ -136,7 +163,7 @@ class AuthenticationRepositoryImpl internal constructor(
             } else if (it.code() == 400 &&
                 it.errorBody()?.string()?.contains("invalid_grant") == true
             ) {
-                revokeSession()
+                revokeCurrentSession()
             }
             throw AuthorizationException("Failed to refresh token", it.code(), it.errorBody())
         }

@@ -2,6 +2,8 @@ package io.homeassistant.companion.android.common.data.authentication.impl
 
 import app.cash.turbine.test
 import io.homeassistant.companion.android.common.data.LocalStorage
+import io.homeassistant.companion.android.common.data.authentication.AuthorizationException
+import io.homeassistant.companion.android.common.data.authentication.SessionState
 import io.homeassistant.companion.android.common.data.authentication.impl.entities.Token
 import io.homeassistant.companion.android.common.data.servers.ServerConnectionStateProvider
 import io.homeassistant.companion.android.common.data.servers.ServerManager
@@ -11,23 +13,33 @@ import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.server.ServerConnectionInfo
 import io.homeassistant.companion.android.database.server.ServerSessionInfo
 import io.homeassistant.companion.android.database.server.ServerUserInfo
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.slot
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertNull
 import retrofit2.Response
 
 private const val SERVER_ID = 1
@@ -146,6 +158,80 @@ class AuthenticationRepositoryImplTest {
             )
 
             assertEquals("new-refresh", session.refreshToken)
+        }
+
+        /** Makes [serverManager] keep the session updates, like the real one. */
+        private fun storeServerUpdates() {
+            var stored = server
+            coEvery { serverManager.getServer(SERVER_ID) } answers { stored }
+            coEvery { serverManager.updateServer(SERVER_ID, any()) } answers {
+                stored = ServerUpdater(stored).apply(secondArg<ServerUpdater.() -> Unit>()).applyTo(stored)
+            }
+        }
+
+        @Test
+        fun `Given an expired session when several callers need it then the token is refreshed once`() = runTest {
+            storeServerUpdates()
+            coEvery {
+                authenticationService.refreshToken(any(), any(), any(), any())
+            } coAnswers {
+                // Suspend so the other callers reach the refresh while this one is in flight.
+                delay(1)
+                Response.success(
+                    Token(
+                        accessToken = "new-access",
+                        expiresIn = 1800,
+                        refreshToken = "new-refresh",
+                        tokenType = "Bearer",
+                    ),
+                )
+            }
+
+            val accessTokens = List(3) { async { repository.retrieveAccessToken() } }.awaitAll()
+
+            assertEquals(List(3) { "new-access" }, accessTokens)
+            coVerify(exactly = 1) { authenticationService.refreshToken(any(), any(), CURRENT_REFRESH_TOKEN, any()) }
+        }
+
+        @Test
+        fun `Given a refresh in flight when the caller is cancelled then the new refresh token is still stored`() = runTest {
+            storeServerUpdates()
+            val requestSent = CompletableDeferred<Unit>()
+            coEvery {
+                authenticationService.refreshToken(any(), any(), CURRENT_REFRESH_TOKEN, any())
+            } coAnswers {
+                requestSent.complete(Unit)
+                delay(1)
+                Response.success(
+                    Token(
+                        accessToken = "new-access",
+                        expiresIn = 1800,
+                        refreshToken = "new-refresh",
+                        tokenType = "Bearer",
+                    ),
+                )
+            }
+            val caller = launch { repository.retrieveAccessToken() }
+            requestSent.await()
+
+            caller.cancelAndJoin()
+
+            assertEquals("new-refresh", serverManager.getServer(SERVER_ID)?.session?.refreshToken)
+        }
+
+        @Test
+        fun `Given the server rejects the refresh token when refreshing then the session is revoked`() = runTest {
+            storeServerUpdates()
+            coEvery {
+                authenticationService.refreshToken(any(), any(), CURRENT_REFRESH_TOKEN, any())
+            } returns Response.error(400, """{"error":"invalid_grant"}""".toResponseBody())
+            coEvery { authenticationService.revokeTokenLegacy(any(), CURRENT_REFRESH_TOKEN, any()) } just Runs
+
+            val result = runCatching { repository.retrieveAccessToken() }
+
+            assertTrue(result.exceptionOrNull() is AuthorizationException)
+            assertNull(serverManager.getServer(SERVER_ID)?.session?.refreshToken)
+            assertEquals(SessionState.ANONYMOUS, repository.getSessionState())
         }
     }
 }
