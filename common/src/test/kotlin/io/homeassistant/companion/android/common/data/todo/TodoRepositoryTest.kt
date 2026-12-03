@@ -6,9 +6,9 @@ import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.wear.CachedTodoItem
 import io.homeassistant.companion.android.database.wear.PendingTodoOperation
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -96,12 +96,12 @@ class TodoRepositoryTest {
     }
 
     @Test
-    fun `Given an open item when ticking it then the sending is planned and restarts running work`() = runTest {
+    fun `Given an open item when ticking it then the sending is planned for the change`() = runTest {
         givenCachedItems(cachedItem("1", "Milk"))
 
         repository.setCompleted(LIST, "1", completed = true)
 
-        verify { scheduler.schedule(restart = true) }
+        coVerify { scheduler.scheduleForChange() }
     }
 
     @Test

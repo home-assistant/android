@@ -6,6 +6,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import dagger.hilt.EntryPoint
@@ -25,6 +26,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -46,16 +48,30 @@ internal const val MAX_REFRESH_ATTEMPTS = 5
 /** Plans another try to send the changes of the to-do lists once the device is online. */
 class TodoSyncScheduler @Inject constructor(@ApplicationContext private val context: Context) {
 
+    /** Plans the sending of the queued changes for when there is a network, unless it is already planned. */
+    fun schedule() {
+        enqueue(ExistingWorkPolicy.KEEP)
+    }
+
     /**
-     * Plans the sending of the queued changes for when there is a network, unless it is already planned. With
-     * [restart] work that is already running is replaced, which a new change needs: the running work may be past its
-     * last look at the queue and would not see it, and without this the change gets no run of its own.
+     * Plans the sending of a change that was just saved. Work that has not started yet will see the change. Work that
+     * is running may be past its last look at the queue, so one more run follows it, which is never more than one as
+     * the next change finds that run waiting.
      */
-    fun schedule(restart: Boolean = false) {
+    suspend fun scheduleForChange() {
+        val states = WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(SYNC_WORK_NAME).first()
+            .map { it.state }
+        when {
+            states.any { it == WorkInfo.State.ENQUEUED || it == WorkInfo.State.BLOCKED } -> Unit
+            states.any { it == WorkInfo.State.RUNNING } -> enqueue(ExistingWorkPolicy.APPEND_OR_REPLACE)
+            else -> enqueue(ExistingWorkPolicy.KEEP)
+        }
+    }
+
+    private fun enqueue(policy: ExistingWorkPolicy) {
         val request = OneTimeWorkRequestBuilder<TodoSyncWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
-        val policy = if (restart) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
         WorkManager.getInstance(context).enqueueUniqueWork(SYNC_WORK_NAME, policy, request)
     }
 }
