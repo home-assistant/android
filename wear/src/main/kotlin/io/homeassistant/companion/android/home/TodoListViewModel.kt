@@ -107,8 +107,9 @@ class TodoListViewModel @Inject constructor(
     private val openEntityId = MutableStateFlow<String?>(null)
     private val refresh = MutableStateFlow(Refresh())
 
+    // The newest refresh of each list, so a refresh of another list does not discard the answer of this one.
     // Only used on the main thread, where the view model scope runs
-    private var refreshSequence = 0L
+    private val refreshSequences = mutableMapOf<String, Long>()
 
     /** The items of the open list. */
     val uiState: StateFlow<UiState> = openEntityId.flatMapLatest { entityId ->
@@ -198,12 +199,13 @@ class TodoListViewModel @Inject constructor(
 
     private fun bringUpToDate(entityId: String) {
         viewModelScope.launch {
-            val sequence = ++refreshSequence
+            val sequence = (refreshSequences[entityId] ?: 0L) + 1
+            refreshSequences[entityId] = sequence
             refresh.update { if (it.entityId == entityId) it.copy(isRefreshing = true) else it }
             val result = synchronizer.refresh(entityId)
             // Only the newest refresh tells where things stand, an older one may have been answered after it
             refresh.update {
-                if (it.entityId == entityId && sequence == refreshSequence) {
+                if (it.entityId == entityId && sequence == refreshSequences[entityId]) {
                     it.copy(
                         isRefreshing = false,
                         hasRefreshed = true,

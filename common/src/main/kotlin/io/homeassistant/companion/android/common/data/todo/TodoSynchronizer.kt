@@ -106,10 +106,11 @@ class TodoSynchronizer @Inject constructor(
         var blocked = false
         for (operation in operations) {
             when (deliver(operation)) {
-                Delivery.SENT -> dao.recordDelivery(operation.serverId, operation.entityId, rejected = false)
-                Delivery.DROPPED -> Unit
+                Delivery.SENT ->
+                    dao.finishOperation(operation.id, operation.serverId, operation.entityId, rejected = false)
+                Delivery.DROPPED -> dao.removeOperation(operation.id)
                 Delivery.REJECTED -> {
-                    dao.recordDelivery(operation.serverId, operation.entityId, rejected = true)
+                    dao.finishOperation(operation.id, operation.serverId, operation.entityId, rejected = true)
                     rejected++
                 }
                 Delivery.BLOCKED -> {
@@ -124,14 +125,24 @@ class TodoSynchronizer @Inject constructor(
     /**
      * Sends the queued changes in the background, and loads again the lists whose changes were sent, so a change the
      * server refused does not stay on the screen. A list that could not be loaded stays noted for the next run, and
-     * so do changes that are still queued after this, which is what the result tells: whether changes are waiting.
+     * so do changes that are still queued after this, which is what the result tells: whether work is waiting. A list
+     * that cannot be loaded for good, because its server is gone or answers but does not give the list, is not waited
+     * for any more.
      */
     suspend fun syncAndRefresh(): Boolean {
         sync()
         for (list in dao.getListsNeedingRefresh()) {
-            refresh(list.serverId, list.entityId, consumeRejections = false)
+            if (serverManager.getServer(list.serverId) == null) {
+                dao.clearNeedsRefresh(list.serverId, list.entityId)
+                continue
+            }
+            val result = refresh(list.serverId, list.entityId, consumeRejections = false)
+            val hasQueuedChanges = dao.countOperations(list.serverId, list.entityId) > 0
+            if (result.isOffline && !hasQueuedChanges && isReachable(list.serverId)) {
+                dao.clearNeedsRefresh(list.serverId, list.entityId)
+            }
         }
-        return dao.getOperations().isNotEmpty()
+        return dao.getOperations().isNotEmpty() || dao.getListsNeedingRefresh().isNotEmpty()
     }
 
     /**
@@ -192,20 +203,14 @@ class TodoSynchronizer @Inject constructor(
         }
     }
 
+    /** Tries to send the change, taking it out of the queue is left to the caller so it is done with the list noted. */
     private suspend fun deliver(operation: PendingTodoOperation): Delivery = when {
-        serverManager.getServer(operation.serverId) == null -> {
-            dao.removeOperation(operation.id)
-            Delivery.DROPPED
-        }
-        send(operation) -> {
-            dao.removeOperation(operation.id)
-            Delivery.SENT
-        }
+        serverManager.getServer(operation.serverId) == null -> Delivery.DROPPED
+        send(operation) -> Delivery.SENT
         // Not reaching the server says nothing about the change, only a server that answers can refuse it
-        !isReachable(operation) -> Delivery.BLOCKED
+        !isReachable(operation.serverId) -> Delivery.BLOCKED
         operation.attempts + 1 >= MAX_ATTEMPTS -> {
             Timber.w("The server does not accept to-do change ${operation.type}, dropping it")
-            dao.removeOperation(operation.id)
             Delivery.REJECTED
         }
         else -> {
@@ -259,12 +264,12 @@ class TodoSynchronizer @Inject constructor(
      * Whether the server answers, to tell a change it refuses from a server that cannot be reached. This does not
      * depend on the list, so one the user may not access any more does not look like a server that is gone.
      */
-    private suspend fun isReachable(operation: PendingTodoOperation): Boolean = try {
-        serverManager.webSocketRepository(operation.serverId).sendPing()
+    private suspend fun isReachable(serverId: Int): Boolean = try {
+        serverManager.webSocketRepository(serverId).sendPing()
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Timber.d(e, "The server cannot be reached for to-do list ${operation.entityId}")
+        Timber.d(e, "The server cannot be reached")
         false
     }
 }

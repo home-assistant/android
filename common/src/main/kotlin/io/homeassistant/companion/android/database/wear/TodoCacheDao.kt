@@ -88,6 +88,16 @@ interface TodoCacheDao {
         if (rejected) addRejectedChanges(serverId, entityId, 1)
     }
 
+    /**
+     * Takes a queued change out of the queue and notes that its list must be loaded again, in one step: if this is cut
+     * short, the change is still queued, and so it is never gone without the list being noted.
+     */
+    @Transaction
+    suspend fun finishOperation(operationId: Long, serverId: Int, entityId: String, rejected: Boolean) {
+        removeOperation(operationId)
+        recordDelivery(serverId, entityId, rejected)
+    }
+
     /** The number of refused changes of the list that were not shown yet, they count as shown afterwards. */
     @Transaction
     suspend fun takeRejectedChanges(serverId: Int, entityId: String): Int {

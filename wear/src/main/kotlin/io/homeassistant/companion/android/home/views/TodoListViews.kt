@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.RemoteInput
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
@@ -161,9 +162,22 @@ private fun ScalingLazyListScope.statusItems(state: TodoListViewModel.UiState, o
             )
         }
     } else if (state.pendingChanges > 0) {
-        item { Text(text = stringResource(commonR.string.todo_list_pending_sync), textAlign = TextAlign.Center) }
+        refreshStatusItems(commonR.string.todo_list_pending_sync, onRetry)
     } else if (state.isOffline) {
-        item { Text(text = stringResource(commonR.string.todo_list_offline), textAlign = TextAlign.Center) }
+        refreshStatusItems(commonR.string.todo_list_offline, onRetry)
+    }
+}
+
+/** A status of the list with a way to try again, as the connection may be back without the list knowing. */
+private fun ScalingLazyListScope.refreshStatusItems(@StringRes status: Int, onRetry: () -> Unit) {
+    item { Text(text = stringResource(status), textAlign = TextAlign.Center) }
+    item {
+        Button(
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text(stringResource(commonR.string.refresh)) },
+            onClick = onRetry,
+            colors = getFilledTonalButtonColors(),
+        )
     }
 }
 
