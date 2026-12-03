@@ -143,9 +143,9 @@ class TodoListTile : TileService() {
         lastId: String,
     ): Timeline = try {
         val webSocket = serverManager.webSocketRepository()
-        completeTappedItem(webSocket, requestParams.tileId, entityId, lastId)
-        // A tile has to answer within seconds
+        // A tile has to answer within seconds, so completing the tapped item and loading the list share one time limit
         val items = withTimeoutOrNull(REFRESH_TIMEOUT_MS) {
+            completeTappedItem(webSocket, requestParams.tileId, entityId, lastId)
             webSocket.getTodos(entityId)?.response?.get(entityId)?.items
         }
         if (items == null) {
