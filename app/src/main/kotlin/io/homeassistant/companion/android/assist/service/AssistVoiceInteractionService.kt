@@ -230,9 +230,6 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
     private fun resumeListening() {
         serviceScope.launch {
             if (assistConfigManager.isWakeWordEnabled() && hasRecordAudioPermission()) {
-                // Closing the Assist screen asks to resume from several places at once, so only
-                // restart the listener when it is not already running instead of restarting it
-                // once per request.
                 resumeMutex.withLock {
                     if (!wakeWordListener.isListening) {
                         restartListener()

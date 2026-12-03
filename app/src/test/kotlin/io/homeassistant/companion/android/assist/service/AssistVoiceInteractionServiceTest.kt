@@ -157,7 +157,7 @@ class AssistVoiceInteractionServiceTest {
     }
 
     @Test
-    fun `Given RESUME_LISTENING action and listener already listening then do not restart it`() = runTest {
+    fun `Given RESUME_LISTENING action when listener already listening then do not restart it`() = runTest {
         coEvery { assistConfigManager.isWakeWordEnabled() } returns true
         every { wakeWordListener.isListening } returns true
 
@@ -169,7 +169,7 @@ class AssistVoiceInteractionServiceTest {
     }
 
     @Test
-    fun `Given RESUME_LISTENING action and listener stopped then restart it`() = runTest {
+    fun `Given RESUME_LISTENING action when listener stopped then restart it`() = runTest {
         coEvery { assistConfigManager.isWakeWordEnabled() } returns true
         coEvery { assistConfigManager.getSelectedWakeWordModel() } returns microWakeWordModelConfigs[0]
         every { wakeWordListener.isListening } returns false
@@ -204,7 +204,7 @@ class AssistVoiceInteractionServiceTest {
     }
 
     @Test
-    fun `Given RESUME_LISTENING then STOP_LISTENING then RESUME_LISTENING then listen again`() = runTest {
+    fun `Given RESUME_LISTENING then STOP_LISTENING then RESUME_LISTENING then start listening twice`() = runTest {
         coEvery { assistConfigManager.isWakeWordEnabled() } returns true
         coEvery { assistConfigManager.getSelectedWakeWordModel() } returns microWakeWordModelConfigs[0]
         var listening = false
