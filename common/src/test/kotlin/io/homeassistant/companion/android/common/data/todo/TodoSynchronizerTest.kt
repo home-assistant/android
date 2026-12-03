@@ -200,6 +200,18 @@ class TodoSynchronizerTest {
     }
 
     @Test
+    fun `Given a list the saved lists do not have yet when its change is sent then it is noted to be loaded again`() = runTest {
+        dao.addListIfMissing(CachedTodoList(SERVER_ID, "todo.other", "Other"))
+        givenCachedItem("1", "Milk")
+        repository.setCompleted(LIST, "1", completed = true)
+        coEvery { webSocket.updateTodo(any(), any(), any(), any()) } returns true
+
+        synchronizer.sync()
+
+        assertTrue(dao.getListsNeedingRefresh().any { it.entityId == LIST })
+    }
+
+    @Test
     fun `Given the server is removed while a change is sent when syncing then nothing is noted for it`() = runTest {
         givenCachedItem("1", "Milk")
         repository.setCompleted(LIST, "1", completed = true)
