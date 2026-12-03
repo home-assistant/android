@@ -71,7 +71,7 @@ class LastUpdateManager @Inject constructor(
             lastUpdate,
             intentAction,
             lastUpdate.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
 
         val sensorRepository = sensorRepository

@@ -118,7 +118,7 @@ class ProximitySensorManager @Inject constructor(
                     proximitySensor,
                     state,
                     proximitySensor.statelessIcon,
-                    mapOf(),
+                    emptyMap(),
                 )
             }
         }

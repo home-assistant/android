@@ -20,7 +20,6 @@
     <ID>ConstructorParameterNaming:Server.kt:Server$@ColumnInfo(name = "_version") val _version: String? = null</ID>
     <ID>ConstructorParameterNaming:SingleSlotQueue.kt:SingleSlotQueue$private val _state: MutableStateFlow&lt;T?&gt; = MutableStateFlow(null)</ID>
     <ID>CyclomaticComplexMethod:AppSensorManagerBase.kt:AppSensorManagerBase$private suspend fun updateImportanceCheck</ID>
-    <ID>CyclomaticComplexMethod:AssistViewModelBase.kt:AssistViewModelBase$protected fun runAssistPipelineInternal</ID>
     <ID>CyclomaticComplexMethod:AudioSensorManager.kt:AudioSensorManager$private suspend fun updateAudioState</ID>
     <ID>CyclomaticComplexMethod:BluetoothSensorManager.kt:BluetoothSensorManager$private suspend fun updateBLESensor</ID>
     <ID>CyclomaticComplexMethod:DatabaseMigration.kt:Migration16to17$override suspend fun migrate</ID>
@@ -45,13 +44,11 @@
     <ID>CyclomaticComplexMethod:WearPrefsRepositoryImpl.kt:WearLocalStorageWithMigration$private suspend fun checkMigration</ID>
     <ID>CyclomaticComplexMethod:WebSocketCoreImpl.kt:WebSocketCoreImpl$private fun handleEvent</ID>
     <ID>ForbiddenComment:WebSocketRepositoryImpl.kt:WebSocketRepositoryImpl$// TODO: Send default locale of device with request.</ID>
-    <ID>ImplicitDefaultLocale:SensorReceiverBase.kt:SensorReceiverBase$String.format( "Sensor(s) %s corresponding to received event %s are disabled, skipping sensors update", sensors.toString(), intent.action, )</ID>
     <ID>ImplicitDefaultLocale:StorageSensorManager.kt:StorageSensorManager$String.format("%,d", sizeLong)</ID>
     <ID>InjectDispatcher:BluetoothSensorManager.kt:BluetoothSensorManager$IO</ID>
     <ID>InjectDispatcher:ContextExt.kt:IO</ID>
     <ID>InjectDispatcher:DataModule.kt:DataModule.Companion$IO</ID>
     <ID>InjectDispatcher:DefaultConnectivityChecker.kt:DefaultConnectivityChecker$IO</ID>
-    <ID>InjectDispatcher:EntitiesForDisplayManager.kt:EntitiesForDisplayManager$Default</ID>
     <ID>InjectDispatcher:ExoPlayerExt.kt:Default</ID>
     <ID>InjectDispatcher:HomeAssistantApis.kt:HomeAssistantApis$Default</ID>
     <ID>InjectDispatcher:IconDialogCompat.kt:IconDialogCompat$IO</ID>
@@ -190,10 +187,14 @@
     <ID>ReturnCount:ServerConnectionStateProviderImpl.kt:ServerConnectionStateProviderImpl$override suspend fun canSafelySendCredentials: Boolean</ID>
     <ID>ReturnCount:ServerConnectionStateProviderImpl.kt:ServerConnectionStateProviderImpl$override suspend fun isInternal: Boolean</ID>
     <ID>ReturnCount:TLSHelper.kt:TLSHelper$private fun withUserInstalledCaFallback: X509TrustManager</ID>
-    <ID>ReturnCount:WebSocketCoreImpl.kt:WebSocketCoreImpl$private suspend fun attemptWebSocketConnection: ConnectionAttemptResult</ID>
     <ID>ReturnCount:WebSocketCoreImpl.kt:WebSocketCoreImpl$private fun handleEvent</ID>
+    <ID>ReturnCount:WebSocketCoreImpl.kt:WebSocketCoreImpl$private suspend fun attemptWebSocketConnection: ConnectionAttemptResult</ID>
     <ID>ReturnCount:WebSocketCoreImpl.kt:WebSocketCoreImpl$private suspend fun sendMessage: RawMessageSocketResponse?</ID>
     <ID>SpreadOperator:DatabaseModule.kt:DatabaseModule$(*migrationPath(context))</ID>
+    <ID>StringShouldBeRawString:LocationHistoryItem.kt:LocationHistoryItem$"Created: $createdString\n" + "Trigger: $trigger\n" + "Result: $result\n" + "Data: $data\n\n" + "Location: ${locationName ?: "$latitude, $longitude"}\n" + zonesLine + "Accuracy: $accuracy\n" + "Server: ${if (serverId != null) serverName?.ifBlank { serverId } ?: serverId else "null"}"</ID>
+    <ID>StringShouldBeRawString:NotificationFunctions.kt:"(\r\n|\r|\n)|(\\\\r\\\\n|\\\\r|\\\\n)"</ID>
+    <ID>StringShouldBeRawString:NotificationManagerExtensions.kt:"Cancel group notification with tag \"$group\" and id \"$groupId\""</ID>
+    <ID>StringShouldBeRawString:NotificationManagerExtensions.kt:"Cancel notification with tag \"$tag\" and id \"$id\""</ID>
     <ID>SuspendFunWithFlowReturnType:AssistAudioStrategy.kt:AssistAudioStrategy$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:AssistAudioStrategy.kt:DefaultAssistAudioStrategy$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:AssistViewModelBase.kt:AssistViewModelBase$suspend</ID>
@@ -205,8 +206,6 @@
     <ID>SuspendFunWithFlowReturnType:PrefsRepository.kt:PrefsRepository$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:PrefsRepositoryImpl.kt:PrefsRepositoryImpl$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:VoiceAudioRecorder.kt:VoiceAudioRecorder$suspend</ID>
-    <ID>SuspendFunWithFlowReturnType:WebSocketCore.kt:WebSocketCore$suspend</ID>
-    <ID>SuspendFunWithFlowReturnType:WebSocketCoreImpl.kt:WebSocketCoreImpl$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:WebSocketRepository.kt:WebSocketRepository$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:WebSocketRepositoryImpl.kt:WebSocketRepositoryImpl$suspend</ID>
     <ID>SwallowedException:HomeAssistantApis.kt:HomeAssistantApis$e: Exception</ID>
@@ -283,11 +282,6 @@
     <ID>UnsafeCallOnNullableType:WebSocketRepositoryImpl.kt:WebSocketRepositoryImpl$it.connection.webhookId!!</ID>
     <ID>UnusedParameter:LastRebootSensorManager.kt:LastRebootSensorManager$applicationContext: Context</ID>
     <ID>UnusedParameter:MonitoringManager.kt:MonitoringManager$context: Context</ID>
-    <ID>UnusedPrivateProperty:NetworkChangeObserver.kt:NetworkChangeObserverImpl$private val connectivityManager: ConnectivityManager</ID>
-    <ID>UnusedPrivateProperty:ServerManagerImpl.kt:ServerManagerImpl$private val authenticationRepositoryFactory: AuthenticationRepositoryFactory</ID>
-    <ID>UnusedPrivateProperty:ServerManagerImpl.kt:ServerManagerImpl$private val integrationRepositoryFactory: IntegrationRepositoryFactory</ID>
-    <ID>UnusedPrivateProperty:ServerManagerImpl.kt:ServerManagerImpl$private val serverConnectionStateProviderFactory: ServerConnectionStateProviderFactory</ID>
-    <ID>UnusedPrivateProperty:ServerManagerImpl.kt:ServerManagerImpl$private val webSocketRepositoryFactory: WebSocketRepositoryFactory</ID>
     <ID>UseOrEmpty:HADropdownMenu.kt:selectedLabel ?: placeholder ?: ""</ID>
     <ID>UseOrEmpty:IntegrationRepositoryImpl.kt:IntegrationRepositoryImpl$localStorage.getString(PREF_PUSH_TOKEN) ?: ""</ID>
     <ID>UseOrEmpty:IntegrationRepositoryImpl.kt:IntegrationRepositoryImpl$server()._version ?: ""</ID>

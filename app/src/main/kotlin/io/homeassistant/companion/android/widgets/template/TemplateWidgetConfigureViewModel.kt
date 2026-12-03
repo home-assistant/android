@@ -77,7 +77,7 @@ internal class TemplateWidgetConfigureViewModel @AssistedInject constructor(
         updateState { it.copy(isRenderingPreview = true) }
         renderJob = viewModelScope.launch {
             val preview = try {
-                val rendered = serverManager.integrationRepository(serverId).renderTemplate(template, mapOf())
+                val rendered = serverManager.integrationRepository(serverId).renderTemplate(template, emptyMap())
                 TemplatePreview.Rendered(rendered.toString())
             } catch (e: CancellationException) {
                 throw e

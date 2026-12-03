@@ -3,6 +3,7 @@ package io.homeassistant.companion.android.changelog
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.frontend.navigation.WidgetType
 import io.homeassistant.companion.android.sensors.FoldableSensorManager
+import io.homeassistant.companion.android.sensors.HealthConnectSensorManager
 import io.homeassistant.companion.android.settings.SettingsActivity
 
 /**
@@ -35,13 +36,49 @@ internal val currentChangelog = Changelog(
             platforms = setOf(ChangelogPlatform.APP),
             action = ChangelogAction.OpenSensor(FoldableSensorManager.hingeStatus.id),
         ),
+        ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_progress_style_notifications,
+            platforms = setOf(ChangelogPlatform.APP),
+            action = ChangelogAction.OpenUrl(
+                "https://companion.home-assistant.io/docs/notifications/notifications-basic#styling-the-progress-bar",
+            ),
+        ),
+        ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_thermostat_tile_power,
+            platforms = setOf(ChangelogPlatform.WEAR),
+        ),
+        ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_total_active_calories_burned,
+            platforms = setOf(ChangelogPlatform.APP),
+            action = ChangelogAction.OpenSensor(HealthConnectSensorManager.totalActiveCaloriesBurned.id),
+        ),
     ),
-    improved = listOf(),
+    improved = listOf(
+        ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_thread_store,
+            platforms = setOf(ChangelogPlatform.APP),
+            requiresFlavor = ChangelogFlavor.FULL,
+        ),
+        ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_todo_widget_due_dates,
+            platforms = setOf(ChangelogPlatform.APP),
+            action = ChangelogAction.OpenWidgetConfig(WidgetType.Todo),
+            actionRequiresPlatform = true,
+        ),
+        ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_wear_shortcuts_tile,
+            platforms = setOf(ChangelogPlatform.WEAR),
+        ),
+    ),
     fixed = listOf(
         ChangelogEntry(
             contentRes = commonR.string.changelog_entry_fix_media_player_widget,
             platforms = setOf(ChangelogPlatform.APP),
             action = ChangelogAction.OpenWidgetConfig(WidgetType.MediaPlayer),
+        ),
+        ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_fix_notification_icon_color,
+            platforms = setOf(ChangelogPlatform.APP),
         ),
         ChangelogEntry(
             contentRes = commonR.string.changelog_entry_bug_fixes,

@@ -1,5 +1,6 @@
 package io.homeassistant.companion.android.widgets.todo
 
+import android.content.Context
 import io.github.timoptr.mdiicons.Mdi
 import io.github.timoptr.mdiicons.MdiIcon
 import io.github.timoptr.mdiicons.generated.Bookmark
@@ -7,6 +8,9 @@ import io.homeassistant.companion.android.common.data.integration.display.Entity
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem.Companion.COMPLETED_STATUS
 import io.homeassistant.companion.android.database.widget.TodoWidgetEntity
 import io.homeassistant.companion.android.database.widget.WidgetBackgroundType
+import io.homeassistant.companion.android.util.compose.glanceHaWarningColor
+import io.homeassistant.companion.android.widgets.todo.TodoState.Companion.getWarningColor
+import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -19,6 +23,7 @@ class TodoWidgetStateTest {
             uid = "123",
             summary = "Test Todo",
             status = COMPLETED_STATUS,
+            due = "2026-09-17",
         )
 
         val result = TodoItemState.from(todoItem)
@@ -26,6 +31,7 @@ class TodoWidgetStateTest {
         assertEquals("123", result.uid)
         assertEquals("Test Todo", result.name)
         assertTrue(result.done)
+        assertEquals("2026-09-17", result.due)
     }
 
     @Test
@@ -66,6 +72,7 @@ class TodoWidgetStateTest {
             textColor = "#FFFFFF",
             serverId = 1,
             entityId = "41",
+            showDueDate = true,
         )
         val displayEntity = fakeEntityDisplay("41", "home")
 
@@ -84,6 +91,7 @@ class TodoWidgetStateTest {
         assertEquals(2, result.todoItems.size)
         assertFalse(result.outOfSync)
         assertTrue(result.showComplete)
+        assertTrue(result.showDueDate)
     }
 
     @Test
@@ -95,10 +103,11 @@ class TodoWidgetStateTest {
             serverId = 2,
             entityId = "todo.shopping",
             showCompleted = false,
+            showDueDate = false,
             latestUpdateData = TodoWidgetEntity.LastUpdateData(
                 entityName = "Shopping",
                 todos = listOf(
-                    TodoWidgetEntity.TodoItem(uid = "1", summary = "Milk", status = COMPLETED_STATUS),
+                    TodoWidgetEntity.TodoItem(uid = "1", summary = "Milk", status = COMPLETED_STATUS, due = "2026-09-17"),
                     TodoWidgetEntity.TodoItem(uid = "2", summary = "Bread", status = "needs_action"),
                 ),
             ),
@@ -113,13 +122,35 @@ class TodoWidgetStateTest {
         assertEquals("Shopping", result.listName)
         assertEquals(
             listOf(
-                TodoItemState(uid = "1", name = "Milk", done = true),
-                TodoItemState(uid = "2", name = "Bread", done = false),
+                TodoItemState(uid = "1", name = "Milk", done = true, due = "2026-09-17"),
+                TodoItemState(uid = "2", name = "Bread", done = false, due = null),
             ),
             result.todoItems,
         )
         assertTrue(result.outOfSync)
         assertFalse(result.showComplete)
+        assertFalse(result.showDueDate)
+    }
+
+    @Test
+    fun `Given DAYNIGHT or DYNAMICCOLOR background when getting warning color then returns default glance warning color`() {
+        val baseState = TodoStateWithData(
+            backgroundType = WidgetBackgroundType.DAYNIGHT,
+            textColor = null,
+            serverId = 1,
+            listEntityId = "todo.tasks",
+            listName = "Tasks",
+            todoItems = emptyList(),
+            outOfSync = false,
+            showComplete = true,
+        )
+
+        val context = mockk<Context>()
+        assertEquals(glanceHaWarningColor, baseState.getWarningColor(context))
+        assertEquals(
+            glanceHaWarningColor,
+            baseState.copy(backgroundType = WidgetBackgroundType.DYNAMICCOLOR).getWarningColor(context),
+        )
     }
 
     @Test

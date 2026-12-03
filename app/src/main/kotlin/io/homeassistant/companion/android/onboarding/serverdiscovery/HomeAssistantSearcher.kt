@@ -51,10 +51,8 @@ internal interface HomeAssistantSearcher {
 
 internal class DiscoveryFailedException(message: String?) : Exception(message)
 
-internal class HomeAssistantSearcherImpl @Inject constructor(
-    private val nsdManager: NsdManager,
-    private val wifiManager: WifiManager?,
-) : HomeAssistantSearcher {
+internal class HomeAssistantSearcherImpl @Inject constructor(nsdManager: NsdManager, wifiManager: WifiManager?) :
+    HomeAssistantSearcher {
 
     companion object {
         /**

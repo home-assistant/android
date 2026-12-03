@@ -128,20 +128,20 @@ internal class FrontendViewModel @VisibleForTesting constructor(
     private val urlManager: FrontendUrlManager,
     private val connectivityCheckRepository: ConnectivityCheckRepository,
     private val permissionManager: PermissionManager,
-    private val frontendJsBridgeFactory: FrontendJsBridgeFactory,
+    frontendJsBridgeFactory: FrontendJsBridgeFactory,
     private val downloadManager: FrontendDownloadManager,
     private val gestureManager: FrontendGestureManager,
     private val prefsRepository: PrefsRepository,
     private val dialogManager: FrontendDialogManager,
     private val fileChooserHandler: FrontendFileChooserHandler,
-    private val httpAuthHandler: FrontendHttpAuthHandler,
+    httpAuthHandler: FrontendHttpAuthHandler,
     private val exoPlayerManager: FrontendExoPlayerManager,
     private val improvHandler: FrontendImprovHandler,
     private val barcodeScannerHandler: FrontendBarcodeScannerHandler,
     private val matterThreadHandler: FrontendMatterThreadHandler,
     private val webRtcHandler: FrontendWebRtcHandler,
     private val keyChainRepository: KeyChainRepository,
-    private val nightModeManager: NightModeManager,
+    nightModeManager: NightModeManager,
 ) : ViewModel(),
     FrontendConnectionErrorStateProvider {
 
@@ -1005,6 +1005,16 @@ internal class FrontendViewModel @VisibleForTesting constructor(
             is FrontendHandlerEvent.ImportThreadCredentials -> {
                 viewModelScope.launch {
                     matterThreadHandler.onImportThreadCredentials(serverId = _viewState.value.serverId)
+                }
+            }
+
+            is FrontendHandlerEvent.StoreThreadCredentialsInPlatformKeychain -> {
+                viewModelScope.launch {
+                    matterThreadHandler.onStoreThreadCredentialsInPlatformKeychain(
+                        serverId = _viewState.value.serverId,
+                        borderAgentId = result.borderAgentId,
+                        tlv = result.tlv,
+                    )
                 }
             }
 

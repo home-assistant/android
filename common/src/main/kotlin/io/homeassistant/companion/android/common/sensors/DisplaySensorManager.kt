@@ -144,7 +144,7 @@ class DisplaySensorManager @Inject constructor(
             screenOffTimeout,
             timeout,
             screenOffTimeout.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
