@@ -26,14 +26,11 @@ import io.homeassistant.companion.android.common.data.integration.display.Entiti
 import io.homeassistant.companion.android.common.data.integration.display.awaitLoadedOrNull
 import io.homeassistant.companion.android.common.data.prefs.WearPrefsRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
-import io.homeassistant.companion.android.common.data.todo.TodoRefreshResult
-import io.homeassistant.companion.android.common.data.todo.TodoRepository
-import io.homeassistant.companion.android.common.data.todo.TodoSynchronizer
+import io.homeassistant.companion.android.common.data.websocket.WebSocketRepository
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
 import io.homeassistant.companion.android.database.wear.TodoListTile
 import io.homeassistant.companion.android.database.wear.TodoListTileDao
 import io.homeassistant.companion.android.home.HomeActivity
-import io.homeassistant.companion.android.todo.TodoListActivity
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -54,11 +51,10 @@ private const val ITEM_PADDING_DP = 3f
 private const val CLICK_COMPLETE_PREFIX = "complete:"
 private const val CLICK_ID_SEPARATOR = ':'
 
-// A tap id is the rendering, the list and the item key, in this order
+// A tap id is the rendering, the list and the item uid, in this order
 private const val TAP_ID_PARTS = 3
 private const val TAP_ID_LIST_INDEX = 1
-private const val TAP_ID_KEY_INDEX = 2
-private const val CLICK_OPEN_LIST = "open_list"
+private const val TAP_ID_UID_INDEX = 2
 
 // The last tap each tile acted on. The tile can be asked again with the same last tap, for example when it refreshes
 // on its own, and a tap must not be done twice. Kept for the process, not per service, as the system recreates it.
@@ -98,12 +94,6 @@ class TodoListTile : TileService() {
 
     @Inject
     lateinit var entitiesForDisplayManager: EntitiesForDisplayManager
-
-    @Inject
-    lateinit var todoRepository: TodoRepository
-
-    @Inject
-    lateinit var todoSynchronizer: TodoSynchronizer
 
     @Inject
     lateinit var clock: Clock
@@ -146,51 +136,33 @@ class TodoListTile : TileService() {
         return if (interval <= 1) 0 else interval
     }
 
-    /**
-     * The open items of the list, after completing the one tapped on the previous request. Without the server they
-     * come from what is kept on the device, and a tap is sent once it can be reached.
-     */
+    /** The open items of the list, after completing the one tapped on the previous request, as the To-do widget does. */
     private suspend fun listTimeline(
         requestParams: RequestBuilders.TileRequest,
         entityId: String,
         lastId: String,
     ): Timeline = try {
-        // The id is made of the prefix, the id of the rendering, the list the item was rendered for and its key
-        if (lastId.startsWith(CLICK_COMPLETE_PREFIX) && handledTaps[requestParams.tileId] != lastId) {
-            val parts = lastId.removePrefix(CLICK_COMPLETE_PREFIX).split(CLICK_ID_SEPARATOR, limit = TAP_ID_PARTS)
-            // A tap on a rendering of another list, the tile was set to another one since, completes nothing
-            if (parts.size == TAP_ID_PARTS && parts[TAP_ID_LIST_INDEX] == entityId) {
-                todoRepository.setCompleted(entityId, parts[TAP_ID_KEY_INDEX], completed = true)
-            }
-            // Only a tap that was dealt with counts as handled, one that failed is tried again when asked again
-            handledTaps[requestParams.tileId] = lastId
+        val webSocket = serverManager.webSocketRepository()
+        completeTappedItem(webSocket, requestParams.tileId, entityId, lastId)
+        // A tile has to answer within seconds
+        val items = withTimeoutOrNull(REFRESH_TIMEOUT_MS) {
+            webSocket.getTodos(entityId)?.response?.get(entityId)?.items
         }
-        // A tile has to answer within seconds, what is kept on the device shows when the server is too slow
-        val refresh = withTimeoutOrNull(REFRESH_TIMEOUT_MS) {
-            todoSynchronizer.refresh(entityId, consumeRejections = false)
-        } ?: TodoRefreshResult(isOffline = true)
-        val cachedItems = todoRepository.getItems(entityId)
-        val items = cachedItems.filter { it.status == TodoItem.NEEDS_ACTION_STATUS }
-        // Only a list without any item that was never loaded is a failure, one with only ticked items is not
-        if (refresh.isOffline && cachedItems.isEmpty() && !todoRepository.hasLoaded(entityId)) {
+        if (items == null) {
             loadFailedTimeline(requestParams)
         } else {
-            val serverName = if (refresh.isOffline) {
-                null
-            } else {
-                withTimeoutOrNull(NAME_TIMEOUT_MS) {
-                    entitiesForDisplayManager
-                        .snapshot(ServerManager.SERVER_ID_ACTIVE, EntityFilter(entityIds = setOf(entityId)))
-                        .awaitLoadedOrNull()
-                        ?.entity(entityId)
-                        ?.name
-                }
+            val listName = withTimeoutOrNull(NAME_TIMEOUT_MS) {
+                entitiesForDisplayManager
+                    .snapshot(ServerManager.SERVER_ID_ACTIVE, EntityFilter(entityIds = setOf(entityId)))
+                    .awaitLoadedOrNull()
+                    ?.entity(entityId)
+                    ?.name
             }
             todoListTimeline(
                 this,
                 entityId,
-                serverName ?: todoRepository.listName(entityId) ?: entityId,
-                items,
+                listName ?: entityId,
+                items.filter { it.status == TodoItem.NEEDS_ACTION_STATUS },
                 renderId = clock.now().toEpochMilliseconds(),
             )
         }
@@ -199,6 +171,30 @@ class TodoListTile : TileService() {
     } catch (e: Exception) {
         Timber.e(e, "Unable to fetch to-do list $entityId")
         loadFailedTimeline(requestParams)
+    }
+
+    /**
+     * Completes the item that was tapped on the previous request, if there is one. The id of a tap is made of the
+     * prefix, the id of the rendering, the list the item was rendered for and its uid. A tap on a rendering of another
+     * list, the tile was set to another one since, completes nothing, and neither does one that is asked again.
+     */
+    private suspend fun completeTappedItem(
+        webSocket: WebSocketRepository,
+        tileId: Int,
+        entityId: String,
+        lastId: String,
+    ) {
+        if (!lastId.startsWith(CLICK_COMPLETE_PREFIX) || handledTaps[tileId] == lastId) return
+        val parts = lastId.removePrefix(CLICK_COMPLETE_PREFIX).split(CLICK_ID_SEPARATOR, limit = TAP_ID_PARTS)
+        if (parts.size == TAP_ID_PARTS && parts[TAP_ID_LIST_INDEX] == entityId) {
+            val done = webSocket.updateTodo(entityId, parts[TAP_ID_UID_INDEX], null, TodoItem.COMPLETED_STATUS)
+            if (!done) {
+                Timber.w("Unable to complete an item of to-do list $entityId")
+                return
+            }
+        }
+        // Only a tap that was dealt with counts as handled, one that failed is tried again when asked again
+        handledTaps[tileId] = lastId
     }
 
     private fun loadFailedTimeline(requestParams: RequestBuilders.TileRequest): Timeline = primaryLayoutTimeline(
@@ -272,10 +268,10 @@ class TodoListTile : TileService() {
 }
 
 private fun itemRow(item: TodoItem, entityId: String, renderId: Long): LayoutElementBuilders.Text {
-    val key = item.uid ?: item.summary
-    val modifiers = if (key != null) {
+    val uid = item.uid
+    val modifiers = if (uid != null) {
         clickModifiers(
-            "$CLICK_COMPLETE_PREFIX$renderId$CLICK_ID_SEPARATOR$entityId$CLICK_ID_SEPARATOR$key",
+            "$CLICK_COMPLETE_PREFIX$renderId$CLICK_ID_SEPARATOR$entityId$CLICK_ID_SEPARATOR$uid",
             ActionBuilders.LoadAction.Builder().build(),
             paddingDp = ITEM_PADDING_DP,
         )
@@ -289,19 +285,6 @@ private fun itemRow(item: TodoItem, entityId: String, renderId: Long): LayoutEle
         .setModifiers(modifiers)
         .build()
 }
-
-private fun openListAction(packageName: String, entityId: String) = ActionBuilders.LaunchAction.Builder()
-    .setAndroidActivity(
-        ActionBuilders.AndroidActivity.Builder()
-            .setPackageName(packageName)
-            .setClassName(TodoListActivity::class.java.name)
-            .addKeyToExtraMapping(
-                TodoListActivity.EXTRA_ENTITY_ID,
-                ActionBuilders.AndroidStringExtra.Builder().setValue(entityId).build(),
-            )
-            .build(),
-    )
-    .build()
 
 private fun clickModifiers(id: String, action: ActionBuilders.Action, paddingDp: Float = 0f) =
     ModifiersBuilders.Modifiers.Builder()
@@ -338,7 +321,6 @@ internal fun todoListTimeline(
                         .setColor(ColorBuilders.argb(context.getColor(commonR.color.colorPrimary)))
                         .build(),
                 )
-                .setModifiers(clickModifiers(CLICK_OPEN_LIST, openListAction(context.packageName, entityId)))
                 .build(),
         )
         .addContent(LayoutElementBuilders.Spacer.Builder().setHeight(DimensionBuilders.dp(6f)).build())
@@ -361,7 +343,6 @@ internal fun todoListTimeline(
                         items.size - MAX_VISIBLE_ITEMS,
                     ),
                 )
-                .setModifiers(clickModifiers(CLICK_OPEN_LIST, openListAction(context.packageName, entityId)))
                 .build(),
         )
     }

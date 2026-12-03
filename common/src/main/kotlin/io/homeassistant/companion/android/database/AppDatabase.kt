@@ -30,8 +30,6 @@ import io.homeassistant.companion.android.database.settings.LocalNotificationSet
 import io.homeassistant.companion.android.database.settings.LocalSensorSettingColumnTypeConverter
 import io.homeassistant.companion.android.database.settings.Setting
 import io.homeassistant.companion.android.database.settings.SettingsDao
-import io.homeassistant.companion.android.database.wear.CachedTodoItem
-import io.homeassistant.companion.android.database.wear.CachedTodoList
 import io.homeassistant.companion.android.database.wear.CameraTile
 import io.homeassistant.companion.android.database.wear.CameraTileDao
 import io.homeassistant.companion.android.database.wear.EntityStateComplications
@@ -40,10 +38,8 @@ import io.homeassistant.companion.android.database.wear.FavoriteCaches
 import io.homeassistant.companion.android.database.wear.FavoriteCachesDao
 import io.homeassistant.companion.android.database.wear.Favorites
 import io.homeassistant.companion.android.database.wear.FavoritesDao
-import io.homeassistant.companion.android.database.wear.PendingTodoOperation
 import io.homeassistant.companion.android.database.wear.ThermostatTile
 import io.homeassistant.companion.android.database.wear.ThermostatTileDao
-import io.homeassistant.companion.android.database.wear.TodoCacheDao
 import io.homeassistant.companion.android.database.wear.TodoListTile
 import io.homeassistant.companion.android.database.wear.TodoListTileDao
 import io.homeassistant.companion.android.database.widget.ButtonWidgetDao
@@ -85,9 +81,6 @@ const val DATABASE_VERSION = 59
         CameraTile::class,
         ThermostatTile::class,
         TodoListTile::class,
-        CachedTodoList::class,
-        CachedTodoItem::class,
-        PendingTodoOperation::class,
         EntityStateComplications::class,
         Server::class,
         Setting::class,
@@ -157,7 +150,6 @@ internal abstract class AppDatabase : RoomDatabase() {
 
     abstract fun todoListTileDao(): TodoListTileDao
 
-    abstract fun todoCacheDao(): TodoCacheDao
     abstract fun entityStateComplicationsDao(): EntityStateComplicationsDao
     abstract fun serverDao(): ServerDao
     abstract fun settingsDao(): SettingsDao

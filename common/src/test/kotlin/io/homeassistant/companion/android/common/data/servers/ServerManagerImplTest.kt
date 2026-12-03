@@ -19,7 +19,6 @@ import io.homeassistant.companion.android.database.server.ServerSessionInfo
 import io.homeassistant.companion.android.database.server.ServerUserInfo
 import io.homeassistant.companion.android.database.server.TemporaryServer
 import io.homeassistant.companion.android.database.settings.SettingsDao
-import io.homeassistant.companion.android.database.wear.TodoCacheDao
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -56,7 +55,6 @@ class ServerManagerImplTest {
     private val sensorRepository: SensorRepository = mockk()
     private val settingsDao: SettingsDao = mockk()
     private val mediaControlsDao: MediaControlsDao = mockk()
-    private val todoCacheDao: TodoCacheDao = mockk(relaxed = true)
     private val localStorage: LocalStorage = mockk()
 
     private lateinit var serverManager: ServerManagerImpl
@@ -86,7 +84,6 @@ class ServerManagerImplTest {
             sensorRepository = sensorRepository,
             settingsDao = settingsDao,
             mediaControlsDao = mediaControlsDao,
-            todoCacheDao = todoCacheDao,
             localStorage = localStorage,
         )
     }
@@ -366,7 +363,6 @@ class ServerManagerImplTest {
                 sensorRepository.removeServer(serverId)
                 mediaControlsDao.deleteByServerId(serverId)
                 serverDao.delete(serverId)
-                todoCacheDao.deleteServer(serverId)
             }
         }
 

@@ -53,7 +53,7 @@ internal val currentChangelog = Changelog(
             action = ChangelogAction.OpenSensor(HealthConnectSensorManager.totalActiveCaloriesBurned.id),
         ),
         ChangelogEntry(
-            contentRes = commonR.string.changelog_entry_wear_todo_lists,
+            contentRes = commonR.string.changelog_entry_wear_todo_list_tile,
             platforms = setOf(ChangelogPlatform.WEAR),
         ),
     ),
