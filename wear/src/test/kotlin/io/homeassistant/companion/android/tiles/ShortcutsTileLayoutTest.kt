@@ -94,7 +94,7 @@ class ShortcutsTileLayoutTest {
     }
 
     @Test
-    fun `Given any number of shortcuts When computing the layout Then they are in reading order`() {
+    fun `Given any number of shortcuts When computing the layout Then they are left to right top to bottom`() {
         for (count in 1..MAX_SHORTCUTS_PER_TILE) {
             val centers = shortcutLayout(count).centers
 
