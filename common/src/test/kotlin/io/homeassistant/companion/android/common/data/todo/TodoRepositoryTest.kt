@@ -119,6 +119,16 @@ class TodoRepositoryTest {
     }
 
     @Test
+    fun `Given planning the sending fails when ticking an item then the change is still saved`() = runTest {
+        givenCachedItems(cachedItem("1", "Milk"))
+        coEvery { scheduler.scheduleForChange() } throws IllegalStateException("WorkManager is not there")
+
+        repository.setCompleted(LIST, "1", completed = true)
+
+        assertEquals(1, repository.observePendingCount(LIST).first())
+    }
+
+    @Test
     fun `Given an open item when ticking it then the sending is planned for the change`() = runTest {
         givenCachedItems(cachedItem("1", "Milk"))
 

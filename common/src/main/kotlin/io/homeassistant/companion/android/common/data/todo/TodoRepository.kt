@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import timber.log.Timber
 
 /** The id of the active server, null when there is none. */
 internal suspend fun ServerManager.activeServerId(): Int? = getServer()?.id
@@ -40,8 +41,15 @@ class TodoRepository @Inject constructor(
 
     private fun observeActiveServerId() = serverManager.observeActiveServerId()
 
-    // The change is saved already, so planning its sending must not be cut short with the screen that made it
-    private suspend fun planSending() = withContext(NonCancellable) { syncScheduler.scheduleForChange() }
+    // The change is saved already, so planning its sending must not be cut short with the screen that made it, and
+    // must not fail it either: the next change or refresh plans the sending again
+    private suspend fun planSending() = withContext(NonCancellable) {
+        try {
+            syncScheduler.scheduleForChange()
+        } catch (e: Exception) {
+            Timber.w(e, "Unable to plan the sending of the to-do changes")
+        }
+    }
 
     /** The to-do lists the server had when it was last reachable. */
     fun observeLists(): Flow<List<CachedTodoList>> = observeActiveServerId()
