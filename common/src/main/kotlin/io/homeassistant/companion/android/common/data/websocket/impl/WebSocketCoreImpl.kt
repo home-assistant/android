@@ -4,7 +4,6 @@ import androidx.annotation.GuardedBy
 import androidx.annotation.VisibleForTesting
 import io.homeassistant.companion.android.common.data.HomeAssistantApis.Companion.USER_AGENT
 import io.homeassistant.companion.android.common.data.HomeAssistantApis.Companion.USER_AGENT_STRING
-import io.homeassistant.companion.android.common.data.HomeAssistantVersion
 import io.homeassistant.companion.android.common.data.authentication.AuthorizationException
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.servers.UrlState
@@ -57,8 +56,8 @@ import io.homeassistant.companion.android.util.sensitive
 import java.io.IOException
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -67,7 +66,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -82,13 +80,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.channelFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.consumeAsFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -102,10 +100,6 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
-import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import timber.log.Timber
 
@@ -114,8 +108,8 @@ private val DELAY_BEFORE_RECONNECT = 10.seconds
 /** Upper bound for the backoff between reconnection attempts while the server stays unreachable. */
 private val MAX_DELAY_BEFORE_RECONNECT = 2.minutes
 
-/** Close code sent back when the server closes the connection (normal closure, RFC 6455 section 7.4.1). */
-private const val CLOSE_CODE_NORMAL = 1000
+/** Close code sent when the app is done with the connection (going away, RFC 6455 section 7.4.1). */
+private const val GOING_AWAY_CLOSE_CODE = 1001
 
 /**
  * Implementation of the [WebSocketCore] interface for managing WebSocket connections to a Home Assistant server.
@@ -123,8 +117,9 @@ private const val CLOSE_CODE_NORMAL = 1000
  * ### Implementation Details:
  *
  * #### Message handling:
- * - All incoming messages are received in [onMessage], parsed, and dispatched to their appropriate handlers based on their types and IDs.
- * - Messages are processed sequentially using the [messageQueue], ensuring that each message is handled in order without race conditions.
+ * - Each socket has its own listener and is exposed as an [AuthenticatedSocket] once it passed the authentication, so nothing of a previous socket can reach the current one.
+ * - All incoming messages are handled by [onMessage], parsed, and dispatched to their appropriate handlers based on their types and IDs.
+ * - Messages are processed sequentially by the single collector of the socket, ensuring that each message is handled in order without race conditions.
  * - The [activeMessages] map is used to track requests and their corresponding IDs. If no matching ID is found or an error occurs, the message is dropped.
  *
  * #### Connection lifecycle:
@@ -143,7 +138,7 @@ private const val CLOSE_CODE_NORMAL = 1000
  * - If the connected server version is 2022.9 or above, the implementation automatically sends a `supported_features` message after the connection is established.
  *
  * #### Threading:
- * - Connection lifecycle (creation, authentication, closure) is protected by [connectedMutex].
+ * - A connection runs in one coroutine from the observation of the URL to the end of its socket, the replacement of the current connection is protected by [connectedMutex].
  * - Outbound messages are serialized through a dedicated channel to ensure ordering.
  * - The [eventSubscriptionMutex] ensures that only one subscription is created for multiple invocations with the same parameters.
  * - The implementation uses coroutines extensively for asynchronous operations, ensuring non-blocking behavior.
@@ -164,8 +159,7 @@ internal class WebSocketCoreImpl(
     ),
     // We need a dedicated scope in test to control job that are in background
     private val backgroundScope: CoroutineScope = wsScope,
-) : WebSocketListener(),
-    WebSocketCore {
+) : WebSocketCore {
 
     /**
      * Tracks active WebSocket requests by their unique IDs.
@@ -177,67 +171,39 @@ internal class WebSocketCoreImpl(
     // Each message that we send needs a unique ID to match it to the answer
     private val id = AtomicLong(1)
 
-    private val connectionHolder = AtomicReference<ConnectionHolder?>(null)
-
     /**
-     * Represents the current state of the WebSocket connection.
+     * The connection being established or established, null when there is none.
      *
-     * **Thread safety:** This variable is accessed from both the coroutine thread (in [connect])
-     * and the OkHttp callback thread (in [WebSocketListener] methods). However, no synchronization
-     * is needed because:
-     * - The coroutine only sets this when no WebSocket exists yet (URL is null or creation failed),
-     *   meaning no listener callbacks can occur.
-     * - Once a WebSocket is created, only the listener callbacks ([onOpen], [handleAuthComplete],
-     *   [handleClosingSocket]) modify this state.
-     *
-     * This ensures there's no concurrent modification - the coroutine and listener never write
-     * to this variable at the same time.
-     */
-    private var connectionState: WebSocketState = WebSocketState.Initial
-
-    /**
-     * Used to communicate the close reason to [handleClosingSocket] when closing due to URL change.
-     * This allows the close reason to be set before calling [WebSocket.cancel], which triggers [onFailure].
-     * It is important to keep the previous state to help in the decision of reconnecting or not.
+     * **Thread safety:** Written while holding [connectedMutex], read from anywhere.
      */
     @Volatile
-    private var pendingCloseReason: WebSocketState.Closed.Reason? = null
+    private var connection: Connection? = null
 
     /**
-     * The running job working to get the tracked subscriptions restored, replaced on each
-     * closing and each establishment of the connecton so only one runs at a time.
+     * How the last connection ended, null when none ended yet or since a new one started.
+     *
+     * **Thread safety:** Written while holding [connectedMutex], read from anywhere.
+     */
+    @Volatile
+    private var lastConnectionEnd: ConnectionEnd? = null
+
+    /**
+     * The senders counted from before they connect until their message is sent, so [closeIfIdle]
+     * does not close the connection they are about to use.
+     */
+    private val pendingSends = AtomicInteger(0)
+
+    /**
+     * The job reconnecting after a connection was lost while subscriptions are still tracked,
+     * replaced on each closing so only one runs at a time.
      */
     @GuardedBy("connectedMutex")
     private var reconnectJob: Job? = null
 
     /**
-     * A [CompletableDeferred] that signals the establishment and authentication of a WebSocket connection.
-     *
-     * This deferred value completes with the [HomeAssistantVersion] (if available null is sent otherwise) upon successful authentication.
-     * It completes with an [Exception] if [onFailure] is invoked.
-     * It completes with an [AuthorizationException] if the authentication fails.
-     *
-     * A new instance is created when the connection closes, so it can be reused to reconnect.
-     *
-     * **Thread safety:** Reassignment of this reference is protected by [connectedMutex].
-     * Operations on the deferred itself are thread-safe.
-     */
-    @GuardedBy("connectedMutex")
-    private var authCompleted = CompletableDeferred<HomeAssistantVersion?>()
-
-    /**
-     * Tracks an in-progress connection attempt. When non-null, subsequent callers to [connect]
-     * will await this deferred instead of starting a new connection attempt.
-     *
-     * **Thread safety:** Access is protected by [connectedMutex].
-     */
-    @GuardedBy("connectedMutex")
-    private var pendingConnectDeferred: CompletableDeferred<Boolean>? = null
-
-    /**
-     * Protects connection lifecycle operations (creation, authentication, closure).
-     * Ensures only one connection attempt runs at a time and prevents race conditions
-     * between multiples [connect] and [handleClosingSocket].
+     * Protects the changes of [connection], [lastConnectionEnd] and [reconnectJob], and the cleanup
+     * of a connection that ended, so a connection starting, being established, ending and being
+     * closed are seen one after the other. Never held while waiting for the server.
      */
     private val connectedMutex = Mutex()
 
@@ -247,19 +213,6 @@ internal class WebSocketCoreImpl(
      * during flow cancellation.
      */
     private val eventSubscriptionMutex = Mutex()
-
-    /**
-     * Queue for processing incoming WebSocket messages sequentially.
-     * Each message handler is wrapped in a [Job] and executed one at a time,
-     * ensuring messages are processed in order without race conditions.
-     *
-     * It uses the [backgroundScope] scope to do the send operation.
-     */
-    private val messageQueue = Channel<Job>(capacity = Channel.UNLIMITED).apply {
-        backgroundScope.launch {
-            consumeEach { it.join() }
-        }
-    }
 
     /**
      * Channel for send commands one by one in sequential order. It could have been
@@ -284,8 +237,8 @@ internal class WebSocketCoreImpl(
      *                to indicate success or failure for sending.
      */
     private fun processSendCommand(command: Command<*>) {
-        val currentConnection = connectionHolder.get()?.webSocket
-        if (currentConnection == null) {
+        val socket = connection?.openSocket
+        if (socket == null) {
             command.sendCompleted.completeExceptionally(
                 HAWebSocketException("No connection to send the message to"),
             )
@@ -299,7 +252,7 @@ internal class WebSocketCoreImpl(
                 val outbound = command.request.message.plus("id" to id)
                 Timber.d("Sending message $id: ${sensitive { outbound.toString() }}")
                 activeMessages[id] = command.toActiveMessage()
-                val result = currentConnection.send(
+                val result = socket.send(
                     kotlinJsonMapper.encodeToString(MapAnySerializer, outbound),
                 )
                 if (!result) {
@@ -317,7 +270,7 @@ internal class WebSocketCoreImpl(
             }
 
             is Command.Bytes -> {
-                val result = currentConnection.send(command.data.toByteString())
+                val result = socket.send(command.data.toByteString())
                 command.sendCompleted.complete(result)
             }
         }
@@ -338,63 +291,22 @@ internal class WebSocketCoreImpl(
      */
     @VisibleForTesting
     suspend fun connect(): Boolean {
-        val connectDeferred: CompletableDeferred<Boolean>
+        val current = connectedMutex.withLock { connection ?: startConnection() }
+        return current.awaitAuthentication()
+    }
 
-        // Track pending connection state locally within the urlObserverJob scope.
-        // This is read across collectLatest invocations to cancel partial connections on URL change.
-        var pendingWebSocket: WebSocket? = null
-
-        connectedMutex.withLock {
-            // Already connected?
-            if (connectionHolder.get() != null && authCompleted.isCompleted) {
-                if (authCompleted.isCancelled) Timber.w("Trying to connect but was cancelled")
-                return !authCompleted.isCancelled
-            }
-
-            // Connection already in progress? Reuse its deferred
-            pendingConnectDeferred?.takeIf { !it.isCompleted }?.let { existing ->
-                Timber.d("Connection already in progress, reusing existing deferred and release lock")
-                connectDeferred = existing
-                return@withLock
-            }
-
-            // Start new connection attempt
-            connectDeferred = CompletableDeferred()
-            pendingConnectDeferred = connectDeferred
-
-            // Cancel any existing URL observer
-            connectionHolder.get()?.urlObserverJob?.cancel()
-
-            wsScope.launch {
-                val urlObserverJob = coroutineContext.job
-                connectionStateProvider().urlFlow()
-                    .collectLatest { urlState ->
-                        connectedMutex.withLock {
-                            // This lock might wait for the first withLock to finish but it should be fast
-                            val url = (urlState as? UrlState.HasUrl)?.url
-                            if (!connectDeferred.isCompleted) {
-                                val connected = handleNewConnectionAttempt(
-                                    url = url,
-                                    pendingWebSocket = pendingWebSocket,
-                                    urlObserverJob = urlObserverJob,
-                                    setPendingWebSocket = { pendingWebSocket = it },
-                                )
-                                connectDeferred.complete(connected)
-                                if (!connected) urlObserverJob.cancel()
-                            } else if (url != connectionHolder.get()?.url) {
-                                // Already connected but URL changed
-                                handleUrlChangeWhileConnected(urlState)
-                            }
-                        }
-                    }
-            }.invokeOnCompletion {
-                if (!connectDeferred.isCompleted) {
-                    connectDeferred.complete(false)
-                }
-            }
-        }
-
-        return connectDeferred.await()
+    @GuardedBy("connectedMutex")
+    private fun startConnection(): Connection {
+        lateinit var started: Connection
+        val job = backgroundScope.launch(start = CoroutineStart.LAZY) { connectAndServe(started) }
+        started = Connection(job)
+        // The job does not run at all when it is cancelled before it starts, by a close
+        // coming right after: without this, the callers would wait forever
+        job.invokeOnCompletion { started.onEnded() }
+        connection = started
+        lastConnectionEnd = null
+        job.start()
+        return started
     }
 
     /**
@@ -402,174 +314,138 @@ internal class WebSocketCoreImpl(
      *
      * New connection attempts can be made after this call.
      */
-    private fun close(code: Int, reason: String?) = wsScope.launch {
-        connectedMutex.withLock {
-            // An intentional close also stops the restore loop, otherwise a shutdown could
-            // leave it running and re-establishing the connection that was just closed
-            reconnectJob?.cancel()
-            reconnectJob = null
+    @GuardedBy("connectedMutex")
+    private fun closeConnection(code: Int, reason: String?) {
+        // An intentional close also stops the restore loop, otherwise a shutdown could
+        // leave it running and re-establishing the connection that was just closed
+        reconnectJob?.cancel()
+        reconnectJob = null
 
-            val holder = connectionHolder.getAndSet(null)
-            holder?.webSocket?.close(code, reason)
-            holder?.urlObserverJob?.cancel()
-
-            cleanupClosingSocket()
+        val closed = connection
+        connection = null
+        if (closed != null) {
+            // Gracefully when it is authenticated; a socket still authenticating is cancelled with the job
+            closed.openSocket?.close(code, reason)
+            closed.job.cancel()
         }
+
+        cleanupClosingSocket()
     }
 
-    /**
-     * Cancels any [pendingWebSocket] and tries to connect to [url].
-     *
-     * @return `true` when the socket is authenticated and its [ConnectionHolder] is stored, `false` on failure.
-     */
-    private suspend fun handleNewConnectionAttempt(
-        url: URL?,
-        pendingWebSocket: WebSocket?,
-        urlObserverJob: Job,
-        setPendingWebSocket: (WebSocket?) -> Unit,
-    ): Boolean {
-        // Clean up any partial connection before using this URL.
-        connectionHolder.set(null)
-        pendingWebSocket?.cancel()
-        setPendingWebSocket(null)
-        authCompleted = CompletableDeferred()
-
-        if (url == null) {
-            Timber.w("No URL available to open WebSocket connection")
-            connectionState = WebSocketState.ClosedOther
-            return false
-        }
-
-        return when (val attemptResult = attemptWebSocketConnection(url)) {
-            is ConnectionAttemptResult.Failed -> false
-            is ConnectionAttemptResult.Success -> {
-                val webSocket = attemptResult.webSocket
-                setPendingWebSocket(webSocket)
-
-                val authSuccess = awaitAuthAndSetupConnectionHolder(
-                    webSocket = webSocket,
-                    url = url,
-                    urlObserverJob = urlObserverJob,
-                )
-                if (authSuccess) restoreLeftoverSubscriptions()
-                authSuccess
-            }
-        }
-    }
-
-    private fun handleUrlChangeWhileConnected(urlState: UrlState) {
-        val currentHolder = connectionHolder.get()
-        if (urlState is UrlState.InsecureState) {
-            Timber.w("Insecure state, disconnecting immediately.")
-        } else {
-            Timber.w("URL changed, disconnecting immediately.")
-        }
-
-        if (currentHolder == null) {
-            connectionState = WebSocketState.ClosedUrlChange
-        } else {
-            // Set pending reason before cancel() so handleClosingSocket knows to reconnect immediately
-            pendingCloseReason = WebSocketState.Closed.Reason.CHANGED_URL
-            currentHolder.webSocket.cancel()
-        }
-    }
-
-    /**
-     * Attempts to create a WebSocket connection and send the authentication message.
-     *
-     * @return The result of the connection attempt
-     */
-    private suspend fun attemptWebSocketConnection(url: URL): ConnectionAttemptResult {
-        var webSocket: WebSocket? = null
+    /** Runs [running] until its socket ends, then decides what follows from how it ended. */
+    private suspend fun connectAndServe(running: Connection) {
+        var end: ConnectionEnd = ConnectionEnd.Cancelled
         try {
-            Timber.d("Creating WebSocket connection")
-            webSocket = okHttpClient.newWebSocket(
-                Request.Builder().url(url.toWebSocketURL())
-                    .header(USER_AGENT, USER_AGENT_STRING)
-                    .build(),
-                this@WebSocketCoreImpl,
-            )
-
-            val accessToken = serverManager.authenticationRepository(serverId).retrieveAccessToken()
-            val result = webSocket.send(
-                kotlinJsonMapper.encodeToString(
-                    mapOf(
-                        "type" to "auth",
-                        "access_token" to accessToken,
-                    ),
-                ),
-            )
-            if (!result) {
-                Timber.e("Unable to send auth message")
-                webSocket.cancel() // Won't do anything in handleClosingSocket since holder is null
-                return ConnectionAttemptResult.Failed(socketCreated = true)
-            }
-            return ConnectionAttemptResult.Success(webSocket)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Timber.e(e, "Unable to connect")
-            // Set state directly if no WebSocket was created (socket creation failed)
-            // Otherwise handleClosingSocket will be called via onFailure when cancel() is called
-            if (webSocket == null) {
-                connectionState = WebSocketState.ClosedOther
-            }
-            webSocket?.cancel()
-            return ConnectionAttemptResult.Failed(socketCreated = webSocket != null)
+            end = serveOnLatestUrl(running)
+        } finally {
+            withContext(NonCancellable) { onConnectionEnded(running, end) }
         }
     }
 
     /**
-     * Waits for authentication to complete and sets up the [ConnectionHolder].
-     * Also sends the supported_features message if the server supports it.
-     *
-     * @return true if authentication succeeded and holder was created, false otherwise
+     * Watches the URL of the server for as long as the connection lasts, and no longer: the
+     * collection stops with the first socket that ends on its own. A socket is opened on the first
+     * URL. A newer URL cancels the socket of the previous one, replacing it while it is not
+     * authenticated yet, and ending the connection once it is.
      */
-    private suspend fun awaitAuthAndSetupConnectionHolder(
-        webSocket: WebSocket,
-        url: URL,
-        urlObserverJob: Job,
-    ): Boolean {
-        val result = withTimeoutOrNull(30.seconds) {
-            try {
-                val haVersion = authCompleted.await()
-
-                // Create the ConnectionHolder now that we have all the information
-                connectionHolder.set(
-                    ConnectionHolder(
-                        webSocket = webSocket,
-                        haVersion = haVersion,
-                        url = url,
-                        urlObserverJob = urlObserverJob,
-                    ),
-                )
-
-                if (haVersion?.isAtLeast(2022, 9) == true) {
-                    sendSupportedFeatures(webSocket)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun serveOnLatestUrl(running: Connection): ConnectionEnd = connectionStateProvider().urlFlow()
+        .map { (it as? UrlState.HasUrl)?.url }
+        .distinctUntilChanged()
+        .mapLatest { url ->
+            when {
+                running.wasAuthenticated -> {
+                    Timber.w("URL changed or insecure state, disconnecting immediately.")
+                    ConnectionEnd.UrlChanged
                 }
 
-                true
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Timber.e(e, "Unable to authenticate")
-                webSocket.cancel() // This is going to set the state to close other
-                connectionHolder.set(null)
-                false
+                url == null -> {
+                    Timber.w("No URL available to open WebSocket connection")
+                    ConnectionEnd.NoUrl
+                }
+
+                else -> openAndServe(running, url)
             }
         }
+        // Null when the URLs completed before giving any
+        .firstOrNull() ?: ConnectionEnd.NoUrl
 
-        if (result == null) {
-            // Timeout occurred
-            webSocket.cancel() // This is going to set the state to close other
-            connectionHolder.set(null)
-            return false
+    /** Opens a socket on [url], authenticates and serves it until it ends. */
+    private suspend fun openAndServe(running: Connection, url: URL): ConnectionEnd {
+        return try {
+            Timber.d("Creating WebSocket connection")
+            val accessToken = serverManager.authenticationRepository(serverId).retrieveAccessToken()
+            val request = Request.Builder().url(url.toWebSocketURL())
+                .header(USER_AGENT, USER_AGENT_STRING)
+                .build()
+            okHttpClient.openWebSocket(request)
+                .authenticated(accessToken)
+                .collect { socket -> serve(running, socket) }
+            ConnectionEnd.SocketClosed
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AuthorizationException) {
+            Timber.e(e, "Unable to authenticate")
+            ConnectionEnd.AuthInvalid
+        } catch (e: Exception) {
+            Timber.e(e, "Connection failed")
+            ConnectionEnd.Failed
         }
-
-        return result
     }
 
-    private fun sendSupportedFeatures(webSocket: WebSocket) {
+    /**
+     * Makes [socket] the one messages are sent on, restores on it the subscriptions of a previous
+     * socket, and handles what it receives until it ends.
+     * Also sends the supported_features message if the server supports it.
+     */
+    private suspend fun serve(running: Connection, socket: AuthenticatedSocket) = coroutineScope {
+        if (socket.haVersion?.isAtLeast(minYear = 2022, minMonth = 9) == true) {
+            sendSupportedFeatures(socket)
+        }
+        // A fresh socket has no registrations, and none can be made before it is published:
+        // everything tracked now comes from a previous socket
+        val leftover = activeMessages.filterValues { it is ActiveMessage.Subscription }.keys
+        // Not seen by anyone when the connection was closed in the meantime: it is not current anymore
+        running.onAuthenticated(socket)
+        // Ends with the socket: the next one starts a new restoration with a fresh snapshot
+        val restoration = launch { restoreSubscriptions(socket, leftover) }
+        try {
+            socket.messages.collect(::onMessage)
+        } finally {
+            restoration.cancel()
+        }
+    }
+
+    /**
+     * Applies the end of [ended]: its state, the cleanup of what was waiting on it, and the
+     * reconnection when subscriptions are still tracked.
+     */
+    private suspend fun onConnectionEnded(ended: Connection, end: ConnectionEnd) = connectedMutex.withLock {
+        // Replaced means it was closed on purpose, and [closeConnection] already cleaned up
+        val replaced = connection !== ended
+        if (!replaced) {
+            connection = null
+            lastConnectionEnd = end
+        }
+        // After the state is updated, so whoever waits on the connection sees why it failed
+        ended.onEnded()
+        if (replaced || !ended.wasAuthenticated) return@withLock
+
+        cleanupClosingSocket()
+        val hasSubscriptions = activeMessages.any { it.value is ActiveMessage.Subscription }
+        if (end != ConnectionEnd.Cancelled && hasSubscriptions && wsScope.isActive) {
+            reconnectJob?.cancel()
+            reconnectJob = wsScope.launch {
+                // Delay before reconnect unless URL changed
+                if (end != ConnectionEnd.UrlChanged) {
+                    delay(DELAY_BEFORE_RECONNECT)
+                }
+                reconnectForSubscriptions()
+            }
+        }
+    }
+
+    private fun sendSupportedFeatures(socket: AuthenticatedSocket) {
         val supportedFeaturesMessage = mapOf(
             "type" to "supported_features",
             "id" to id.getAndIncrement(),
@@ -578,7 +454,7 @@ internal class WebSocketCoreImpl(
             ),
         )
         Timber.d("Sending message ${supportedFeaturesMessage["id"]}: $supportedFeaturesMessage")
-        val result = webSocket.send(
+        val result = socket.send(
             kotlinJsonMapper.encodeToString(
                 MapAnySerializer,
                 supportedFeaturesMessage,
@@ -589,7 +465,11 @@ internal class WebSocketCoreImpl(
         }
     }
 
-    override fun getConnectionState(): WebSocketState = connectionState
+    override fun getConnectionState(): WebSocketState = when {
+        connection?.openSocket != null -> WebSocketState.Active
+        lastConnectionEnd == ConnectionEnd.AuthInvalid -> WebSocketState.Unauthorized
+        else -> WebSocketState.Inactive
+    }
 
     override suspend fun sendMessage(request: Map<String, Any?>): RawMessageSocketResponse? =
         sendMessage(WebSocketRequest(request))
@@ -600,86 +480,45 @@ internal class WebSocketCoreImpl(
         )
     }
 
-    private suspend fun sendMessage(command: Command.WithAnswer): RawMessageSocketResponse? {
-        if (!connect()) {
-            Timber.w("Unable to send message, not connected: ${sensitive { command.request.toString() }}")
-            return null
-        }
-
-        sendCommandChannel.send(command)
-
-        val id: Long
-        try {
-            id = command.sendCompleted.await()
-        } catch (e: HAWebSocketException) {
-            Timber.e(e, "Failed to send message ${sensitive { command.request.toString() }}")
-            return null
-        } finally {
-            // Tells the send queue the sender left before the command was sent, so it is skipped or
-            // cleaned up. Does nothing once the command was sent or its sending failed
-            command.sendCompleted.cancel()
-        }
-
-        // Wait for response with timeout
-        val response = try {
-            withTimeoutOrNull(command.request.timeout) {
-                command.responseDeferred.await()
-            }
-        } catch (e: CancellationException) {
-            // The server may already have accepted a subscription: it stays tracked for
-            // endSubscription to unsubscribe it, since its collector left
-            if (command !is Command.WithAnswer.Subscription) {
-                activeMessages.remove(id)
-            }
-            throw e
-        } catch (e: Exception) {
-            // Connection closed or other error while waiting for response
-            Timber.e(e, "Error waiting for response to message $id")
-            activeMessages.remove(id)
-            return null
-        }
-
-        if (response == null) {
-            activeMessages.remove(id)
-        }
-
-        return response
-    }
-
     override suspend fun sendBytes(data: ByteArray): Boolean {
-        if (!connect()) {
-            Timber.w("Unable to send bytes, not connected")
-            return false
-        }
+        pendingSends.incrementAndGet()
+        try {
+            if (!connect()) {
+                Timber.w("Unable to send bytes, not connected")
+                return false
+            }
 
-        val command = Command.Bytes(data)
+            val command = Command.Bytes(data)
 
-        sendCommandChannel.send(command)
+            sendCommandChannel.send(command)
 
-        return try {
-            command.sendCompleted.await()
-        } catch (e: HAWebSocketException) {
-            Timber.e(e, "Failed to send bytes")
-            false
+            return try {
+                command.sendCompleted.await()
+            } catch (e: HAWebSocketException) {
+                Timber.e(e, "Failed to send bytes")
+                false
+            }
+        } finally {
+            pendingSends.decrementAndGet()
         }
     }
 
     override suspend fun ping(): Boolean {
-        // Capture the connection this ping verifies, so a connection (re)established while
+        // Capture the socket this ping verifies, so a connection (re)established while
         // waiting for the pong is never cancelled by mistake.
-        val holder = connectionHolder.get()
+        val pinged = connection?.openSocket
         val response = sendMessage(mapOf("type" to "ping"))
         if (response is PongSocketResponse) return true
 
-        if (holder != null && connectionHolder.get() === holder) {
-            // No pong on a connection that is believed to be established means the socket is
+        if (pinged != null && connection?.openSocket === pinged) {
+            // No pong on a socket that is believed to be open means it is
             // half-open: the server went away without the TCP connection being reset, for
             // example when it restarted and its address moved. OkHttp keeps buffering writes
             // into such a socket without ever failing, so no close callback would fire on its
-            // own. Cancelling forces onFailure, which runs handleClosingSocket and lets the
-            // restore loop bring the connection and its subscriptions back.
+            // own. Cancelling makes the socket fail, which ends the connection and lets the
+            // restore loop bring it and its subscriptions back.
             Timber.w("No pong received on the established connection, cancelling it to trigger reconnection")
-            holder.webSocket.cancel()
+            pinged.cancel()
         }
         return false
     }
@@ -712,121 +551,106 @@ internal class WebSocketCoreImpl(
 
     override fun shutdown() {
         Timber.i("Shutting down websocket")
-        close(1001, "Session removed from app.")
+        wsScope.launch {
+            connectedMutex.withLock { closeConnection(GOING_AWAY_CLOSE_CODE, "Session removed from app.") }
+        }
     }
 
-    // ----- WebSocketListener section
+    private suspend fun sendMessage(command: Command.WithAnswer): RawMessageSocketResponse? {
+        val id = connectAndSend(command) ?: return null
+
+        // Wait for response with timeout
+        val response = try {
+            withTimeoutOrNull(command.request.timeout) {
+                command.responseDeferred.await()
+            }
+        } catch (e: CancellationException) {
+            // The server may already have accepted a subscription: it stays tracked for
+            // endSubscription to unsubscribe it, since its collector left
+            if (command !is Command.WithAnswer.Subscription) {
+                activeMessages.remove(id)
+            }
+            throw e
+        } catch (e: Exception) {
+            // Connection closed or other error while waiting for response
+            Timber.e(e, "Error waiting for response to message $id")
+            activeMessages.remove(id)
+            return null
+        }
+
+        if (response == null) {
+            activeMessages.remove(id)
+        }
+
+        return response
+    }
 
     /**
-     * Checks if the given webSocket is stale (no longer the current connection).
-     * Callbacks from stale connections should be ignored to prevent acting on outdated state.
+     * Connects if needed and sends [command].
      *
-     * Note: During connection establishment (before connectionHolder is set), callbacks are
-     * allowed through since connect() is managing the lifecycle.
+     * @return the ID it was sent with and is tracked under in [activeMessages], null when it was not sent
      */
-    private fun isStaleConnection(webSocket: WebSocket): Boolean {
-        val currentWebSocket = connectionHolder.get()?.webSocket ?: return false
-        // If no established connection yet, allow callbacks through (connect() handles them)
-        return currentWebSocket != webSocket
-    }
+    private suspend fun connectAndSend(command: Command.WithAnswer): Long? {
+        pendingSends.incrementAndGet()
+        try {
+            if (!connect()) {
+                Timber.w("Unable to send message, not connected: ${sensitive { command.request.toString() }}")
+                return null
+            }
 
-    override fun onOpen(webSocket: WebSocket, response: Response) {
-        Timber.d("Websocket: onOpen")
-        if (isStaleConnection(webSocket)) {
-            Timber.w("Ignoring onOpen from stale connection")
-            return
+            sendCommandChannel.send(command)
+
+            return try {
+                command.sendCompleted.await()
+            } catch (e: HAWebSocketException) {
+                Timber.e(e, "Failed to send message ${sensitive { command.request.toString() }}")
+                null
+            } finally {
+                // Tells the send queue the sender left before the command was sent, so it is skipped or
+                // cleaned up. Does nothing once the command was sent or its sending failed
+                command.sendCompleted.cancel()
+            }
+        } finally {
+            pendingSends.decrementAndGet()
         }
-        connectionState = WebSocketState.Authenticating
     }
 
-    @OptIn(DelicateCoroutinesApi::class)
-    override fun onMessage(webSocket: WebSocket, text: String) {
+    /**
+     * Handles a text received on the authenticated socket. It holds several messages when the
+     * server coalesces them, handled one after the other in the order they were received.
+     */
+    private fun onMessage(text: String) {
         Timber.d("Websocket: onMessage (text: ${sensitive(text)})")
-        if (isStaleConnection(webSocket)) {
-            Timber.w("Ignoring onMessage from stale connection")
-            return
+        val messages = FailFast.failOnCatch(
+            message = { "Unable to decode a WebSocket message, skipping it" },
+            fallback = emptyList(),
+        ) {
+            val jsonElement = kotlinJsonMapper.decodeFromString<JsonElement>(text)
+            if (jsonElement is JsonArray) {
+                jsonElement.map { kotlinJsonMapper.decodeFromJsonElement<SocketResponse>(it) }
+            } else {
+                listOf(kotlinJsonMapper.decodeFromJsonElement<SocketResponse>(jsonElement))
+            }
         }
-        val jsonElement = kotlinJsonMapper.decodeFromString<JsonElement>(text)
-        val messages: List<SocketResponse> = if (jsonElement is JsonArray) {
-            jsonElement.map { kotlinJsonMapper.decodeFromJsonElement<SocketResponse>(it) }
-        } else {
-            listOf(kotlinJsonMapper.decodeFromJsonElement<SocketResponse>(jsonElement))
-        }
+        messages.forEach(::handleSocketResponse)
+    }
 
-        messages.forEach { message ->
-            Timber.d("Message id ${message.maybeId()} received")
-
-            // Handle auth messages directly on this thread to ensure connectionState is set synchronously
+    /** A message that cannot be handled is skipped: it must not end a socket that works. */
+    private fun handleSocketResponse(message: SocketResponse) {
+        Timber.d("Message id ${message.maybeId()} received")
+        try {
             when (message) {
-                is AuthRequiredSocketResponse -> {
-                    Timber.d("Auth Requested")
-                    return@forEach
-                }
-
-                is AuthOkSocketResponse, is AuthInvalidSocketResponse -> {
-                    handleAuthComplete(message is AuthOkSocketResponse, message.haVersion)
-                    return@forEach
-                }
-
-                else -> Unit // handle in the queue
+                is EventSocketResponse -> handleEvent(message)
+                is MessageSocketResponse, is PongSocketResponse -> handleMessage(message)
+                is UnknownTypeSocketResponse -> Timber.w("Unknown message received: $message")
+                // Only expected during the authentication
+                is AuthRequiredSocketResponse, is AuthOkSocketResponse, is AuthInvalidSocketResponse -> Unit
             }
-
-            // Send other messages to the queue to ensure they are handled in order
-            val result = messageQueue.trySend(
-                wsScope.launch(start = CoroutineStart.LAZY) {
-                    when (message) {
-                        is EventSocketResponse -> handleEvent(message)
-                        is MessageSocketResponse, is PongSocketResponse -> handleMessage(message)
-                        is UnknownTypeSocketResponse -> Timber.w("Unknown message received: $message")
-                        // Auth messages already handled above
-                        is AuthRequiredSocketResponse, is AuthOkSocketResponse, is AuthInvalidSocketResponse -> Unit
-                    }
-                },
-            )
-
-            FailFast.failWhen(!result.isSuccess) {
-                "Failed to process message (ID: ${message.maybeId()}). " +
-                    "IsFailure? ${result.isFailure}. " +
-                    "Is wsScope active? ${wsScope.isActive}. " +
-                    "Queue status: isClosedForSend = ${messageQueue.isClosedForSend}. " +
-                    "Exception: ${result.exceptionOrNull()}"
-            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e(e, "Unable to handle message ${message.maybeId()}, skipping it")
         }
-    }
-
-    override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-        Timber.d("Websocket: onMessage (bytes)")
-    }
-
-    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-        Timber.d("Websocket: onClosing code: $code, reason: $reason")
-        webSocket.close(CLOSE_CODE_NORMAL, null)
-        if (isStaleConnection(webSocket)) {
-            Timber.w("Ignoring onClosing from stale connection")
-            return
-        }
-        handleClosingSocket()
-    }
-
-    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-        Timber.d("Websocket: onClosed")
-        if (isStaleConnection(webSocket)) {
-            Timber.w("Ignoring onClosed from stale connection")
-            return
-        }
-        handleClosingSocket()
-    }
-
-    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-        Timber.e(t, "Websocket: onFailure")
-        if (isStaleConnection(webSocket)) {
-            Timber.w("Ignoring onFailure from stale connection")
-            return
-        }
-        if (authCompleted.isActive) {
-            authCompleted.completeExceptionally(t)
-        }
-        handleClosingSocket()
     }
 
     /**
@@ -1002,13 +826,21 @@ internal class WebSocketCoreImpl(
         return tracked != null
     }
 
-    /** Closes the connection when no message nor subscription uses it anymore. */
-    private fun closeIfIdle() {
-        if (activeMessages.isEmpty()) {
-            Timber.i("No more subscriptions, closing connection.")
-            close(1001, "Done listening to subscriptions.")
-        } else {
-            Timber.i("Still ${activeMessages.size} messages in the queue, not closing connection.")
+    /**
+     * Closes the connection when no message nor subscription uses it anymore.
+     *
+     * The check and the close happen while holding [connectedMutex], which a sender takes in
+     * [connect] after it is counted in [pendingSends]: a sender is either seen here, and the
+     * connection is kept, or it comes after the close and opens a new connection.
+     */
+    private fun closeIfIdle() = wsScope.launch {
+        connectedMutex.withLock {
+            if (activeMessages.isEmpty() && pendingSends.get() == 0) {
+                Timber.i("No more subscriptions, closing connection.")
+                closeConnection(GOING_AWAY_CLOSE_CODE, "Done listening to subscriptions.")
+            } else {
+                Timber.i("Connection still in use, not closing it.")
+            }
         }
     }
 
@@ -1035,18 +867,6 @@ internal class WebSocketCoreImpl(
         activeMessages.firstNotNullOfOrNull { (id, message) ->
             (message as? ActiveMessage.Subscription)?.takeIf { it.onEvent === onEvent }?.let { id to it }
         }
-
-    private fun handleAuthComplete(successful: Boolean, haVersion: String?) {
-        val parsedVersion = haVersion?.let { HomeAssistantVersion.fromString(it) }
-        if (successful) {
-            connectionState = WebSocketState.Active
-            authCompleted.complete(parsedVersion)
-        } else {
-            connectionState = WebSocketState.ClosedAuth
-            pendingCloseReason = WebSocketState.Closed.Reason.AUTH
-            authCompleted.completeExceptionally(AuthorizationException())
-        }
-    }
 
     private fun handleMessage(response: RawMessageSocketResponse) {
         val id = checkNotNull(response.id) { "Response without ID" }
@@ -1228,16 +1048,10 @@ internal class WebSocketCoreImpl(
     }
 
     /**
-     * Clean up deferred and messages when the socket is being closed.
+     * Clean up the messages waiting on a connection that is gone.
      */
     @GuardedBy("connectedMutex")
     private fun cleanupClosingSocket() {
-        //  Complete connected and pending connect deferred
-        pendingConnectDeferred?.complete(false)
-        pendingConnectDeferred = null
-        authCompleted.completeExceptionally(IOException("Connection closed"))
-        authCompleted = CompletableDeferred()
-
         completeNonReplayableSubscriptions()
 
         // Complete all pending simple messages and in-flight resubscription attempts with an
@@ -1269,54 +1083,6 @@ internal class WebSocketCoreImpl(
             }
     }
 
-    private fun handleClosingSocket() {
-        wsScope.launch {
-            connectedMutex.withLock {
-                val previousState = connectionState
-                val closeReason = pendingCloseReason ?: WebSocketState.Closed.Reason.OTHER
-                val wasActive = previousState == WebSocketState.Active
-                pendingCloseReason = null
-
-                when (previousState) {
-                    is WebSocketState.Closed -> {
-                        // Already closed, preserve existing reason
-                    }
-
-                    WebSocketState.Authenticating,
-                    WebSocketState.Active, WebSocketState.Initial,
-                    -> {
-                        connectionState = WebSocketState.Closed(closeReason)
-                    }
-                }
-
-                // If null, either connect() is managing the lifecycle, close() already cleaned
-                // up, or another callback of the same closing already handled it
-                val holder = connectionHolder.getAndSet(null) ?: return@launch
-                // Cancel URL observer - connect() will recreate it if needed
-                holder.urlObserverJob.cancel()
-
-                cleanupClosingSocket()
-                val hasSubscriptions = activeMessages.any { it.value is ActiveMessage.Subscription }
-                val shouldAttemptReconnect = hasSubscriptions && wasActive
-
-                if (shouldAttemptReconnect && wsScope.isActive) {
-                    // A new closing takes over the reconnection, replacing the job under the
-                    // lock so concurrent closings cannot start two loops. Once a connection is
-                    // established, restoreLeftoverSubscriptions cancels this job in turn and
-                    // replaces it with the restoration
-                    reconnectJob?.cancel()
-                    reconnectJob = wsScope.launch {
-                        // Delay before reconnect unless URL changed
-                        if (closeReason != WebSocketState.Closed.Reason.CHANGED_URL) {
-                            delay(DELAY_BEFORE_RECONNECT)
-                        }
-                        reconnectForSubscriptions()
-                    }
-                }
-            }
-        }
-    }
-
     /**
      * Re-establishes the connection with capped backoff while subscriptions are still tracked.
      */
@@ -1324,7 +1090,7 @@ internal class WebSocketCoreImpl(
         var retryDelay = DELAY_BEFORE_RECONNECT
         while (activeMessages.any { it.value is ActiveMessage.Subscription }) {
             if (connect()) return
-            if (getConnectionState() == WebSocketState.ClosedAuth) {
+            if (lastConnectionEnd == ConnectionEnd.AuthInvalid) {
                 Timber.e("Authentication failed, not retrying to reconnect for active subscriptions")
                 return
             }
@@ -1337,54 +1103,41 @@ internal class WebSocketCoreImpl(
     }
 
     /**
-     * Starts the restoration of any subscription still tracked when a connection is established:
-     * a fresh socket has no registrations, so everything tracked comes from a previous connection.
-     * Must run while [connectedMutex] is held, before the pending connect completes; the
-     * restoration is launched since running it inline would deadlock on the mutex.
+     * Restores [subscriptionsToRestore] (the subscriptions tracked when [socket] was established)
+     * on [socket], retrying with capped backoff while the server keeps rejecting some of them.
+     * Runs as part of serving [socket], so it stops when the socket ends.
      */
-    @GuardedBy("connectedMutex")
-    private fun restoreLeftoverSubscriptions() {
-        val leftover = activeMessages.filterValues { it is ActiveMessage.Subscription }.keys
-        if (leftover.isEmpty() || !wsScope.isActive) return
-        // A recovery job still alive was working toward or against a connection that this
-        // establishment replaces: a reconnection loop has fulfilled its purpose, a restoration
-        // targeted the closed connection and is superseded by the fresh snapshot
-        reconnectJob?.cancel()
-        Timber.i("Connection established with ${leftover.size} subscriptions to restore")
-        reconnectJob = wsScope.launch {
-            restoreSubscriptions(leftover)
-        }
-    }
-
-    /**
-     * Restores [subscriptionsToRestore] (ids snapshotted under [connectedMutex] when the
-     * connection was established) on the current connection, retrying with capped backoff while
-     * the server keeps rejecting some of them. Stops once the connection is lost: the closing
-     * path reconnects and a new restoration starts with a fresh snapshot.
-     */
-    private suspend fun restoreSubscriptions(subscriptionsToRestore: Set<Long>) {
-        // Subscriptions closed since the snapshot was taken no longer need to be restored
-        var toRestore: Set<Long> =
-            subscriptionsToRestore.filterTo(mutableSetOf()) { activeMessages[it] is ActiveMessage.Subscription }
-        var retryDelay = DELAY_BEFORE_RECONNECT
-        while (toRestore.isNotEmpty()) {
-            if (getConnectionState() != WebSocketState.Active) return
-            val unrestored = resubscribeActiveSubscriptions(toRestore)
-            if (unrestored.isEmpty()) return
-            if (unrestored.size < toRestore.size) {
-                retryDelay = DELAY_BEFORE_RECONNECT
+    private suspend fun restoreSubscriptions(socket: AuthenticatedSocket, subscriptionsToRestore: Set<Long>) {
+        if (subscriptionsToRestore.isEmpty()) return
+        Timber.i("Connection established with ${subscriptionsToRestore.size} subscriptions to restore")
+        try {
+            // Subscriptions closed since the snapshot was taken no longer need to be restored
+            var toRestore: Set<Long> =
+                subscriptionsToRestore.filterTo(mutableSetOf()) { activeMessages[it] is ActiveMessage.Subscription }
+            var retryDelay = DELAY_BEFORE_RECONNECT
+            while (toRestore.isNotEmpty()) {
+                val unrestored = resubscribeActiveSubscriptions(socket, toRestore)
+                if (unrestored.isEmpty()) return
+                if (unrestored.size < toRestore.size) {
+                    retryDelay = DELAY_BEFORE_RECONNECT
+                }
+                toRestore = unrestored
+                Timber.w("${toRestore.size} subscriptions not restored, retrying in $retryDelay")
+                delay(retryDelay)
+                retryDelay = (retryDelay * 2).coerceAtMost(MAX_DELAY_BEFORE_RECONNECT)
+                // Subscriptions closed while waiting no longer need to be restored
+                toRestore = toRestore.filterTo(mutableSetOf()) { activeMessages[it] is ActiveMessage.Subscription }
             }
-            toRestore = unrestored
-            Timber.w("${toRestore.size} subscriptions not restored, retrying in $retryDelay")
-            delay(retryDelay)
-            retryDelay = (retryDelay * 2).coerceAtMost(MAX_DELAY_BEFORE_RECONNECT)
-            // Subscriptions closed while waiting no longer need to be restored
-            toRestore = toRestore.filterTo(mutableSetOf()) { activeMessages[it] is ActiveMessage.Subscription }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A failure of the restoration must not end a socket that works
+            Timber.e(e, "Unable to restore the subscriptions")
         }
     }
 
     /**
-     * Resubscribes [oldIds] on the (re)established connection. Each attempt is tracked as an
+     * Resubscribes [oldIds] on [socket]. Each attempt is tracked as an
      * [ActiveMessage.Reconnecting] entry under the id the server will use, while the original
      * subscription stays under its old id until the attempt is acknowledged and promoted.
      *
@@ -1396,7 +1149,7 @@ internal class WebSocketCoreImpl(
      *
      * @return the ids of the subscriptions that could not be restored and are kept for a retry
      */
-    private suspend fun resubscribeActiveSubscriptions(oldIds: Set<Long>): Set<Long> {
+    private suspend fun resubscribeActiveSubscriptions(socket: AuthenticatedSocket, oldIds: Set<Long>): Set<Long> {
         Timber.d("Resubscribing to active subscriptions...")
         val failed = mutableSetOf<Long>()
         val remaining = oldIds.toMutableList()
@@ -1404,26 +1157,20 @@ internal class WebSocketCoreImpl(
             val oldId = remaining.removeAt(0)
             val original = activeMessages[oldId] as? ActiveMessage.Subscription ?: continue
 
-            // Capture the connection this attempt is sent on, so a connection (re)established
-            // while waiting for the answer is never cancelled by mistake.
-            val attemptHolder = connectionHolder.get()
             val response = sendMessage(Command.WithAnswer.Resubscription(original))
             when {
                 response == null -> {
                     // No answer: the attempt entry is already dropped by sendMessage, but the
                     // server may have accepted the subscribe with the answer lost. Cancel the
-                    // socket the attempt went out on (never a replacement established while
-                    // waiting) so the retry happens on a clean connection where no ambiguous
-                    // acceptance can linger.
+                    // socket being restored so the retry happens on a clean connection where no
+                    // ambiguous acceptance can linger.
                     Timber.e(
                         "No answer re-registering subscription with ${sensitive { original.request.toString() }}," +
                             " restoring on a clean connection",
                     )
                     failed += oldId
                     failed += remaining
-                    if (attemptHolder != null && connectionHolder.get() === attemptHolder) {
-                        attemptHolder.webSocket.cancel()
-                    }
+                    socket.cancel()
                     return failed
                 }
 
@@ -1462,24 +1209,59 @@ internal class WebSocketCoreImpl(
 }
 
 /**
- * Holds connection-related state for a fully established connection.
+ * One connection, from the moment it is needed until its socket ends.
  */
-private data class ConnectionHolder(
-    val webSocket: WebSocket,
-    val haVersion: HomeAssistantVersion?,
-    val url: URL,
-    val urlObserverJob: Job,
-)
+private class Connection(
+    /** The job running the connection, cancelling it cancels its socket. */
+    val job: Job,
+) {
+    /** Completes with the socket once authenticated, with null when the connection ended before that. */
+    private val authentication = CompletableDeferred<AuthenticatedSocket?>()
+
+    /** The socket messages can be sent on, null before the authentication and once the socket ended. */
+    val openSocket: AuthenticatedSocket? get() = authenticatedSocket?.takeIf { it.isOpen }
+
+    /** Whether the connection got an authenticated socket, which may have ended since. */
+    val wasAuthenticated: Boolean get() = authenticatedSocket != null
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val authenticatedSocket: AuthenticatedSocket?
+        get() = if (authentication.isCompleted) authentication.getCompleted() else null
+
+    /** @return true once authenticated, false when the connection ended before that */
+    suspend fun awaitAuthentication(): Boolean = authentication.await() != null
+
+    fun onAuthenticated(socket: AuthenticatedSocket) {
+        authentication.complete(socket)
+    }
+
+    /** Makes whoever waits for the authentication stop waiting. Does nothing once authenticated. */
+    fun onEnded() {
+        authentication.complete(null)
+    }
+}
 
 /**
- * Result of attempting to create a WebSocket connection.
+ * How a [Connection] ended.
  */
-private sealed interface ConnectionAttemptResult {
-    /** WebSocket created and auth message sent successfully */
-    data class Success(val webSocket: WebSocket) : ConnectionAttemptResult
+private sealed interface ConnectionEnd {
+    /** There was no URL to connect to. */
+    data object NoUrl : ConnectionEnd
 
-    /** Failed to create WebSocket or send auth */
-    data class Failed(val socketCreated: Boolean) : ConnectionAttemptResult
+    /** The URL changed or became unavailable while authenticated. */
+    data object UrlChanged : ConnectionEnd
+
+    /** The server rejected the authentication. */
+    data object AuthInvalid : ConnectionEnd
+
+    /** The socket was closed by the server. */
+    data object SocketClosed : ConnectionEnd
+
+    /** The socket could not be created, failed, or its authentication got no answer. */
+    data object Failed : ConnectionEnd
+
+    /** The job of the connection was cancelled, by [WebSocketCoreImpl] closing it or with its scope. */
+    data object Cancelled : ConnectionEnd
 }
 
 /**

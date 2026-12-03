@@ -68,7 +68,7 @@
     <ID>InjectDispatcher:TLSHelper.kt:TLSHelper$IO</ID>
     <ID>InjectDispatcher:UrlUtil.kt:IO</ID>
     <ID>InstanceOfCheckForException:SensorUpdater.kt:SensorUpdater$e is IntegrationException</ID>
-    <ID>LargeClass:WebSocketCoreImpl.kt:WebSocketCoreImpl : WebSocketListenerWebSocketCore</ID>
+    <ID>LargeClass:WebSocketCoreImpl.kt:WebSocketCoreImpl : WebSocketCore</ID>
     <ID>LongMethod:AssistViewModelBase.kt:AssistViewModelBase$protected fun runAssistPipelineInternal</ID>
     <ID>LongMethod:DatabaseMigration.kt:Migration16to17$override suspend fun migrate</ID>
     <ID>LongMethod:DatabaseMigration.kt:Migration37to38$private fun onPostMigrate</ID>
@@ -166,7 +166,6 @@
     <ID>MagicNumber:UpdateLocationRequest.kt:UpdateLocationRequestSerializer$7</ID>
     <ID>MagicNumber:VoiceAudioRecorder.kt:0xFF</ID>
     <ID>MagicNumber:VoiceAudioRecorder.kt:8</ID>
-    <ID>MagicNumber:WebSocketCoreImpl.kt:WebSocketCoreImpl$1001</ID>
     <ID>MatchingDeclarationName:DeviceCommands.kt:DeviceCommandData</ID>
     <ID>MatchingDeclarationName:HARadioGroup.kt:RadioOption&lt;T&gt;</ID>
     <ID>MatchingDeclarationName:NotificationFunctions.kt:NotificationData</ID>
@@ -188,7 +187,6 @@
     <ID>ReturnCount:ServerConnectionStateProviderImpl.kt:ServerConnectionStateProviderImpl$override suspend fun isInternal: Boolean</ID>
     <ID>ReturnCount:TLSHelper.kt:TLSHelper$private fun withUserInstalledCaFallback: X509TrustManager</ID>
     <ID>ReturnCount:WebSocketCoreImpl.kt:WebSocketCoreImpl$private fun handleEvent</ID>
-    <ID>ReturnCount:WebSocketCoreImpl.kt:WebSocketCoreImpl$private suspend fun attemptWebSocketConnection: ConnectionAttemptResult</ID>
     <ID>ReturnCount:WebSocketCoreImpl.kt:WebSocketCoreImpl$private suspend fun sendMessage: RawMessageSocketResponse?</ID>
     <ID>SpreadOperator:DatabaseModule.kt:DatabaseModule$(*migrationPath(context))</ID>
     <ID>StringShouldBeRawString:LocationHistoryItem.kt:LocationHistoryItem$"Created: $createdString\n" + "Trigger: $trigger\n" + "Result: $result\n" + "Data: $data\n\n" + "Location: ${locationName ?: "$latitude, $longitude"}\n" + zonesLine + "Accuracy: $accuracy\n" + "Server: ${if (serverId != null) serverName?.ifBlank { serverId } ?: serverId else "null"}"</ID>
@@ -246,7 +244,7 @@
     <ID>TooManyFunctions:ServerManagerImpl.kt:ServerManagerImpl : ServerManager</ID>
     <ID>TooManyFunctions:WearPrefsRepository.kt:WearPrefsRepository</ID>
     <ID>TooManyFunctions:WearPrefsRepositoryImpl.kt:WearPrefsRepositoryImpl : WearPrefsRepository</ID>
-    <ID>TooManyFunctions:WebSocketCoreImpl.kt:WebSocketCoreImpl : WebSocketListenerWebSocketCore</ID>
+    <ID>TooManyFunctions:WebSocketCoreImpl.kt:WebSocketCoreImpl : WebSocketCore</ID>
     <ID>TooManyFunctions:WebSocketRepository.kt:WebSocketRepository</ID>
     <ID>TooManyFunctions:WebSocketRepositoryImpl.kt:WebSocketRepositoryImpl : WebSocketListenerWebSocketRepository</ID>
     <ID>UnsafeCallOnNullableType:AppSensorManagerBase.kt:AppSensorManagerBase$applicationContext.getSystemService&lt;ActivityManager&gt;()!!</ID>
