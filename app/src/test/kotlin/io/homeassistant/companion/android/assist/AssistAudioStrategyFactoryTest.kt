@@ -2,12 +2,20 @@ package io.homeassistant.companion.android.assist
 
 import android.content.Context
 import android.media.AudioManager
+import app.cash.turbine.turbineScope
+import io.homeassistant.companion.android.assist.service.WakeWordCommand
+import io.homeassistant.companion.android.assist.service.WakeWordMediator
 import io.homeassistant.companion.android.assist.wakeword.WakeWordListenerFactory
 import io.homeassistant.companion.android.common.assist.DefaultAssistAudioStrategy
 import io.homeassistant.companion.android.common.util.VoiceAudioRecorder
 import io.homeassistant.companion.android.settings.assist.AssistConfigManager
+import io.homeassistant.companion.android.util.microWakeWordModelConfigs
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -17,6 +25,7 @@ class AssistAudioStrategyFactoryTest {
     private lateinit var voiceAudioRecorder: VoiceAudioRecorder
     private lateinit var wakeWordListenerFactory: WakeWordListenerFactory
     private lateinit var assistConfigManager: AssistConfigManager
+    private val wakeWordMediator = WakeWordMediator()
     private lateinit var context: Context
     private lateinit var factory: AssistAudioStrategyFactory
 
@@ -32,6 +41,7 @@ class AssistAudioStrategyFactoryTest {
             voiceAudioRecorder = voiceAudioRecorder,
             wakeWordListenerFactory = wakeWordListenerFactory,
             assistConfigManager = assistConfigManager,
+            wakeWordMediator = wakeWordMediator,
         )
     }
 
@@ -47,5 +57,25 @@ class AssistAudioStrategyFactoryTest {
         val strategy = factory.create(context = context, wakeWordPhrase = "hey_jarvis")
 
         assertInstanceOf(WakeWordAssistAudioStrategy::class.java, strategy)
+    }
+
+    @Test
+    fun `Given wake word strategy When its listener stops Then resume the background wake word listener`() = runTest {
+        val onListenerStopped = slot<() -> Unit>()
+        every { wakeWordListenerFactory.create(any(), any(), capture(onListenerStopped)) } returns mockk(relaxed = true)
+        coEvery { assistConfigManager.getAvailableModels() } returns microWakeWordModelConfigs
+        val strategy = factory.create(context = context, wakeWordPhrase = microWakeWordModelConfigs[0].wakeWord)
+
+        turbineScope {
+            val commands = wakeWordMediator.commands.testIn(this)
+            // Collecting creates and starts the listener
+            val detections = strategy.wakeWordDetected.testIn(this)
+
+            onListenerStopped.captured()
+
+            assertEquals(WakeWordCommand.Resume, commands.awaitItem())
+            commands.cancelAndConsumeRemainingEvents()
+            detections.cancelAndConsumeRemainingEvents()
+        }
     }
 }

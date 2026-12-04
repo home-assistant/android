@@ -18,7 +18,7 @@ import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.withCreationCallback
 import io.homeassistant.companion.android.BaseActivity
-import io.homeassistant.companion.android.assist.service.AssistVoiceInteractionService
+import io.homeassistant.companion.android.assist.service.WakeWordMediator
 import io.homeassistant.companion.android.assist.ui.AssistSheet
 import io.homeassistant.companion.android.common.assist.AssistViewModelBase
 import io.homeassistant.companion.android.common.compose.theme.HATheme
@@ -39,6 +39,9 @@ class AssistActivity : BaseActivity() {
 
     @Inject
     lateinit var audioStrategyFactory: AssistAudioStrategyFactory
+
+    @Inject
+    lateinit var wakeWordMediator: WakeWordMediator
 
     private val wakeWordPhrase: String? by lazy {
         intent.getStringExtra(EXTRA_FROM_WAKE_WORD_PHRASE)
@@ -196,7 +199,7 @@ class AssistActivity : BaseActivity() {
         viewModel.onDestroy()
         // This is a safety net: if the listener did not properly start, we still want to
         // resume.
-        AssistVoiceInteractionService.resumeListening(this)
+        wakeWordMediator.resumeListening()
     }
 
     override fun onNewIntent(intent: Intent) {

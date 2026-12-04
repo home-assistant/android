@@ -1,7 +1,7 @@
 package io.homeassistant.companion.android.settings.assist
 
 import android.content.Context
-import io.homeassistant.companion.android.assist.service.AssistVoiceInteractionService
+import io.homeassistant.companion.android.assist.service.WakeWordMediator
 import io.homeassistant.companion.android.assist.wakeword.MicroWakeWordModelConfig
 import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.util.FailFast
@@ -9,7 +9,6 @@ import io.homeassistant.companion.android.util.microWakeWordModelConfigs
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
-import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkObject
@@ -30,18 +29,16 @@ class AssistConfigManagerTest {
 
     private val context: Context = mockk(relaxed = true)
     private val prefsRepository: PrefsRepository = mockk(relaxed = true)
+    private val wakeWordMediator: WakeWordMediator = mockk(relaxed = true)
     private lateinit var manager: AssistConfigManagerImpl
 
     @BeforeEach
     fun setUp() {
         mockkObject(MicroWakeWordModelConfig.Companion)
-        mockkObject(AssistVoiceInteractionService.Companion)
 
         coEvery { MicroWakeWordModelConfig.loadAvailableModels(any()) } returns microWakeWordModelConfigs
-        every { AssistVoiceInteractionService.startListening(any()) } just Runs
-        every { AssistVoiceInteractionService.stopListening(any()) } just Runs
 
-        manager = AssistConfigManagerImpl(context, prefsRepository)
+        manager = AssistConfigManagerImpl(context, prefsRepository, wakeWordMediator)
     }
 
     @AfterEach
@@ -124,8 +121,8 @@ class AssistConfigManagerTest {
             manager.setWakeWordEnabled(true)
 
             coVerify { prefsRepository.setWakeWordEnabled(true) }
-            coVerify { AssistVoiceInteractionService.startListening(context) }
-            coVerify(exactly = 0) { AssistVoiceInteractionService.stopListening(any()) }
+            coVerify { wakeWordMediator.startListening() }
+            coVerify(exactly = 0) { wakeWordMediator.stopListening() }
             coVerify(exactly = 0) { prefsRepository.setSelectedWakeWord(any()) }
         }
 
@@ -138,14 +135,14 @@ class AssistConfigManagerTest {
             manager.setWakeWordEnabled(true)
 
             coVerify { prefsRepository.setSelectedWakeWord("Okay Nabu") }
-            coVerify { AssistVoiceInteractionService.startListening(context) }
+            coVerify { wakeWordMediator.startListening() }
         }
 
         @Test
         fun `Given no model selected and Okay Nabu unavailable when enabling then auto-select first available model`() = runTest {
             val modelsWithoutOkayNabu = microWakeWordModelConfigs.filter { it.wakeWord != "Okay Nabu" }
             coEvery { MicroWakeWordModelConfig.loadAvailableModels(any()) } returns modelsWithoutOkayNabu
-            manager = AssistConfigManagerImpl(context, prefsRepository)
+            manager = AssistConfigManagerImpl(context, prefsRepository, wakeWordMediator)
 
             coEvery { prefsRepository.setWakeWordEnabled(any()) } just Runs
             coEvery { prefsRepository.getSelectedWakeWord() } returns null
@@ -154,13 +151,13 @@ class AssistConfigManagerTest {
             manager.setWakeWordEnabled(true)
 
             coVerify { prefsRepository.setSelectedWakeWord("Hey Jarvis") }
-            coVerify { AssistVoiceInteractionService.startListening(context) }
+            coVerify { wakeWordMediator.startListening() }
         }
 
         @Test
         fun `Given no model selected and no models available when enabling then does not start listening`() = runTest {
             coEvery { MicroWakeWordModelConfig.loadAvailableModels(any()) } returns emptyList()
-            manager = AssistConfigManagerImpl(context, prefsRepository)
+            manager = AssistConfigManagerImpl(context, prefsRepository, wakeWordMediator)
 
             coEvery { prefsRepository.setWakeWordEnabled(any()) } just Runs
             coEvery { prefsRepository.getSelectedWakeWord() } returns null
@@ -172,7 +169,7 @@ class AssistConfigManagerTest {
 
             assertTrue(failFastTriggered)
             coVerify(exactly = 0) { prefsRepository.setSelectedWakeWord(any()) }
-            coVerify(exactly = 0) { AssistVoiceInteractionService.startListening(any()) }
+            coVerify(exactly = 0) { wakeWordMediator.startListening() }
         }
 
         @Test
@@ -182,8 +179,8 @@ class AssistConfigManagerTest {
             manager.setWakeWordEnabled(false)
 
             coVerify { prefsRepository.setWakeWordEnabled(false) }
-            coVerify { AssistVoiceInteractionService.stopListening(context) }
-            coVerify(exactly = 0) { AssistVoiceInteractionService.startListening(any()) }
+            coVerify { wakeWordMediator.stopListening() }
+            coVerify(exactly = 0) { wakeWordMediator.startListening() }
         }
     }
 
@@ -230,7 +227,7 @@ class AssistConfigManagerTest {
             manager.setSelectedWakeWordModel(microWakeWordModelConfigs[1])
 
             coVerify { prefsRepository.setSelectedWakeWord("Hey Jarvis") }
-            coVerify { AssistVoiceInteractionService.startListening(context) }
+            coVerify { wakeWordMediator.startListening() }
         }
 
         @Test
@@ -242,7 +239,7 @@ class AssistConfigManagerTest {
             manager.setSelectedWakeWordModel(microWakeWordModelConfigs[1])
 
             coVerify { prefsRepository.setSelectedWakeWord("Hey Jarvis") }
-            coVerify(exactly = 0) { AssistVoiceInteractionService.startListening(any()) }
+            coVerify(exactly = 0) { wakeWordMediator.startListening() }
         }
 
         @Test
@@ -254,7 +251,7 @@ class AssistConfigManagerTest {
             manager.setSelectedWakeWordModel(microWakeWordModelConfigs[0])
 
             coVerify { prefsRepository.setSelectedWakeWord("Okay Nabu") }
-            coVerify(exactly = 0) { AssistVoiceInteractionService.startListening(any()) }
+            coVerify(exactly = 0) { wakeWordMediator.startListening() }
         }
     }
 }
