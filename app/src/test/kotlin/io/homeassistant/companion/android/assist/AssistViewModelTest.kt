@@ -14,11 +14,13 @@ import io.homeassistant.companion.android.common.data.websocket.impl.entities.As
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineIntentEnd
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineListResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineResponse
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineRunStart
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineTtsEnd
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.ConversationResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.ConversationSpeechPlainResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.ConversationSpeechResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetConfigResponse
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.StreamTtsOutputResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.TtsOutputResponse
 import io.homeassistant.companion.android.common.util.AudioUrlPlayer
 import io.homeassistant.companion.android.common.util.PlaybackState
@@ -27,6 +29,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.unmockkAll
+import io.mockk.verify
 import java.net.URL
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -192,7 +195,7 @@ class AssistViewModelTest {
             every { connectionStateProvider.urlFlow(anyNullable()) } returns flowOf(
                 UrlState.HasUrl(URL("http://test-ha.local")),
             )
-            every { audioUrlPlayer.playAudio(any(), any()) } returns playbackStates
+            every { audioUrlPlayer.playAudio(any(), any(), any()) } returns playbackStates
         }
 
         private suspend fun emitIntentEnd() {
@@ -489,6 +492,40 @@ class AssistViewModelTest {
         }
 
         @Test
+        fun `Given streaming TTS when run starts with a pipeline timeout then playback uses that timeout`() = runTest {
+            val playbackStates = MutableSharedFlow<PlaybackState>()
+            setupVoicePipelineWithTts(playbackStates)
+
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+
+            pipelineEvents.emit(
+                AssistPipelineEvent(
+                    type = AssistPipelineEventType.RUN_START,
+                    data = AssistPipelineRunStart(
+                        pipeline = "test-pipeline",
+                        language = "en",
+                        runnerData = mapOf("stt_binary_handler_id" to 42, "timeout" to 300),
+                        ttsOutput = StreamTtsOutputResponse(
+                            mimeType = "audio/mpeg",
+                            url = "/api/tts_proxy/test.mp3",
+                            streamResponse = true,
+                        ),
+                    ),
+                ),
+            )
+            runCurrent()
+
+            verify {
+                audioUrlPlayer.playAudio(
+                    "http://test-ha.local/api/tts_proxy/test.mp3",
+                    true,
+                    300.seconds,
+                )
+            }
+        }
+
+        @Test
         fun `Given started with wake word and voice inactive mode and audio playing when playback stops then timer starts`() = runTest {
             val playbackStates = MutableSharedFlow<PlaybackState>()
             setupVoicePipelineWithTts(playbackStates)
@@ -732,7 +769,7 @@ class AssistViewModelTest {
                 UrlState.HasUrl(URL("http://test-ha.local")),
             )
             val playbackStates = MutableSharedFlow<PlaybackState>()
-            every { audioUrlPlayer.playAudio(any(), any()) } returns playbackStates
+            every { audioUrlPlayer.playAudio(any(), any(), any()) } returns playbackStates
 
             viewModel = createAndInitialize(hasPermission = true, fromSystemAssistant = false, audioStrategy = audioStrategy)
             runCurrent()

@@ -17,6 +17,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -25,13 +27,15 @@ import org.chromium.net.CronetEngine
 import timber.log.Timber
 
 /**
- * Connection and read timeout for Cronet and HttpEngine data sources.
+ * Default connection and read timeout for Cronet and HttpEngine data sources.
  *
  * Increased from the default 8 seconds to accommodate streams that may remain idle
- * before sending data, such as Assist TTS where the stream stays open until the user speaks.
- * With the default timeout, the connection would be closed even though the stream is still alive.
+ * before sending data. Callers that know a request can stay idle for longer, such as Assist
+ * streaming TTS which opens the stream before the conversation agent has answered, can pass a
+ * larger timeout instead. The connection timeout also covers the wait for the first byte, so it
+ * has to be at least as long as the expected idle period.
  */
-private val DATA_SOURCE_TIMEOUT = 30.seconds
+val DEFAULT_MEDIA_TIMEOUT = 30.seconds
 
 /**
  * Initializes and returns an ExoPlayer instance optimized for live streaming,
@@ -89,13 +93,15 @@ suspend fun initializePlayer(context: Context, dataSourceFactory: DataSource.Fac
  *
  * @param okHttpClientFactoryProvider lazily provides an OkHttp-backed factory, only invoked
  *   when HttpEngine and Cronet are both unavailable
+ * @param timeout connection and read timeout applied to the created data source
  */
 @OptIn(UnstableApi::class)
 private fun createDataSourceFactory(
     context: Context,
+    timeout: Duration,
     okHttpClientFactoryProvider: () -> OkHttpDataSource.Factory,
 ): DataSource.Factory {
-    val httpEngineFactory = buildHttpEngineFactory(context)
+    val httpEngineFactory = buildHttpEngineFactory(context, timeout)
 
     return if (httpEngineFactory != null) {
         httpEngineFactory
@@ -106,10 +112,10 @@ private fun createDataSourceFactory(
             Timber.i("Using CronetDataSource for media, engine=${cronetEngine.versionString}")
             // assumed to be singleton scoped, so app lifetime for executor
             val singleThreadExecutor = Executors.newSingleThreadExecutor()
-            val timeout = DATA_SOURCE_TIMEOUT.inWholeMilliseconds.toInt()
+            val timeoutMs = timeout.inWholeMilliseconds.toInt()
             CronetDataSource.Factory(cronetEngine, singleThreadExecutor)
-                .setConnectionTimeoutMs(timeout)
-                .setReadTimeoutMs(timeout)
+                .setConnectionTimeoutMs(timeoutMs)
+                .setReadTimeoutMs(timeoutMs)
         } else {
             Timber.w("Failed to build cronet engine, falling back to OkHttpDataSource")
             okHttpClientFactoryProvider()
@@ -120,9 +126,11 @@ private fun createDataSourceFactory(
 /**
  * Builds and configures an `HttpEngineDataSource.Factory` for use with ExoPlayer on
  * devices supporting the platform's native `HttpEngine` (Android 12 with extension 7+).
+ *
+ * @param timeout the connection timeout, which also covers the wait for the response to start
  */
 @OptIn(UnstableApi::class)
-private fun buildHttpEngineFactory(context: Context): DataSource.Factory? {
+private fun buildHttpEngineFactory(context: Context, timeout: Duration): DataSource.Factory? {
     // https://developer.android.com/reference/android/net/http/HttpEngine
     // Added in API level 34 also in S Extensions 7
     return if (SdkVersion.isAtLeast(Build.VERSION_CODES.R) &&
@@ -147,10 +155,10 @@ private fun buildHttpEngineFactory(context: Context): DataSource.Factory? {
         Timber.i("Using HttpEngineDataSource for media")
         // assumed to be singleton scoped, so app lifetime for executor
         val singleThreadExecutor = Executors.newSingleThreadExecutor()
-        val timeout = DATA_SOURCE_TIMEOUT.inWholeMilliseconds.toInt()
+        val timeoutMs = timeout.inWholeMilliseconds.toInt()
         HttpEngineDataSource.Factory(httpEngine, singleThreadExecutor)
-            .setConnectionTimeoutMs(timeout)
-            .setReadTimeoutMs(timeout)
+            .setConnectionTimeoutMs(timeoutMs)
+            .setReadTimeoutMs(timeoutMs)
     } else {
         null
     }
@@ -172,14 +180,29 @@ private fun buildHttpEngineFactory(context: Context): DataSource.Factory? {
  * @param context application context for initializing HttpEngine/Cronet
  * @param okHttpClient the shared [OkHttpClient] configured with mTLS
  * @param usesMtls called on every [createDataSource] to check if mTLS is currently used
+ * @param timeout connection and read timeout for the media requests. It covers the wait for the
+ *   first byte, so a request that stays idle before the server starts responding needs a timeout
+ *   at least as long as the expected idle period.
  */
 internal class MtlsAwareDataSourceFactory(
     context: Context,
     okHttpClient: OkHttpClient,
     private val usesMtls: () -> Boolean,
+    timeout: Duration = DEFAULT_MEDIA_TIMEOUT,
 ) : DataSource.Factory {
-    private val okHttpDelegate by lazy { OkHttpDataSource.Factory(okHttpClient) }
-    private val defaultDelegate by lazy { createDataSourceFactory(context) { okHttpDelegate } }
+    private val okHttpDelegate by lazy {
+        OkHttpDataSource.Factory(
+            okHttpClient.newBuilder()
+                // The shared client has a 30 second call timeout, which caps the whole request
+                // including playback. Media streams can outlive it, so give the media data source
+                // its own limits: no call timeout, and a read timeout that also covers the wait
+                // for the response to start.
+                .callTimeout(0, TimeUnit.MILLISECONDS)
+                .readTimeout(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+                .build(),
+        )
+    }
+    private val defaultDelegate by lazy { createDataSourceFactory(context, timeout) { okHttpDelegate } }
 
     @OptIn(UnstableApi::class)
     override fun createDataSource(): DataSource {
