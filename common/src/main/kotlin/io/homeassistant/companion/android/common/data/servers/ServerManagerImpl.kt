@@ -17,6 +17,7 @@ import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.server.ServerDao
 import io.homeassistant.companion.android.database.server.TemporaryServer
 import io.homeassistant.companion.android.database.settings.SettingsDao
+import io.homeassistant.companion.android.database.wear.TodoCacheDao
 import io.homeassistant.companion.android.di.qualifiers.NamedSessionStorage
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
@@ -77,6 +78,7 @@ internal class ServerManagerImpl @Inject constructor(
     private val sensorRepository: SensorRepository,
     private val settingsDao: SettingsDao,
     private val mediaControlsDao: MediaControlsDao,
+    private val todoCacheDao: TodoCacheDao,
     @NamedSessionStorage private val localStorage: LocalStorage,
 ) : ServerManager {
 
@@ -147,6 +149,8 @@ internal class ServerManagerImpl @Inject constructor(
         sensorRepository.removeServer(id)
         mediaControlsDao.deleteByServerId(id)
         serverDao.delete(id)
+        // After the server itself, so a sync that is running finds it gone and does not note anything for it
+        todoCacheDao.deleteServer(id)
     }
 
     override suspend fun authenticationRepository(serverId: Int): AuthenticationRepository {
