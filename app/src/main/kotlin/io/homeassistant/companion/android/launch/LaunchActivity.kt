@@ -8,6 +8,10 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Parcelable
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
@@ -55,6 +59,7 @@ import io.homeassistant.companion.android.util.PlayServicesAvailability
 import io.homeassistant.companion.android.util.compose.HAApp
 import io.homeassistant.companion.android.util.compose.navigateToUri
 import io.homeassistant.companion.android.util.enableEdgeToEdgeCompat
+import io.homeassistant.companion.android.util.endTextInput
 import io.homeassistant.companion.android.util.setRecentsScreenshotProtection
 import io.homeassistant.companion.android.websocket.WebsocketManager
 import javax.inject.Inject
@@ -195,16 +200,14 @@ class LaunchActivity : AppCompatActivity() {
 
         enableEdgeToEdgeCompat()
 
-        lifecycleScope.launch {
-            viewModel.isAppLockEnabled.collect(::setRecentsScreenshotProtection)
-        }
+        observeAppLock()
 
         setContent {
             HATheme {
                 val navController = rememberNavController()
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
                 val isFullScreen by viewModel.isFullScreen.collectAsStateWithLifecycle()
-                val isAppLocked by viewModel.isAppLocked.collectAsStateWithLifecycle()
+                val appLockState by viewModel.appLockState.collectAsStateWithLifecycle()
                 val hazeState = rememberHazeState()
                 val snackbarHostState = remember { SnackbarHostState() }
 
@@ -228,7 +231,7 @@ class LaunchActivity : AppCompatActivity() {
                 )
 
                 // We don't apply the overlay on top of the dialogs
-                if (isAppLocked) {
+                if (appLockState.isCovered) {
                     HazeLockOverlay(hazeState)
                 }
 
@@ -239,7 +242,7 @@ class LaunchActivity : AppCompatActivity() {
 
                     LaunchUiState.Loading, is LaunchUiState.Ready -> {
                         AppLockEffect(
-                            isAppLocked = isAppLocked,
+                            isAppLocked = appLockState is AppLockUiState.Locked,
                             onAuthSucceeded = viewModel::onAuthenticated,
                         )
                     }
@@ -286,6 +289,34 @@ class LaunchActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         viewModel.onAppPaused()
+    }
+
+    // While covered, keys that act on the content are consumed. System keys such as Back, volume and media keep
+    // their normal handling.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        viewModel.appLockState.value.isCovered && !event.isSystem || super.dispatchKeyEvent(event)
+
+    // The overlay only takes touches once it is composed, a frame after the content got covered
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+        viewModel.appLockState.value.isCovered || super.dispatchTouchEvent(event)
+
+    private fun observeAppLock() {
+        lifecycleScope.launch {
+            viewModel.isAppLockEnabled.collect(::setRecentsScreenshotProtection)
+        }
+        // While covered, the content is hidden from accessibility services, which act on views without touches. It
+        // is hidden as a view, embedded views like the WebView included: hiding a Compose node leaves its children.
+        val content = findViewById<ViewGroup>(android.R.id.content)
+        lifecycleScope.launch {
+            viewModel.appLockState.collect { state ->
+                content.importantForAccessibility = if (state.isCovered) {
+                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                } else {
+                    View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                }
+                if (state.isCovered) content.endTextInput()
+            }
+        }
     }
 }
 
