@@ -86,6 +86,9 @@ internal class ServerManagerImpl @Inject constructor(
     private val connectionStateProviders =
         ServerMap<ServerConnectionStateProvider>(serverConnectionStateProviderFactory::create)
 
+    /** Serializes the read-modify-write of [updateServer]. */
+    private val updateMutex = Mutex()
+
     override suspend fun servers(): List<Server> {
         return serverDao.getAll()
     }
@@ -128,8 +131,15 @@ internal class ServerManagerImpl @Inject constructor(
         }
     }
 
-    override suspend fun updateServer(server: Server) {
-        serverDao.update(server)
+    override suspend fun updateServer(id: Int, update: ServerUpdater.() -> Unit) {
+        updateMutex.withLock {
+            val server = getServer(id)
+            if (server == null) {
+                Timber.w("No server to update for ID ($id)")
+                return
+            }
+            serverDao.update(ServerUpdater(server).apply(update).applyTo(server))
+        }
     }
 
     override suspend fun removeServer(id: Int) {

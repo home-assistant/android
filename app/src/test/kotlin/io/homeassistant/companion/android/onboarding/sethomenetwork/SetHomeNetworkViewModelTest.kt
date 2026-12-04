@@ -4,8 +4,11 @@ import app.cash.turbine.test
 import io.homeassistant.companion.android.common.data.network.NetworkHelper
 import io.homeassistant.companion.android.common.data.network.WifiHelper
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.servers.ServerUpdater
 import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.server.ServerConnectionInfo
+import io.homeassistant.companion.android.database.server.ServerSessionInfo
+import io.homeassistant.companion.android.database.server.ServerUserInfo
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
 import io.mockk.Runs
 import io.mockk.coEvery
@@ -39,7 +42,7 @@ class SetHomeNetworkViewModelTest {
     @BeforeEach
     fun setup() {
         every { wifiHelper.getWifiSsid() } returns MOCK_INITIAL_WIFI_SSID
-        coEvery { serverManager.updateServer(any()) } just Runs
+        coEvery { serverManager.updateServer(any(), any()) } just Runs
     }
 
     private fun initializeViewModel() {
@@ -131,14 +134,13 @@ class SetHomeNetworkViewModelTest {
         initialEthernet: Boolean = false,
     ): Server {
         val fakeConnectionInfo = ServerConnectionInfo("", internalSsids = initialSsids, internalVpn = initialVpn, internalEthernet = initialEthernet)
-        val fakeServer = Server(_name = "", id = MOCK_SERVER_ID, connection = fakeConnectionInfo, session = mockk(), user = mockk())
+        val fakeServer = Server(_name = "", id = MOCK_SERVER_ID, connection = fakeConnectionInfo, session = ServerSessionInfo(), user = ServerUserInfo())
         return fakeServer
     }
 
     @Test
     fun `Given Wi-Fi network not empty, no vpn and no ethernet, when on next click, then server is updated with SSID and no VPN no ethernet`() = runTest {
         val fakeServer = fakeServer()
-        coEvery { serverManager.getServer(MOCK_SERVER_ID) } returns fakeServer
         initializeViewModel()
 
         viewModel.onUsingEthernetChange(false)
@@ -148,63 +150,59 @@ class SetHomeNetworkViewModelTest {
         viewModel.onNextClick()
         runCurrent()
 
-        val serverSlot = slot<Server>()
-        coVerify { serverManager.updateServer(capture(serverSlot)) }
-        val updatedServer = serverSlot.captured
-        assertEquals(listOf(MOCK_INITIAL_WIFI_SSID), updatedServer.connection.internalSsids)
-        assertEquals(false, updatedServer.connection.internalVpn)
-        assertEquals(false, updatedServer.connection.internalEthernet)
+        val update = slot<ServerUpdater.() -> Unit>()
+        coVerify { serverManager.updateServer(MOCK_SERVER_ID, capture(update)) }
+        val updater = ServerUpdater(fakeServer).apply(update.captured)
+        assertEquals(listOf(MOCK_INITIAL_WIFI_SSID), updater.connection.internalSsids)
+        assertEquals(false, updater.connection.internalVpn)
+        assertEquals(false, updater.connection.internalEthernet)
     }
 
     @Test
     fun `Given server exists and Wi-Fi network empty, when on next click, then server is updated with empty SSID list`() = runTest {
         val fakeServer = fakeServer()
-        coEvery { serverManager.getServer(MOCK_SERVER_ID) } returns fakeServer
         initializeViewModel()
         viewModel.onCurrentWifiNetworkChange("")
 
         viewModel.onNextClick()
         runCurrent()
 
-        val serverSlot = slot<Server>()
-        coVerify { serverManager.updateServer(capture(serverSlot)) }
-        assertTrue(serverSlot.captured.connection.internalSsids.isEmpty())
+        val update = slot<ServerUpdater.() -> Unit>()
+        coVerify { serverManager.updateServer(MOCK_SERVER_ID, capture(update)) }
+        assertTrue(ServerUpdater(fakeServer).apply(update.captured).connection.internalSsids.isEmpty())
     }
 
     @Test
     fun `Given server exists and VPN enabled, when on next click, then server is updated with VPN true`() = runTest {
         val fakeServer = fakeServer()
-        coEvery { serverManager.getServer(MOCK_SERVER_ID) } returns fakeServer
         initializeViewModel()
         viewModel.onUsingVpnChange(true)
 
         viewModel.onNextClick()
         runCurrent()
 
-        val serverSlot = slot<Server>()
-        coVerify { serverManager.updateServer(capture(serverSlot)) }
-        assertEquals(true, serverSlot.captured.connection.internalVpn)
+        val update = slot<ServerUpdater.() -> Unit>()
+        coVerify { serverManager.updateServer(MOCK_SERVER_ID, capture(update)) }
+        assertEquals(true, ServerUpdater(fakeServer).apply(update.captured).connection.internalVpn)
     }
 
     @Test
     fun `Given server exists and ethernet enabled, when on next click, then server is updated with ethernet true`() = runTest {
         val fakeServer = fakeServer()
-        coEvery { serverManager.getServer(MOCK_SERVER_ID) } returns fakeServer
         initializeViewModel()
         viewModel.onUsingEthernetChange(true)
 
         viewModel.onNextClick()
         runCurrent()
 
-        val serverSlot = slot<Server>()
-        coVerify { serverManager.updateServer(capture(serverSlot)) }
-        assertEquals(true, serverSlot.captured.connection.internalEthernet)
+        val update = slot<ServerUpdater.() -> Unit>()
+        coVerify { serverManager.updateServer(MOCK_SERVER_ID, capture(update)) }
+        assertEquals(true, ServerUpdater(fakeServer).apply(update.captured).connection.internalEthernet)
     }
 
     @Test
     fun `Given server exists and all options enabled, when on next click, then server is updated with all settings`() = runTest {
         val fakeServer = fakeServer()
-        coEvery { serverManager.getServer(MOCK_SERVER_ID) } returns fakeServer
         val customSsid = "CustomNetwork"
         initializeViewModel()
 
@@ -215,21 +213,11 @@ class SetHomeNetworkViewModelTest {
         viewModel.onNextClick()
         runCurrent()
 
-        val serverSlot = slot<Server>()
-        coVerify { serverManager.updateServer(capture(serverSlot)) }
-        assertEquals(listOf(customSsid), serverSlot.captured.connection.internalSsids)
-        assertEquals(true, serverSlot.captured.connection.internalVpn)
-        assertEquals(true, serverSlot.captured.connection.internalEthernet)
-    }
-
-    @Test
-    fun `Given server does not exist, when on next click, then server manager update not called`() = runTest {
-        coEvery { serverManager.getServer(MOCK_SERVER_ID) } returns null
-        initializeViewModel()
-
-        viewModel.onNextClick()
-        runCurrent()
-
-        coVerify(exactly = 0) { serverManager.updateServer(any()) }
+        val update = slot<ServerUpdater.() -> Unit>()
+        coVerify { serverManager.updateServer(MOCK_SERVER_ID, capture(update)) }
+        val updater = ServerUpdater(fakeServer).apply(update.captured)
+        assertEquals(listOf(customSsid), updater.connection.internalSsids)
+        assertEquals(true, updater.connection.internalVpn)
+        assertEquals(true, updater.connection.internalEthernet)
     }
 }
