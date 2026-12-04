@@ -5,6 +5,7 @@ import io.homeassistant.companion.android.common.data.LocalStorage
 import io.homeassistant.companion.android.common.data.authentication.impl.entities.Token
 import io.homeassistant.companion.android.common.data.servers.ServerConnectionStateProvider
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.servers.ServerUpdater
 import io.homeassistant.companion.android.common.data.servers.UrlState
 import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.server.ServerConnectionInfo
@@ -117,12 +118,12 @@ class AuthenticationRepositoryImplTest {
             coEvery {
                 authenticationService.refreshToken(any(), any(), CURRENT_REFRESH_TOKEN, any())
             } returns Response.success(token)
-            val updated = slot<Server>()
+            val update = slot<ServerUpdater.() -> Unit>()
 
             repository.retrieveExternalAuthentication(forceRefresh = true)
 
-            coVerify { serverManager.updateServer(capture(updated)) }
-            return updated.captured.session
+            coVerify { serverManager.updateServer(SERVER_ID, capture(update)) }
+            return ServerUpdater(server).apply(update.captured).applyTo(server).session
         }
 
         @Test
