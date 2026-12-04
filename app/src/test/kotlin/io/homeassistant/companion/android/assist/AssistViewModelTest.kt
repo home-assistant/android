@@ -113,7 +113,7 @@ class AssistViewModelTest {
 
     private fun createViewModel(
         audioStrategy: AssistAudioStrategy = object : AssistAudioStrategy {
-            override suspend fun audioData(): Flow<ShortArray> = emptyFlow()
+            override val audioData: Flow<ShortArray> = emptyFlow()
 
             override val wakeWordDetected: Flow<String> = emptyFlow()
 
@@ -645,7 +645,7 @@ class AssistViewModelTest {
         private val wakeWordDetected = MutableSharedFlow<String>()
 
         private val audioStrategy = object : AssistAudioStrategy {
-            override suspend fun audioData(): Flow<ShortArray> = flow {
+            override val audioData: Flow<ShortArray> = flow {
                 events += CAPTURE
                 awaitCancellation()
             }
