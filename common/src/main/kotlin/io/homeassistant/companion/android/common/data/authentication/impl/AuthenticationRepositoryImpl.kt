@@ -121,12 +121,13 @@ class AuthenticationRepositoryImpl internal constructor(
         ).let {
             if (it.isSuccessful) {
                 val refreshedToken = it.body() ?: throw AuthorizationException()
+                val expiration = System.currentTimeMillis() / 1000 + refreshedToken.expiresIn
                 serverManager.updateServer(serverId) {
                     session {
                         accessToken = refreshedToken.accessToken
                         // The server may omit the refresh token, the current one then stays valid.
                         this.refreshToken = refreshedToken.refreshToken ?: refreshToken
-                        tokenExpiration = System.currentTimeMillis() / 1000 + refreshedToken.expiresIn
+                        tokenExpiration = expiration
                         tokenType = refreshedToken.tokenType
                         installId = this@AuthenticationRepositoryImpl.installId
                     }
