@@ -16,4 +16,5 @@
     <string name="changelog_entry_todo_widget_due_dates">Added an option to &lt;b&gt;show due dates&lt;/b&gt; in to-do widgets</string>
     <string name="changelog_entry_fix_notification_icon_color">If set, custom notification icon and color are shown instead of the app icon again in the notifications list on Android 17</string>
     <string name="changelog_entry_wear_shortcuts_tile">The Shortcuts tile on Wear OS now supports &lt;b&gt;up to 14 shortcuts&lt;/b&gt; instead of 7</string>
+    <string name="changelog_entry_thermostat_tile_modes">Control &lt;b&gt;HVAC modes and heating and cooling temperature ranges&lt;/b&gt; directly from the thermostat tile</string>
 </resources>
