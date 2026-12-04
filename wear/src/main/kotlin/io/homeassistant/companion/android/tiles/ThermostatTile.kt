@@ -57,6 +57,8 @@ private const val PRESUMED_ON_STATE = "heat"
 /** How long a presumed power state or target temperature is shown at most, in case the server never reports it. */
 private val PRESUMED_TIMEOUT = 30.seconds
 
+private const val SMALL_DISPLAY_MAX_DP = 192
+
 /** Adjust one selected endpoint, or move the whole range when both or neither are selected. */
 internal fun adjustTemperatureRange(
     range: Pair<Float, Float>,
@@ -66,7 +68,8 @@ internal fun adjustTemperatureRange(
     highSelected: Boolean,
 ): Pair<Float, Float> {
     val (low, high) = range
-    if (!delta.isFinite() || low !in limits || high !in limits || low > high) return range
+    val rangeInLimits = low in limits && high in limits
+    if (!delta.isFinite() || !rangeInLimits || low > high) return range
 
     val nextLow = if (lowSelected || !highSelected) low + delta else low
     val nextHigh = if (highSelected || !lowSelected) high + delta else high
@@ -82,7 +85,7 @@ internal fun adjustTemperatureRange(
 /** Small screens need the space for thermostat controls rather than the entity name. */
 internal fun shouldShowThermostatName(showEntityName: Boolean?, screenWidthDp: Int, screenHeightDp: Int): Boolean {
     val screenSize = minOf(screenWidthDp, screenHeightDp)
-    return showEntityName == true && (screenSize <= 0 || screenSize > 192)
+    return showEntityName == true && (screenSize <= 0 || screenSize > SMALL_DISPLAY_MAX_DP)
 }
 
 internal const val TAP_ACTION_MODE_PREFIX = "Mode:"
@@ -92,8 +95,9 @@ internal const val TAP_ACTION_MODE_BACK = "ModeBack"
 /** Only accept mode actions offered by the current climate entity. */
 internal fun requestedHvacMode(action: String, rawState: String, modes: List<String>): String? {
     if (rawState == "unavailable" || rawState == "unknown") return null
-    if (!action.startsWith(TAP_ACTION_MODE_PREFIX)) return null
-    return action.removePrefix(TAP_ACTION_MODE_PREFIX).takeIf { it.isNotBlank() && it in modes }
+    return action.takeIf { it.startsWith(TAP_ACTION_MODE_PREFIX) }
+        ?.removePrefix(TAP_ACTION_MODE_PREFIX)
+        ?.takeIf { it.isNotBlank() && it in modes }
 }
 
 internal const val TAP_ACTION_SELECT_LOW = "SelectLow"
@@ -106,6 +110,12 @@ private val STATE_LOW = floatAppDataKey("thermostat_low")
 private val STATE_HIGH = floatAppDataKey("thermostat_high")
 private val STATE_PENDING_MODE = stringAppDataKey("thermostat_mode")
 private val STATE_PENDING_AT = stringAppDataKey("thermostat_pending_at")
+
+/** A range is usable only when both endpoints are finite and ordered. */
+private fun validTemperatureRange(low: Float?, high: Float?): Pair<Float, Float>? {
+    if (low == null || high == null) return null
+    return if (low.isFinite() && high.isFinite() && low <= high) low to high else null
+}
 
 /** Temporary tile interaction state; no changes to persisted tile preferences. */
 internal data class ThermostatInteraction(
@@ -136,21 +146,16 @@ internal data class ThermostatInteraction(
             if (values[STATE_SCOPE] != scope) return ThermostatInteraction()
             val selection = (values[STATE_SELECTION] ?: 0) and 3
             val at = values[STATE_PENDING_AT]?.toLongOrNull() ?: 0L
-            if (at <= 0 || now < at || now - at >= PRESUMED_TIMEOUT.inWholeMilliseconds) {
-                return ThermostatInteraction(selection = selection)
+            return if (at <= 0 || now < at || now - at >= PRESUMED_TIMEOUT.inWholeMilliseconds) {
+                ThermostatInteraction(selection = selection)
+            } else {
+                ThermostatInteraction(
+                    selection = selection,
+                    pendingRange = validTemperatureRange(values[STATE_LOW], values[STATE_HIGH]),
+                    pendingMode = values[STATE_PENDING_MODE]?.takeIf { it.isNotEmpty() },
+                    pendingAt = at,
+                )
             }
-            val low = values[STATE_LOW]
-            val high = values[STATE_HIGH]
-            return ThermostatInteraction(
-                selection = selection,
-                pendingRange = if (low != null && high != null && low.isFinite() && high.isFinite() && low <= high) {
-                    low to high
-                } else {
-                    null
-                },
-                pendingMode = values[STATE_PENDING_MODE]?.takeIf { it.isNotEmpty() },
-                pendingAt = at,
-            )
         }
     }
 }
@@ -259,18 +264,10 @@ class ThermostatTile : TileService() {
                         val reportedRange = if (entity.rawState == "heat_cool" &&
                             climateControls.supportsTargetTemperatureRange
                         ) {
-                            val low = climateControls.targetTemperatureLow
-                            val high = climateControls.targetTemperatureHigh
-                            if (low != null &&
-                                high != null &&
-                                low.isFinite() &&
-                                high.isFinite() &&
-                                low <= high
-                            ) {
-                                low to high
-                            } else {
-                                null
-                            }
+                            validTemperatureRange(
+                                climateControls.targetTemperatureLow,
+                                climateControls.targetTemperatureHigh,
+                            )
                         } else {
                             null
                         }
@@ -280,11 +277,9 @@ class ThermostatTile : TileService() {
                             interaction = interaction.copy(pendingRange = null)
                         }
                         var targetRange = reportedRange?.let { interaction.pendingRange ?: it }
-                        if (targetRange != null &&
-                            matchesScope &&
-                            interaction.pendingMode == null &&
-                            pendingOn == null
-                        ) {
+                        val rangeInteractionEnabled =
+                            matchesScope && interaction.pendingMode == null && pendingOn == null
+                        if (targetRange != null && rangeInteractionEnabled) {
                             interaction = when (lastId) {
                                 TAP_ACTION_SELECT_LOW -> interaction.copy(selection = interaction.selection xor 1)
                                 TAP_ACTION_SELECT_HIGH -> interaction.copy(selection = interaction.selection xor 2)
@@ -313,12 +308,11 @@ class ThermostatTile : TileService() {
 
                         val stepSize = climateControls.targetTemperatureStep
                             ?: if (temperatureUnit == "°F") 1.0f else 0.5f
-                        if (targetRange != null &&
-                            matchesScope &&
-                            pendingOn == null &&
-                            interaction.pendingMode == null &&
-                            (lastId == TAP_ACTION_RANGE_UP || lastId == TAP_ACTION_RANGE_DOWN)
-                        ) {
+                        val rangeAdjustmentRequested =
+                            lastId == TAP_ACTION_RANGE_UP || lastId == TAP_ACTION_RANGE_DOWN
+                        val singleAdjustmentRequested = lastId == TAP_ACTION_UP || lastId == TAP_ACTION_DOWN
+                        val singleAdjustmentEnabled = interaction.pendingMode == null && singleAdjustmentRequested
+                        if (targetRange != null && rangeInteractionEnabled && rangeAdjustmentRequested) {
                             val minTemperature = climateControls.minTemperature ?: Float.NEGATIVE_INFINITY
                             val maxTemperature = climateControls.maxTemperature ?: Float.POSITIVE_INFINITY
                             val nextRange = adjustTemperatureRange(
@@ -341,11 +335,7 @@ class ThermostatTile : TileService() {
                                 interaction = interaction.copy(pendingRange = nextRange, pendingAt = now)
                                 targetRange = nextRange
                             }
-                        } else if (targetRange == null &&
-                            targetTemp != null &&
-                            interaction.pendingMode == null &&
-                            (lastId == TAP_ACTION_UP || lastId == TAP_ACTION_DOWN)
-                        ) {
+                        } else if (targetRange == null && targetTemp != null && singleAdjustmentEnabled) {
                             val updatedTargetTemp = targetTemp + if (lastId == TAP_ACTION_UP) +stepSize else -stepSize
 
                             serverManager.integrationRepository(serverId).callAction(
@@ -383,7 +373,8 @@ class ThermostatTile : TileService() {
                             )
                         }
                         val mode = requestedHvacMode(lastId, entity.rawState, climateControls.hvacModes)
-                        if (mode != null && matchesScope && pendingOn == null && interaction.pendingMode == null) {
+                        val modeRequestEnabled = matchesScope && pendingOn == null && interaction.pendingMode == null
+                        if (mode != null && modeRequestEnabled) {
                             serverManager.integrationRepository(serverId).callAction(
                                 entity.domain,
                                 "set_hvac_mode",
@@ -422,11 +413,10 @@ class ThermostatTile : TileService() {
 
                         val modeChangeEnabled =
                             pendingOn == null && shownOn == serverOn && interaction.pendingMode == null
+                        val modeMenuEnabled =
+                            matchesScope && modeChangeEnabled && entity.rawState !in listOf("unavailable", "unknown")
                         val modePage = lastId.takeIf {
-                            matchesScope &&
-                                modeChangeEnabled &&
-                                entity.rawState !in listOf("unavailable", "unknown") &&
-                                it.startsWith(TAP_ACTION_MODE_PAGE_PREFIX)
+                            modeMenuEnabled && it.startsWith(TAP_ACTION_MODE_PAGE_PREFIX)
                         }?.removePrefix(TAP_ACTION_MODE_PAGE_PREFIX)?.toIntOrNull()
                         val interactionState = interaction.toState(interactionScope)
                         tile.setState(interactionState).setTileTimeline(
