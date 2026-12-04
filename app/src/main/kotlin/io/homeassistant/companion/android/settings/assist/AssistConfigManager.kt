@@ -4,7 +4,7 @@ import android.Manifest
 import android.content.Context
 import androidx.annotation.RequiresPermission
 import dagger.hilt.android.qualifiers.ApplicationContext
-import io.homeassistant.companion.android.assist.service.AssistVoiceInteractionService
+import io.homeassistant.companion.android.assist.service.WakeWordMediator
 import io.homeassistant.companion.android.assist.wakeword.MicroWakeWordModelConfig
 import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.util.FailFast
@@ -64,8 +64,9 @@ interface AssistConfigManager {
 }
 
 class AssistConfigManagerImpl @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @ApplicationContext context: Context,
     private val prefsRepository: PrefsRepository,
+    private val wakeWordMediator: WakeWordMediator,
 ) : AssistConfigManager {
 
     private val models = SuspendLazy { MicroWakeWordModelConfig.loadAvailableModels(context) }
@@ -80,7 +81,7 @@ class AssistConfigManagerImpl @Inject constructor(
     override suspend fun setWakeWordEnabled(enabled: Boolean) {
         prefsRepository.setWakeWordEnabled(enabled)
         if (!enabled) {
-            AssistVoiceInteractionService.stopListening(context)
+            wakeWordMediator.stopListening()
             return
         }
 
@@ -94,7 +95,7 @@ class AssistConfigManagerImpl @Inject constructor(
             }
             prefsRepository.setSelectedWakeWord(defaultModel.wakeWord)
         }
-        AssistVoiceInteractionService.startListening(context)
+        wakeWordMediator.startListening()
     }
 
     override suspend fun getSelectedWakeWordModel(): MicroWakeWordModelConfig? {
@@ -108,7 +109,7 @@ class AssistConfigManagerImpl @Inject constructor(
         prefsRepository.setSelectedWakeWord(model.wakeWord)
 
         if (model.wakeWord != previousWakeWord && prefsRepository.isWakeWordEnabled()) {
-            AssistVoiceInteractionService.startListening(context)
+            wakeWordMediator.startListening()
         }
     }
 
