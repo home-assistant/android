@@ -1,5 +1,6 @@
 package io.homeassistant.companion.android.common.data.authentication.impl
 
+import androidx.annotation.GuardedBy
 import io.homeassistant.companion.android.common.data.LocalStorage
 import io.homeassistant.companion.android.common.data.authentication.AuthenticationRepository
 import io.homeassistant.companion.android.common.data.authentication.AuthorizationException
@@ -65,7 +66,7 @@ class AuthenticationRepositoryImpl internal constructor(
 
     override suspend fun revokeSession() = sessionMutex.withLock { revokeCurrentSession() }
 
-    /** Must be called with [sessionMutex] held. */
+    @GuardedBy("sessionMutex")
     private suspend fun revokeCurrentSession() {
         val server = server()
         val url = connectionStateProvider().urlFlow().firstUrlOrNull {
@@ -133,7 +134,7 @@ class AuthenticationRepositoryImpl internal constructor(
         }
     }
 
-    /** Must be called with [sessionMutex] held. */
+    @GuardedBy("sessionMutex")
     private suspend fun refreshSessionWithToken(baseUrl: HttpUrl, refreshToken: String) {
         return authenticationService.refreshToken(
             baseUrl.newBuilder().addPathSegments(SEGMENT_AUTH_TOKEN).build(),
