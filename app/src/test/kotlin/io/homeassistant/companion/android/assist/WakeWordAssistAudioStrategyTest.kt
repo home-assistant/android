@@ -4,6 +4,7 @@ import app.cash.turbine.test
 import io.homeassistant.companion.android.assist.wakeword.MicroWakeWordModelConfig
 import io.homeassistant.companion.android.assist.wakeword.WakeWordListener
 import io.homeassistant.companion.android.assist.wakeword.WakeWordListenerFactory
+import io.homeassistant.companion.android.assist.wakeword.WakeWordListenerStopReason
 import io.homeassistant.companion.android.common.util.VoiceAudioRecorder
 import io.homeassistant.companion.android.settings.assist.AssistConfigManager
 import io.homeassistant.companion.android.util.microWakeWordModelConfigs
@@ -149,7 +150,7 @@ class WakeWordAssistAudioStrategyTest {
 
     @Test
     fun `Given onListenerStopped callback When strategy created Then passes it to listener factory`() = runTest {
-        val onListenerStoppedSlot = slot<() -> Unit>()
+        val onListenerStoppedSlot = slot<(WakeWordListenerStopReason) -> Unit>()
         val factoryWithStoppedCapture = mockk<WakeWordListenerFactory> {
             every {
                 create(
@@ -172,7 +173,7 @@ class WakeWordAssistAudioStrategyTest {
         coEvery { assistConfigManager.getAvailableModels() } returns availableModels
 
         strategyUnderTest.wakeWordDetected.test {
-            onListenerStoppedSlot.captured.invoke()
+            onListenerStoppedSlot.captured.invoke(WakeWordListenerStopReason.Stopped)
             assertTrue(stoppedCalled, "onListenerStopped should be forwarded to the listener factory")
         }
     }
