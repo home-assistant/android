@@ -13,12 +13,16 @@ import java.nio.ByteOrder
 import java.nio.channels.FileChannel
 import java.util.Random
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -44,8 +48,21 @@ internal const val WARM_UP_CHUNK_SAMPLES = 160
 /** Standard deviation of the Gaussian noise, in 16-bit sample units (quiet, far below speech). */
 private const val WARM_UP_NOISE_STDDEV = 25.0
 
+/** Wait before recording again after a failure, to give a busy microphone the time to be released. */
+@VisibleForTesting
+internal val RECORDING_RETRY_DELAY = 1.seconds
+
 /** Fixed seed so the warm-up noise is the same on every start (reproducible, testable). */
 private const val WARM_UP_SEED = 42L
+
+/** Why a [WakeWordListener] stopped. */
+sealed interface WakeWordListenerStopReason {
+    /** The detection was stopped, replaced by a new one, or its scope ended. */
+    data object Stopped : WakeWordListenerStopReason
+
+    /** The recording kept failing after one retry. */
+    data object RecordingFailed : WakeWordListenerStopReason
+}
 
 /**
  * Listens for wake words using microWakeWord TFLite models.
@@ -68,7 +85,7 @@ private const val WARM_UP_SEED = 42L
  *        Called on the background dispatcher passed to [start] (defaults to [Dispatchers.Default]).
  * @param onWakeWordDetected Callback invoked when a wake word is detected.
  *        Called on the background dispatcher passed to [start] (defaults to [Dispatchers.Default]).
- * @param onListenerStopped Callback invoked when the listener stops (normally or due to error).
+ * @param onListenerStopped Callback invoked when the listener stops, with the reason why.
  *        Called on the dispatcher of the coroutine scope passed to [start].
  */
 @SuppressLint("MissingPermission")
@@ -77,7 +94,7 @@ class WakeWordListener(
     private val voiceAudioRecorder: VoiceAudioRecorder,
     private val onWakeWordDetected: (MicroWakeWordModelConfig) -> Unit,
     private val onListenerReady: (MicroWakeWordModelConfig) -> Unit = {},
-    private val onListenerStopped: () -> Unit = {},
+    private val onListenerStopped: (WakeWordListenerStopReason) -> Unit = {},
     private val microWakeWordFactory: suspend (
         MicroWakeWordModelConfig,
     ) -> MicroWakeWord = { modelConfig -> createMicroWakeWord(context, modelConfig) },
@@ -108,17 +125,26 @@ class WakeWordListener(
     ) {
         detectionMutex.withLock {
             detectionJob?.cancel()
+            var stopReason: WakeWordListenerStopReason = WakeWordListenerStopReason.Stopped
             detectionJob = coroutineScope.launch {
                 // Run detection on background thread to avoid blocking Main
                 withContext(coroutineContext) {
                     microWakeWordFactory(modelConfig).use { microWakeWord ->
                         onListenerReady(modelConfig)
-                        runDetectionLoop(modelConfig, microWakeWord)
+                        try {
+                            runDetectionLoop(modelConfig, microWakeWord)
+                        } catch (e: VoiceRecordingException) {
+                            Timber.e(e, "Failed to record audio for wake word detection after a retry")
+                            stopReason = WakeWordListenerStopReason.RecordingFailed
+                        }
                     }
                 }
             }.apply {
                 invokeOnCompletion { cause ->
-                    onListenerStopped()
+                    // A detection cancelled after its recording failed was stopped on purpose
+                    onListenerStopped(
+                        if (cause is CancellationException) WakeWordListenerStopReason.Stopped else stopReason,
+                    )
                     if (cause != null && cause !is CancellationException) {
                         Timber.w(cause, "DetectionJob completed with exception")
                     } else {
@@ -144,11 +170,30 @@ class WakeWordListener(
         }
     }
 
+    /**
+     * Detects wake words in the recorded audio until cancelled.
+     *
+     * A recording failure is retried once after [RECORDING_RETRY_DELAY]. Receiving audio again
+     * makes the next failure eligible for a retry too.
+     *
+     * @throws VoiceRecordingException when the recording fails again right after a retry
+     */
     private suspend fun runDetectionLoop(modelConfig: MicroWakeWordModelConfig, microWakeWord: MicroWakeWord) {
         var cooldownChunksRemaining = 0
+        var canRetry = true
 
-        try {
-            voiceAudioRecorder.audioData.collect { buffer ->
+        voiceAudioRecorder.audioData
+            .onEach { canRetry = true }
+            .retryWhen { cause, _ ->
+                val shouldRetry = cause is VoiceRecordingException && canRetry
+                if (shouldRetry) {
+                    canRetry = false
+                    Timber.w(cause, "Failed to record audio for wake word detection, retrying")
+                    delay(RECORDING_RETRY_DELAY)
+                }
+                shouldRetry
+            }
+            .collect { buffer ->
                 if (cooldownChunksRemaining > 0) {
                     cooldownChunksRemaining--
                 } else {
@@ -158,9 +203,6 @@ class WakeWordListener(
                     }
                 }
             }
-        } catch (e: VoiceRecordingException) {
-            Timber.e(e, "Failed to record audio for wake word detection")
-        }
     }
 
     /**

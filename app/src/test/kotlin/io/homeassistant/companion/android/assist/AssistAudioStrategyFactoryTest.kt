@@ -6,6 +6,7 @@ import app.cash.turbine.turbineScope
 import io.homeassistant.companion.android.assist.service.WakeWordCommand
 import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
 import io.homeassistant.companion.android.assist.wakeword.WakeWordListenerFactory
+import io.homeassistant.companion.android.assist.wakeword.WakeWordListenerStopReason
 import io.homeassistant.companion.android.common.assist.DefaultAssistAudioStrategy
 import io.homeassistant.companion.android.common.util.VoiceAudioRecorder
 import io.homeassistant.companion.android.settings.assist.AssistConfigManager
@@ -61,7 +62,7 @@ class AssistAudioStrategyFactoryTest {
 
     @Test
     fun `Given wake word strategy When its listener stops Then resume the background wake word listener`() = runTest {
-        val onListenerStopped = slot<() -> Unit>()
+        val onListenerStopped = slot<(WakeWordListenerStopReason) -> Unit>()
         every { wakeWordListenerFactory.create(any(), any(), capture(onListenerStopped)) } returns mockk(relaxed = true)
         coEvery { assistConfigManager.getAvailableModels() } returns microWakeWordModelConfigs
         val strategy = factory.create(context = context, wakeWordPhrase = microWakeWordModelConfigs[0].wakeWord)
@@ -71,7 +72,7 @@ class AssistAudioStrategyFactoryTest {
             // Collecting creates and starts the listener
             val detections = strategy.wakeWordDetected.testIn(this)
 
-            onListenerStopped.captured()
+            onListenerStopped.captured(WakeWordListenerStopReason.Stopped)
 
             assertEquals(WakeWordCommand.Resume, commands.awaitItem())
             commands.cancelAndConsumeRemainingEvents()
