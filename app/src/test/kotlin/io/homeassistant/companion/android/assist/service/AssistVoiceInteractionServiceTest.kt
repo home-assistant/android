@@ -2,14 +2,19 @@ package io.homeassistant.companion.android.assist.service
 
 import android.Manifest
 import android.app.Application
+import android.app.NotificationManager
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
 import dagger.hilt.android.testing.HiltTestApplication
+import io.homeassistant.companion.android.assist.service.AssistVoiceInteractionService.Companion.ACTION_START_LISTENING
 import io.homeassistant.companion.android.assist.service.AssistVoiceInteractionService.Companion.ACTION_STOP_LISTENING
+import io.homeassistant.companion.android.assist.service.AssistVoiceInteractionService.Companion.FAILURE_NOTIFICATION_ID
 import io.homeassistant.companion.android.assist.wakeword.MicroWakeWordModelConfig
 import io.homeassistant.companion.android.assist.wakeword.WakeWordListener
 import io.homeassistant.companion.android.assist.wakeword.WakeWordListenerFactory
+import io.homeassistant.companion.android.assist.wakeword.WakeWordListenerStopReason
+import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.settings.assist.AssistConfigManager
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit4Rule
 import io.homeassistant.companion.android.util.microWakeWordModelConfigs
@@ -53,8 +58,11 @@ class AssistVoiceInteractionServiceTest {
     private val assistConfigManager: AssistConfigManager = mockk(relaxed = true)
     private val wakeWordListener: WakeWordListener = mockk(relaxed = true)
     private val onWakeWordDetectedSlot = slot<(MicroWakeWordModelConfig) -> Unit>()
+    private val onListenerStoppedSlot = slot<(WakeWordListenerStopReason) -> Unit>()
     private val wakeWordListenerFactory: WakeWordListenerFactory = mockk {
-        every { create(capture(onWakeWordDetectedSlot), any(), any()) } returns wakeWordListener
+        every {
+            create(capture(onWakeWordDetectedSlot), any(), capture(onListenerStoppedSlot))
+        } returns wakeWordListener
     }
     private val wakeWordMediator = WakeWordMediator()
     private lateinit var serviceController: ServiceController<AssistVoiceInteractionService>
@@ -90,8 +98,26 @@ class AssistVoiceInteractionServiceTest {
 
     /** Taps the stop action of the listening notification. */
     private fun sendStopIntent() {
-        service.onStartCommand(Intent().apply { action = ACTION_STOP_LISTENING }, 0, 1)
+        sendActionIntent(ACTION_STOP_LISTENING)
     }
+
+    /** Taps a notification action. */
+    private fun sendActionIntent(action: String) {
+        service.onStartCommand(Intent().setAction(action), 0, 1)
+    }
+
+    /** Starts the listener, then makes it report that the recording kept failing. */
+    private fun TestScope.failListener() {
+        coEvery { assistConfigManager.getSelectedWakeWordModel() } returns microWakeWordModelConfigs[0]
+        readyService()
+        wakeWordMediator.startListening()
+        advanceUntilIdle()
+        onListenerStoppedSlot.captured(WakeWordListenerStopReason.RecordingFailed)
+        advanceUntilIdle()
+    }
+
+    private fun failureNotification() = Shadows.shadowOf(service.getSystemService(NotificationManager::class.java))
+        .getNotification(FAILURE_NOTIFICATION_ID)
 
     @Test
     fun `Given service not ready when command sent then ignore it`() = runTest {
@@ -248,12 +274,79 @@ class AssistVoiceInteractionServiceTest {
     }
 
     @Test
-    fun `Given stop intent of the notification when onStartCommand then stop listening`() = runTest {
+    fun `Given stop intent of the notification when onStartCommand then disable wake word`() = runTest {
         readyService()
         sendStopIntent()
         advanceUntilIdle()
 
-        coVerify { wakeWordListener.stop() }
+        coVerify { assistConfigManager.setWakeWordEnabled(false) }
+    }
+
+    @Test
+    fun `Given listener failed then show a notification to restart or disable wake word`() = runTest {
+        failListener()
+
+        val actions = failureNotification().actions.map { it.title.toString() }
+        assertEquals(
+            listOf(
+                service.getString(commonR.string.assist_wake_word_restart),
+                service.getString(commonR.string.assist_wake_word_disable),
+            ),
+            actions,
+        )
+    }
+
+    @Test
+    fun `Given listener stopped without failure then do not show the failure notification`() = runTest {
+        coEvery { assistConfigManager.getSelectedWakeWordModel() } returns microWakeWordModelConfigs[0]
+        readyService()
+        wakeWordMediator.startListening()
+        advanceUntilIdle()
+
+        onListenerStoppedSlot.captured(WakeWordListenerStopReason.Stopped)
+        advanceUntilIdle()
+
+        assertNull(failureNotification())
+    }
+
+    @Test
+    fun `Given listener failed but listening again then do not show the failure notification`() = runTest {
+        every { wakeWordListener.isListening } returns true
+
+        failListener()
+
+        assertNull(failureNotification())
+    }
+
+    @Test
+    fun `Given failure notification when restart action tapped then start listening and remove it`() = runTest {
+        failListener()
+
+        sendActionIntent(ACTION_START_LISTENING)
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) { wakeWordListener.start(any(), any()) }
+        assertNull(failureNotification())
+    }
+
+    @Test
+    fun `Given failure notification when disable action tapped then disable wake word`() = runTest {
+        failListener()
+
+        sendStopIntent()
+        advanceUntilIdle()
+
+        coVerify { assistConfigManager.setWakeWordEnabled(false) }
+    }
+
+    @Test
+    fun `Given failure notification when stop command then remove it`() = runTest {
+        failListener()
+
+        wakeWordMediator.stopListening()
+        advanceUntilIdle()
+
+        assertNull(failureNotification())
     }
 
     @Test

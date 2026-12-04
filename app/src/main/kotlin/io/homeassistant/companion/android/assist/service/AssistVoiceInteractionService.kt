@@ -13,13 +13,19 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.service.voice.VoiceInteractionService
+import androidx.annotation.StringDef
 import androidx.annotation.VisibleForTesting
+import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.getSystemService
+import androidx.core.graphics.drawable.toBitmap
 import dagger.hilt.android.AndroidEntryPoint
+import io.homeassistant.companion.android.R
 import io.homeassistant.companion.android.assist.wakeword.MicroWakeWordModelConfig
 import io.homeassistant.companion.android.assist.wakeword.WakeWordListener
 import io.homeassistant.companion.android.assist.wakeword.WakeWordListenerFactory
+import io.homeassistant.companion.android.assist.wakeword.WakeWordListenerStopReason
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.util.CHANNEL_ASSIST_LISTENING
 import io.homeassistant.companion.android.common.util.SdkVersion
@@ -101,6 +107,7 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
         Timber.d("VoiceInteractionService is shutting down")
         // Cancelling the scope stops the listener: a stop command may not complete before the cancel
         serviceScope.cancel()
+        cancelFailureNotification()
     }
 
     override fun onDestroy() {
@@ -110,9 +117,12 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
         super.onDestroy()
     }
 
+    @SuppressLint("MissingPermission")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // The stop action of the listening notification
-        if (intent?.action == ACTION_STOP_LISTENING) wakeWordMediator.stopListening()
+        when (intent?.action) {
+            ACTION_STOP_LISTENING -> serviceScope.launch { assistConfigManager.setWakeWordEnabled(false) }
+            ACTION_START_LISTENING -> wakeWordMediator.startListening()
+        }
         return super.onStartCommand(intent, flags, startId)
     }
 
@@ -124,7 +134,10 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
     private suspend fun handleCommand(command: WakeWordCommand) {
         when (command) {
             WakeWordCommand.Start -> startListening()
-            WakeWordCommand.Stop -> wakeWordListener.stop()
+            WakeWordCommand.Stop -> {
+                cancelFailureNotification()
+                wakeWordListener.stop()
+            }
             WakeWordCommand.Resume -> resumeListening()
         }
     }
@@ -151,6 +164,7 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
     /** Stops the current detection, if any, and starts a new one with the currently selected model. */
     @SuppressLint("MissingPermission")
     private suspend fun restartListener() {
+        cancelFailureNotification()
         wakeWordListener.stop()
         val model = loadWakeWordModel()
         wakeWordListener.start(serviceScope, model)
@@ -178,8 +192,25 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
         }
     }
 
-    private fun onListenerStopped() {
+    private fun onListenerStopped(reason: WakeWordListenerStopReason) {
         stopForegroundCompat()
+        when (reason) {
+            WakeWordListenerStopReason.Stopped -> Unit
+            WakeWordListenerStopReason.RecordingFailed -> showFailureNotification()
+        }
+    }
+
+    private fun showFailureNotification() {
+        serviceScope.launch {
+            // A command may have restarted the listener in the meantime
+            if (!wakeWordListener.isListening) {
+                getSystemService<NotificationManager>()?.notify(FAILURE_NOTIFICATION_ID, createFailureNotification())
+            }
+        }
+    }
+
+    private fun cancelFailureNotification() {
+        getSystemService<NotificationManager>()?.cancel(FAILURE_NOTIFICATION_ID)
     }
 
     /**
@@ -216,12 +247,12 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
     private fun startForegroundWithNotification(model: MicroWakeWordModelConfig) {
         if (SdkVersion.isAtLeast(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)) {
             startForeground(
-                NOTIFICATION_ID,
-                createNotification(model),
+                LISTENING_NOTIFICATION_ID,
+                createListeningNotification(model),
                 android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
             )
         } else {
-            startForeground(NOTIFICATION_ID, createNotification(model))
+            startForeground(LISTENING_NOTIFICATION_ID, createListeningNotification(model))
         }
     }
 
@@ -240,18 +271,8 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
         showSession(args, 0)
     }
 
-    private fun createNotification(modelConfig: MicroWakeWordModelConfig): Notification {
+    private fun createListeningNotification(modelConfig: MicroWakeWordModelConfig): Notification {
         createNotificationChannel()
-
-        val stopIntent = Intent(this, AssistVoiceInteractionService::class.java).apply {
-            action = ACTION_STOP_LISTENING
-        }
-        val stopPendingIntent = PendingIntent.getService(
-            this,
-            0,
-            stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
 
         return NotificationCompat.Builder(this, CHANNEL_ASSIST_LISTENING)
             .setContentTitle(getString(commonR.string.assist_listening_title))
@@ -262,10 +283,43 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
             .addAction(
                 commonR.drawable.ic_stat_ic_notification,
                 getString(commonR.string.assist_stop_listening),
-                stopPendingIntent,
+                actionPendingIntent(ACTION_STOP_LISTENING),
             )
             .build()
     }
+
+    /** Notification shown when the listener stopped because the recording kept failing. */
+    private fun createFailureNotification(): Notification {
+        createNotificationChannel()
+
+        val message = getString(commonR.string.assist_wake_word_failed_message)
+        return NotificationCompat.Builder(this, CHANNEL_ASSIST_LISTENING)
+            .setContentTitle(getString(commonR.string.assist_wake_word_failed_title))
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setSmallIcon(commonR.drawable.ic_stat_ic_notification)
+            .setLargeIcon(AppCompatResources.getDrawable(this, R.drawable.ic_casita_problem)?.toBitmap())
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .addAction(
+                commonR.drawable.ic_stat_ic_notification,
+                getString(commonR.string.assist_wake_word_restart),
+                actionPendingIntent(ACTION_START_LISTENING),
+            )
+            .addAction(
+                commonR.drawable.ic_stat_ic_notification,
+                getString(commonR.string.assist_wake_word_disable),
+                actionPendingIntent(ACTION_STOP_LISTENING),
+            )
+            .build()
+    }
+
+    /** Intent of a notification action, delivered to [onStartCommand]. */
+    private fun actionPendingIntent(@NotificationAction action: String): PendingIntent = PendingIntent.getService(
+        this,
+        0,
+        Intent(this, AssistVoiceInteractionService::class.java).setAction(action),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
 
     private fun createNotificationChannel() {
         if (SdkVersion.isAtLeast(Build.VERSION_CODES.O)) {
@@ -283,11 +337,22 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
         }
     }
 
+    /** Actions a notification of this service can deliver to [onStartCommand]. */
+    @Retention(AnnotationRetention.SOURCE)
+    @StringDef(ACTION_STOP_LISTENING, ACTION_START_LISTENING)
+    private annotation class NotificationAction
+
     companion object {
-        private const val NOTIFICATION_ID = 9001
+        private const val LISTENING_NOTIFICATION_ID = 9001
+
+        @VisibleForTesting
+        const val FAILURE_NOTIFICATION_ID = 9002
 
         @VisibleForTesting
         const val ACTION_STOP_LISTENING = "io.homeassistant.companion.android.STOP_LISTENING"
+
+        @VisibleForTesting
+        const val ACTION_START_LISTENING = "io.homeassistant.companion.android.START_LISTENING"
 
         /** Bundle key for passing the detected wake word phrase to the session. */
         const val EXTRA_WAKE_WORD = "wake_word"
