@@ -5,6 +5,7 @@ import android.net.http.HttpEngine
 import android.os.Build
 import android.os.ext.SdkExtensions
 import androidx.annotation.OptIn
+import androidx.annotation.VisibleForTesting
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -165,6 +166,21 @@ private fun buildHttpEngineFactory(context: Context, timeout: Duration): DataSou
 }
 
 /**
+ * Returns a copy of this client with timeouts suitable for media playback.
+ *
+ * The whole-call timeout is disabled because media streams can outlive it even while data is
+ * flowing. The given [timeout] is applied to both connecting and reading, so a request that stays
+ * idle before the server starts responding is not cut short, and it matches the behaviour of the
+ * Cronet and HttpEngine data sources.
+ */
+@VisibleForTesting
+internal fun OkHttpClient.withMediaTimeouts(timeout: Duration): OkHttpClient = newBuilder()
+    .callTimeout(0, TimeUnit.MILLISECONDS)
+    .connectTimeout(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+    .readTimeout(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+    .build()
+
+/**
  * A [DataSource.Factory] that dynamically selects between the best available HTTP stack
  * and OkHttp based on whether mTLS is currently active.
  *
@@ -191,16 +207,7 @@ internal class MtlsAwareDataSourceFactory(
     timeout: Duration = DEFAULT_MEDIA_TIMEOUT,
 ) : DataSource.Factory {
     private val okHttpDelegate by lazy {
-        OkHttpDataSource.Factory(
-            okHttpClient.newBuilder()
-                // The shared client has a 30 second call timeout, which caps the whole request
-                // including playback. Media streams can outlive it, so give the media data source
-                // its own limits: no call timeout, and a read timeout that also covers the wait
-                // for the response to start.
-                .callTimeout(0, TimeUnit.MILLISECONDS)
-                .readTimeout(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
-                .build(),
-        )
+        OkHttpDataSource.Factory(okHttpClient.withMediaTimeouts(timeout))
     }
     private val defaultDelegate by lazy { createDataSourceFactory(context, timeout) { okHttpDelegate } }
 
