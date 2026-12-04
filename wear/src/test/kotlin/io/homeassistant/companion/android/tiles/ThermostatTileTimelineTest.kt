@@ -71,6 +71,7 @@ class ThermostatTileTimelineTest {
         showPowerButton: Boolean = true,
         targetRange: Pair<Float, Float>? = null,
         modePage: Int? = null,
+        interaction: ThermostatInteraction = ThermostatInteraction(),
     ): List<LayoutElement> = thermostatTimeline(
         context,
         ThermostatTileContent(
@@ -80,6 +81,7 @@ class ThermostatTileTimelineTest {
             "°C",
             showPowerButton,
             targetRange = targetRange,
+            interaction = interaction,
             modePage = modePage,
         ),
     ).timelineEntries.first().layout!!.root!!.withDescendants()
@@ -133,6 +135,37 @@ class ThermostatTileTimelineTest {
         assertEquals(69f to 70f, adjustTemperatureRange(69f to 70f, 1f, limits, true, false))
         assertEquals(69f to 70f, adjustTemperatureRange(69f to 70f, -1f, limits, false, true))
         assertEquals(69f to 70f, adjustTemperatureRange(69f to 70f, Float.NaN, limits, true, true))
+    }
+
+    @Test
+    fun `Given decimal steps when adjusting then accept exact minimum separation`() {
+        val limits = 15f..30f
+        assertEquals(20.2f to 20.3f, adjustTemperatureRange(20.1f to 20.3f, 0.1f, limits, true, false))
+        assertEquals(20.1f to 20.2f, adjustTemperatureRange(20.1f to 20.3f, -0.1f, limits, false, true))
+        assertEquals(20.2f to 20.4f, adjustTemperatureRange(20.1f to 20.3f, 0.1f, limits, false, false))
+        assertEquals(20f to 20.2f, adjustTemperatureRange(20.1f to 20.3f, -0.1f, limits, true, true))
+        assertEquals(20.1f to 20.3f, adjustTemperatureRange(20.2f to 20.3f, -0.1f, limits, true, false))
+    }
+
+    @Test
+    fun `Given decimal limits when adjusting then reject crossing limits or narrowing too far`() {
+        val limits = 20.1f..20.4f
+        val range = 20.2f to 20.3f
+        assertEquals(range, adjustTemperatureRange(range, 0.1f, limits, true, false))
+        assertEquals(range, adjustTemperatureRange(range, -0.1f, limits, false, true))
+        assertEquals(20.3f to 20.4f, adjustTemperatureRange(range, 0.1f, limits, true, true))
+        assertEquals(20.1f to 20.2f, adjustTemperatureRange(range, -0.1f, limits, false, false))
+        assertEquals(20.3f to 20.4f, adjustTemperatureRange(20.3f to 20.4f, 0.1f, limits, true, true))
+        assertEquals(20.1f to 20.2f, adjustTemperatureRange(20.1f to 20.2f, -0.1f, limits, false, false))
+    }
+
+    @Test
+    fun `Given a narrow range or unspecified limits when adjusting then preserve range behavior`() {
+        val limits = Float.NEGATIVE_INFINITY..Float.POSITIVE_INFINITY
+        val range = 20.1f to 20.15f
+        assertEquals(20.2f to 20.25f, adjustTemperatureRange(range, 0.1f, limits, false, false))
+        assertEquals(range, adjustTemperatureRange(range, 0.1f, limits, true, false))
+        assertEquals(range, adjustTemperatureRange(range, Float.POSITIVE_INFINITY, limits, false, false))
     }
 
     @Test
@@ -246,6 +279,23 @@ class ThermostatTileTimelineTest {
     }
 
     @Test
+    fun `Given range target selection when building the tile then outline only the selected targets`() {
+        val entity = thermostat("heat_cool", "idle", listOf("heat", "cool", "heat_cool", "off"))
+        for (selection in 0..3) {
+            val interaction = ThermostatInteraction(selection = selection)
+            val targets = layout(entity, targetRange = 19.5f to 24f, interaction = interaction)
+                .filterIsInstance<Box>()
+                .associateBy { it.modifiers?.clickable?.id }
+            val low = checkNotNull(targets[TAP_ACTION_SELECT_LOW]?.modifiers)
+            val high = checkNotNull(targets[TAP_ACTION_SELECT_HIGH]?.modifiers)
+            assertEquals(interaction.lowSelected, low.border != null)
+            assertEquals(interaction.highSelected, high.border != null)
+            if (interaction.lowSelected) assertEquals(2f, low.border?.width?.value)
+            if (interaction.highSelected) assertEquals(2f, high.border?.width?.value)
+        }
+    }
+
+    @Test
     fun `Given range controls then the three rows have independent 48 dp touch targets`() {
         val entity = thermostat("heat_cool", "idle", listOf("heat", "cool", "heat_cool", "off"))
         for (showPower in listOf(false, true)) {
@@ -278,6 +328,22 @@ class ThermostatTileTimelineTest {
                 layout(entity, modePage = page).tappableIds().filter { it.startsWith(TAP_ACTION_MODE_PREFIX) }
             }
             assertEquals(available.map { TAP_ACTION_MODE_PREFIX + it }.toSet(), offered.toSet())
+        }
+    }
+
+    @Test
+    fun `Given a mode menu when showing the current mode then outline only that mode`() {
+        val modes = listOf("heat", "cool", "heat_cool", "off", "auto", "dry", "fan_only")
+        for (current in listOf("heat_cool", "auto")) {
+            val entity = thermostat(current, "idle", modes)
+            val outlined = modes.chunked(4).indices.flatMap { page ->
+                layout(entity, modePage = page).filterIsInstance<Box>().filter { it.modifiers?.border != null }
+            }
+            assertEquals(1, outlined.size)
+            val modifiers = checkNotNull(outlined.single().modifiers)
+            assertEquals(TAP_ACTION_MODE_PREFIX + current, modifiers.clickable?.id)
+            assertEquals(2f, modifiers.border?.width?.value)
+            assertEquals(THERMOSTAT_TEXT_COLOR, modifiers.border?.color?.argb)
         }
     }
 

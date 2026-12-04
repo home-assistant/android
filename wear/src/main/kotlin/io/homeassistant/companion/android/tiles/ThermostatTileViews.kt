@@ -199,10 +199,11 @@ private fun targetButton(
         ),
     )
     val background = if (low) {
-        if (selected) 0xFFBF7278.toInt() else 0xFF3B252D.toInt()
+        if (selected) 0xFF8F4952.toInt() else 0xFF3B252D.toInt()
     } else {
-        if (selected) 0xFF285D85.toInt() else 0xFF222E4A.toInt()
+        if (selected) 0xFF224F70.toInt() else 0xFF222E4A.toInt()
     }
+    val borderColor = if (low) 0xFFFFD4B3.toInt() else 0xFFA9DDFF.toInt()
     val textColor = when {
         low && selected -> 0xFFFFE0DF.toInt()
         low -> HEAT_COLOR
@@ -218,7 +219,11 @@ private fun targetButton(
         thermostatText(text, textSize, textColor),
         (if (low) TAP_ACTION_SELECT_LOW else TAP_ACTION_SELECT_HIGH).takeIf { enabled },
         description,
-        ThermostatButtonStyle(color = background, cornerRadius = RANGE_TARGET_CORNER_DP),
+        ThermostatButtonStyle(
+            color = background,
+            cornerRadius = RANGE_TARGET_CORNER_DP,
+            borderColor = borderColor.takeIf { selected },
+        ),
     )
 }
 

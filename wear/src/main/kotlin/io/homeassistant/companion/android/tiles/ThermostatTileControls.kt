@@ -22,11 +22,13 @@ internal const val THERMOSTAT_TEXT_COLOR = 0xFFE5E7EB.toInt()
 private const val ROUND_BUTTON_CORNER_DP = THERMOSTAT_BUTTON_DP / 2
 private const val WIDE_BUTTON_CORNER_DP = 16f
 private const val DEFAULT_ICON_DP = 24f
+private const val SELECTION_BORDER_DP = 2f
 
 internal data class ThermostatButtonStyle(
     val color: Int,
     val width: Float = THERMOSTAT_BUTTON_DP,
     val cornerRadius: Float = if (width == THERMOSTAT_BUTTON_DP) ROUND_BUTTON_CORNER_DP else WIDE_BUTTON_CORNER_DP,
+    val borderColor: Int? = null,
 )
 
 internal fun thermostatControlButton(
@@ -62,6 +64,14 @@ internal fun thermostatControlButton(
                             .build(),
                     ).build(),
             )
+            style.borderColor?.let {
+                setBorder(
+                    ModifiersBuilders.Border.Builder()
+                        .setWidth(DimensionBuilders.dp(SELECTION_BORDER_DP))
+                        .setColor(ColorBuilders.argb(it))
+                        .build(),
+                )
+            }
             setSemantics(ModifiersBuilders.Semantics.Builder().setContentDescription(description).build())
             action?.let {
                 setClickable(

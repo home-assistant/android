@@ -91,6 +91,7 @@ internal fun thermostatModeMenu(context: Context, content: ThermostatTileContent
 
 private fun modeMenuButton(context: Context, content: ThermostatTileContent, mode: String): LayoutElement {
     val label = thermostatModeLabel(context, mode)
+    val selected = mode == content.entity.rawState
     val iconAndLabel = LayoutElementBuilders.Column.Builder()
         .addContent(modeIcon(mode))
         .addContent(thermostatText(label, MODE_MENU_LABEL_TEXT_SP))
@@ -101,8 +102,9 @@ private fun modeMenuButton(context: Context, content: ThermostatTileContent, mod
         TAP_ACTION_MODE_PREFIX + mode,
         label,
         ThermostatButtonStyle(
-            color = if (mode == content.entity.rawState) SELECTED_MODE_COLOR else MODE_COLOR,
+            color = if (selected) SELECTED_MODE_COLOR else MODE_COLOR,
             width = MODE_MENU_BUTTON_WIDTH_DP,
+            borderColor = THERMOSTAT_TEXT_COLOR.takeIf { selected },
         ),
     )
 }

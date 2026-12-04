@@ -59,6 +59,8 @@ private val PRESUMED_TIMEOUT = 30.seconds
 
 private const val SMALL_DISPLAY_MAX_DP = 192
 
+private fun Float.isValidTarget(limits: ClosedFloatingPointRange<Float>): Boolean = isFinite() && this in limits
+
 /** Adjust one selected endpoint, or move the whole range when both or neither are selected. */
 internal fun adjustTemperatureRange(
     range: Pair<Float, Float>,
@@ -68,15 +70,21 @@ internal fun adjustTemperatureRange(
     highSelected: Boolean,
 ): Pair<Float, Float> {
     val (low, high) = range
-    val rangeInLimits = low in limits && high in limits
+    val rangeInLimits = low.isValidTarget(limits) && high.isValidTarget(limits)
     if (!delta.isFinite() || !rangeInLimits || low > high) return range
 
-    val nextLow = if (lowSelected || !highSelected) low + delta else low
-    val nextHigh = if (highSelected || !lowSelected) high + delta else high
+    // Use the reported decimal values, not their binary floating-point approximations.
+    val lowDecimal = low.toString().toBigDecimal()
+    val highDecimal = high.toString().toBigDecimal()
+    val step = delta.toString().toBigDecimal()
+    val nextLow = if (lowSelected || !highSelected) lowDecimal + step else lowDecimal
+    val nextHigh = if (highSelected || !lowSelected) highDecimal + step else highDecimal
     // Do not narrow the range below one adjustment step, or its existing separation if smaller.
-    val separation = minOf(kotlin.math.abs(delta), high - low)
-    return if (nextLow in limits && nextHigh in limits && nextHigh - nextLow >= separation) {
-        nextLow to nextHigh
+    val separation = minOf(step.abs(), highDecimal - lowDecimal)
+    val nextRange = nextLow.toFloat() to nextHigh.toFloat()
+    val withinLimits = nextRange.first.isValidTarget(limits) && nextRange.second.isValidTarget(limits)
+    return if (withinLimits && nextHigh - nextLow >= separation) {
+        nextRange
     } else {
         range
     }

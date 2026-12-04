@@ -626,6 +626,71 @@ class EntityTest {
             assertEquals("°C", controls.temperatureUnit)
             assertEquals(listOf("heat", "off"), controls.hvacModes)
             assertEquals(true, controls.supportsTargetTemperature)
+            assertFalse(controls.supportsTargetTemperatureRange)
+        }
+
+        @Test
+        fun `Given numeric and string range endpoints when getting climate controls then both are resolved`() {
+            for ((low, high) in listOf(20.1 to 24.5, "20.1" to "24.5", 20.1 to "24.5")) {
+                val entity = createEntity(
+                    entityId = "climate.thermostat",
+                    state = "heat_cool",
+                    attributes = mapOf(
+                        "target_temp_low" to low,
+                        "target_temp_high" to high,
+                        "supported_features" to EntityExt.CLIMATE_SUPPORT_TARGET_TEMPERATURE_RANGE,
+                    ),
+                )
+                val controls = checkNotNull(entity.getClimateControls())
+                assertEquals(20.1f, controls.targetTemperatureLow)
+                assertEquals(24.5f, controls.targetTemperatureHigh)
+                assertTrue(controls.supportsTargetTemperatureRange)
+                assertTrue(controls.supportsTargetTemperature)
+            }
+        }
+
+        @Test
+        fun `Given missing or invalid range endpoints then climate controls retain valid values`() {
+            for (invalid in listOf(null, "invalid")) {
+                val entity = createEntity(
+                    entityId = "climate.thermostat",
+                    state = "heat_cool",
+                    attributes = mapOf("target_temp_low" to invalid, "target_temp_high" to 24.5),
+                )
+                val controls = checkNotNull(entity.getClimateControls())
+                assertNull(controls.targetTemperatureLow)
+                assertEquals(24.5f, controls.targetTemperatureHigh)
+                assertFalse(controls.supportsTargetTemperatureRange)
+            }
+            val entity = createEntity(
+                entityId = "climate.thermostat",
+                attributes = mapOf("target_temp_low" to 20.1, "target_temp_high" to "invalid"),
+            )
+            val controls = checkNotNull(entity.getClimateControls())
+            assertEquals(20.1f, controls.targetTemperatureLow)
+            assertNull(controls.targetTemperatureHigh)
+            val empty = checkNotNull(createEntity(entityId = "climate.thermostat").getClimateControls())
+            assertNull(empty.targetTemperatureLow)
+            assertNull(empty.targetTemperatureHigh)
+        }
+
+        @Test
+        fun `Given range endpoints when getting climate controls then capability depends on the feature bit`() {
+            val single = EntityExt.CLIMATE_SUPPORT_TARGET_TEMPERATURE
+            val range = EntityExt.CLIMATE_SUPPORT_TARGET_TEMPERATURE_RANGE
+            for (features in listOf(0, single, range, single or range, 128)) {
+                val entity = createEntity(
+                    entityId = "climate.thermostat",
+                    attributes = mapOf(
+                        "target_temp_low" to 20,
+                        "target_temp_high" to 24,
+                        "supported_features" to features,
+                    ),
+                )
+                val controls = checkNotNull(entity.getClimateControls())
+                assertEquals(features and range != 0, controls.supportsTargetTemperatureRange)
+                assertEquals(features and (single or range) != 0, controls.supportsTargetTemperature)
+            }
         }
 
         @Test
