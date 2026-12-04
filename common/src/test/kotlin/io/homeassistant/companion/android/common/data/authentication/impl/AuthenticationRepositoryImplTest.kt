@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -117,10 +118,12 @@ class AuthenticationRepositoryImplTest {
             user = ServerUserInfo(),
         )
 
+        private var urlState: UrlState = UrlState.HasUrl(SERVER_URL.toHttpUrl().toUrl())
+
         @BeforeEach
         fun setup() {
             val connectionStateProvider = mockk<ServerConnectionStateProvider> {
-                every { urlFlow(any()) } returns flowOf(UrlState.HasUrl(SERVER_URL.toHttpUrl().toUrl()))
+                every { urlFlow(any()) } answers { flowOf(urlState) }
             }
             coEvery { serverManager.getServer(SERVER_ID) } returns server
             coEvery { serverManager.connectionStateProvider(SERVER_ID) } returns connectionStateProvider
@@ -232,6 +235,63 @@ class AuthenticationRepositoryImplTest {
             assertTrue(result.exceptionOrNull() is AuthorizationException)
             assertNull(serverManager.getServer(SERVER_ID)?.session?.refreshToken)
             assertEquals(SessionState.ANONYMOUS, repository.getSessionState())
+        }
+
+        /** Makes the token endpoint answer with a new session once [response] completes. */
+        private fun refreshOnceCompleted(response: CompletableDeferred<Unit>): CompletableDeferred<Unit> {
+            val requestSent = CompletableDeferred<Unit>()
+            coEvery {
+                authenticationService.refreshToken(any(), any(), any(), any())
+            } coAnswers {
+                requestSent.complete(Unit)
+                response.await()
+                Response.success(
+                    Token(
+                        accessToken = "new-access",
+                        expiresIn = 1800,
+                        refreshToken = "new-refresh",
+                        tokenType = "Bearer",
+                    ),
+                )
+            }
+            return requestSent
+        }
+
+        @Test
+        fun `Given a caller waiting for a refresh when the URL becomes insecure then it does not use the session`() = runTest {
+            storeServerUpdates()
+            val response = CompletableDeferred<Unit>()
+            val requestSent = refreshOnceCompleted(response)
+            val refreshing = async { repository.retrieveAccessToken() }
+            requestSent.await()
+            val waiting = async { runCatching { repository.retrieveExternalAuthentication(forceRefresh = true) } }
+            yield()
+
+            urlState = UrlState.InsecureState
+            response.complete(Unit)
+
+            assertEquals("new-access", refreshing.await())
+            assertTrue(waiting.await().exceptionOrNull() is AuthorizationException)
+            coVerify(exactly = 1) { authenticationService.refreshToken(any(), any(), any(), any()) }
+        }
+
+        @Test
+        fun `Given a refresh in flight when revoking the session then the new refresh token is revoked`() = runTest {
+            storeServerUpdates()
+            val response = CompletableDeferred<Unit>()
+            val requestSent = refreshOnceCompleted(response)
+            coEvery { authenticationService.revokeTokenLegacy(any(), any(), any()) } just Runs
+            val refreshing = async { repository.retrieveAccessToken() }
+            requestSent.await()
+            val revoking = launch { repository.revokeSession() }
+            yield()
+
+            response.complete(Unit)
+            refreshing.await()
+            revoking.join()
+
+            coVerify(exactly = 1) { authenticationService.revokeTokenLegacy(any(), "new-refresh", any()) }
+            assertNull(serverManager.getServer(SERVER_ID)?.session?.refreshToken)
         }
     }
 }

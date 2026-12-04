@@ -114,21 +114,16 @@ class AuthenticationRepositoryImpl internal constructor(
     }
 
     private suspend fun ensureValidSession(forceRefresh: Boolean = false) {
-        val url = connectionStateProvider().urlFlow().firstUrlOrNull()?.toHttpUrlOrNull()
         sessionMutex.withLock {
-            // Read the session with the lock held: a caller that waited for a refresh sees its result.
-            val server = server()
-            val refreshToken = server.session.refreshToken
-            if (refreshToken == null ||
-                !server.session.isComplete() ||
-                server.session.installId != installId ||
-                url == null
-            ) {
+            val url = connectionStateProvider().urlFlow().firstUrlOrNull()?.toHttpUrlOrNull()
+            val session = server().session
+            val refreshToken = session.refreshToken.takeIf { session.isComplete() && session.installId == installId }
+            if (refreshToken == null || url == null) {
                 Timber.e("Unable to ensure valid session.")
                 throw AuthorizationException()
             }
 
-            if (server.session.isExpired() || forceRefresh) {
+            if (session.isExpired() || forceRefresh) {
                 // A new refresh token only exists in the response, so once the request is sent the
                 // result has to be stored even when the caller is cancelled.
                 withContext(NonCancellable) {
