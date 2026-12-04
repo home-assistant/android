@@ -16,9 +16,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
-import io.homeassistant.companion.android.common.util.di.SuspendProvider
+import io.homeassistant.companion.android.common.util.di.MediaDataSourceFactoryProvider
+import kotlin.time.Duration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -45,18 +45,18 @@ enum class PlaybackState {
  */
 class AudioUrlPlayer @VisibleForTesting constructor(
     private val audioManager: AudioManager?,
-    private val playerCreator: suspend (ExoPlayer.() -> Unit) -> ExoPlayer,
+    private val playerCreator: suspend (timeout: Duration, configure: ExoPlayer.() -> Unit) -> ExoPlayer,
 ) {
 
     constructor(
         context: Context,
         audioManager: AudioManager?,
-        dataSourceFactoryProvider: SuspendProvider<DataSource.Factory>,
+        dataSourceFactoryProvider: MediaDataSourceFactoryProvider,
     ) : this(
         audioManager,
-        {
-            val player = initializePlayer(context, dataSourceFactoryProvider())
-            player.apply(it)
+        { timeout, configure ->
+            val player = initializePlayer(context, dataSourceFactoryProvider.create(timeout))
+            player.apply(configure)
         },
     )
 
@@ -74,17 +74,24 @@ class AudioUrlPlayer @VisibleForTesting constructor(
      *
      * @param url the URL to stream audio from
      * @param isAssistant whether the usage/stream should be set to Assistant on supported versions
+     * @param timeout connection and read timeout for the media request. It covers the wait for the
+     *   response to start, so it must be at least as long as the expected idle period before the
+     *   server sends the first byte.
      * @return a Flow that emits [PlaybackState] changes
      */
     @OptIn(UnstableApi::class)
-    fun playAudio(url: String, isAssistant: Boolean = true): Flow<PlaybackState> = callbackFlow {
+    fun playAudio(
+        url: String,
+        isAssistant: Boolean = true,
+        timeout: Duration = DEFAULT_MEDIA_TIMEOUT,
+    ): Flow<PlaybackState> = callbackFlow {
         if (!canPlayMusic(isAssistant)) {
             close()
             return@callbackFlow
         }
         var request: AudioFocusRequestCompat? = null
 
-        val player = playerCreator {
+        val player = playerCreator(timeout) {
             setAudioAttributes(
                 buildAudioAttributes(isAssistant),
                 false, // handleAudioFocus doesn't support USAGE_ASSISTANT

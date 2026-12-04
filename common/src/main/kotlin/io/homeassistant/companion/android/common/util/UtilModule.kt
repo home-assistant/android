@@ -7,13 +7,12 @@ import android.media.AudioManager
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
-import androidx.media3.datasource.DataSource
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
-import io.homeassistant.companion.android.common.util.di.SuspendProvider
+import io.homeassistant.companion.android.common.util.di.MediaDataSourceFactoryProvider
 import javax.inject.Singleton
 
 @Module
@@ -43,7 +42,7 @@ object UtilModule {
     @Singleton
     fun provideAudioUrlPlayer(
         @ApplicationContext appContext: Context,
-        dataSourceFactoryProvider: SuspendProvider<DataSource.Factory>,
+        dataSourceFactoryProvider: MediaDataSourceFactoryProvider,
     ): AudioUrlPlayer =
         AudioUrlPlayer(appContext, appContext.getSystemService<AudioManager>(), dataSourceFactoryProvider)
 }
