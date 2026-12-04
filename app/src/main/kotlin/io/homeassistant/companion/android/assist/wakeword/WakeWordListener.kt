@@ -141,7 +141,10 @@ class WakeWordListener(
                 }
             }.apply {
                 invokeOnCompletion { cause ->
-                    onListenerStopped(stopReason)
+                    // A detection cancelled after its recording failed was stopped on purpose
+                    onListenerStopped(
+                        if (cause is CancellationException) WakeWordListenerStopReason.Stopped else stopReason,
+                    )
                     if (cause != null && cause !is CancellationException) {
                         Timber.w(cause, "DetectionJob completed with exception")
                     } else {

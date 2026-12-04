@@ -9,6 +9,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -181,6 +182,29 @@ class WakeWordListenerTest {
             assertEquals(2, attempts)
             assertFalse(listener.isListening)
             assertEquals(listOf<WakeWordListenerStopReason>(WakeWordListenerStopReason.RecordingFailed), stopReasons)
+        }
+
+        @Test
+        fun `Given recording failed when stopped before the failure is reported then it reports stopped`() = runTest {
+            val secondFailure = CompletableDeferred<Unit>()
+            var attempts = 0
+            coEvery { voiceAudioRecorder.audioData } returns flow {
+                if (attempts++ > 0) secondFailure.await()
+                throw VoiceRecordingException("No microphone")
+            }
+            val stopReasons = mutableListOf<WakeWordListenerStopReason>()
+            val listener = createListener(onListenerStopped = { stopReasons += it })
+
+            listener.start(backgroundScope, testModelConfig, UnconfinedTestDispatcher(testScheduler))
+            advanceTimeBy(RECORDING_RETRY_DELAY)
+            runCurrent()
+            // The failure is handled on the detection dispatcher, the job completes later on its own dispatcher
+            secondFailure.complete(Unit)
+            listener.stop()
+            runCurrent()
+
+            assertEquals(2, attempts)
+            assertEquals(listOf<WakeWordListenerStopReason>(WakeWordListenerStopReason.Stopped), stopReasons)
         }
 
         @Test

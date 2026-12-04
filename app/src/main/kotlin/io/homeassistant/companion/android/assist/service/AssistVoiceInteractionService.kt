@@ -196,14 +196,7 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
         stopForegroundCompat()
         when (reason) {
             WakeWordListenerStopReason.Stopped -> Unit
-            WakeWordListenerStopReason.RecordingFailed -> showFailureNotification()
-        }
-    }
-
-    private fun showFailureNotification() {
-        serviceScope.launch {
-            // A command may have restarted the listener in the meantime
-            if (!wakeWordListener.isListening) {
+            WakeWordListenerStopReason.RecordingFailed -> if (!wakeWordListener.isListening) {
                 getSystemService<NotificationManager>()?.notify(FAILURE_NOTIFICATION_ID, createFailureNotification())
             }
         }
