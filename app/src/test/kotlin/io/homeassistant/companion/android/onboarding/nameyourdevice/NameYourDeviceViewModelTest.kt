@@ -86,7 +86,7 @@ class NameYourDeviceViewModelTest {
         coEvery { serverManager.authenticationRepository(any()) } returns authenticationRepository
         coEvery { serverManager.activateServer(any()) } just Runs
         coEvery { serverManager.getServer(any<Int>()) } answers { createServer(firstArg<Int>()) }
-        coEvery { serverManager.updateServer(any()) } just Runs
+        coEvery { serverManager.updateServer(any(), any()) } just Runs
 
         viewModel = NameYourDeviceViewModel(
             route,

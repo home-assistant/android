@@ -316,13 +316,63 @@ class ServerManagerImplTest {
     inner class UpdateServerTest {
 
         @Test
-        fun `Given server when updateServer then updates in DAO`() = runTest {
-            val server = createServer(id = 3, name = "Updated Server")
-            coEvery { serverDao.update(server) } just Runs
+        fun `Given server when updateServer then stores the updated fields`() = runTest {
+            val server = createServer(id = 3)
+            coEvery { serverDao.get(3) } returns server
+            coEvery { serverDao.update(any<Server>()) } just Runs
 
-            serverManager.updateServer(server)
+            serverManager.updateServer(3) {
+                deviceName = "Phone"
+                connection { internalUrl = "http://homeassistant.local:8123" }
+            }
 
-            coVerify { serverDao.update(server) }
+            coVerify {
+                serverDao.update(
+                    server.copy(
+                        deviceName = "Phone",
+                        connection = server.connection.copy(internalUrl = "http://homeassistant.local:8123"),
+                    ),
+                )
+            }
+        }
+
+        @Test
+        fun `Given SERVER_ID_ACTIVE when updateServer then updates the active server`() = runTest {
+            val server = createServer(id = 5)
+            coEvery { localStorage.getInt("active_server") } returns 5
+            coEvery { serverDao.get(5) } returns server
+            coEvery { serverDao.update(any<Server>()) } just Runs
+
+            serverManager.updateServer(SERVER_ID_ACTIVE) { deviceName = "Phone" }
+
+            coVerify { serverDao.update(server.copy(deviceName = "Phone")) }
+        }
+
+        @Test
+        fun `Given no server when updateServer then nothing is stored`() = runTest {
+            coEvery { serverDao.get(3) } returns null
+
+            serverManager.updateServer(3) { fail("Nothing to update") }
+
+            coVerify(exactly = 0) { serverDao.update(any<Server>()) }
+        }
+
+        @Test
+        fun `Given concurrent updates of different fields when updateServer then both are kept`() = runTest {
+            var stored = createServer(id = 3)
+            coEvery { serverDao.get(3) } coAnswers {
+                // Suspend after the read so a concurrent update would work on the same stale value.
+                stored.also { delay(1) }
+            }
+            coEvery { serverDao.update(any<Server>()) } answers { stored = firstArg() }
+
+            awaitAll(
+                async { serverManager.updateServer(3) { deviceName = "Phone" } },
+                async { serverManager.updateServer(3) { nameOverride = "Home" } },
+            )
+
+            assertEquals("Phone", stored.deviceName)
+            assertEquals("Home", stored.nameOverride)
         }
     }
 

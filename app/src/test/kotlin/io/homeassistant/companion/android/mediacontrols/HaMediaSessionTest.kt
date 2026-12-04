@@ -26,7 +26,6 @@ import io.mockk.mockk
 import io.mockk.slot
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.ExperimentalTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -54,7 +53,6 @@ private const val SERVER_ID = 1
 /** Counter used to generate unique MediaSession IDs across tests within the same JVM process. */
 private val sessionCounter = AtomicInteger(0)
 
-@OptIn(ExperimentalTime::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(application = HiltTestApplication::class)
 class HaMediaSessionTest {

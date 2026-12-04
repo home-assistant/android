@@ -338,6 +338,22 @@
                     android:scheme="homeassistant"
                     android:host="invite" />
             </intent-filter>
+
+            <!--
+            The "get the app" page, for example from the QR code the Home Assistant installer
+            shows. Without the app it sends the phone to its store; with the app installed,
+            the link opens the app instead. The link carries nothing else to handle.
+            -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:scheme="https"
+                    android:host="www.home-assistant.io"
+                    android:pathPrefix="/get-mobile-app" />
+            </intent-filter>
         </activity>
 
         <activity

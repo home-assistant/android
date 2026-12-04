@@ -7,5 +7,6 @@
     <ID>ReturnCount:MissingSerializableAnnotationIssue.kt:EncodeToStringVisitor$private fun getValueArgumentFromMultipleArgument: UExpression?</ID>
     <ID>ReturnCount:MissingSerializableAnnotationIssue.kt:MissingSerializableAnnotationIssue.IssueDetector.&lt;no name provided&gt;$override fun visitCallExpression</ID>
     <ID>ReturnCount:SdkVersionDetector.kt:SdkVersionDetector.IssueDetector$override fun visitReference</ID>
+    <ID>StringShouldBeRawString:SdkVersionDetector.kt:SdkVersionDetector.IssueDetector$"Read of `Build.VERSION.SDK_INT` is forbidden. Use `SdkVersion.isAtLeast(version)` " + "for version gates, or `SdkVersion.toString()` / `\"... \$SdkVersion ...\"` " + "when you need the raw value as a string. Suppress with " + "`@SuppressLint(\"SdkVersionAccess\")` only if this site is one of the few " + "legitimate raw accesses."</ID>
   </CurrentIssues>
 </SmellBaseline>

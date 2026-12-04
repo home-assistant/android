@@ -92,6 +92,7 @@ class LinkActivity : BaseActivity() {
     private fun handleNavigationEvent(event: LinkNavigationEvent) {
         when (event) {
             LinkNavigationEvent.Finish -> Unit
+            LinkNavigationEvent.OpenApp -> startActivity(LaunchActivity.newInstance(this))
             is LinkNavigationEvent.OpenInvitation -> startLaunchInvitation(event.serverUrl)
             is LinkNavigationEvent.NavigateToWebView -> startLaunchWithNavigateTo(event.target, event.serverId)
         }

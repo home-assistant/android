@@ -56,7 +56,7 @@ class EntityGridVehicleScreen(
 ) : Screen(carContext) {
 
     private var loading = true
-    var entities: List<EntityDisplay> = listOf()
+    var entities: List<EntityDisplay> = emptyList()
     private val isFavorites = title == carContext.getString(R.string.favorites)
 
     init {

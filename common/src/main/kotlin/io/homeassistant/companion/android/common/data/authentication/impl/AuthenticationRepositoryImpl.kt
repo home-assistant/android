@@ -10,7 +10,6 @@ import io.homeassistant.companion.android.common.data.servers.firstUrlOrNull
 import io.homeassistant.companion.android.common.util.MapAnySerializer
 import io.homeassistant.companion.android.common.util.kotlinJsonMapper
 import io.homeassistant.companion.android.database.server.Server
-import io.homeassistant.companion.android.database.server.ServerSessionInfo
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -75,13 +74,7 @@ class AuthenticationRepositoryImpl internal constructor(
                 AuthenticationService.REVOKE_ACTION,
             )
         }
-        serverManager.updateServer(
-            server.copy(
-                session = server.session.copy(
-                    refreshToken = null,
-                ),
-            ),
-        )
+        serverManager.updateServer(serverId) { session { refreshToken = null } }
     }
 
     override suspend fun deletePreferences() {
@@ -120,7 +113,6 @@ class AuthenticationRepositoryImpl internal constructor(
     }
 
     private suspend fun refreshSessionWithToken(baseUrl: HttpUrl, refreshToken: String) {
-        val server = server()
         return authenticationService.refreshToken(
             baseUrl.newBuilder().addPathSegments(SEGMENT_AUTH_TOKEN).build(),
             AuthenticationService.GRANT_TYPE_REFRESH,
@@ -129,17 +121,17 @@ class AuthenticationRepositoryImpl internal constructor(
         ).let {
             if (it.isSuccessful) {
                 val refreshedToken = it.body() ?: throw AuthorizationException()
-                serverManager.updateServer(
-                    server.copy(
-                        session = ServerSessionInfo(
-                            accessToken = refreshedToken.accessToken,
-                            refreshToken = refreshToken,
-                            tokenExpiration = System.currentTimeMillis() / 1000 + refreshedToken.expiresIn,
-                            tokenType = refreshedToken.tokenType,
-                            installId = installId,
-                        ),
-                    ),
-                )
+                val expiration = System.currentTimeMillis() / 1000 + refreshedToken.expiresIn
+                serverManager.updateServer(serverId) {
+                    session {
+                        accessToken = refreshedToken.accessToken
+                        // The server may omit the refresh token, the current one then stays valid.
+                        this.refreshToken = refreshedToken.refreshToken ?: refreshToken
+                        tokenExpiration = expiration
+                        tokenType = refreshedToken.tokenType
+                        installId = this@AuthenticationRepositoryImpl.installId
+                    }
+                }
                 return@let
             } else if (it.code() == 400 &&
                 it.errorBody()?.string()?.contains("invalid_grant") == true

@@ -18,6 +18,7 @@ internal data class TodoWidgetConfigureState(
     val entityDisplayState: EntityDisplayState<EntityDisplayWithContext> = EntityDisplayState.Loading,
     val selectedEntityId: String? = null,
     val showCompleted: Boolean = true,
+    val showDueDate: Boolean = true,
     val selectedBackgroundType: WidgetBackgroundType = defaultWidgetBackgroundType(),
     val textColorHex: String? = null,
     val dynamicColorAvailable: Boolean = dynamicColorAvailable(),

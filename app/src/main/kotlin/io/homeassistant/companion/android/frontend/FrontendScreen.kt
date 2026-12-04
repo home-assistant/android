@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -97,6 +99,7 @@ import io.homeassistant.companion.android.loading.LoadingScreen
 import io.homeassistant.companion.android.onboarding.locationforsecureconnection.LocationForSecureConnectionScreen
 import io.homeassistant.companion.android.onboarding.locationforsecureconnection.LocationForSecureConnectionViewModel
 import io.homeassistant.companion.android.onboarding.locationforsecureconnection.LocationForSecureConnectionViewModelFactory
+import io.homeassistant.companion.android.util.HAWebViewClient
 import io.homeassistant.companion.android.util.compose.HAPreviews
 import io.homeassistant.companion.android.util.compose.media.player.HAMediaPlayer
 import io.homeassistant.companion.android.util.compose.webview.HAWebView
@@ -298,7 +301,11 @@ internal fun FrontendScreenContent(
         onScreenStartedChanged = onScreenStartedChanged,
     )
 
-    FrontendScreenHandlers(pendingPermissionRequest = pendingPermissionRequest, pendingDialog = pendingDialog)
+    FrontendScreenHandlers(
+        pendingPermissionRequest = pendingPermissionRequest,
+        pendingDialog = pendingDialog,
+        onOpenExternalLink = onOpenExternalLink,
+    )
 
     Box(modifier = modifier.fillMaxSize()) {
         // Always render WebView at base layer
@@ -354,13 +361,18 @@ internal fun FrontendScreenContent(
 }
 
 @Composable
-private fun FrontendScreenHandlers(pendingPermissionRequest: PermissionRequest?, pendingDialog: FrontendDialog?) {
+private fun FrontendScreenHandlers(
+    pendingPermissionRequest: PermissionRequest?,
+    pendingDialog: FrontendDialog?,
+    onOpenExternalLink: suspend (Uri) -> Unit,
+) {
     PendingPermissionHandler(
         pendingRequest = pendingPermissionRequest,
     )
 
     PendingDialogHandler(
         pendingDialog = pendingDialog,
+        onOpenExternalLink = onOpenExternalLink,
     )
 }
 
@@ -646,6 +658,7 @@ private fun SafeHAWebView(
                 nightModeTheme = nightModeTheme,
                 modifier = Modifier
                     .weight(1f)
+                    .then(if (serverHandleInsets) Modifier.imePadding() else Modifier)
                     .background(Color.Transparent),
                 configure = {
                     configureForFrontend(
@@ -737,7 +750,11 @@ private fun WebViewEffects(
 ) {
     if (webView != null) {
         LaunchedEffect(webView, url) {
-            webView.webViewClient = getWebViewClient()
+            val webViewClient = getWebViewClient()
+            webView.webViewClient = webViewClient
+            // Every listener must be registered before loadUrl to avoid a native crash.
+            // See https://issues.chromium.org/issues/573671233.
+            if (webViewClient is HAWebViewClient) webViewClient.historyObserver?.observe(webView)
             frontendJsCallback.attachToWebView(webView)
             // Must run after the WebViewClient is set and before loadUrl, see
             // FrontendViewModel.prepareUrlLoad.
@@ -851,12 +868,14 @@ private fun ReportSafeAreaInsetsEffect(
     onSafeAreaInsetsChanged: (SafeAreaInsets) -> Unit,
 ) {
     val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val imeInsets = WindowInsets.ime
     val density = LocalDensity.current
     val displayMetrics = LocalResources.current.displayMetrics
     val layoutDirection = LocalLayoutDirection.current
 
     val top = if (serverHandleTopInsets) pxToDp(insets.getTop(density).toFloat(), displayMetrics) else 0f
-    val bottom = pxToDp(insets.getBottom(density).toFloat(), displayMetrics)
+    val bottomPx = (insets.getBottom(density) - imeInsets.getBottom(density)).coerceAtLeast(0)
+    val bottom = pxToDp(bottomPx.toFloat(), displayMetrics)
     val left = pxToDp(insets.getLeft(density, layoutDirection).toFloat(), displayMetrics)
     val right = pxToDp(insets.getRight(density, layoutDirection).toFloat(), displayMetrics)
 

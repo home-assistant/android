@@ -51,7 +51,7 @@ class MainVehicleScreen(
     private val onRefresh: () -> Unit,
 ) : BaseVehicleScreen(carContext) {
 
-    private var favoritesEntities: List<EntityDisplay> = listOf()
+    private var favoritesEntities = emptyList<EntityDisplay>()
     private var favoritesList = emptyList<AutoFavorite>()
     private var isLoggedIn: Boolean? = null
     private val domains = mutableSetOf<String>()

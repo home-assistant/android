@@ -151,17 +151,15 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
             )
         try {
             persistDeviceRegistration(deviceRegistration)
-            serverManager.updateServer(
-                server().copy(
-                    connection = server().connection.copy(
-                        webhookId = response.webhookId,
-                        cloudhookUrl = response.cloudhookUrl,
-                        cloudUrl = response.remoteUiUrl,
-                        useCloud = response.remoteUiUrl != null,
-                        secret = response.secret,
-                    ),
-                ),
-            )
+            serverManager.updateServer(serverId) {
+                connection {
+                    webhookId = response.webhookId
+                    cloudhookUrl = response.cloudhookUrl
+                    cloudUrl = response.remoteUiUrl
+                    useCloud = response.remoteUiUrl != null
+                    secret = response.secret
+                }
+            }
             getConfig() // To get version, name, etc stored
             webSocketRepository().getCurrentUser() // To get user info stored
         } catch (e: Exception) {
@@ -244,7 +242,7 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
             localStorage.putString(PREF_APP_VERSION, deviceRegistration.appVersion.toString())
         }
         if (deviceRegistration.deviceName != null) {
-            serverManager.updateServer(server().copy(deviceName = deviceRegistration.deviceName))
+            serverManager.updateServer(serverId) { deviceName = deviceRegistration.deviceName }
         }
         deviceRegistration.pushToken?.let {
             localStorage.putString(PREF_PUSH_TOKEN, it.value)
@@ -287,9 +285,9 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
         return if (templateResult is JsonPrimitive) templateResult.contentOrNull else templateResult.toString()
     }
 
-    override suspend fun getTemplateUpdates(template: String): Flow<String?>? {
+    override suspend fun getTemplateUpdates(template: String): Flow<String?> {
         return webSocketRepository().getTemplateUpdates(template)
-            ?.map {
+            .map {
                 it.result
             }
     }
@@ -428,17 +426,15 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
      * name and core version.
      */
     private suspend fun updateServerWithConfig(config: GetConfigResponse) {
-        serverManager.updateServer(
-            server().copy(
-                _name = config.locationName,
-                _version = config.version,
-                deviceRegistryId = config.hassDeviceId ?: server().deviceRegistryId,
-                connection = server().connection.copy(
-                    cloudUrl = config.remoteUiUrl,
-                    cloudhookUrl = config.cloudhookUrl,
-                ),
-            ),
-        )
+        serverManager.updateServer(serverId) {
+            name = config.locationName
+            version = config.version
+            config.hassDeviceId?.let { deviceRegistryId = it }
+            connection {
+                cloudUrl = config.remoteUiUrl
+                cloudhookUrl = config.cloudhookUrl
+            }
+        }
     }
 
     override suspend fun getServices(): List<Action>? {
@@ -455,7 +451,7 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
         text: String,
         pipelineId: String?,
         conversationId: String?,
-    ): Flow<AssistPipelineEvent>? {
+    ): Flow<AssistPipelineEvent> {
         return if (server().version?.isAtLeast(2023, 5, 0) == true) {
             webSocketRepository().runAssistPipelineForText(text, pipelineId, conversationId)
         } else {
@@ -522,25 +518,25 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
         return response
     }
 
-    override suspend fun getEntityChanges(filter: EntityFilter): Flow<EntityChange>? = when {
+    override suspend fun getEntityChanges(filter: EntityFilter): Flow<EntityChange> = when {
         supportsFilteringOnServer(filter) ->
-            webSocketRepository().getCompressedStateAndChanges(filter)?.toEntityChanges(filter)
+            webSocketRepository().getCompressedStateAndChanges(filter).toEntityChanges(filter)
         supportsCompressedStateChanges() ->
             // The server sends every entity, the selection is done on the device
-            webSocketRepository().getCompressedStateAndChanges()?.map {
+            webSocketRepository().getCompressedStateAndChanges().map {
                 it.copy(
                     added = it.added?.filterKeys(filter::matches),
                     changed = it.changed?.filterKeys(filter::matches),
                     removed = it.removed?.filter(filter::matches),
                 )
-            }?.toEntityChanges(filter)
+            }.toEntityChanges(filter)
         filter.entityIds.isNotEmpty() && filter.domains.isEmpty() && server().user.isAdmin == true ->
             webSocketRepository().getStateChanges(filter.entityIds.toList())
-                ?.mapNotNull { it.toEntityChange() }
+                .mapNotNull { it.toEntityChange() }
         else ->
             webSocketRepository().getStateChanges()
-                ?.filter { filter.matches(it.entityId) }
-                ?.map { it.toEntityChange() }
+                .filter { filter.matches(it.entityId) }
+                .map { it.toEntityChange() }
     }
 
     /** An event without new state is the removal of the entity. */

@@ -32,7 +32,6 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.ExperimentalTime
 import timber.log.Timber
 
 private const val DEFAULT_MINIMUM_ACCURACY = 200
@@ -222,7 +221,6 @@ private fun Duration.sanitizeGPSTimeDifference(): Duration {
     }
 }
 
-@OptIn(ExperimentalTime::class)
 @VisibleForTesting
 fun Location.isStillValid(): Boolean {
     val timeDifference = (Clock.System.now() - instant()).sanitizeGPSTimeDifference()

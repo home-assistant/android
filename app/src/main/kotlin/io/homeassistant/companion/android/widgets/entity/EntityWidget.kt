@@ -197,7 +197,7 @@ class EntityWidget : BaseWidgetProvider<StaticWidgetEntity, StaticWidgetDao>() {
         }
 
         try {
-            val fetchedAttributes = entity.attributes as? Map<*, *> ?: mapOf<String, String>()
+            val fetchedAttributes = (entity.attributes as? Map<*, *>).orEmpty()
             val attributeValues =
                 attributeIds.split(",").mapNotNull { id -> fetchedAttributes[id]?.toString() }
             val lastUpdate =

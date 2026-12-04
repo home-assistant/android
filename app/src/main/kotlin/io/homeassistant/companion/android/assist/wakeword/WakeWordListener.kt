@@ -6,6 +6,7 @@ import android.content.Context
 import androidx.annotation.RequiresPermission
 import androidx.annotation.VisibleForTesting
 import io.homeassistant.companion.android.common.util.VoiceAudioRecorder
+import io.homeassistant.companion.android.common.util.VoiceRecordingException
 import io.homeassistant.companion.android.microwakeword.MicroWakeWord
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -82,7 +83,13 @@ class WakeWordListener(
     ) -> MicroWakeWord = { modelConfig -> createMicroWakeWord(context, modelConfig) },
 ) {
     private val detectionMutex = Mutex()
+
+    @Volatile
     private var detectionJob: Job? = null
+
+    /** Whether a detection is running: [start] was called and neither [stop] nor a failure ended it. */
+    val isListening: Boolean
+        get() = detectionJob?.isActive == true
 
     /**
      * Start listening for wake words.
@@ -140,15 +147,19 @@ class WakeWordListener(
     private suspend fun runDetectionLoop(modelConfig: MicroWakeWordModelConfig, microWakeWord: MicroWakeWord) {
         var cooldownChunksRemaining = 0
 
-        voiceAudioRecorder.audioData().collect { buffer ->
-            if (cooldownChunksRemaining > 0) {
-                cooldownChunksRemaining--
-            } else {
-                val detected = processAudioChunk(modelConfig, microWakeWord, buffer)
-                if (detected) {
-                    cooldownChunksRemaining = POST_DETECTION_COOLDOWN_CHUNKS
+        try {
+            voiceAudioRecorder.audioData.collect { buffer ->
+                if (cooldownChunksRemaining > 0) {
+                    cooldownChunksRemaining--
+                } else {
+                    val detected = processAudioChunk(modelConfig, microWakeWord, buffer)
+                    if (detected) {
+                        cooldownChunksRemaining = POST_DETECTION_COOLDOWN_CHUNKS
+                    }
                 }
             }
+        } catch (e: VoiceRecordingException) {
+            Timber.e(e, "Failed to record audio for wake word detection")
         }
     }
 

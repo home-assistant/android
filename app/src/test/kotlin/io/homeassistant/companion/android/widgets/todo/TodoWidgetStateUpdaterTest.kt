@@ -122,7 +122,7 @@ Watch for update
         val entityId = "test"
         val todoWidgetEntity = TodoWidgetEntity(widgetId, 1, entityId)
         val displayEntity = fakeEntityDisplay(entityId, "My list")
-        val getTodoResponse = GetTodosResponse.TodoItem("testUID", "test", "test")
+        val getTodoResponse = GetTodosResponse.TodoItem("testUID", "test", "test", "2026-09-17")
         val getTodosResponse = fakeTodosResponse(entityId, items = listOf(getTodoResponse))
 
         mockInitialStateForEmpty()
@@ -151,6 +151,7 @@ Watch for update
                             uid = getTodoResponse.uid,
                             summary = getTodoResponse.summary,
                             status = getTodoResponse.status,
+                            due = getTodoResponse.due,
                         ),
                     ),
                 ),

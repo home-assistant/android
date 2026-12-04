@@ -15,6 +15,7 @@ import dagger.hilt.android.testing.HiltTestApplication
 import dagger.hilt.android.testing.UninstallModules
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.servers.ServerUpdater
 import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.server.ServerConnectionInfo
 import io.homeassistant.companion.android.database.server.ServerSessionInfo
@@ -151,8 +152,11 @@ internal class LocationForSecureConnectionNavigationTest : BaseOnboardingNavigat
                 user = ServerUserInfo(),
             )
         }
-        coEvery { serverManager.updateServer(any()) } answers {
-            allowInsecureConnection = firstArg<Server>().connection.allowInsecureConnection
+        coEvery { serverManager.updateServer(42, any()) } coAnswers {
+            val current = checkNotNull(serverManager.getServer(42))
+            allowInsecureConnection = ServerUpdater(current)
+                .apply(secondArg<ServerUpdater.() -> Unit>())
+                .connection.allowInsecureConnection
         }
     }
 
