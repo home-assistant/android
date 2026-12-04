@@ -3,6 +3,7 @@ package io.homeassistant.companion.android.common.data.websocket.impl
 import app.cash.turbine.test
 import app.cash.turbine.turbineScope
 import io.homeassistant.companion.android.common.data.authentication.AuthenticationRepository
+import io.homeassistant.companion.android.common.data.authentication.AuthorizationException
 import io.homeassistant.companion.android.common.data.servers.ServerConnectionStateProvider
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.servers.UrlState
@@ -23,6 +24,7 @@ import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.server.ServerConnectionInfo
 import io.homeassistant.companion.android.database.server.ServerSessionInfo
 import io.homeassistant.companion.android.database.server.ServerUserInfo
+import io.mockk.MockKAnswerScope
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -46,9 +48,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -86,6 +90,7 @@ private const val MANY_EVENTS = 400
 class WebSocketCoreImplTest {
     private lateinit var mockOkHttpClient: OkHttpClient
     private lateinit var mockConnection: WebSocket
+    private lateinit var mockAuthenticationRepository: AuthenticationRepository
     private lateinit var webSocketCore: WebSocketCoreImpl
     private lateinit var webSocketListener: WebSocketListener
 
@@ -108,7 +113,7 @@ class WebSocketCoreImplTest {
     ) {
         mockOkHttpClient = mockk<OkHttpClient>(relaxed = true)
         val mockServerManager = mockk<ServerManager>(relaxed = true)
-        val mockAuthenticationRepository = mockk<AuthenticationRepository>(relaxed = true)
+        mockAuthenticationRepository = mockk<AuthenticationRepository>(relaxed = true)
         val mockConnectionStateProvider = mockk<ServerConnectionStateProvider>(relaxed = true)
 
         val testServerId = 1
@@ -139,13 +144,13 @@ class WebSocketCoreImplTest {
             this,
             backgroundScope,
         )
-        webSocketListener = webSocketCore
-        every {
-            mockOkHttpClient.newWebSocket(
-                any(),
-                webSocketListener,
-            )
-        } returns mockConnection
+        every { mockOkHttpClient.newWebSocket(any(), any()) } answers { newConnection() }
+    }
+
+    /** Each socket has its own listener: keeps the one of the socket being created, to drive that socket. */
+    private fun MockKAnswerScope<WebSocket, WebSocket>.newConnection(): WebSocket {
+        webSocketListener = secondArg()
+        return mockConnection
     }
 
     private fun prepareAuthenticationAnswer(
@@ -161,9 +166,9 @@ class WebSocketCoreImplTest {
                 },
             )
         } answers {
-            // Trigger onOpen to set state to Authenticating (in real OkHttp this happens async)
+            // In real OkHttp onOpen comes asynchronously; the connection is not Active before the authentication
             webSocketListener.onOpen(mockConnection, mockk(relaxed = true))
-            assertEquals(WebSocketState.Authenticating, webSocketCore.getConnectionState())
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
             webSocketListener.onMessage(
                 mockConnection,
                 """{"type":"${if (successfulAuth) "auth_ok" else "auth_invalid"}","ha_version":"$haVersion"}""",
@@ -214,7 +219,7 @@ class WebSocketCoreImplTest {
     inner class Connect {
         @ParameterizedTest
         @ValueSource(strings = ["", "htt://io.ha", "ws://io.ha", "wss://io.ha"])
-        fun `Given invalid url When connect is invoked Then it returns false and connection state is ClosedOther`(
+        fun `Given invalid url When connect is invoked Then it returns false and connection state is Inactive`(
             url: String,
         ) = runTest {
             setupServer(url)
@@ -222,11 +227,11 @@ class WebSocketCoreImplTest {
             val result = webSocketCore.connect()
 
             assertFalse(result)
-            assertEquals(WebSocketState.ClosedOther, webSocketCore.getConnectionState())
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
         }
 
         @Test
-        fun `Given no URL When connect is invoked Then it returns false and connection state is ClosedOther`() = runTest {
+        fun `Given no URL When connect is invoked Then it returns false and connection state is Inactive`() = runTest {
             val serverManager = mockk<ServerManager>(relaxed = true)
             val mockConnectionStateProvider = mockk<ServerConnectionStateProvider>(relaxed = true)
             coEvery { serverManager.connectionStateProvider(1) } returns mockConnectionStateProvider
@@ -241,11 +246,11 @@ class WebSocketCoreImplTest {
             val result = webSocketCore.connect()
 
             assertFalse(result)
-            assertEquals(WebSocketState.ClosedOther, webSocketCore.getConnectionState())
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
         }
 
         @Test
-        fun `Given InsecureState When connect is invoked Then it returns false and connection state is ClosedOther`() = runTest {
+        fun `Given InsecureState When connect is invoked Then it returns false and connection state is Inactive`() = runTest {
             val serverManager = mockk<ServerManager>(relaxed = true)
             val mockConnectionStateProvider = mockk<ServerConnectionStateProvider>(relaxed = true)
             coEvery { serverManager.connectionStateProvider(1) } returns mockConnectionStateProvider
@@ -260,11 +265,11 @@ class WebSocketCoreImplTest {
             val result = webSocketCore.connect()
 
             assertFalse(result)
-            assertEquals(WebSocketState.ClosedOther, webSocketCore.getConnectionState())
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
         }
 
         @Test
-        fun `Given failure to send auth message after socket creation When connect is invoked Then it returns false and connection state is ClosedOther`() = runTest {
+        fun `Given failure to send auth message after socket creation When connect is invoked Then it returns false and connection state is Inactive`() = runTest {
             setupServer()
             every { mockConnection.send(any<String>()) } returns false
             // When cancel is called after send fails, trigger onFailure to clean up state
@@ -273,11 +278,11 @@ class WebSocketCoreImplTest {
             val result = webSocketCore.connect()
 
             assertFalse(result)
-            assertEquals(WebSocketState.ClosedOther, webSocketCore.getConnectionState())
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
         }
 
         @Test
-        fun `Given failure at socket creation When connect is invoked Then it returns false and connection state is ClosedOther`() = runTest {
+        fun `Given failure at socket creation When connect is invoked Then it returns false and connection state is Inactive`() = runTest {
             setupServer()
             // Simulate a failure while creating the socket
             every { mockOkHttpClient.newWebSocket(any(), any()) } throws IllegalStateException()
@@ -285,7 +290,7 @@ class WebSocketCoreImplTest {
             val result = webSocketCore.connect()
 
             assertFalse(result)
-            assertEquals(WebSocketState.ClosedOther, webSocketCore.getConnectionState())
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
         }
 
         @ParameterizedTest
@@ -302,14 +307,26 @@ class WebSocketCoreImplTest {
         }
 
         @Test
-        fun `Given invalid authentication When connect is invoked Then it returns false and connection state is CLOSED_AUTH`() = runTest {
+        fun `Given invalid authentication When connect is invoked Then it returns false and connection state is Unauthorized`() = runTest {
             setupServer()
             prepareAuthenticationAnswer(successfulAuth = false)
 
             val result = webSocketCore.connect()
 
             assertFalse(result)
-            assertEquals(WebSocketState.ClosedAuth, webSocketCore.getConnectionState())
+            assertEquals(WebSocketState.Unauthorized, webSocketCore.getConnectionState())
+        }
+
+        @Test
+        fun `Given an access token that cannot be retrieved When connect is invoked Then it returns false and connection state is Inactive`() = runTest {
+            setupServer()
+            // Thrown for a rejected refresh token, but also when the URL or the server is temporarily unavailable
+            coEvery { mockAuthenticationRepository.retrieveAccessToken() } throws AuthorizationException()
+
+            assertFalse(webSocketCore.connect())
+
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
+            verify(exactly = 0) { mockOkHttpClient.newWebSocket(any(), any()) }
         }
 
         @Test
@@ -364,10 +381,10 @@ class WebSocketCoreImplTest {
             assertEquals(WebSocketState.Active, webSocketCore.getConnectionState())
 
             urlStateFlow.value = UrlState.HasUrl("https://new.io.ha".toHttpUrlOrNull()?.toUrl())
-            advanceUntilIdle()
+            runCurrent()
 
             verify { mockConnection.cancel() }
-            assertEquals(WebSocketState.ClosedUrlChange, webSocketCore.getConnectionState())
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
         }
 
         @Test
@@ -383,14 +400,14 @@ class WebSocketCoreImplTest {
             var reconnectAttempts = false
             every { mockOkHttpClient.newWebSocket(any(), any()) } answers {
                 reconnectAttempts = true
-                mockConnection
+                newConnection()
             }
 
             urlStateFlow.value = UrlState.InsecureState
-            advanceUntilIdle()
+            runCurrent()
 
             verify { mockConnection.cancel() }
-            assertEquals(WebSocketState.ClosedUrlChange, webSocketCore.getConnectionState())
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
             assertFalse(reconnectAttempts)
         }
 
@@ -465,7 +482,7 @@ class WebSocketCoreImplTest {
             val result = webSocketCore.connect()
 
             assertFalse(result, "Should fail when URL becomes null during auth")
-            assertEquals(WebSocketState.ClosedOther, webSocketCore.getConnectionState())
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
         }
 
         @Test
@@ -485,7 +502,7 @@ class WebSocketCoreImplTest {
             val result = webSocketCore.connect()
 
             assertFalse(result, "Should fail when state becomes InsecureState during auth")
-            assertEquals(WebSocketState.ClosedOther, webSocketCore.getConnectionState())
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
         }
 
         @Test
@@ -497,14 +514,14 @@ class WebSocketCoreImplTest {
 
             // Start connecting
             val connectJob = async { webSocketCore.connect() }
-            advanceUntilIdle()
+            runCurrent()
 
             // Network fails after auth was sent (async, as in real OkHttp)
             webSocketListener.onFailure(mockConnection, IOException("Network error"), null)
-            advanceUntilIdle()
+            runCurrent()
 
             assertFalse(connectJob.await())
-            assertEquals(WebSocketState.ClosedOther, webSocketCore.getConnectionState())
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
         }
 
         @Test
@@ -550,7 +567,7 @@ class WebSocketCoreImplTest {
 
             val firstResult = webSocketCore.connect()
             assertFalse(firstResult)
-            assertEquals(WebSocketState.ClosedAuth, webSocketCore.getConnectionState())
+            assertEquals(WebSocketState.Unauthorized, webSocketCore.getConnectionState())
 
             // Wait for cleanup coroutine to clear the connection state
             advanceUntilIdle()
@@ -563,6 +580,109 @@ class WebSocketCoreImplTest {
             assertEquals(WebSocketState.Active, webSocketCore.getConnectionState())
 
             closeConnection()
+        }
+
+        @Test
+        fun `Given an authentication timeout When its socket fails during the next connect Then the next connect succeeds`() = runTest {
+            setupServer()
+            // Auth message sent but never answered
+            every { mockConnection.send(match<String> { it.contains(""""type":"auth"""") }) } returns true
+
+            assertFalse(webSocketCore.connect())
+            val timedOutListener = webSocketListener
+
+            val connectAttempt = async { webSocketCore.connect() }
+            runCurrent()
+            // OkHttp reports the cancellation of the timed out socket late
+            timedOutListener.onFailure(mockConnection, IOException("Canceled"), null)
+            runCurrent()
+
+            webSocketListener.onOpen(mockConnection, mockk(relaxed = true))
+            webSocketListener.onMessage(mockConnection, """{"type":"auth_ok","ha_version":"2025.4.1"}""")
+
+            assertTrue(connectAttempt.await())
+            assertEquals(WebSocketState.Active, webSocketCore.getConnectionState())
+        }
+
+        @Test
+        fun `Given a handshake waiting for its answer When the server closes the socket Then connect fails without waiting for the timeout`() = runTest {
+            setupServer()
+            // Auth message sent but never answered
+            every { mockConnection.send(match<String> { it.contains(""""type":"auth"""") }) } returns true
+
+            val connectAttempt = async { webSocketCore.connect() }
+            runCurrent()
+            webSocketListener.onClosed(mockConnection, 1000, "")
+            runCurrent()
+
+            assertTrue(connectAttempt.isCompleted)
+            assertFalse(connectAttempt.await())
+            assertEquals(0, testScheduler.currentTime)
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = ["auth_ok", "auth_invalid"])
+        fun `Given a timed out handshake When its answer arrives during the next connect Then the next connect ignores it and waits for its own answer`(
+            lateAnswer: String,
+        ) = runTest {
+            setupServer()
+            // Auth message sent but never answered
+            every { mockConnection.send(match<String> { it.contains(""""type":"auth"""") }) } returns true
+
+            assertFalse(webSocketCore.connect())
+            val timedOutListener = webSocketListener
+
+            val connectAttempt = async { webSocketCore.connect() }
+            runCurrent()
+            timedOutListener.onMessage(mockConnection, """{"type":"$lateAnswer","ha_version":"2025.4.1"}""")
+            runCurrent()
+
+            assertFalse(connectAttempt.isCompleted)
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
+
+            webSocketListener.onMessage(mockConnection, """{"type":"auth_ok","ha_version":"2025.4.1"}""")
+            assertTrue(connectAttempt.await())
+            assertEquals(WebSocketState.Active, webSocketCore.getConnectionState())
+        }
+
+        @Test
+        fun `Given a replaced connection When the old socket gets a close frame Then it is answered and the new connection stays Active`() = runTest {
+            setupServer()
+            prepareAuthenticationAnswer()
+            assertTrue(webSocketCore.connect())
+            val oldListener = webSocketListener
+
+            webSocketCore.shutdown()
+            runCurrent()
+            assertTrue(webSocketCore.connect())
+
+            oldListener.onClosing(mockConnection, 1001, "Session removed from app.")
+            runCurrent()
+
+            verify(exactly = 1) { mockConnection.close(1000, null) }
+            assertEquals(WebSocketState.Active, webSocketCore.getConnectionState())
+        }
+
+        @Test
+        fun `Given a replaced connection When the old socket closes late Then the new connection stays usable`() = runTest {
+            setupServer()
+            prepareAuthenticationAnswer()
+            assertTrue(webSocketCore.connect())
+            val oldListener = webSocketListener
+
+            webSocketCore.shutdown()
+            runCurrent()
+            assertTrue(webSocketCore.connect())
+
+            oldListener.onClosed(mockConnection, 1001, "Session removed from app.")
+            oldListener.onFailure(mockConnection, IOException("Broken pipe"), null)
+            runCurrent()
+
+            assertEquals(WebSocketState.Active, webSocketCore.getConnectionState())
+            // supported_features of each connection took the ids 1 and 2
+            mockResultSuccessForId(3)
+            assertNotNull(webSocketCore.sendMessage(mapOf("type" to "test")))
         }
     }
 
@@ -607,7 +727,7 @@ class WebSocketCoreImplTest {
             setupServer()
             prepareAuthenticationAnswer()
 
-            assertEquals(WebSocketState.Initial, webSocketCore.getConnectionState())
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
 
             webSocketCore.sendMessage(mapOf("type" to "test"))
 
@@ -615,11 +735,38 @@ class WebSocketCoreImplTest {
         }
 
         @Test
-        fun `Given an invalid url  When sendMessage is invoked Then it returns null and connection state is ClosedOther`() = runTest {
+        fun `Given an invalid url  When sendMessage is invoked Then it returns null and connection state is Inactive`() = runTest {
             setupServer("an invalid url ")
 
             assertNull(webSocketCore.sendMessage(mapOf("type" to "test")))
-            assertEquals(WebSocketState.ClosedOther, webSocketCore.getConnectionState())
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
+        }
+
+        @Test
+        fun `Given a socket closing whose end is not handled yet When sendMessage is invoked Then it is answered on a new connection`() = runTest {
+            // A standard dispatcher of its own: the end of the connection is only handled when asked to
+            val background = TestScope(StandardTestDispatcher())
+            fun runAll() = repeat(5) {
+                background.runCurrent()
+                runCurrent()
+            }
+            setupServer(backgroundScope = background)
+            prepareAuthenticationAnswer()
+            val connected = async { webSocketCore.connect() }
+            runAll()
+            assertTrue(connected.await())
+
+            webSocketListener.onClosing(mockConnection, 1000, "")
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
+
+            mockResultSuccessForId(3)
+            val response = async { webSocketCore.sendMessage(mapOf("type" to "message")) }
+            // The sender asks for the connection before its end is handled
+            runCurrent()
+            runAll()
+
+            assertNotNull(response.await())
+            verify(exactly = 2) { mockOkHttpClient.newWebSocket(any(), any()) }
         }
 
         @Test
@@ -676,9 +823,9 @@ class WebSocketCoreImplTest {
             advanceUntilIdle()
 
             closeConnection()
-            advanceUntilIdle()
+            runCurrent()
 
-            assertEquals(WebSocketState.ClosedOther, webSocketCore.getConnectionState())
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
             assertTrue(webSocketCore.activeMessages.isEmpty())
 
             assertTrue(webSocketCore.connect())
@@ -886,9 +1033,8 @@ class WebSocketCoreImplTest {
         fun `Given sendMessage called while authenticating When auth not complete Then it waits for auth and sends`() = runTest {
             setupServer()
 
-            // Auth message sent but delayed response - trigger onOpen to transition to Authenticating
+            // Auth message sent but delayed response
             every { mockConnection.send(match<String> { it.contains(""""type":"auth"""") }) } answers {
-                // Trigger onOpen to transition state to Authenticating
                 webSocketListener.onOpen(mockConnection, mockk(relaxed = true))
                 // Don't complete auth immediately - will be completed later
                 true
@@ -898,7 +1044,7 @@ class WebSocketCoreImplTest {
             val connectJob = async { webSocketCore.connect() }
             runCurrent()
 
-            assertEquals(WebSocketState.Authenticating, webSocketCore.getConnectionState())
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
 
             // Try to send a message while authenticating - this should wait
             val sendJob = async {
@@ -977,7 +1123,7 @@ class WebSocketCoreImplTest {
             setupServer()
             prepareAuthenticationAnswer()
 
-            assertEquals(WebSocketState.Initial, webSocketCore.getConnectionState())
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
 
             webSocketCore.sendBytes(byteArrayOf(1, 2, 3))
 
@@ -985,11 +1131,11 @@ class WebSocketCoreImplTest {
         }
 
         @Test
-        fun `Given an invalid url When sendBytes is invoked Then it returns false and connection state is ClosedOther`() = runTest {
+        fun `Given an invalid url When sendBytes is invoked Then it returns false and connection state is Inactive`() = runTest {
             setupServer("an invalid url ")
 
             assertFalse(webSocketCore.sendBytes(byteArrayOf(1, 2, 3)))
-            assertEquals(WebSocketState.ClosedOther, webSocketCore.getConnectionState())
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
         }
     }
 
@@ -1345,6 +1491,88 @@ class WebSocketCoreImplTest {
             assertTrue(webSocketCore.activeMessages.containsKey(42))
 
             verify(exactly = 0) { mockConnection.close(any(), any()) }
+        }
+
+        @Test
+        fun `Given the last subscription ended When a message is waiting to be sent Then the connection is kept and the message is answered`() = runTest {
+            // A standard dispatcher of its own: what runs in the background, like the queue sending
+            // the messages, only advances when asked to
+            val background = TestScope(StandardTestDispatcher())
+            fun runAll() = repeat(5) {
+                background.runCurrent()
+                runCurrent()
+            }
+            setupServer(backgroundScope = background)
+            prepareAuthenticationAnswer()
+            val connected = async { webSocketCore.connect() }
+            runAll()
+            assertTrue(connected.await())
+
+            mockResultSuccessForId(2)
+            val collector = launch {
+                webSocketCore.subscribeTo<String>(
+                    "test",
+                    emptyMap(),
+                    reconnectPolicy = SubscriptionReconnectPolicy.Complete,
+                ).collect {}
+            }
+            runAll()
+            assertEquals(1, webSocketCore.activeMessages.size)
+
+            // The unsubscribe is sent and answered, but its sender has not seen the answer yet
+            mockResultSuccessForId(3)
+            collector.cancel()
+            runCurrent()
+            background.runCurrent()
+            assertEquals(1, webSocketCore.activeMessages.size)
+
+            // A message arrives: by the time the idle close runs it is connected, but still in the queue
+            mockResultSuccessForId(4)
+            val response = async { webSocketCore.sendMessage(mapOf("type" to "message")) }
+            runCurrent()
+            assertTrue(webSocketCore.activeMessages.isEmpty())
+            verify(exactly = 0) { mockConnection.send(match<String> { it.contains(""""type":"message"""") }) }
+
+            runAll()
+            assertNotNull(response.await())
+            verify(exactly = 0) { mockConnection.close(any(), any()) }
+            verify(exactly = 1) { mockOkHttpClient.newWebSocket(any(), any()) }
+        }
+
+        @Test
+        fun `Given the connection closed for being idle When a message is sent Then it is answered on a new connection`() = runTest {
+            val background = TestScope(StandardTestDispatcher())
+            fun runAll() = repeat(5) {
+                background.runCurrent()
+                runCurrent()
+            }
+            setupServer(backgroundScope = background)
+            prepareAuthenticationAnswer()
+            val connected = async { webSocketCore.connect() }
+            runAll()
+            assertTrue(connected.await())
+
+            mockResultSuccessForId(2)
+            val collector = launch {
+                webSocketCore.subscribeTo<String>(
+                    "test",
+                    emptyMap(),
+                    reconnectPolicy = SubscriptionReconnectPolicy.Complete,
+                ).collect {}
+            }
+            runAll()
+            mockResultSuccessForId(3)
+            collector.cancel()
+            runAll()
+            verify(exactly = 1) { mockConnection.close(1001, "Done listening to subscriptions.") }
+
+            // The new connection used an ID for its supported_features message
+            mockResultSuccessForId(5)
+            val response = async { webSocketCore.sendMessage(mapOf("type" to "message")) }
+            runAll()
+
+            assertNotNull(response.await())
+            verify(exactly = 2) { mockOkHttpClient.newWebSocket(any(), any()) }
         }
 
         @Test
@@ -1854,15 +2082,17 @@ class WebSocketCoreImplTest {
         }
 
         @Test
-        fun `Given a shutdown connection When connect is invoked before onClosed Then it reconnects`() = runTest {
+        fun `Given a shutdown connection When connect is invoked before onClosed Then it reconnects and stays Active after the late onClosed`() = runTest {
             setupServer(backgroundScope = backgroundScope)
             every {
                 mockConnection.close(1001, "Session removed from app.")
             } answers {
+                // The listener of the socket being closed: by the time onClosed comes a new socket has its own
+                val closedListener = webSocketListener
                 backgroundScope.launch {
                     // Simulate queue delay before onClosed is called after close
                     delay(100)
-                    webSocketListener.onClosed(mockConnection, 1001, "Session removed from app.")
+                    closedListener.onClosed(mockConnection, 1001, "Session removed from app.")
                 }
                 true
             }
@@ -1870,7 +2100,7 @@ class WebSocketCoreImplTest {
             prepareAuthenticationAnswer()
             assertTrue(webSocketCore.connect())
             // Should connect for the first time
-            verify(exactly = 1) { mockOkHttpClient.newWebSocket(any(), webSocketListener) }
+            verify(exactly = 1) { mockOkHttpClient.newWebSocket(any(), any()) }
 
             advanceTimeBy(100)
 
@@ -1883,7 +2113,19 @@ class WebSocketCoreImplTest {
             assertTrue(webSocketCore.connect())
             advanceUntilIdle()
             // Should connect again
-            verify(exactly = 2) { mockOkHttpClient.newWebSocket(any(), webSocketListener) }
+            verify(exactly = 2) { mockOkHttpClient.newWebSocket(any(), any()) }
+            val newListener = webSocketListener
+
+            // The onClosed of the first socket comes now, and must not touch the new connection
+            advanceTimeBy(50)
+            runCurrent()
+            assertEquals(WebSocketState.Active, webSocketCore.getConnectionState())
+            verify(exactly = 2) { mockOkHttpClient.newWebSocket(any(), any()) }
+
+            // Control: the same callback on the listener of the new socket does end the connection
+            newListener.onClosed(mockConnection, 1001, "Session removed from app.")
+            runCurrent()
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
         }
 
         @Test
@@ -1899,7 +2141,7 @@ class WebSocketCoreImplTest {
                 true
             }
 
-            // Shutdown calls connection.close() which triggers handleClosingSocket and cancels URL observer
+            // Shutdown closes the connection, which stops its URL observer
             webSocketCore.shutdown()
             advanceUntilIdle()
 
@@ -1907,7 +2149,7 @@ class WebSocketCoreImplTest {
             var reconnectAttempts = false
             every { mockOkHttpClient.newWebSocket(any(), any()) } answers {
                 reconnectAttempts = true
-                mockConnection
+                newConnection()
             }
 
             urlFlow.value = UrlState.HasUrl("https://new.url".toHttpUrlOrNull()?.toUrl())
@@ -1979,7 +2221,7 @@ class WebSocketCoreImplTest {
                 var reconnectAttemptCount = 0
                 every { mockOkHttpClient.newWebSocket(any(), any()) } answers {
                     reconnectAttemptCount++
-                    mockConnection
+                    newConnection()
                 }
 
                 // Simulate URL change - should trigger immediate reconnection (no 10s delay)
@@ -2017,7 +2259,7 @@ class WebSocketCoreImplTest {
                 var reconnectAttemptCount = 0
                 every { mockOkHttpClient.newWebSocket(any(), any()) } answers {
                     reconnectAttemptCount++
-                    mockConnection
+                    newConnection()
                 }
 
                 // Normal disconnection (not URL change)
@@ -2029,12 +2271,45 @@ class WebSocketCoreImplTest {
 
                 // After the delay passes, reconnection should happen
                 advanceUntilIdle()
+                runCurrent()
 
                 assertEquals(1, reconnectAttemptCount)
 
                 // Clean up
                 closeConnection()
                 advanceUntilIdle()
+            }
+        }
+
+        @Test
+        fun `Given an Active subscription When observing the URL fails Then it reconnects`() = runTest {
+            val urlFailure = CompletableDeferred<Unit>()
+            val urls = flow {
+                emit(UrlState.HasUrl("https://io.ha".toHttpUrlOrNull()?.toUrl()))
+                urlFailure.await()
+                throw IllegalStateException("Unable to observe the URL")
+            }
+            setupServer(backgroundScope = backgroundScope, urlFlow = urls)
+            prepareAuthenticationAnswer()
+            assertTrue(webSocketCore.connect())
+
+            mockResultSuccessForId(2)
+            webSocketCore.subscribeTo<StateChangedEvent>(
+                SUBSCRIBE_TYPE_SUBSCRIBE_EVENTS,
+                mapOf("event_type" to "state_changed"),
+            ).test {
+                establishSubscription()
+
+                urlFailure.complete(Unit)
+                runCurrent()
+                assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
+                verify(exactly = 1) { mockOkHttpClient.newWebSocket(any(), any()) }
+
+                advanceTimeBy(11.seconds)
+                runCurrent()
+                verify(exactly = 2) { mockOkHttpClient.newWebSocket(any(), any()) }
+
+                cancelAndIgnoreRemainingEvents()
             }
         }
 
@@ -2094,7 +2369,7 @@ class WebSocketCoreImplTest {
             var reconnectAttemptCount = 0
             every { mockOkHttpClient.newWebSocket(any(), any()) } answers {
                 reconnectAttemptCount++
-                mockConnection
+                newConnection()
             }
 
             subscription.test {
@@ -2192,7 +2467,7 @@ class WebSocketCoreImplTest {
                 var connectionAttemptCount = 0
                 every { mockOkHttpClient.newWebSocket(any(), any()) } answers {
                     connectionAttemptCount++
-                    mockConnection
+                    newConnection()
                 }
                 closeConnection()
 
@@ -2333,8 +2608,9 @@ class WebSocketCoreImplTest {
 
             // Closing the subscription removes every entry tracked for the message, and the
             // possibly-accepted in-flight attempt is unsubscribed server-side rather than left
-            // to linger
-            advanceUntilIdle()
+            // to linger. Nothing answers the unsubscribes, which wait for their timeout in the background
+            advanceTimeBy(2.minutes)
+            runCurrent()
             assertEquals(
                 0,
                 webSocketCore.activeMessages.count {
@@ -2437,7 +2713,7 @@ class WebSocketCoreImplTest {
                 var connectionAttempts = 0
                 every { mockOkHttpClient.newWebSocket(any(), any()) } answers {
                     connectionAttempts++
-                    mockConnection
+                    newConnection()
                 }
 
                 // Both terminal callbacks of the same closing arrive before the launched cleanup
@@ -2475,13 +2751,13 @@ class WebSocketCoreImplTest {
                 webSocketListener.onClosing(mockConnection, 1005, "")
                 runCurrent()
 
-                assertEquals(WebSocketState.ClosedOther, webSocketCore.getConnectionState())
+                assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
 
                 // Once the answer is written, OkHttp completes the closing with onClosed
                 webSocketListener.onClosed(mockConnection, 1000, "")
                 runCurrent()
 
-                assertEquals(WebSocketState.ClosedOther, webSocketCore.getConnectionState())
+                assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
                 verify(exactly = 1) { mockConnection.close(1000, null) }
                 cancelAndIgnoreRemainingEvents()
             }
@@ -2506,7 +2782,7 @@ class WebSocketCoreImplTest {
                 var connectionAttemptCount = 0
                 every { mockOkHttpClient.newWebSocket(any(), any()) } answers {
                     connectionAttemptCount++
-                    mockConnection
+                    newConnection()
                 }
                 closeConnection()
 
@@ -2621,7 +2897,7 @@ class WebSocketCoreImplTest {
                 closeConnection()
                 advanceTimeBy(11.seconds)
                 runCurrent()
-                assertEquals(WebSocketState.ClosedAuth, webSocketCore.getConnectionState())
+                assertEquals(WebSocketState.Unauthorized, webSocketCore.getConnectionState())
 
                 // The loop stays ended, the subscription stays tracked but is not registered anywhere
                 advanceTimeBy(5.minutes)
@@ -2682,7 +2958,7 @@ class WebSocketCoreImplTest {
                 var connectionAttemptCount = 0
                 every { mockOkHttpClient.newWebSocket(any(), any()) } answers {
                     connectionAttemptCount++
-                    mockConnection
+                    newConnection()
                 }
                 closeConnection()
 
