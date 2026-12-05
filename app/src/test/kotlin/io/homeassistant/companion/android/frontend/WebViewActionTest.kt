@@ -1,5 +1,6 @@
 package io.homeassistant.companion.android.frontend
 
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.webkit.ValueCallback
 import android.webkit.WebView
@@ -12,8 +13,10 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.unmockkObject
+import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.TimeoutCancellationException
@@ -271,8 +274,13 @@ class WebViewActionTest {
         private val evaluatedScripts = mutableListOf<String>()
         private val delayedRunnables = mutableListOf<Runnable>()
 
+        /** Fake [SystemClock.uptimeMillis], advanced by [tick]. */
+        private var now = 0L
+
         @BeforeEach
         fun setup() {
+            mockkStatic(SystemClock::class)
+            every { SystemClock.uptimeMillis() } answers { now }
             every { webView.evaluateJavascript(any(), any()) } answers {
                 evaluatedScripts += firstArg<String>()
                 evaluateCallbacks += secondArg<ValueCallback<String>?>()
@@ -283,8 +291,16 @@ class WebViewActionTest {
             }
         }
 
-        /** Runs the next scheduled poll tick. */
-        private fun tick() = delayedRunnables.removeFirst().run()
+        @AfterEach
+        fun tearDown() {
+            unmockkStatic(SystemClock::class)
+        }
+
+        /** Advances the clock by [elapsedMs] and runs the next scheduled poll tick. */
+        private fun tick(elapsedMs: Long = 15) {
+            now += elapsedMs
+            delayedRunnables.removeFirst().run()
+        }
 
         @Test
         fun `Given PingUrl when run then a HEAD request bypassing the caches is sent for the url`() = runTest {
@@ -347,15 +363,29 @@ class WebViewActionTest {
             val action = WebViewAction.PingUrl(TEST_URL)
             action.run(webView)
 
-            // The first poll never answers. It counts as lost after PING_POLL_LOST_AFTER (300 ms),
-            // i.e. 20 ticks of PING_POLL_INTERVAL (15 ms); the 20th tick sends another poll.
-            repeat(19) { tick() }
+            // The first poll never answers. It counts as lost once 300 ms have passed since it was
+            // sent, however few ticks ran in that time.
+            tick(elapsedMs = 299)
             assertEquals(2, evaluatedScripts.size, "an unanswered poll should not be sent again before 300 ms")
-            tick()
+            tick(elapsedMs = 1)
             assertEquals(3, evaluatedScripts.size, "a lost poll should be sent again")
             evaluateCallbacks[2]!!.onReceiveValue(TEST_URL_JSON)
 
             action.await()
+        }
+
+        @Test
+        fun `Given a lost poll answers late when the next tick runs then no extra poll is sent`() = runTest {
+            WebViewAction.PingUrl(TEST_URL).run(webView)
+            // The first poll counts as lost: the tick sends a second one.
+            tick(elapsedMs = 300)
+            assertEquals(3, evaluatedScripts.size)
+
+            // The first poll's answer arrives late; the second poll is still the awaited one.
+            evaluateCallbacks[1]!!.onReceiveValue("null")
+            tick()
+
+            assertEquals(3, evaluatedScripts.size, "a late answer must not let another poll pile up")
         }
 
         @Test

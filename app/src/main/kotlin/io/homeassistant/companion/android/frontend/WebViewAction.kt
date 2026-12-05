@@ -1,6 +1,7 @@
 package io.homeassistant.companion.android.frontend
 
 import android.net.Uri
+import android.os.SystemClock
 import android.webkit.WebView
 import androidx.annotation.VisibleForTesting
 import androidx.compose.ui.graphics.Color
@@ -176,14 +177,17 @@ sealed interface WebViewAction {
             }
         }
 
+        // run(), the timer ticks and the evaluateJavascript callbacks all run on the main thread, so
+        // the polling state below needs no synchronization.
+
         /** Number of the last poll sent, to tell whether an answer belongs to the awaited poll. */
         private var pollsSent = 0
 
         /** Number of the poll whose answer is awaited, or 0 when none is outstanding. */
         private var awaitedPoll = 0
 
-        /** Ticks of [PING_POLL_INTERVAL] since [awaitedPoll] was sent. */
-        private var ticksAwaited = 0
+        /** [SystemClock.uptimeMillis] when [awaitedPoll] was sent. */
+        private var awaitedSince = 0L
 
         /**
          * Runs every [PING_POLL_INTERVAL] until [result] completes or is cancelled. The timer, not
@@ -194,10 +198,11 @@ sealed interface WebViewAction {
          */
         private fun pollCompletion(webView: WebView, urlJson: String) {
             if (!result.isActive) return
-            if (awaitedPoll == 0 || PING_POLL_INTERVAL * ++ticksAwaited >= PING_POLL_LOST_AFTER) {
+            val now = SystemClock.uptimeMillis()
+            if (awaitedPoll == 0 || now - awaitedSince >= PING_POLL_LOST_AFTER.inWholeMilliseconds) {
                 val poll = ++pollsSent
                 awaitedPoll = poll
-                ticksAwaited = 0
+                awaitedSince = now
                 // A navigation that was still pending when the ping script ran replaces that
                 // document and cancels its request, so the variable never gets set. A document
                 // without the variable starts the request again.
