@@ -388,17 +388,16 @@ internal class FrontendViewModel @VisibleForTesting constructor(
     private var pendingMoreInfoEntityId: String? = null
 
     /**
-     * The user's "Autoplay video" preference.
+     * The user's "Autoplay video" preference, null until the pref is read.
      *
      * Lives outside [FrontendViewState] because the WebView is rendered during `Loading`,
-     * `Content`, and `Error`states , and all three states need the value. Exposed as a [StateFlow]
-     * so the screen can read the current value synchronously when configuring the WebView at
-     * creation time (avoiding a one-shot reload once the persisted value lands) and react to
-     * subsequent changes via collection.
+     * `Content`, and `Error`states , and all three states need the value. The screen holds the
+     * first URL load until the value is known, so the page does not need a reload once the persisted
+     * value lands, and reloads only when the value changes afterwards.
      */
-    val autoPlayVideoEnabled: StateFlow<Boolean> = flow {
+    val autoPlayVideoEnabled: StateFlow<Boolean?> = flow {
         emitAll(prefsRepository.autoPlayVideoFlow())
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, initialValue = false)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, initialValue = null)
 
     /** Whether the WebView is debuggable per the developer setting, null until the pref is read. */
     val webViewDebugEnabled: StateFlow<Boolean?> = flow {
