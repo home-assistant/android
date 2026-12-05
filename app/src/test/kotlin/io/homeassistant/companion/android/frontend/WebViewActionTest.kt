@@ -1,5 +1,6 @@
 package io.homeassistant.companion.android.frontend
 
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.webkit.ValueCallback
 import android.webkit.WebView
@@ -12,8 +13,10 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.unmockkObject
+import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.TimeoutCancellationException
@@ -266,21 +269,37 @@ class WebViewActionTest {
     @Nested
     inner class PingUrl {
 
-        /** Callbacks of the evaluated scripts: the ping script first, then one per completion poll. */
-        private val evaluateCallbacks = mutableListOf<ValueCallback<String>>()
+        /** Callbacks of the evaluated scripts: none for the ping script first, then one per completion poll. */
+        private val evaluateCallbacks = mutableListOf<ValueCallback<String>?>()
         private val evaluatedScripts = mutableListOf<String>()
         private val delayedRunnables = mutableListOf<Runnable>()
 
+        /** Fake [SystemClock.uptimeMillis], advanced by [tick]. */
+        private var now = 0L
+
         @BeforeEach
         fun setup() {
+            mockkStatic(SystemClock::class)
+            every { SystemClock.uptimeMillis() } answers { now }
             every { webView.evaluateJavascript(any(), any()) } answers {
                 evaluatedScripts += firstArg<String>()
-                evaluateCallbacks += secondArg<ValueCallback<String>>()
+                evaluateCallbacks += secondArg<ValueCallback<String>?>()
             }
             every { webView.postDelayed(any(), any()) } answers {
                 delayedRunnables += firstArg<Runnable>()
                 true
             }
+        }
+
+        @AfterEach
+        fun tearDown() {
+            unmockkStatic(SystemClock::class)
+        }
+
+        /** Advances the clock by [elapsedMs] and runs the next scheduled poll tick. */
+        private fun tick(elapsedMs: Long = 15) {
+            now += elapsedMs
+            delayedRunnables.removeFirst().run()
         }
 
         @Test
@@ -304,16 +323,17 @@ class WebViewActionTest {
         }
 
         @Test
-        fun `Given the request completes when awaited then await returns`() = runTest {
+        fun `Given the request completes when awaited then await returns and polling stops`() = runTest {
             val action = WebViewAction.PingUrl(TEST_URL)
             action.run(webView)
 
-            evaluateCallbacks[0].onReceiveValue(null)
             // First completion poll reports the completed url.
-            evaluateCallbacks[1].onReceiveValue(TEST_URL_JSON)
+            evaluateCallbacks[1]!!.onReceiveValue(TEST_URL_JSON)
 
             action.await()
-            assertEquals(0, delayedRunnables.size, "no retry should be scheduled once completed")
+            tick()
+            assertEquals(2, evaluatedScripts.size, "no poll should be sent once completed")
+            assertEquals(0, delayedRunnables.size, "no tick should be scheduled once completed")
         }
 
         @Test
@@ -321,13 +341,72 @@ class WebViewActionTest {
             val action = WebViewAction.PingUrl(TEST_URL)
             action.run(webView)
 
-            evaluateCallbacks[0].onReceiveValue(null)
-            // The completion variable is still null: a retry must be scheduled.
-            evaluateCallbacks[1].onReceiveValue("null")
-            assertEquals(1, delayedRunnables.size)
+            // The completion variable is still null: the next tick polls again.
+            evaluateCallbacks[1]!!.onReceiveValue("null")
+            tick()
+            evaluateCallbacks[2]!!.onReceiveValue(TEST_URL_JSON)
 
-            delayedRunnables.removeFirst().run()
-            evaluateCallbacks[2].onReceiveValue(TEST_URL_JSON)
+            action.await()
+        }
+
+        @Test
+        fun `Given a poll is still unanswered when the next ticks run then no other poll is sent`() = runTest {
+            WebViewAction.PingUrl(TEST_URL).run(webView)
+
+            repeat(3) { tick() }
+
+            assertEquals(2, evaluatedScripts.size, "only one poll should be outstanding")
+        }
+
+        @Test
+        fun `Given a poll answer is lost when its page is replaced then polling continues and completes`() = runTest {
+            val action = WebViewAction.PingUrl(TEST_URL)
+            action.run(webView)
+
+            // The first poll never answers. It counts as lost once 300 ms have passed since it was
+            // sent, however few ticks ran in that time.
+            tick(elapsedMs = 299)
+            assertEquals(2, evaluatedScripts.size, "an unanswered poll should not be sent again before 300 ms")
+            tick(elapsedMs = 1)
+            assertEquals(3, evaluatedScripts.size, "a lost poll should be sent again")
+            evaluateCallbacks[2]!!.onReceiveValue(TEST_URL_JSON)
+
+            action.await()
+        }
+
+        @Test
+        fun `Given a lost poll answers late when the next tick runs then no extra poll is sent`() = runTest {
+            WebViewAction.PingUrl(TEST_URL).run(webView)
+            // The first poll counts as lost: the tick sends a second one.
+            tick(elapsedMs = 300)
+            assertEquals(3, evaluatedScripts.size)
+
+            // The first poll's answer arrives late; the second poll is still the awaited one.
+            evaluateCallbacks[1]!!.onReceiveValue("null")
+            tick()
+
+            assertEquals(3, evaluatedScripts.size, "a late answer must not let another poll pile up")
+        }
+
+        @Test
+        fun `Given a page without the completion variable when polling then the poll script restarts the request`() = runTest {
+            val action = WebViewAction.PingUrl(TEST_URL)
+            action.run(webView)
+            val variable = evaluatedScripts[0].substringAfter("window.").substringBefore(" =")
+
+            // The poll starts the request only where the ping script did not run, then reads the variable.
+            val pollScript = evaluatedScripts[1]
+            assertTrue(pollScript.startsWith("if (window.$variable === undefined) {"))
+            assertTrue(
+                pollScript.contains("fetch($TEST_URL_JSON, { method: 'HEAD'"),
+                "the poll should start the request",
+            )
+            assertTrue(pollScript.trimEnd().endsWith("window.$variable;"), "the poll should return the variable")
+
+            // The new page's request is still running: polling continues until it completes.
+            evaluateCallbacks[1]!!.onReceiveValue("null")
+            tick()
+            evaluateCallbacks[2]!!.onReceiveValue(TEST_URL_JSON)
 
             action.await()
         }
@@ -337,8 +416,9 @@ class WebViewActionTest {
             WebViewAction.PingUrl(TEST_URL).run(webView)
             WebViewAction.PingUrl(TEST_URL).run(webView)
 
+            // Each run evaluates its ping script and a first poll.
             val firstVariable = evaluatedScripts[0].substringAfter("window.").substringBefore(" =")
-            val secondVariable = evaluatedScripts[1].substringAfter("window.").substringBefore(" =")
+            val secondVariable = evaluatedScripts[2].substringAfter("window.").substringBefore(" =")
             assertNotEquals(firstVariable, secondVariable)
         }
 
@@ -347,19 +427,18 @@ class WebViewActionTest {
             val action = WebViewAction.PingUrl(TEST_URL)
             action.run(webView)
 
-            evaluateCallbacks[0].onReceiveValue(null)
-            evaluateCallbacks[1].onReceiveValue("\"https://other.example/manifest.json\"")
+            evaluateCallbacks[1]!!.onReceiveValue("\"https://other.example/manifest.json\"")
 
             assertFalse(action.result.isCompleted, "a stale completion must not complete this ping")
-            assertEquals(1, delayedRunnables.size, "polling should continue")
+            tick()
+            assertEquals(3, evaluatedScripts.size, "polling should continue")
         }
 
         @Test
         fun `Given the request never completes when awaited then await throws after the timeout and stops the polling`() = runTest {
             val action = WebViewAction.PingUrl(TEST_URL)
             action.run(webView)
-            evaluateCallbacks[0].onReceiveValue(null)
-            evaluateCallbacks[1].onReceiveValue("null")
+            evaluateCallbacks[1]!!.onReceiveValue("null")
 
             val awaitResult = async { runCatching { action.await() } }
             advanceTimeBy(WebViewAction.PingUrl.PING_TIMEOUT + 1.seconds)
@@ -367,10 +446,11 @@ class WebViewActionTest {
 
             assertInstanceOf(TimeoutCancellationException::class.java, awaitResult.await().exceptionOrNull())
 
-            // The pending retry must stop polling instead of scheduling another one.
-            val evaluateCount = evaluateCallbacks.size
-            delayedRunnables.removeFirst().run()
-            assertEquals(evaluateCount, evaluateCallbacks.size, "polling should stop once await gave up")
+            // The pending tick must stop polling instead of scheduling another one.
+            val evaluateCount = evaluatedScripts.size
+            tick()
+            assertEquals(evaluateCount, evaluatedScripts.size, "polling should stop once await gave up")
+            assertEquals(0, delayedRunnables.size, "no tick should be scheduled once await gave up")
         }
     }
 

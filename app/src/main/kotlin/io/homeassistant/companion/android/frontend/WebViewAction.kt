@@ -1,6 +1,7 @@
 package io.homeassistant.companion.android.frontend
 
 import android.net.Uri
+import android.os.SystemClock
 import android.webkit.WebView
 import androidx.annotation.VisibleForTesting
 import androidx.compose.ui.graphics.Color
@@ -154,16 +155,17 @@ sealed interface WebViewAction {
 
         override fun run(webView: WebView) {
             val urlJson = Json.encodeToString(url)
-
-            // The completion variable holds the pinged URL rather than a boolean so a stale completion
-            // from a previous ping cannot be mistaken for this one.
-            val script = """
-                window.$completedFlag = null;
-                fetch($urlJson, { method: 'HEAD', cache: 'no-store', mode: 'no-cors' })
-                    .finally(function() { window.$completedFlag = $urlJson; });
-            """.trimIndent()
-            webView.evaluateJavascript(script) { pollCompletion(webView, urlJson) }
+            webView.evaluateJavascript(pingScript(urlJson), null)
+            pollCompletion(webView, urlJson)
         }
+
+        // The completion variable holds the pinged URL rather than a boolean so a stale completion
+        // from a previous ping cannot be mistaken for this one.
+        private fun pingScript(urlJson: String): String = """
+            window.$completedFlag = null;
+            fetch($urlJson, { method: 'HEAD', cache: 'no-store', mode: 'no-cors' })
+                .finally(function() { window.$completedFlag = $urlJson; });
+        """.trimIndent()
 
         override suspend fun await() {
             try {
@@ -175,21 +177,46 @@ sealed interface WebViewAction {
             }
         }
 
+        // run(), the timer ticks and the evaluateJavascript callbacks all run on the main thread, so
+        // the polling state below needs no synchronization.
+
+        /** Number of the last poll sent, to tell whether an answer belongs to the awaited poll. */
+        private var pollsSent = 0
+
+        /** Number of the poll whose answer is awaited, or 0 when none is outstanding. */
+        private var awaitedPoll = 0
+
+        /** [SystemClock.uptimeMillis] when [awaitedPoll] was sent. */
+        private var awaitedSince = 0L
+
+        /**
+         * Runs every [PING_POLL_INTERVAL] until [result] completes or is cancelled. The timer, not
+         * the scripts' callbacks, keeps the polling going: a script's callback can be lost when its
+         * document is replaced (e.g. by a reload or the about:blank load before a URL switch). At
+         * most one poll is outstanding; one without an answer after [PING_POLL_LOST_AFTER] is
+         * treated as lost and sent again.
+         */
         private fun pollCompletion(webView: WebView, urlJson: String) {
             if (!result.isActive) return
-            webView.evaluateJavascript("window.$completedFlag") { value ->
-                if (value == urlJson) {
-                    result.complete(Unit)
-                } else {
-                    // The variable [completedFlag] is polled every [PING_POLL_INTERVAL] because there
-                    // is no completion callback available: a synchronous XHR
-                    // would block the renderer's JS thread, which the timeout cannot unblock.
-                    webView.postDelayed(
-                        { pollCompletion(webView, urlJson) },
-                        PING_POLL_INTERVAL.inWholeMilliseconds,
-                    )
+            val now = SystemClock.uptimeMillis()
+            if (awaitedPoll == 0 || now - awaitedSince >= PING_POLL_LOST_AFTER.inWholeMilliseconds) {
+                val poll = ++pollsSent
+                awaitedPoll = poll
+                awaitedSince = now
+                // A navigation that was still pending when the ping script ran replaces that
+                // document and cancels its request, so the variable never gets set. A document
+                // without the variable starts the request again.
+                val pollScript = "if (window.$completedFlag === undefined) { ${pingScript(urlJson)} }\n" +
+                    "window.$completedFlag;"
+                webView.evaluateJavascript(pollScript) { value ->
+                    if (value == urlJson) result.complete(Unit)
+                    if (awaitedPoll == poll) awaitedPoll = 0
                 }
             }
+            // The variable [completedFlag] is polled because there is no completion callback
+            // available: a synchronous XHR would block the renderer's JS thread, which the timeout
+            // cannot unblock.
+            webView.postDelayed({ pollCompletion(webView, urlJson) }, PING_POLL_INTERVAL.inWholeMilliseconds)
         }
 
         companion object {
@@ -198,6 +225,9 @@ sealed interface WebViewAction {
 
             /** Interval between checks of [completedFlag], also the detection lag after completion. */
             private val PING_POLL_INTERVAL = 15.milliseconds
+
+            /** Time after which a poll without an answer is treated as lost, see [pollCompletion]. */
+            private val PING_POLL_LOST_AFTER = 300.milliseconds
 
             /** Prefix of the per-action completion variable, see [completedFlag]. */
             private const val PING_COMPLETED_FLAG_PREFIX = "_haAndroidPingedUrl"
