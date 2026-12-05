@@ -2792,6 +2792,15 @@ class FrontendViewModelTest {
 
             assertEquals(value, viewModel.autoPlayVideoEnabled.value)
         }
+
+        @Test
+        fun `Given the setting not read yet when created then autoPlayVideoEnabled is null`() = runTest {
+            coEvery { prefsRepository.autoPlayVideoFlow() } returns MutableSharedFlow()
+
+            val viewModel = createViewModel()
+
+            assertNull(viewModel.autoPlayVideoEnabled.value)
+        }
     }
 
     @Nested
