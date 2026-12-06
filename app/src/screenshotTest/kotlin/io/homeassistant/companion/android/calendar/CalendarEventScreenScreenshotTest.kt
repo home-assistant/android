@@ -32,14 +32,18 @@ class CalendarEventScreenScreenshotTest {
     @HAPreviews
     @Composable
     fun `CalendarEventScreen loading`() {
-        Content(previewCalendarEventState.copy(calendars = CalendarsState.Loading, selectedCalendarId = null))
+        Content(
+            previewCalendarEventState.copy(calendars = CalendarsState.Loading, selectedCalendarId = null, canSubmit = false),
+        )
     }
 
     @PreviewTest
     @HAPreviews
     @Composable
     fun `CalendarEventScreen empty`() {
-        Content(previewCalendarEventState.copy(calendars = CalendarsState.Empty, selectedCalendarId = null))
+        Content(
+            previewCalendarEventState.copy(calendars = CalendarsState.Empty, selectedCalendarId = null, canSubmit = false),
+        )
     }
 
     @PreviewTest

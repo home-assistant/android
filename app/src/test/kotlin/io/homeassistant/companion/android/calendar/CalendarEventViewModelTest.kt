@@ -1,5 +1,6 @@
 package io.homeassistant.companion.android.calendar
 
+import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import io.github.timoptr.mdiicons.Mdi
 import io.github.timoptr.mdiicons.generated.Calendar
@@ -102,7 +103,8 @@ class CalendarEventViewModelTest {
 
     private fun TestScope.createViewModel(
         request: CalendarInsertRequest = CalendarInsertRequest(title = "Dentist"),
-    ): CalendarEventViewModel = CalendarEventViewModel(serverManager, entitiesForDisplayManager, clock).also {
+        savedStateHandle: SavedStateHandle = SavedStateHandle(),
+    ): CalendarEventViewModel = CalendarEventViewModel(serverManager, entitiesForDisplayManager, clock, savedStateHandle).also {
         it.onIntentReceived(request, zone)
         advanceUntilIdle()
     }
@@ -226,7 +228,31 @@ class CalendarEventViewModelTest {
     }
 
     @Test
-    fun `Given a valid event, when submitting, then the action is called and the event is reported as added`() = runTest {
+    fun `Given edits and choices, when the process is recreated, then they are restored instead of the intent values`() = runTest {
+        coEvery { serverManager.servers() } returns listOf(server(SERVER_ID), server(OTHER_SERVER_ID))
+        coEvery { otherIntegrationRepository.getEntities(any()) } returns listOf(
+            calendar(FAMILY_CALENDAR, writable = true),
+            calendar(WORK_CALENDAR, writable = true),
+        )
+        val savedStateHandle = SavedStateHandle()
+        val viewModel = createViewModel(savedStateHandle = savedStateHandle)
+        viewModel.onServerSelected(OTHER_SERVER_ID)
+        advanceUntilIdle()
+        viewModel.onCalendarSelected(WORK_CALENDAR)
+        viewModel.onDraftEdited(CalendarDraftEdit.Summary("Edited"))
+
+        // A new process only keeps the saved values
+        val restored = createViewModel(savedStateHandle = SavedStateHandle(savedStateHandle.keys().associateWith { savedStateHandle.get<Any>(it) }))
+
+        val state = restored.uiState.value
+        assertEquals("Edited", state.draft?.summary)
+        assertEquals(OTHER_SERVER_ID, state.selectedServerId)
+        assertEquals(WORK_CALENDAR, state.selectedCalendarId)
+        assertTrue(state.canSubmit)
+    }
+
+    @Test
+    fun `Given a valid event, when submitting, then the event is added once and submit stays disabled`() = runTest {
         val viewModel = createViewModel()
 
         viewModel.effects.test {
@@ -234,6 +260,11 @@ class CalendarEventViewModelTest {
             advanceUntilIdle()
 
             assertEquals(CalendarEventEffect.EventAdded("Family"), awaitItem())
+
+            // The screen is closing, a second tap must not add the event twice
+            viewModel.onSubmit()
+            advanceUntilIdle()
+            expectNoEvents()
         }
         coVerify {
             integrationRepository.callAction(
@@ -247,7 +278,9 @@ class CalendarEventViewModelTest {
                 ),
             )
         }
-        assertFalse(viewModel.uiState.value.isSubmitting)
+        coVerify(exactly = 1) { integrationRepository.callAction(any(), any(), any()) }
+        assertTrue(viewModel.uiState.value.isSubmitting)
+        assertFalse(viewModel.uiState.value.canSubmit)
     }
 
     @Test

@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -52,10 +53,13 @@ import io.homeassistant.companion.android.common.compose.theme.LocalHAColorSchem
 import io.homeassistant.companion.android.widgets.configure.formControlWidth
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 private const val DESCRIPTION_MIN_LINES = 3
+private const val SKELETON_TIME_24H = "Hm"
+private const val SKELETON_TIME_12H = "hm"
 
 /**
  * Stateful entry point connecting [CalendarEventViewModel] to [CalendarEventContent]. Failures are
@@ -295,7 +299,13 @@ private fun DateTimeRow(
 ) {
     val context = LocalContext.current
     val dateFormatter = remember { DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM) }
-    val timeFormatter = remember { DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT) }
+    val is24Hour = DateFormat.is24HourFormat(context)
+    val locale = LocalConfiguration.current.locales[0]
+    val timeFormatter = remember(is24Hour, locale) {
+        // Follows the 12 or 24-hour setting of the device, like the time picker
+        val pattern = DateFormat.getBestDateTimePattern(locale, if (is24Hour) SKELETON_TIME_24H else SKELETON_TIME_12H)
+        DateTimeFormatter.ofPattern(pattern, locale)
+    }
     Row(modifier = Modifier.formControlWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = label,
@@ -329,7 +339,7 @@ private fun DateTimeRow(
                         { _, hour, minute -> onTimeChanged(LocalTime.of(hour, minute)) },
                         time.hour,
                         time.minute,
-                        DateFormat.is24HourFormat(context),
+                        is24Hour,
                     ).show()
                 },
             )
@@ -360,6 +370,9 @@ private val previewDraft = CalendarEventDraft(
     startTime = LocalTime.of(10, 0),
     endDate = LocalDate.of(2026, 12, 8),
     endTime = LocalTime.of(11, 0),
+    zone = ZoneOffset.UTC,
+    startOffset = ZoneOffset.UTC,
+    endOffset = ZoneOffset.UTC,
     hasRecurrence = true,
 )
 

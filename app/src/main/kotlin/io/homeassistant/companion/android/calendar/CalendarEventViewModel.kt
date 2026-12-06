@@ -1,5 +1,6 @@
 package io.homeassistant.companion.android.calendar
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -25,22 +26,33 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.receiveAsFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import timber.log.Timber
+
+private const val KEY_DRAFT = "draft"
+private const val KEY_SERVER_ID = "server_id"
+private const val KEY_CALENDAR_ID = "calendar_id"
 
 /**
  * Lets the user pick a writable Home Assistant calendar and adjust an event received from another
  * app before adding it with the `calendar.create_event` action.
+ *
+ * The event and the chosen server and calendar are kept in [savedStateHandle], so they survive
+ * Android stopping the app while the screen is in the background.
  */
 @HiltViewModel
 internal class CalendarEventViewModel @Inject constructor(
     private val serverManager: ServerManager,
     private val entitiesForDisplayManager: EntitiesForDisplayManager,
     private val clock: Clock,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(CalendarEventUiState())
+    private val restoredServerId: Int? = savedStateHandle[KEY_SERVER_ID]
+    private val restoredCalendarId: String? = savedStateHandle[KEY_CALENDAR_ID]
+
+    private val _uiState = MutableStateFlow(CalendarEventUiState(draft = savedStateHandle[KEY_DRAFT]))
 
     /** Current state of the screen. */
     val uiState: StateFlow<CalendarEventUiState> = _uiState.asStateFlow()
@@ -50,7 +62,6 @@ internal class CalendarEventViewModel @Inject constructor(
     /** One-shot outcomes of adding the event. */
     val effects: Flow<CalendarEventEffect> = _effects.receiveAsFlow()
 
-    private var zone: ZoneId = ZoneId.systemDefault()
     private var calendarsJob: Job? = null
 
     init {
@@ -59,11 +70,10 @@ internal class CalendarEventViewModel @Inject constructor(
 
     /**
      * Fills the event with the values sent by the calling app, interpreting times in [zone]. Only
-     * the first call is used, so recreating the activity keeps the user's edits.
+     * the first call is used, so recreating the activity or the app process keeps the user's edits.
      */
     fun onIntentReceived(request: CalendarInsertRequest, zone: ZoneId) {
         if (_uiState.value.draft != null) return
-        this.zone = zone
         updateDraft { request.toDraft(now = clock.now().toJavaInstant(), zone = zone) }
     }
 
@@ -91,21 +101,20 @@ internal class CalendarEventViewModel @Inject constructor(
                 serverManager.integrationRepository(request.serverId).callAction(
                     domain = CALENDAR_DOMAIN,
                     action = CALENDAR_CREATE_EVENT_ACTION,
-                    actionData = request.draft.toCreateEventData(entityId = request.calendarId, zone = zone),
+                    actionData = request.draft.toCreateEventData(entityId = request.calendarId),
                 )
                 true
             } catch (e: IntegrationException) {
                 Timber.e(e, "Failed to create calendar event in ${request.calendarId} on server ${request.serverId}")
                 false
             }
-            updateState { it.copy(isSubmitting = false) }
-            _effects.send(
-                if (added) {
-                    CalendarEventEffect.EventAdded(calendarName = state.calendarLabel(request.calendarId))
-                } else {
-                    CalendarEventEffect.AddFailed
-                },
-            )
+            if (added) {
+                // Submission stays disabled, the screen closes once the effect is handled
+                _effects.send(CalendarEventEffect.EventAdded(calendarName = state.calendarLabel(request.calendarId)))
+            } else {
+                updateState { it.copy(isSubmitting = false) }
+                _effects.send(CalendarEventEffect.AddFailed)
+            }
         }
     }
 
@@ -115,8 +124,8 @@ internal class CalendarEventViewModel @Inject constructor(
             updateState { it.copy(calendars = CalendarsState.NoSupportedServer) }
             return
         }
-        val activeServerId = serverManager.getServer()?.id
-        val selectedServerId = servers.firstOrNull { it.id == activeServerId }?.id ?: servers.first().id
+        val preferredServerId = restoredServerId ?: serverManager.getServer()?.id
+        val selectedServerId = servers.firstOrNull { it.id == preferredServerId }?.id ?: servers.first().id
         updateState {
             it.copy(
                 servers = servers.map { server -> HADropdownItem(key = server.id, label = server.friendlyName) },
@@ -132,10 +141,12 @@ internal class CalendarEventViewModel @Inject constructor(
         updateState { it.copy(calendars = CalendarsState.Loading, selectedCalendarId = null) }
         calendarsJob = viewModelScope.launch {
             val calendars = fetchWritableCalendars(serverId)
+            val items = (calendars as? CalendarsState.Loaded)?.items
             updateState {
                 it.copy(
                     calendars = calendars,
-                    selectedCalendarId = (calendars as? CalendarsState.Loaded)?.items?.first()?.key,
+                    selectedCalendarId = items?.firstOrNull { item -> item.key == restoredCalendarId }?.key
+                        ?: items?.first()?.key,
                 )
             }
         }
@@ -176,18 +187,24 @@ internal class CalendarEventViewModel @Inject constructor(
     private fun updateDraft(transform: (CalendarEventDraft?) -> CalendarEventDraft?) =
         updateState { it.copy(draft = transform(it.draft)) }
 
-    /** Applies [transform] and refreshes the values derived from the result. */
-    private fun updateState(transform: (CalendarEventUiState) -> CalendarEventUiState) = _uiState.update { current ->
-        val next = transform(current)
-        val isRangeValid = next.draft?.hasValidRange() ?: true
-        next.copy(
-            isRangeValid = isRangeValid,
-            canSubmit = next.draft != null &&
-                next.draft.summary.isNotBlank() &&
-                isRangeValid &&
-                next.selectedCalendarId != null &&
-                !next.isSubmitting,
-        )
+    /** Applies [transform], refreshes the values derived from the result and saves what the user chose. */
+    private fun updateState(transform: (CalendarEventUiState) -> CalendarEventUiState) {
+        val state = _uiState.updateAndGet { current ->
+            val next = transform(current)
+            val isRangeValid = next.draft?.hasValidRange() ?: true
+            next.copy(
+                isRangeValid = isRangeValid,
+                canSubmit = next.draft != null &&
+                    next.draft.summary.isNotBlank() &&
+                    isRangeValid &&
+                    next.selectedCalendarId != null &&
+                    !next.isSubmitting,
+            )
+        }
+        savedStateHandle[KEY_DRAFT] = state.draft
+        savedStateHandle[KEY_SERVER_ID] = state.selectedServerId
+        // Kept while the calendars of the restored server load, so the restored choice can be reselected
+        state.selectedCalendarId?.let { savedStateHandle[KEY_CALENDAR_ID] = it }
     }
 }
 

@@ -1,6 +1,5 @@
 package io.homeassistant.companion.android.calendar
 
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /** Name of the Home Assistant action creating an event in a calendar entity. */
@@ -18,11 +17,11 @@ private const val FIELD_END_DATE_TIME = "end_date_time"
 /**
  * Builds the data of the `calendar.create_event` action adding this event to [entityId].
  *
- * Timed events are sent with the offset of [zone], so Home Assistant keeps the instant the user
- * picked even when its own time zone differs. All-day events are sent as dates with an exclusive
+ * Timed events are sent with their UTC offset, so Home Assistant keeps the instant the user picked
+ * even when its own time zone differs. All-day events are sent as dates with an exclusive
  * end, as Home Assistant expects.
  */
-internal fun CalendarEventDraft.toCreateEventData(entityId: String, zone: ZoneId): Map<String, Any?> = buildMap {
+internal fun CalendarEventDraft.toCreateEventData(entityId: String): Map<String, Any?> = buildMap {
     put(FIELD_ENTITY_ID, entityId)
     put(FIELD_SUMMARY, summary.trim())
     description.takeIf { it.isNotBlank() }?.let { put(FIELD_DESCRIPTION, it.trim()) }
@@ -31,7 +30,7 @@ internal fun CalendarEventDraft.toCreateEventData(entityId: String, zone: ZoneId
         put(FIELD_START_DATE, startDate.format(DateTimeFormatter.ISO_LOCAL_DATE))
         put(FIELD_END_DATE, endDate.plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE))
     } else {
-        put(FIELD_START_DATE_TIME, startDateTime.atZone(zone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
-        put(FIELD_END_DATE_TIME, endDateTime.atZone(zone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
+        put(FIELD_START_DATE_TIME, start.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
+        put(FIELD_END_DATE_TIME, end.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
     }
 }

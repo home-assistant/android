@@ -1,6 +1,7 @@
 package io.homeassistant.companion.android.calendar
 
 import android.content.Intent
+import android.os.Parcelable
 import android.provider.CalendarContract
 import java.time.Instant
 import java.time.LocalDate
@@ -8,7 +9,9 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
+import kotlinx.parcelize.Parcelize
 
 private const val DEFAULT_EVENT_DURATION_HOURS = 1L
 private const val ALL_DAY_INT_TRUE = 1
@@ -36,7 +39,11 @@ internal data class CalendarInsertRequest(
  * Start and end are kept as separate dates and times so toggling [allDay] keeps the times picked
  * before. For all-day events [endDate] is inclusive: an event on a single day has the same start
  * and end date.
+ *
+ * Timed values are local to [zone]. [startOffset] and [endOffset] tell which instant is meant when a
+ * local time happens twice, as when daylight saving time ends.
  */
+@Parcelize
 internal data class CalendarEventDraft(
     val summary: String,
     val description: String,
@@ -46,19 +53,22 @@ internal data class CalendarEventDraft(
     val startTime: LocalTime,
     val endDate: LocalDate,
     val endTime: LocalTime,
+    val zone: ZoneId,
+    val startOffset: ZoneOffset,
+    val endOffset: ZoneOffset,
     val hasRecurrence: Boolean,
-) {
+) : Parcelable {
     /** Start of a timed event. */
-    val startDateTime: LocalDateTime get() = LocalDateTime.of(startDate, startTime)
+    val start: ZonedDateTime get() = ZonedDateTime.ofLocal(LocalDateTime.of(startDate, startTime), zone, startOffset)
 
     /** End of a timed event. */
-    val endDateTime: LocalDateTime get() = LocalDateTime.of(endDate, endTime)
+    val end: ZonedDateTime get() = ZonedDateTime.ofLocal(LocalDateTime.of(endDate, endTime), zone, endOffset)
 
     /** Whether the event ends after it starts, or on or after its start day when it lasts all day. */
     fun hasValidRange(): Boolean = if (allDay) {
         !endDate.isBefore(startDate)
     } else {
-        endDateTime.isAfter(startDateTime)
+        end.isAfter(start)
     }
 }
 
@@ -88,15 +98,16 @@ private fun Intent.longExtraOrNull(key: String): Long? = if (hasExtra(key)) getL
  * contract, so they are converted in UTC to keep the intended day.
  */
 internal fun CalendarInsertRequest.toDraft(now: Instant, zone: ZoneId): CalendarEventDraft {
-    val nextHour = LocalDateTime.ofInstant(now, zone).truncatedTo(ChronoUnit.HOURS).plusHours(1)
-    val timedStart = if (!allDay && beginMillis != null) beginMillis.toLocalDateTime(zone) else nextHour
-    val timedEnd = endMillis?.takeIf { !allDay }?.toLocalDateTime(zone)?.takeIf { it.isAfter(timedStart) }
+    val nextHour = now.atZone(zone).truncatedTo(ChronoUnit.HOURS).plusHours(1)
+    val timedStart = beginMillis?.takeIf { !allDay }?.toZonedDateTime(zone) ?: nextHour
+    // Compared as instants, local times can be reversed in the hour repeated when daylight saving time ends
+    val timedEnd = endMillis?.takeIf { !allDay }?.toZonedDateTime(zone)?.takeIf { it.isAfter(timedStart) }
         ?: timedStart.plusHours(DEFAULT_EVENT_DURATION_HOURS)
 
     val (startDate, endDate) = if (allDay) {
-        val start = beginMillis?.toLocalDateTime(ZoneOffset.UTC)?.toLocalDate() ?: nextHour.toLocalDate()
+        val start = beginMillis?.toZonedDateTime(ZoneOffset.UTC)?.toLocalDate() ?: nextHour.toLocalDate()
         // The contract end is exclusive, the draft end is the inclusive last day of the event
-        val lastDay = endMillis?.toLocalDateTime(ZoneOffset.UTC)?.toLocalDate()?.minusDays(1)
+        val lastDay = endMillis?.toZonedDateTime(ZoneOffset.UTC)?.toLocalDate()?.minusDays(1)
         start to (lastDay?.takeIf { !it.isBefore(start) } ?: start)
     } else {
         timedStart.toLocalDate() to timedEnd.toLocalDate()
@@ -111,12 +122,14 @@ internal fun CalendarInsertRequest.toDraft(now: Instant, zone: ZoneId): Calendar
         startTime = timedStart.toLocalTime(),
         endDate = endDate,
         endTime = timedEnd.toLocalTime(),
+        zone = zone,
+        startOffset = timedStart.offset,
+        endOffset = timedEnd.offset,
         hasRecurrence = hasRecurrence,
     )
 }
 
-private fun Long.toLocalDateTime(zone: ZoneId): LocalDateTime =
-    LocalDateTime.ofInstant(Instant.ofEpochMilli(this), zone)
+private fun Long.toZonedDateTime(zone: ZoneId): ZonedDateTime = Instant.ofEpochMilli(this).atZone(zone)
 
 /** An edit the user makes to a [CalendarEventDraft]. */
 internal sealed interface CalendarDraftEdit {
