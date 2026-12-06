@@ -124,7 +124,10 @@ internal fun CalendarEventContent(
             verticalArrangement = Arrangement.spacedBy(HADimens.SPACE4),
         ) {
             if (state.calendars == CalendarsState.NoSupportedServer) {
-                HAHint(text = stringResource(commonR.string.calendar_event_unsupported))
+                HAHint(
+                    text = stringResource(commonR.string.calendar_event_unsupported),
+                    modifier = Modifier.formControlWidth(),
+                )
                 return@Column
             }
             if (state.showServerSelector) {
@@ -173,8 +176,14 @@ private fun CalendarSelector(
             modifier = Modifier.formControlWidth(),
             enabled = enabled,
         )
-        CalendarsState.Empty -> HAHint(text = stringResource(commonR.string.calendar_event_no_calendars))
-        CalendarsState.Error -> HAHint(text = stringResource(commonR.string.calendar_event_load_error))
+        CalendarsState.Empty -> HAHint(
+            text = stringResource(commonR.string.calendar_event_no_calendars),
+            modifier = Modifier.formControlWidth(),
+        )
+        CalendarsState.Error -> HAHint(
+            text = stringResource(commonR.string.calendar_event_load_error),
+            modifier = Modifier.formControlWidth(),
+        )
         CalendarsState.NoSupportedServer -> Unit // Handled by the whole screen
     }
 }
@@ -248,7 +257,10 @@ private fun ColumnScope.EventWarnings(isRangeValid: Boolean, hasRecurrence: Bool
         )
     }
     if (hasRecurrence) {
-        HAHint(text = stringResource(commonR.string.calendar_event_recurrence_not_supported))
+        HAHint(
+            text = stringResource(commonR.string.calendar_event_recurrence_not_supported),
+            modifier = Modifier.formControlWidth(),
+        )
     }
 }
 
