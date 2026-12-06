@@ -8,6 +8,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.preference.PreferenceDataStore
 import io.homeassistant.companion.android.BuildConfig
 import io.homeassistant.companion.android.R
+import io.homeassistant.companion.android.calendar.CALENDAR_INSERT_INTENT_ALIAS
+import io.homeassistant.companion.android.calendar.CALENDAR_INSERT_INTENT_PREF_KEY
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.integration.impl.entities.RateLimitResponse
 import io.homeassistant.companion.android.common.data.prefs.NightModeTheme
@@ -57,6 +59,11 @@ class SettingsPresenterImpl @Inject constructor(
         "io.homeassistant.companion.android.launch.LauncherAlias",
     )
 
+    private val calendarInsertIntentComponent = ComponentName(
+        BuildConfig.APPLICATION_ID,
+        CALENDAR_INSERT_INTENT_ALIAS,
+    )
+
     private var suggestionFlow = MutableStateFlow<SettingsHomeSuggestion?>(null)
 
     override fun getBoolean(key: String, defValue: Boolean): Boolean = runBlocking {
@@ -76,6 +83,13 @@ class SettingsPresenterImpl @Inject constructor(
                 val componentSetting = view.getPackageManager()?.getComponentEnabledSetting(launcherAliasComponent)
                 // By default it should be disabled and only shown when the user enabled it
                 componentSetting != null && componentSetting == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            }
+            CALENDAR_INSERT_INTENT_PREF_KEY -> {
+                val componentSetting = view.getPackageManager()?.getComponentEnabledSetting(
+                    calendarInsertIntentComponent,
+                )
+                // Disabled by default, only handled once the user enabled it
+                componentSetting == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
             }
             else -> throw IllegalArgumentException("No boolean found by this key: $key")
         }
@@ -102,6 +116,16 @@ class SettingsPresenterImpl @Inject constructor(
                         PackageManager.DONT_KILL_APP,
                     )
                 "enable_ha_launcher" -> enableLauncherMode(value)
+                CALENDAR_INSERT_INTENT_PREF_KEY ->
+                    view.getPackageManager()?.setComponentEnabledSetting(
+                        calendarInsertIntentComponent,
+                        if (value) {
+                            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                        } else {
+                            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                        },
+                        PackageManager.DONT_KILL_APP,
+                    )
                 else -> throw IllegalArgumentException("No boolean found by this key: $key")
             }
         }

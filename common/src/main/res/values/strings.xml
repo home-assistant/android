@@ -1595,4 +1595,24 @@
     <string name="learn_more">Learn more</string>
     <string name="default_assistant_required">Home Assistant must be your default assistant to perform %s.</string>
     <string name="hidden_entity">Hidden entity</string>
+    <string name="calendar_intent_category">Calendar</string>
+    <string name="calendar_intent_setting_title">Add events to Home Assistant calendars</string>
+    <string name="calendar_intent_setting_summary">Offer Home Assistant when another app adds an event to a calendar</string>
+    <string name="calendar_event_title">Add calendar event</string>
+    <string name="calendar_event_calendar">Calendar</string>
+    <string name="calendar_event_summary">Title</string>
+    <string name="calendar_event_description">Description</string>
+    <string name="calendar_event_location">Location</string>
+    <string name="calendar_event_all_day">All day</string>
+    <string name="calendar_event_start">Starts</string>
+    <string name="calendar_event_end">Ends</string>
+    <string name="calendar_event_add">Add event</string>
+    <string name="calendar_event_loading">Loading calendars…</string>
+    <string name="calendar_event_no_calendars">No calendar on this server can receive new events</string>
+    <string name="calendar_event_load_error">Unable to load the calendars of this server</string>
+    <string name="calendar_event_unsupported">None of your servers supports adding calendar events. Update Home Assistant to use this feature.</string>
+    <string name="calendar_event_invalid_range">The event must end after it starts</string>
+    <string name="calendar_event_recurrence_not_supported">This event repeats, but only its first occurrence will be added</string>
+    <string name="calendar_event_added">Event added to %1$s</string>
+    <string name="calendar_event_add_error">Unable to add the event, please try again</string>
 </resources>

@@ -488,6 +488,15 @@ private sealed interface ObserveEvent {
 }
 
 /**
+ * Name to display for this entity when its registry entry is not available, resolved with the same
+ * rules as [EntityDisplay.name] without registry: its `friendly_name` state attribute, or its id.
+ *
+ * Prefer the name resolved by [EntitiesForDisplayManager], and use this one only as its fallback
+ * when the display information could not be resolved.
+ */
+fun Entity.displayNameWithoutRegistry(): String = EntityRegistryEntries().nameOf(this)
+
+/**
  * Entity registry of a server, the source of everything an [EntityDisplayWithoutContext] resolves beyond the
  * entity state: servers >= 2024.10 provide the display entries, older ones the classic entries.
  */
