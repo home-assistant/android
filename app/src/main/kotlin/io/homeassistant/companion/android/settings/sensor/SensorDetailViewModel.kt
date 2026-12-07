@@ -63,7 +63,7 @@ private const val SEARCH_VISIBILITY_THRESHOLD = 10
 @HiltViewModel
 class SensorDetailViewModel @Inject constructor(
     state: SavedStateHandle,
-    private val managers: Set<@JvmSuppressWildcards SensorManager>,
+    managers: Set<@JvmSuppressWildcards SensorManager>,
     private val serverManager: ServerManager,
     private val sensorRepository: SensorRepository,
     private val settingsDao: SettingsDao,
@@ -285,8 +285,8 @@ class SensorDetailViewModel @Inject constructor(
         sensorSettingsDialog = SettingDialogState(
             setting = setting,
             isLoading = true,
-            entries = listOf(),
-            entriesSelected = listOf(),
+            entries = emptyList(),
+            entriesSelected = emptyList(),
         )
 
         sensorSettingsDialog = withContext(Dispatchers.Default) {

@@ -2,6 +2,7 @@ package io.homeassistant.companion.android.onboarding.locationforsecureconnectio
 
 import app.cash.turbine.test
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.servers.ServerUpdater
 import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.server.ServerConnectionInfo
 import io.homeassistant.companion.android.database.server.ServerSessionInfo
@@ -49,19 +50,13 @@ class LocationForSecureConnectionViewModelTest {
     fun `Given allow insecure value when allowInsecureConnection is invoked then server is updated accordingly`(
         allow: Boolean,
     ) = runTest {
-        val server = createServer()
-        coEvery { serverManager.getServer(serverId) } returns server
-
         val viewModel = createViewModel()
 
         viewModel.allowInsecureConnection(allow)
 
-        val serverSlot = slot<Server>()
-        coVerify {
-            serverManager.getServer(serverId)
-            serverManager.updateServer(capture(serverSlot))
-        }
-        assertEquals(allow, serverSlot.captured.connection.allowInsecureConnection)
+        val update = slot<ServerUpdater.() -> Unit>()
+        coVerify { serverManager.updateServer(serverId, capture(update)) }
+        assertEquals(allow, ServerUpdater(createServer()).apply(update.captured).connection.allowInsecureConnection)
     }
 
     @Test
@@ -80,28 +75,22 @@ class LocationForSecureConnectionViewModelTest {
 
         viewModel.allowInsecureConnection(false)
 
-        val serverSlot = slot<Server>()
-        coVerify { serverManager.updateServer(capture(serverSlot)) }
-        assertEquals(storedServer.connection.internalUrl, serverSlot.captured.connection.internalUrl)
-        assertEquals(false, serverSlot.captured.connection.allowInsecureConnection)
+        val update = slot<ServerUpdater.() -> Unit>()
+        coVerify { serverManager.updateServer(serverId, capture(update)) }
+        val updater = ServerUpdater(storedServer).apply(update.captured)
+        assertEquals(storedServer.connection.internalUrl, updater.connection.internalUrl)
+        assertEquals(false, updater.connection.allowInsecureConnection)
     }
 
     @Test
-    fun `Given server throws exception When allowInsecureConnection is called Then exception is caught`() = runTest {
-        val allow = true
-        val exception = RuntimeException("Test repository exception")
-        coEvery { serverManager.getServer(serverId) } throws exception
+    fun `Given server update throws exception When allowInsecureConnection is called Then exception is caught`() = runTest {
+        coEvery { serverManager.updateServer(serverId, any()) } throws RuntimeException("Test repository exception")
 
         val viewModel = createViewModel()
 
-        viewModel.allowInsecureConnection(allow)
+        viewModel.allowInsecureConnection(true)
 
-        coVerify {
-            serverManager.getServer(serverId)
-        }
-        coVerify(exactly = 0) {
-            serverManager.updateServer(any())
-        }
+        coVerify { serverManager.updateServer(serverId, any()) }
     }
 
     @ParameterizedTest

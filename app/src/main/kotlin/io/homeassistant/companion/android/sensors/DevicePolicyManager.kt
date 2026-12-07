@@ -73,7 +73,7 @@ class DevicePolicyManager @Inject constructor(
                 isWorkProfile,
                 state,
                 isWorkProfile.statelessIcon,
-                mapOf(),
+                emptyMap(),
             )
         }
     }

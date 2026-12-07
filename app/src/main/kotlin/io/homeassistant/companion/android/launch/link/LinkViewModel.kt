@@ -51,6 +51,7 @@ class LinkViewModel @Inject constructor(
         viewModelScope.launch {
             when (val destination = linkHandler.handleLink(uri)) {
                 LinkDestination.NoDestination -> _navigationEvents.send(LinkNavigationEvent.Finish)
+                LinkDestination.OpenApp -> _navigationEvents.send(LinkNavigationEvent.OpenApp)
                 is LinkDestination.Onboarding ->
                     _navigationEvents.send(LinkNavigationEvent.OpenInvitation(destination.serverUrl))
                 is LinkDestination.Webview ->

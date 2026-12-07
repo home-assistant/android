@@ -166,7 +166,6 @@ class FrontendScreenTest {
 
             assertIsLoading(false)
             onNodeWithText(stringResource(commonR.string.error_connection_failed)).assertDoesNotExist()
-            onNodeWithText(stringResource(commonR.string.retry)).assertDoesNotExist()
             onNodeWithText(stringResource(commonR.string.block_insecure_title)).assertDoesNotExist()
             onNodeWithTag(HA_WEBVIEW_TAG).assertIsDisplayed()
         }

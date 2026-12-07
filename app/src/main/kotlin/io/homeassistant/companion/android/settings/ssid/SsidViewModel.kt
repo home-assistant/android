@@ -76,15 +76,7 @@ class SsidViewModel @Inject constructor(
 
     private fun setHomeWifiSsids(ssids: List<String>) {
         viewModelScope.launch {
-            serverManager.getServer(serverId)?.let {
-                serverManager.updateServer(
-                    it.copy(
-                        connection = it.connection.copy(
-                            internalSsids = ssids,
-                        ),
-                    ),
-                )
-            }
+            serverManager.updateServer(serverId) { connection { internalSsids = ssids } }
             wifiSsids.clear()
             wifiSsids.addAll(ssids)
         }
@@ -102,46 +94,22 @@ class SsidViewModel @Inject constructor(
 
     fun setInternalWithEthernet(eth: Boolean) {
         viewModelScope.launch {
-            serverManager.getServer(serverId)?.let {
-                serverManager.updateServer(
-                    it.copy(
-                        connection = it.connection.copy(
-                            internalEthernet = eth,
-                        ),
-                    ),
-                )
-                ethernet = eth
-            }
+            serverManager.updateServer(serverId) { connection { internalEthernet = eth } }
+            ethernet = eth
         }
     }
 
     fun setInternalWithVpn(privateNetwork: Boolean) {
         viewModelScope.launch {
-            serverManager.getServer(serverId)?.let {
-                serverManager.updateServer(
-                    it.copy(
-                        connection = it.connection.copy(
-                            internalVpn = privateNetwork,
-                        ),
-                    ),
-                )
-                vpn = privateNetwork
-            }
+            serverManager.updateServer(serverId) { connection { internalVpn = privateNetwork } }
+            vpn = privateNetwork
         }
     }
 
     fun setPrioritize(prioritize: Boolean) {
         viewModelScope.launch {
-            serverManager.getServer(serverId)?.let {
-                serverManager.updateServer(
-                    it.copy(
-                        connection = it.connection.copy(
-                            prioritizeInternal = prioritize,
-                        ),
-                    ),
-                )
-                prioritizeInternal = prioritize
-            }
+            serverManager.updateServer(serverId) { connection { prioritizeInternal = prioritize } }
+            prioritizeInternal = prioritize
         }
     }
 }

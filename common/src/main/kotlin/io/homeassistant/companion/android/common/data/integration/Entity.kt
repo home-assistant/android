@@ -16,12 +16,16 @@ import io.github.timoptr.mdiicons.generated.AlertCircleOutline
 import io.github.timoptr.mdiicons.generated.AngleAcute
 import io.github.timoptr.mdiicons.generated.AppleSafari
 import io.github.timoptr.mdiicons.generated.ArrowCollapseHorizontal
+import io.github.timoptr.mdiicons.generated.ArrowCollapseUp
 import io.github.timoptr.mdiicons.generated.ArrowDownBox
+import io.github.timoptr.mdiicons.generated.ArrowExpandDown
 import io.github.timoptr.mdiicons.generated.ArrowLeftRight
 import io.github.timoptr.mdiicons.generated.ArrowSplitVertical
 import io.github.timoptr.mdiicons.generated.ArrowUpBox
 import io.github.timoptr.mdiicons.generated.AudioVideo
 import io.github.timoptr.mdiicons.generated.AudioVideoOff
+import io.github.timoptr.mdiicons.generated.Awning
+import io.github.timoptr.mdiicons.generated.AwningOutline
 import io.github.timoptr.mdiicons.generated.Battery
 import io.github.timoptr.mdiicons.generated.Battery10
 import io.github.timoptr.mdiicons.generated.Battery20
@@ -39,8 +43,8 @@ import io.github.timoptr.mdiicons.generated.BatteryOutline
 import io.github.timoptr.mdiicons.generated.BatteryUnknown
 import io.github.timoptr.mdiicons.generated.Bell
 import io.github.timoptr.mdiicons.generated.BellRing
-import io.github.timoptr.mdiicons.generated.Blinds
-import io.github.timoptr.mdiicons.generated.BlindsOpen
+import io.github.timoptr.mdiicons.generated.BlindsHorizontal
+import io.github.timoptr.mdiicons.generated.BlindsHorizontalClosed
 import io.github.timoptr.mdiicons.generated.Bookmark
 import io.github.timoptr.mdiicons.generated.Brightness5
 import io.github.timoptr.mdiicons.generated.Brightness7
@@ -49,6 +53,7 @@ import io.github.timoptr.mdiicons.generated.Calendar
 import io.github.timoptr.mdiicons.generated.CalendarClock
 import io.github.timoptr.mdiicons.generated.CarBattery
 import io.github.timoptr.mdiicons.generated.CarCoolantLevel
+import io.github.timoptr.mdiicons.generated.Card
 import io.github.timoptr.mdiicons.generated.Cash
 import io.github.timoptr.mdiicons.generated.Cast
 import io.github.timoptr.mdiicons.generated.CastConnected
@@ -70,6 +75,7 @@ import io.github.timoptr.mdiicons.generated.CurrentAc
 import io.github.timoptr.mdiicons.generated.Curtains
 import io.github.timoptr.mdiicons.generated.CurtainsClosed
 import io.github.timoptr.mdiicons.generated.Database
+import io.github.timoptr.mdiicons.generated.DockTop
 import io.github.timoptr.mdiicons.generated.DoorClosed
 import io.github.timoptr.mdiicons.generated.DoorOpen
 import io.github.timoptr.mdiicons.generated.EarHearing
@@ -84,7 +90,6 @@ import io.github.timoptr.mdiicons.generated.FormatListBulleted
 import io.github.timoptr.mdiicons.generated.Garage
 import io.github.timoptr.mdiicons.generated.GarageOpen
 import io.github.timoptr.mdiicons.generated.Gate
-import io.github.timoptr.mdiicons.generated.GateArrowRight
 import io.github.timoptr.mdiicons.generated.GateOpen
 import io.github.timoptr.mdiicons.generated.Gauge
 import io.github.timoptr.mdiicons.generated.GestureTapButton
@@ -132,6 +137,8 @@ import io.github.timoptr.mdiicons.generated.Robot
 import io.github.timoptr.mdiicons.generated.RobotMower
 import io.github.timoptr.mdiicons.generated.RobotOff
 import io.github.timoptr.mdiicons.generated.RobotVacuum
+import io.github.timoptr.mdiicons.generated.RollerShade
+import io.github.timoptr.mdiicons.generated.RollerShadeClosed
 import io.github.timoptr.mdiicons.generated.ScriptTextOutline
 import io.github.timoptr.mdiicons.generated.Security
 import io.github.timoptr.mdiicons.generated.Shield
@@ -198,8 +205,8 @@ import io.github.timoptr.mdiicons.generated.WeatherWindyVariant
 import io.github.timoptr.mdiicons.generated.Weight
 import io.github.timoptr.mdiicons.generated.WhiteBalanceSunny
 import io.github.timoptr.mdiicons.generated.Wifi
-import io.github.timoptr.mdiicons.generated.WindowClosed
-import io.github.timoptr.mdiicons.generated.WindowOpen
+import io.github.timoptr.mdiicons.generated.WindowClosedVariant
+import io.github.timoptr.mdiicons.generated.WindowOpenVariant
 import io.github.timoptr.mdiicons.generated.WindowShutter
 import io.github.timoptr.mdiicons.generated.WindowShutterOpen
 import io.homeassistant.companion.android.common.data.integration.IntegrationDomains.ALARM_CONTROL_PANEL_DOMAIN
@@ -1267,7 +1274,7 @@ private fun binarySensorIcon(state: String?, entity: Entity): MdiIcon {
         "sound" -> if (isOff) Mdi.MusicNoteOff else Mdi.MusicNote
         "update" -> if (isOff) Mdi.Package else Mdi.PackageUp
         "vibration" -> if (isOff) Mdi.CropPortrait else Mdi.Vibrate
-        "window" -> if (isOff) Mdi.WindowClosed else Mdi.WindowOpen
+        "window" -> if (isOff) Mdi.WindowClosedVariant else Mdi.WindowOpenVariant
         else -> if (isOff) Mdi.RadioboxBlank else Mdi.CheckboxMarkedCircle
     }
 }
@@ -1276,26 +1283,18 @@ private fun coverIcon(state: String?, entity: Entity): MdiIcon {
     val open = state != "closed"
 
     return when (entity.attributes["device_class"]) {
-        "garage" -> when (state) {
-            "opening" -> Mdi.ArrowUpBox
-            "closing" -> Mdi.ArrowDownBox
-            "closed" -> Mdi.Garage
-            else -> Mdi.GarageOpen
+        "awning" -> when (state) {
+            "opening" -> Mdi.ArrowExpandDown
+            "closing" -> Mdi.ArrowCollapseUp
+            "closed" -> Mdi.AwningOutline
+            else -> Mdi.Awning
         }
 
-        "gate" -> when (state) {
-            "opening", "closing" -> Mdi.GateArrowRight
-            "closed" -> Mdi.Gate
-            else -> Mdi.GateOpen
-        }
-
-        "door" -> if (open) Mdi.DoorOpen else Mdi.DoorClosed
-        "damper" -> if (open) Mdi.Circle else Mdi.CircleSlice8
-        "shutter" -> when (state) {
+        "blind" -> when (state) {
             "opening" -> Mdi.ArrowUpBox
             "closing" -> Mdi.ArrowDownBox
-            "closed" -> Mdi.WindowShutter
-            else -> Mdi.WindowShutterOpen
+            "closed" -> Mdi.BlindsHorizontalClosed
+            else -> Mdi.BlindsHorizontal
         }
 
         "curtain" -> when (state) {
@@ -1305,18 +1304,49 @@ private fun coverIcon(state: String?, entity: Entity): MdiIcon {
             else -> Mdi.Curtains
         }
 
-        "blind", "shade" -> when (state) {
+        "damper" -> if (open) Mdi.Circle else Mdi.CircleSlice8
+        "door" -> if (open) Mdi.DoorOpen else Mdi.DoorClosed
+
+        "garage" -> when (state) {
             "opening" -> Mdi.ArrowUpBox
             "closing" -> Mdi.ArrowDownBox
-            "closed" -> Mdi.Blinds
-            else -> Mdi.BlindsOpen
+            "closed" -> Mdi.Garage
+            else -> Mdi.GarageOpen
+        }
+
+        "gate" -> when (state) {
+            "opening" -> Mdi.ArrowSplitVertical
+            "closing" -> Mdi.ArrowCollapseHorizontal
+            "closed" -> Mdi.Gate
+            else -> Mdi.GateOpen
+        }
+
+        "shade" -> when (state) {
+            "opening" -> Mdi.ArrowUpBox
+            "closing" -> Mdi.ArrowDownBox
+            "closed" -> Mdi.RollerShadeClosed
+            else -> Mdi.RollerShade
+        }
+
+        "shutter" -> when (state) {
+            "opening" -> Mdi.ArrowUpBox
+            "closing" -> Mdi.ArrowDownBox
+            "closed" -> Mdi.WindowShutter
+            else -> Mdi.WindowShutterOpen
+        }
+
+        "window" -> when (state) {
+            "opening" -> Mdi.ArrowUpBox
+            "closing" -> Mdi.ArrowDownBox
+            "closed" -> Mdi.WindowClosedVariant
+            else -> Mdi.WindowOpenVariant
         }
 
         else -> when (state) {
             "opening" -> Mdi.ArrowUpBox
             "closing" -> Mdi.ArrowDownBox
-            "closed" -> Mdi.WindowClosed
-            else -> Mdi.WindowOpen
+            "closed" -> Mdi.Card
+            else -> Mdi.DockTop
         }
     }
 }

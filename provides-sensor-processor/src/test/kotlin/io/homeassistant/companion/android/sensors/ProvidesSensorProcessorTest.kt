@@ -244,8 +244,8 @@ class ProvidesSensorProcessorTest {
             libraries = System.getProperty("java.class.path").split(File.pathSeparator).map(::File)
             processorOptions = mapOf("providesSensorModuleSuffix" to "Test")
             jvmTarget = "17"
-            languageVersion = "2.1"
-            apiVersion = "2.1"
+            languageVersion = "2.5"
+            apiVersion = "2.5"
         }.build()
 
         val exitCode = KotlinSymbolProcessing(

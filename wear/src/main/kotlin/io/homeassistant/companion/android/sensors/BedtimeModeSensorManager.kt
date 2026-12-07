@@ -84,7 +84,7 @@ class BedtimeModeSensorManager @Inject constructor(
             bedtimeMode,
             state,
             if (!state) Mdi.SleepOff else bedtimeMode.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
     }
 }

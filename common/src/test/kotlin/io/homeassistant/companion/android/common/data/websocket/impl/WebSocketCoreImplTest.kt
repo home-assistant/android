@@ -2455,6 +2455,39 @@ class WebSocketCoreImplTest {
         }
 
         @Test
+        fun `Given an Active connection When the server closes it Then the close frame is answered once with 1000`() = runTest {
+            setupServer(backgroundScope = backgroundScope)
+            prepareAuthenticationAnswer()
+            assertTrue(webSocketCore.connect())
+
+            mockResultSuccessForId(2)
+            val subscription = checkNotNull(
+                webSocketCore.subscribeTo<StateChangedEvent>(
+                    SUBSCRIBE_TYPE_SUBSCRIBE_EVENTS,
+                    mapOf("event_type" to "state_changed"),
+                ),
+            )
+
+            subscription.test {
+                every { mockConnection.close(1000, null) } returns true
+
+                // A close frame without a code is reported as 1005, which close() would reject
+                webSocketListener.onClosing(mockConnection, 1005, "")
+                runCurrent()
+
+                assertEquals(WebSocketState.ClosedOther, webSocketCore.getConnectionState())
+
+                // Once the answer is written, OkHttp completes the closing with onClosed
+                webSocketListener.onClosed(mockConnection, 1000, "")
+                runCurrent()
+
+                assertEquals(WebSocketState.ClosedOther, webSocketCore.getConnectionState())
+                verify(exactly = 1) { mockConnection.close(1000, null) }
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+        @Test
         fun `Given a restore loop retrying When shutdown is invoked Then no further reconnection is attempted`() = runTest {
             setupServer(backgroundScope = backgroundScope)
             prepareAuthenticationAnswer()
