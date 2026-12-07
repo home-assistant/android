@@ -4,7 +4,7 @@ import android.content.Context
 import android.media.AudioManager
 import app.cash.turbine.turbineScope
 import io.homeassistant.companion.android.assist.service.WakeWordCommand
-import io.homeassistant.companion.android.assist.service.WakeWordMediator
+import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
 import io.homeassistant.companion.android.assist.wakeword.WakeWordListenerFactory
 import io.homeassistant.companion.android.common.assist.DefaultAssistAudioStrategy
 import io.homeassistant.companion.android.common.util.VoiceAudioRecorder
@@ -25,7 +25,7 @@ class AssistAudioStrategyFactoryTest {
     private lateinit var voiceAudioRecorder: VoiceAudioRecorder
     private lateinit var wakeWordListenerFactory: WakeWordListenerFactory
     private lateinit var assistConfigManager: AssistConfigManager
-    private val wakeWordMediator = WakeWordMediator()
+    private val wakeWordListeningUseCase = WakeWordListeningUseCase()
     private lateinit var context: Context
     private lateinit var factory: AssistAudioStrategyFactory
 
@@ -41,7 +41,7 @@ class AssistAudioStrategyFactoryTest {
             voiceAudioRecorder = voiceAudioRecorder,
             wakeWordListenerFactory = wakeWordListenerFactory,
             assistConfigManager = assistConfigManager,
-            wakeWordMediator = wakeWordMediator,
+            wakeWordListeningUseCase = wakeWordListeningUseCase,
         )
     }
 
@@ -67,7 +67,7 @@ class AssistAudioStrategyFactoryTest {
         val strategy = factory.create(context = context, wakeWordPhrase = microWakeWordModelConfigs[0].wakeWord)
 
         turbineScope {
-            val commands = wakeWordMediator.commands.testIn(this)
+            val commands = wakeWordListeningUseCase.commands.testIn(this)
             // Collecting creates and starts the listener
             val detections = strategy.wakeWordDetected.testIn(this)
 

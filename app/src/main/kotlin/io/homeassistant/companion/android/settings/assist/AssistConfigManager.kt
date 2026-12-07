@@ -4,7 +4,7 @@ import android.Manifest
 import android.content.Context
 import androidx.annotation.RequiresPermission
 import dagger.hilt.android.qualifiers.ApplicationContext
-import io.homeassistant.companion.android.assist.service.WakeWordMediator
+import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
 import io.homeassistant.companion.android.assist.wakeword.MicroWakeWordModelConfig
 import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.util.FailFast
@@ -66,7 +66,7 @@ interface AssistConfigManager {
 class AssistConfigManagerImpl @Inject constructor(
     @ApplicationContext context: Context,
     private val prefsRepository: PrefsRepository,
-    private val wakeWordMediator: WakeWordMediator,
+    private val wakeWordListeningUseCase: WakeWordListeningUseCase,
 ) : AssistConfigManager {
 
     private val models = SuspendLazy { MicroWakeWordModelConfig.loadAvailableModels(context) }
@@ -81,7 +81,7 @@ class AssistConfigManagerImpl @Inject constructor(
     override suspend fun setWakeWordEnabled(enabled: Boolean) {
         prefsRepository.setWakeWordEnabled(enabled)
         if (!enabled) {
-            wakeWordMediator.stopListening()
+            wakeWordListeningUseCase.stopListening()
             return
         }
 
@@ -95,7 +95,7 @@ class AssistConfigManagerImpl @Inject constructor(
             }
             prefsRepository.setSelectedWakeWord(defaultModel.wakeWord)
         }
-        wakeWordMediator.startListening()
+        wakeWordListeningUseCase.startListening()
     }
 
     override suspend fun getSelectedWakeWordModel(): MicroWakeWordModelConfig? {
@@ -109,7 +109,7 @@ class AssistConfigManagerImpl @Inject constructor(
         prefsRepository.setSelectedWakeWord(model.wakeWord)
 
         if (model.wakeWord != previousWakeWord && prefsRepository.isWakeWordEnabled()) {
-            wakeWordMediator.startListening()
+            wakeWordListeningUseCase.startListening()
         }
     }
 

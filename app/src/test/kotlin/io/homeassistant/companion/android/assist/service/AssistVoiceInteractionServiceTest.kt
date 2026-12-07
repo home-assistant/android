@@ -56,7 +56,7 @@ class AssistVoiceInteractionServiceTest {
     private val wakeWordListenerFactory: WakeWordListenerFactory = mockk {
         every { create(capture(onWakeWordDetectedSlot), any(), any()) } returns wakeWordListener
     }
-    private val wakeWordMediator = WakeWordMediator()
+    private val wakeWordListeningUseCase = WakeWordListeningUseCase()
     private lateinit var serviceController: ServiceController<AssistVoiceInteractionService>
     private lateinit var service: AssistVoiceInteractionService
 
@@ -70,7 +70,7 @@ class AssistVoiceInteractionServiceTest {
         // Inject mocks
         service.assistConfigManager = assistConfigManager
         service.wakeWordListenerFactory = wakeWordListenerFactory
-        service.wakeWordMediator = wakeWordMediator
+        service.wakeWordListeningUseCase = wakeWordListeningUseCase
 
         // Grant audio permission
         Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>())
@@ -82,7 +82,7 @@ class AssistVoiceInteractionServiceTest {
         unmockkAll()
     }
 
-    /** Makes the service ready, which is when it starts handling the commands of [wakeWordMediator]. */
+    /** Makes the service ready, which is when it starts handling the wake word commands. */
     private fun TestScope.readyService() {
         service.onReady()
         advanceUntilIdle()
@@ -95,7 +95,7 @@ class AssistVoiceInteractionServiceTest {
 
     @Test
     fun `Given service not ready when command sent then ignore it`() = runTest {
-        wakeWordMediator.startListening()
+        wakeWordListeningUseCase.startListening()
         advanceUntilIdle()
 
         coVerify(exactly = 0) { wakeWordListener.start(any(), any()) }
@@ -106,7 +106,7 @@ class AssistVoiceInteractionServiceTest {
         readyService()
 
         service.onShutdown()
-        wakeWordMediator.startListening()
+        wakeWordListeningUseCase.startListening()
         advanceUntilIdle()
 
         coVerify(exactly = 0) { wakeWordListener.start(any(), any()) }
@@ -138,7 +138,7 @@ class AssistVoiceInteractionServiceTest {
         readyService()
         coEvery { assistConfigManager.getSelectedWakeWordModel() } returns microWakeWordModelConfigs[0]
 
-        wakeWordMediator.startListening()
+        wakeWordListeningUseCase.startListening()
         advanceUntilIdle()
 
         coVerify { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
@@ -147,7 +147,7 @@ class AssistVoiceInteractionServiceTest {
     @Test
     fun `Given stop command then stop listening`() = runTest {
         readyService()
-        wakeWordMediator.stopListening()
+        wakeWordListeningUseCase.stopListening()
         advanceUntilIdle()
 
         coVerify { wakeWordListener.stop() }
@@ -159,7 +159,7 @@ class AssistVoiceInteractionServiceTest {
         coEvery { assistConfigManager.isWakeWordEnabled() } returns true
         every { wakeWordListener.isListening } returns true
 
-        wakeWordMediator.resumeListening()
+        wakeWordListeningUseCase.resumeListening()
         advanceUntilIdle()
 
         coVerify(exactly = 0) { wakeWordListener.stop() }
@@ -173,7 +173,7 @@ class AssistVoiceInteractionServiceTest {
         coEvery { assistConfigManager.getSelectedWakeWordModel() } returns microWakeWordModelConfigs[0]
         every { wakeWordListener.isListening } returns false
 
-        wakeWordMediator.resumeListening()
+        wakeWordListeningUseCase.resumeListening()
         advanceUntilIdle()
 
         coVerify(exactly = 1) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
@@ -193,9 +193,9 @@ class AssistVoiceInteractionServiceTest {
         every { wakeWordListener.isListening } answers { listening }
         coEvery { wakeWordListener.start(any(), any()) } answers { listening = true }
 
-        wakeWordMediator.resumeListening()
-        wakeWordMediator.resumeListening()
-        wakeWordMediator.resumeListening()
+        wakeWordListeningUseCase.resumeListening()
+        wakeWordListeningUseCase.resumeListening()
+        wakeWordListeningUseCase.resumeListening()
         advanceUntilIdle()
         modelLoading.complete(Unit)
         advanceUntilIdle()
@@ -213,11 +213,11 @@ class AssistVoiceInteractionServiceTest {
         coEvery { wakeWordListener.start(any(), any()) } answers { listening = true }
         coEvery { wakeWordListener.stop() } answers { listening = false }
 
-        wakeWordMediator.resumeListening()
+        wakeWordListeningUseCase.resumeListening()
         advanceUntilIdle()
-        wakeWordMediator.stopListening()
+        wakeWordListeningUseCase.stopListening()
         advanceUntilIdle()
-        wakeWordMediator.resumeListening()
+        wakeWordListeningUseCase.resumeListening()
         advanceUntilIdle()
 
         coVerify(exactly = 2) { wakeWordListener.start(any(), any()) }
@@ -236,9 +236,9 @@ class AssistVoiceInteractionServiceTest {
         coEvery { wakeWordListener.start(any(), any()) } answers { listening = true }
         coEvery { wakeWordListener.stop() } answers { listening = false }
 
-        wakeWordMediator.startListening()
+        wakeWordListeningUseCase.startListening()
         advanceUntilIdle()
-        wakeWordMediator.stopListening()
+        wakeWordListeningUseCase.stopListening()
         advanceUntilIdle()
         modelLoading.complete(Unit)
         advanceUntilIdle()
@@ -270,7 +270,7 @@ class AssistVoiceInteractionServiceTest {
         readyService()
         coEvery { assistConfigManager.getSelectedWakeWordModel() } returns microWakeWordModelConfigs[1]
 
-        wakeWordMediator.startListening()
+        wakeWordListeningUseCase.startListening()
         advanceUntilIdle()
 
         coVerify { wakeWordListener.start(any(), microWakeWordModelConfigs[1]) }
@@ -281,7 +281,7 @@ class AssistVoiceInteractionServiceTest {
         readyService()
         coEvery { assistConfigManager.getSelectedWakeWordModel() } returns null
 
-        wakeWordMediator.startListening()
+        wakeWordListeningUseCase.startListening()
         advanceUntilIdle()
 
         coVerify { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
@@ -296,7 +296,7 @@ class AssistVoiceInteractionServiceTest {
         val exception = assertThrows(IllegalStateException::class.java) {
             runTest {
                 readyService()
-                wakeWordMediator.startListening()
+                wakeWordListeningUseCase.startListening()
                 advanceUntilIdle()
             }
         }
@@ -312,7 +312,7 @@ class AssistVoiceInteractionServiceTest {
         // When an unknown wake word is stored, getSelectedWakeWordModel returns null
         coEvery { assistConfigManager.getSelectedWakeWordModel() } returns null
 
-        wakeWordMediator.startListening()
+        wakeWordListeningUseCase.startListening()
         advanceUntilIdle()
 
         coVerify { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
@@ -325,7 +325,7 @@ class AssistVoiceInteractionServiceTest {
         Shadows.shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>())
             .denyPermissions(Manifest.permission.RECORD_AUDIO)
 
-        wakeWordMediator.startListening()
+        wakeWordListeningUseCase.startListening()
         advanceUntilIdle()
 
         coVerify(exactly = 0) { wakeWordListener.start(any(), any()) }
@@ -337,7 +337,7 @@ class AssistVoiceInteractionServiceTest {
         coEvery { assistConfigManager.isWakeWordEnabled() } returns true
         coEvery { assistConfigManager.getSelectedWakeWordModel() } returns microWakeWordModelConfigs[0]
 
-        wakeWordMediator.resumeListening()
+        wakeWordListeningUseCase.resumeListening()
         advanceUntilIdle()
 
         coVerify { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
@@ -348,7 +348,7 @@ class AssistVoiceInteractionServiceTest {
         readyService()
         coEvery { assistConfigManager.isWakeWordEnabled() } returns false
 
-        wakeWordMediator.resumeListening()
+        wakeWordListeningUseCase.resumeListening()
         advanceUntilIdle()
 
         coVerify(exactly = 0) { wakeWordListener.start(any(), any()) }
@@ -363,7 +363,7 @@ class AssistVoiceInteractionServiceTest {
         service.onReady()
         advanceUntilIdle()
 
-        wakeWordMediator.startListening()
+        wakeWordListeningUseCase.startListening()
         advanceUntilIdle()
 
         assertNull(shadow.lastSessionBundle)
@@ -381,10 +381,10 @@ class AssistVoiceInteractionServiceTest {
     fun `Given wake word detected when callback invoked then notify the detection`() = runTest {
         coEvery { assistConfigManager.getSelectedWakeWordModel() } returns microWakeWordModelConfigs[0]
         readyService()
-        wakeWordMediator.startListening()
+        wakeWordListeningUseCase.startListening()
         advanceUntilIdle()
 
-        wakeWordMediator.detections.test {
+        wakeWordListeningUseCase.detections.test {
             onWakeWordDetectedSlot.captured.invoke(microWakeWordModelConfigs[0])
 
             awaitItem()
@@ -400,7 +400,7 @@ class AssistVoiceInteractionServiceTest {
         service.onReady()
         advanceUntilIdle()
 
-        wakeWordMediator.startListening()
+        wakeWordListeningUseCase.startListening()
         advanceUntilIdle()
 
         // Simulate a shutdown that races with the wake-word coroutine: when
@@ -433,7 +433,7 @@ class AssistVoiceInteractionServiceTest {
         advanceUntilIdle()
 
         readyService()
-        wakeWordMediator.startListening()
+        wakeWordListeningUseCase.startListening()
         advanceUntilIdle()
 
         coVerify(exactly = 0) { wakeWordListener.start(any(), any()) }
@@ -458,7 +458,20 @@ class AssistVoiceInteractionServiceTest {
         service.onDestroy()
 
         readyService()
-        wakeWordMediator.startListening()
+        wakeWordListeningUseCase.startListening()
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { wakeWordListener.start(any(), any()) }
+    }
+
+    @Test
+    fun `Given ready service destroyed without shutdown when command sent then ignore it`() = runTest {
+        readyService()
+        service.onDestroy()
+        advanceUntilIdle()
+
+        wakeWordListeningUseCase.startListening()
+        wakeWordListeningUseCase.resumeListening()
         advanceUntilIdle()
 
         coVerify(exactly = 0) { wakeWordListener.start(any(), any()) }

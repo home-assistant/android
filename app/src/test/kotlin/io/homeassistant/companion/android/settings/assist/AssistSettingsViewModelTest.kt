@@ -1,7 +1,7 @@
 package io.homeassistant.companion.android.settings.assist
 
 import android.content.Intent
-import io.homeassistant.companion.android.assist.service.WakeWordMediator
+import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
 import io.homeassistant.companion.android.util.microWakeWordModelConfigs
 import io.mockk.coEvery
@@ -31,7 +31,7 @@ class AssistSettingsViewModelTest {
 
     private val defaultAssistantManager: DefaultAssistantManager = mockk(relaxed = true)
     private val assistConfigManager: AssistConfigManager = mockk(relaxed = true)
-    private val wakeWordMediator = WakeWordMediator()
+    private val wakeWordListeningUseCase = WakeWordListeningUseCase()
 
     private lateinit var viewModel: AssistSettingsViewModel
 
@@ -47,7 +47,7 @@ class AssistSettingsViewModelTest {
         return AssistSettingsViewModel(
             defaultAssistantManager = defaultAssistantManager,
             assistConfigManager = assistConfigManager,
-            wakeWordMediator = wakeWordMediator,
+            wakeWordListeningUseCase = wakeWordListeningUseCase,
         )
     }
 
@@ -307,7 +307,7 @@ class AssistSettingsViewModelTest {
             runCurrent()
 
             viewModel.setTestingWakeWord(true)
-            wakeWordMediator.notifyWakeWordDetected()
+            wakeWordListeningUseCase.notifyWakeWordDetected()
             runCurrent()
 
             assertTrue(viewModel.uiState.value.wakeWordDetected)
@@ -323,7 +323,7 @@ class AssistSettingsViewModelTest {
             viewModel = createViewModel()
             runCurrent()
 
-            wakeWordMediator.notifyWakeWordDetected()
+            wakeWordListeningUseCase.notifyWakeWordDetected()
             runCurrent()
 
             assertFalse(viewModel.uiState.value.wakeWordDetected)

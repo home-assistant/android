@@ -54,7 +54,7 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
     lateinit var wakeWordListenerFactory: WakeWordListenerFactory
 
     @Inject
-    lateinit var wakeWordMediator: WakeWordMediator
+    lateinit var wakeWordListeningUseCase: WakeWordListeningUseCase
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val wakeWordListener: WakeWordListener by lazy {
@@ -81,7 +81,7 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
         Timber.d("VoiceInteractionService is ready")
         // Commands run one at a time, in the order they were sent, starting with the initial one
         serviceScope.launch {
-            wakeWordMediator.commands
+            wakeWordListeningUseCase.commands
                 .onSubscription {
                     if (assistConfigManager.isWakeWordEnabled()) {
                         Timber.d("Wake word detection is enabled, starting listener")
@@ -96,23 +96,27 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
 
     override fun onShutdown() {
         super.onShutdown()
-        isTornDown = true
-        isServiceReady = false
         Timber.d("VoiceInteractionService is shutting down")
-        // Cancelling the scope stops the listener: a stop command may not complete before the cancel
-        serviceScope.cancel()
+        tearDown()
     }
 
     override fun onDestroy() {
-        // onShutdown is not guaranteed to run before onDestroy, so latch teardown here too to keep
-        // a late onReady from re-initializing an already-destroyed instance
-        isTornDown = true
+        // onShutdown is not guaranteed to run before onDestroy, so tear down here too to keep a
+        // late onReady or command from reaching an already-destroyed instance
+        tearDown()
         super.onDestroy()
+    }
+
+    private fun tearDown() {
+        isTornDown = true
+        isServiceReady = false
+        // Don't send a stop command as it is handled in a coroutine that may not complete before cancel
+        serviceScope.cancel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // The stop action of the listening notification
-        if (intent?.action == ACTION_STOP_LISTENING) wakeWordMediator.stopListening()
+        if (intent?.action == ACTION_STOP_LISTENING) wakeWordListeningUseCase.stopListening()
         return super.onStartCommand(intent, flags, startId)
     }
 
@@ -196,7 +200,7 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
     }
 
     private fun onWakeWordDetected(model: MicroWakeWordModelConfig) {
-        wakeWordMediator.notifyWakeWordDetected()
+        wakeWordListeningUseCase.notifyWakeWordDetected()
 
         Timber.i("Wake word '${model.wakeWord}' detected, launching Assist")
 

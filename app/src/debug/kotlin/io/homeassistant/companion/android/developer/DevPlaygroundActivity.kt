@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.AndroidEntryPoint
 import io.homeassistant.companion.android.assist.service.AssistVoiceInteractionService
-import io.homeassistant.companion.android.assist.service.WakeWordMediator
+import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
 import io.homeassistant.companion.android.common.compose.composable.ButtonVariant
 import io.homeassistant.companion.android.common.compose.composable.HAFilledButton
 import io.homeassistant.companion.android.common.compose.theme.HATheme
@@ -60,7 +60,7 @@ import kotlinx.coroutines.launch
 class DevPlaygroundActivity : AppCompatActivity() {
 
     @Inject
-    lateinit var wakeWordMediator: WakeWordMediator
+    lateinit var wakeWordListeningUseCase: WakeWordListeningUseCase
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,7 +68,7 @@ class DevPlaygroundActivity : AppCompatActivity() {
 
         setContent {
             HATheme {
-                DevPlayGroundScreen(this, wakeWordMediator)
+                DevPlayGroundScreen(this, wakeWordListeningUseCase)
             }
         }
     }
@@ -77,7 +77,7 @@ class DevPlaygroundActivity : AppCompatActivity() {
 private class DummyException : Throwable()
 
 @Composable
-private fun DevPlayGroundScreen(context: Context? = null, wakeWordMediator: WakeWordMediator? = null) {
+private fun DevPlayGroundScreen(context: Context? = null, wakeWordListeningUseCase: WakeWordListeningUseCase? = null) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var showBarcodeScanner by remember { mutableStateOf(false) }
@@ -168,7 +168,7 @@ private fun DevPlayGroundScreen(context: Context? = null, wakeWordMediator: Wake
                             ) == PackageManager.PERMISSION_GRANTED
 
                             if (hasPermission) {
-                                wakeWordMediator?.startListening()
+                                wakeWordListeningUseCase?.startListening()
                                 scope.launch {
                                     snackbarHostState.showSnackbar("Listening for wake word")
                                 }
@@ -183,7 +183,7 @@ private fun DevPlayGroundScreen(context: Context? = null, wakeWordMediator: Wake
                 HAFilledButton(
                     text = "Stop Wake Word Detection",
                     onClick = {
-                        wakeWordMediator?.stopListening()
+                        wakeWordListeningUseCase?.stopListening()
                         scope.launch {
                             snackbarHostState.showSnackbar("Stopped listening")
                         }

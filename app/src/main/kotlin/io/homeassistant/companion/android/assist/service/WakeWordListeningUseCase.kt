@@ -31,7 +31,7 @@ sealed interface WakeWordCommand {
  * detection nobody collects.
  */
 @Singleton
-class WakeWordMediator @Inject constructor() {
+class WakeWordListeningUseCase @Inject constructor() {
 
     private val _commands = MutableSharedFlow<WakeWordCommand>(
         extraBufferCapacity = COMMAND_BUFFER,

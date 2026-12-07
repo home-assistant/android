@@ -5,16 +5,16 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
-class WakeWordMediatorTest {
+class WakeWordListeningUseCaseTest {
 
-    private val mediator = WakeWordMediator()
+    private val useCase = WakeWordListeningUseCase()
 
     @Test
     fun `Given collector when commands sent then receive them in order`() = runTest {
-        mediator.commands.test {
-            mediator.resumeListening()
-            mediator.stopListening()
-            mediator.startListening()
+        useCase.commands.test {
+            useCase.resumeListening()
+            useCase.stopListening()
+            useCase.startListening()
 
             assertEquals(WakeWordCommand.Resume, awaitItem())
             assertEquals(WakeWordCommand.Stop, awaitItem())
@@ -24,17 +24,17 @@ class WakeWordMediatorTest {
 
     @Test
     fun `Given no collector when command sent then drop it`() = runTest {
-        mediator.startListening()
+        useCase.startListening()
 
-        mediator.commands.test {
+        useCase.commands.test {
             expectNoEvents()
         }
     }
 
     @Test
     fun `Given collector when wake word detected then emit a detection`() = runTest {
-        mediator.detections.test {
-            mediator.notifyWakeWordDetected()
+        useCase.detections.test {
+            useCase.notifyWakeWordDetected()
 
             awaitItem()
         }
@@ -42,9 +42,9 @@ class WakeWordMediatorTest {
 
     @Test
     fun `Given no collector when wake word detected then drop it`() = runTest {
-        mediator.notifyWakeWordDetected()
+        useCase.notifyWakeWordDetected()
 
-        mediator.detections.test {
+        useCase.detections.test {
             expectNoEvents()
         }
     }

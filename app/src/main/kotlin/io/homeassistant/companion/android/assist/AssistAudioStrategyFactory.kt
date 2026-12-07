@@ -2,7 +2,7 @@ package io.homeassistant.companion.android.assist
 
 import android.content.Context
 import androidx.core.content.getSystemService
-import io.homeassistant.companion.android.assist.service.WakeWordMediator
+import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
 import io.homeassistant.companion.android.assist.wakeword.WakeWordListenerFactory
 import io.homeassistant.companion.android.common.assist.AssistAudioStrategy
 import io.homeassistant.companion.android.common.assist.DefaultAssistAudioStrategy
@@ -19,7 +19,7 @@ class AssistAudioStrategyFactory @Inject constructor(
     private val voiceAudioRecorder: VoiceAudioRecorder,
     private val wakeWordListenerFactory: WakeWordListenerFactory,
     private val assistConfigManager: AssistConfigManager,
-    private val wakeWordMediator: WakeWordMediator,
+    private val wakeWordListeningUseCase: WakeWordListeningUseCase,
 ) {
 
     /**
@@ -28,7 +28,7 @@ class AssistAudioStrategyFactory @Inject constructor(
      * When [wakeWordPhrase] is not null, creates a [WakeWordAssistAudioStrategy] that listens for
      * wake words before starting the Assist pipeline. The strategy's `onListenerStopped` callback
      * automatically resumes the background wake word service via
-     * [WakeWordMediator.resumeListening].
+     * [WakeWordListeningUseCase.resumeListening].
      *
      * When [wakeWordPhrase] is null, creates a [DefaultAssistAudioStrategy] that streams audio
      * directly to the pipeline with audio focus management.
@@ -46,7 +46,7 @@ class AssistAudioStrategyFactory @Inject constructor(
             assistConfigManager = assistConfigManager,
             wakeWordPhrase = wakeWordPhrase,
             audioManager = context.getSystemService(),
-            onListenerStopped = wakeWordMediator::resumeListening,
+            onListenerStopped = wakeWordListeningUseCase::resumeListening,
         )
     } else {
         DefaultAssistAudioStrategy(

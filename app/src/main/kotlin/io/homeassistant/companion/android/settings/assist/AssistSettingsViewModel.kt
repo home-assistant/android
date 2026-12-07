@@ -6,7 +6,7 @@ import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
-import io.homeassistant.companion.android.assist.service.WakeWordMediator
+import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
 import io.homeassistant.companion.android.assist.wakeword.MicroWakeWordModelConfig
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.seconds
@@ -39,7 +39,7 @@ val WAKE_WORD_TEST_DEBOUNCE = 3.seconds
 class AssistSettingsViewModel @Inject internal constructor(
     private val defaultAssistantManager: DefaultAssistantManager,
     private val assistConfigManager: AssistConfigManager,
-    private val wakeWordMediator: WakeWordMediator,
+    private val wakeWordListeningUseCase: WakeWordListeningUseCase,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AssistSettingsUiState())
@@ -49,7 +49,7 @@ class AssistSettingsViewModel @Inject internal constructor(
     init {
         loadState()
         viewModelScope.launch {
-            wakeWordMediator.detections.collect { onWakeWordDetected() }
+            wakeWordListeningUseCase.detections.collect { onWakeWordDetected() }
         }
     }
 

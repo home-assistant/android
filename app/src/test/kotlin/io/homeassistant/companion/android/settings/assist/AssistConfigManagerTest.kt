@@ -1,7 +1,7 @@
 package io.homeassistant.companion.android.settings.assist
 
 import android.content.Context
-import io.homeassistant.companion.android.assist.service.WakeWordMediator
+import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
 import io.homeassistant.companion.android.assist.wakeword.MicroWakeWordModelConfig
 import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.util.FailFast
@@ -29,7 +29,7 @@ class AssistConfigManagerTest {
 
     private val context: Context = mockk(relaxed = true)
     private val prefsRepository: PrefsRepository = mockk(relaxed = true)
-    private val wakeWordMediator: WakeWordMediator = mockk(relaxed = true)
+    private val wakeWordListeningUseCase: WakeWordListeningUseCase = mockk(relaxed = true)
     private lateinit var manager: AssistConfigManagerImpl
 
     @BeforeEach
@@ -38,7 +38,7 @@ class AssistConfigManagerTest {
 
         coEvery { MicroWakeWordModelConfig.loadAvailableModels(any()) } returns microWakeWordModelConfigs
 
-        manager = AssistConfigManagerImpl(context, prefsRepository, wakeWordMediator)
+        manager = AssistConfigManagerImpl(context, prefsRepository, wakeWordListeningUseCase)
     }
 
     @AfterEach
@@ -121,8 +121,8 @@ class AssistConfigManagerTest {
             manager.setWakeWordEnabled(true)
 
             coVerify { prefsRepository.setWakeWordEnabled(true) }
-            coVerify { wakeWordMediator.startListening() }
-            coVerify(exactly = 0) { wakeWordMediator.stopListening() }
+            coVerify { wakeWordListeningUseCase.startListening() }
+            coVerify(exactly = 0) { wakeWordListeningUseCase.stopListening() }
             coVerify(exactly = 0) { prefsRepository.setSelectedWakeWord(any()) }
         }
 
@@ -135,14 +135,14 @@ class AssistConfigManagerTest {
             manager.setWakeWordEnabled(true)
 
             coVerify { prefsRepository.setSelectedWakeWord("Okay Nabu") }
-            coVerify { wakeWordMediator.startListening() }
+            coVerify { wakeWordListeningUseCase.startListening() }
         }
 
         @Test
         fun `Given no model selected and Okay Nabu unavailable when enabling then auto-select first available model`() = runTest {
             val modelsWithoutOkayNabu = microWakeWordModelConfigs.filter { it.wakeWord != "Okay Nabu" }
             coEvery { MicroWakeWordModelConfig.loadAvailableModels(any()) } returns modelsWithoutOkayNabu
-            manager = AssistConfigManagerImpl(context, prefsRepository, wakeWordMediator)
+            manager = AssistConfigManagerImpl(context, prefsRepository, wakeWordListeningUseCase)
 
             coEvery { prefsRepository.setWakeWordEnabled(any()) } just Runs
             coEvery { prefsRepository.getSelectedWakeWord() } returns null
@@ -151,13 +151,13 @@ class AssistConfigManagerTest {
             manager.setWakeWordEnabled(true)
 
             coVerify { prefsRepository.setSelectedWakeWord("Hey Jarvis") }
-            coVerify { wakeWordMediator.startListening() }
+            coVerify { wakeWordListeningUseCase.startListening() }
         }
 
         @Test
         fun `Given no model selected and no models available when enabling then does not start listening`() = runTest {
             coEvery { MicroWakeWordModelConfig.loadAvailableModels(any()) } returns emptyList()
-            manager = AssistConfigManagerImpl(context, prefsRepository, wakeWordMediator)
+            manager = AssistConfigManagerImpl(context, prefsRepository, wakeWordListeningUseCase)
 
             coEvery { prefsRepository.setWakeWordEnabled(any()) } just Runs
             coEvery { prefsRepository.getSelectedWakeWord() } returns null
@@ -169,7 +169,7 @@ class AssistConfigManagerTest {
 
             assertTrue(failFastTriggered)
             coVerify(exactly = 0) { prefsRepository.setSelectedWakeWord(any()) }
-            coVerify(exactly = 0) { wakeWordMediator.startListening() }
+            coVerify(exactly = 0) { wakeWordListeningUseCase.startListening() }
         }
 
         @Test
@@ -179,8 +179,8 @@ class AssistConfigManagerTest {
             manager.setWakeWordEnabled(false)
 
             coVerify { prefsRepository.setWakeWordEnabled(false) }
-            coVerify { wakeWordMediator.stopListening() }
-            coVerify(exactly = 0) { wakeWordMediator.startListening() }
+            coVerify { wakeWordListeningUseCase.stopListening() }
+            coVerify(exactly = 0) { wakeWordListeningUseCase.startListening() }
         }
     }
 
@@ -227,7 +227,7 @@ class AssistConfigManagerTest {
             manager.setSelectedWakeWordModel(microWakeWordModelConfigs[1])
 
             coVerify { prefsRepository.setSelectedWakeWord("Hey Jarvis") }
-            coVerify { wakeWordMediator.startListening() }
+            coVerify { wakeWordListeningUseCase.startListening() }
         }
 
         @Test
@@ -239,7 +239,7 @@ class AssistConfigManagerTest {
             manager.setSelectedWakeWordModel(microWakeWordModelConfigs[1])
 
             coVerify { prefsRepository.setSelectedWakeWord("Hey Jarvis") }
-            coVerify(exactly = 0) { wakeWordMediator.startListening() }
+            coVerify(exactly = 0) { wakeWordListeningUseCase.startListening() }
         }
 
         @Test
@@ -251,7 +251,7 @@ class AssistConfigManagerTest {
             manager.setSelectedWakeWordModel(microWakeWordModelConfigs[0])
 
             coVerify { prefsRepository.setSelectedWakeWord("Okay Nabu") }
-            coVerify(exactly = 0) { wakeWordMediator.startListening() }
+            coVerify(exactly = 0) { wakeWordListeningUseCase.startListening() }
         }
     }
 }
