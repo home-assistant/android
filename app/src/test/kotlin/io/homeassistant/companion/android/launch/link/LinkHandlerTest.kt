@@ -29,7 +29,7 @@ class LinkHandlerTest {
     private val handler = LinkHandlerImpl(serverManager)
 
     /*
-        General section
+    General section
      */
     @Test
     fun `Given unknown URI when invoking handleLink then returns NoDestination`() = runTest {
@@ -84,7 +84,30 @@ class LinkHandlerTest {
     }
 
     /*
-        invite section
+    get-mobile-app section
+     */
+    @Test
+    fun `Given get-mobile-app URI when invoking handleLink then returns OpenApp`() = runTest {
+        val result = handler.handleLink("https://www.home-assistant.io/get-mobile-app/".toUri())
+
+        assertEquals(LinkDestination.OpenApp, result)
+    }
+
+    @Test
+    fun `Given another www URI when invoking handleLink then returns NoDestination`() = runTest {
+        var caughtException: Throwable? = null
+        FailFast.setHandler { exception, _ ->
+            caughtException = exception
+        }
+
+        val result = handler.handleLink("https://www.home-assistant.io/invite/#url=http://homeassistant.local:8123".toUri())
+
+        assertEquals(LinkDestination.NoDestination, result)
+        assertNotNull(caughtException)
+    }
+
+    /*
+    invite section
      */
     @Test
     fun `Given valid invite URI with URL when invoking handleLink then returns Onboarding with provided URL`() = runTest {
@@ -505,7 +528,7 @@ class LinkHandlerTest {
     }
 
     /*
-        ServerPicker section
+    ServerPicker section
      */
     @Test
     fun `Given redirect URI with multiple registered servers when invoking handleLink then returns ServerPicker`() = runTest {

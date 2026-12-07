@@ -115,7 +115,7 @@ private fun PreviewSettingsWearTemplateSingleLegacyTile() {
 @Composable
 private fun PreviewSettingsWearTemplateTileListEmpty() {
     SettingsWearTemplateTileList(
-        templateTiles = mapOf(),
+        templateTiles = emptyMap(),
         onTemplateTileClicked = {},
         onBackClicked = {},
     )

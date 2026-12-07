@@ -30,7 +30,6 @@
     <ID>CyclomaticComplexMethod:CarSensorManager.kt:CarSensorManager$@androidx.annotation.OptIn(androidx.car.app.annotations.ExperimentalCarApi::class) private fun setListener</ID>
     <ID>CyclomaticComplexMethod:DeveloperSettingsPresenterImpl.kt:DeveloperSettingsPresenterImpl$override fun runThreadDebug</ID>
     <ID>CyclomaticComplexMethod:EntityGridVehicleScreen.kt:EntityGridVehicleScreen$private fun createEntityGrid: ItemList.Builder</ID>
-    <ID>CyclomaticComplexMethod:EntityWidget.kt:EntityWidget$private suspend fun resolveTextToShow: ResolvedText</ID>
     <ID>CyclomaticComplexMethod:FrontendBarcodeScannerHandler.kt:private fun BarcodeFormat.toFrontendWireFormat: String</ID>
     <ID>CyclomaticComplexMethod:FrontendGestureManager.kt:FrontendGestureManager$suspend fun handleGesture: GestureResult</ID>
     <ID>CyclomaticComplexMethod:FrontendMessageHandler.kt:FrontendMessageHandler$private suspend fun handleMessage: FrontendHandlerEvent</ID>
@@ -70,7 +69,6 @@
     <ID>EmptyFunctionBlock:ThreadManagerImpl.kt:ThreadManagerImpl${}</ID>
     <ID>FunctionOnlyReturningConstant:ApplicationModule.kt:ApplicationModule$@Provides @Singleton @PushWebsocketSupport fun providesPushWebsocketSupport: Boolean</ID>
     <ID>FunctionOnlyReturningConstant:SettingsWearDetection.kt:SettingsWearDetection$@Suppress("RedundantSuspendModifier") suspend fun hasAnyNodes: Boolean</ID>
-    <ID>ImplicitDefaultLocale:ContextExtensions.kt:String.format("#%06X", 0xFFFFFF and color)</ID>
     <ID>InjectDispatcher:AndroidAutoFavoritesView.kt:IO</ID>
     <ID>InjectDispatcher:BaseGlanceEntityWidgetReceiver.kt:Default</ID>
     <ID>InjectDispatcher:BaseWidgetProvider.kt:BaseWidgetProvider.Companion$Default</ID>
@@ -345,6 +343,13 @@
     <ID>ReturnCount:WidgetDynamicFieldAdapter.kt:WidgetDynamicFieldAdapter$private fun String.toJsonType: Any?</ID>
     <ID>SpreadOperator:FrontendEvent.kt:FrontendEvent.ShowSnackbar$(messageResId, *formatArgs.toTypedArray())</ID>
     <ID>SpreadOperator:SensorDetailViewModel.kt:SensorDetailViewModel$(stringId, *convertRawVarsToStringVars(rawVars))</ID>
+    <ID>StringShouldBeRawString:HtmlText.kt:"(\r\n|\r|\n)|(\\\\r\\\\n|\\\\r|\\\\n)"</ID>
+    <ID>StringShouldBeRawString:MessagingManager.kt:MessagingManager$"Remove group notification with tag \"$previousGroup\" and id \"$previousGroupId\""</ID>
+    <ID>StringShouldBeRawString:MessagingManager.kt:MessagingManager$"Show group notification with tag \"$group\" and id \"$groupId\""</ID>
+    <ID>StringShouldBeRawString:MessagingManager.kt:MessagingManager$"Show notification with tag \"$tag\" and id \"$messageId\""</ID>
+    <ID>StringShouldBeRawString:PreviewData.kt:"{\"message\":\"test\"}"</ID>
+    <ID>StringShouldBeRawString:SensorDetailViewModel.kt:SensorDetailViewModel$"Convert raw var \"$rawVar\" to string var \"$stringVar\""</ID>
+    <ID>StringShouldBeRawString:SettingsFragment.kt:SettingsFragment$it.summary = "\n${getString( commonR.string.successful, )}: ${rateLimits.successful} ${getString( commonR.string.errors, )}: ${rateLimits.errors}" + "\n\n${getString( commonR.string.remaining, )}/${getString(commonR.string.maximum)}: ${rateLimits.remaining}/${rateLimits.maximum}" + "\n\n${getString(commonR.string.resets_at)}: $formattedDate"</ID>
     <ID>SuspendFunWithFlowReturnType:SettingsPresenter.kt:SettingsPresenter$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:SettingsPresenterImpl.kt:SettingsPresenterImpl$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:WakeWordAssistAudioStrategy.kt:WakeWordAssistAudioStrategy$suspend</ID>
@@ -454,10 +459,6 @@
     <ID>UnusedParameter:LocationSensorManager.kt:LocationSensorManager.Companion$updateInterval: Int</ID>
     <ID>UnusedParameter:QuestSensorManager.kt:QuestSensorManager$applicationContext: Context</ID>
     <ID>UnusedParameter:SettingsWearDetection.kt:SettingsWearDetection$context: Context</ID>
-    <ID>UnusedPrivateProperty:HomeAssistantSearcher.kt:HomeAssistantSearcherImpl$private val nsdManager: NsdManager</ID>
-    <ID>UnusedPrivateProperty:HomeAssistantSearcher.kt:HomeAssistantSearcherImpl$private val wifiManager: WifiManager?</ID>
-    <ID>UnusedPrivateProperty:LaunchViewModel.kt:LaunchViewModel$private val prefsRepository: PrefsRepository</ID>
-    <ID>UnusedPrivateProperty:SensorDetailViewModel.kt:SensorDetailViewModel$private val managers: Set&lt;@JvmSuppressWildcards SensorManager&gt;</ID>
     <ID>UnusedPrivateProperty:SettingsPresenterImpl.kt:SettingsPresenterImpl$private val settingsDao: SettingsDao</ID>
     <ID>UseOrEmpty:AssistViewModel.kt:AssistViewModel$server?.friendlyName ?: ""</ID>
     <ID>UseOrEmpty:AssistViewModel.kt:AssistViewModel$serverManager.getServer(selectedServerId)?.friendlyName ?: ""</ID>
@@ -468,7 +469,6 @@
     <ID>UseOrEmpty:CarSensorManager.kt:CarSensorManager$carSensorsList.firstOrNull { it.sensor.id == sensorId }?.let { if (isAutomotive) { it.automotivePermissions.toTypedArray() } else { it.autoPermissions.toTypedArray() } } ?: emptyArray()</ID>
     <ID>UseOrEmpty:ClimateControl.kt:ClimateControl$controls?.temperatureUnit ?: ""</ID>
     <ID>UseOrEmpty:ClimateControl.kt:ClimateControl$temperatureControlModes.entries.find { it.value == action.newMode }?.key ?: ""</ID>
-    <ID>UseOrEmpty:EntityWidget.kt:EntityWidget$entity.attributes as? Map&lt;*, *&gt; ?: mapOf&lt;String, String&gt;()</ID>
     <ID>UseOrEmpty:ExposedDropdownMenu.kt:currentIndex?.let { keys[it] } ?: ""</ID>
     <ID>UseOrEmpty:ExternalUrlInputView.kt:urlInput ?: ""</ID>
     <ID>UseOrEmpty:GesturesListView.kt:action?.let { stringResource(it.description) } ?: ""</ID>

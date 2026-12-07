@@ -2,6 +2,7 @@ package io.homeassistant.companion.android.assist.wakeword
 
 import android.content.Context
 import io.homeassistant.companion.android.common.util.VoiceAudioRecorder
+import io.homeassistant.companion.android.common.util.VoiceRecordingException
 import io.homeassistant.companion.android.microwakeword.MicroWakeWord
 import io.homeassistant.companion.android.util.microWakeWordModelConfigs
 import io.mockk.coEvery
@@ -11,6 +12,7 @@ import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -38,7 +40,7 @@ class WakeWordListenerTest {
         microWakeWord = mockk(relaxed = true)
         audioFlow = MutableSharedFlow()
         voiceAudioRecorder = mockk {
-            coEvery { audioData() } returns audioFlow
+            coEvery { audioData } returns audioFlow
         }
     }
 
@@ -116,6 +118,39 @@ class WakeWordListenerTest {
             runCurrent()
 
             assertEquals(2, factoryCallCount, "Factory should be called again for second start")
+        }
+
+        @Test
+        fun `Given listener not started then it is not listening`() = runTest {
+            val listener = createListener()
+
+            assertFalse(listener.isListening)
+        }
+
+        @Test
+        fun `Given start called then it is listening until stop is called`() = runTest {
+            val listener = createListener()
+
+            listener.start(backgroundScope, testModelConfig, testScheduler)
+            runCurrent()
+            assertTrue(listener.isListening)
+
+            listener.stop()
+            runCurrent()
+            assertFalse(listener.isListening)
+        }
+
+        @Test
+        fun `Given recording fails then it is not listening anymore and the listener is stopped`() = runTest {
+            coEvery { voiceAudioRecorder.audioData } returns flow { throw VoiceRecordingException("No microphone") }
+            var stopped = false
+            val listener = createListener(onListenerStopped = { stopped = true })
+
+            listener.start(backgroundScope, testModelConfig, testScheduler)
+            runCurrent()
+
+            assertFalse(listener.isListening)
+            assertTrue(stopped)
         }
     }
 

@@ -105,6 +105,8 @@ fun initCrashReporting(context: Context, enabled: Boolean) {
  * screenshot: io.sentry.android.core.SentryScreenshotOptions@cc10467
  * startupCrashDurationThresholdMillis: 2000
  * startupCrashFlushTimeoutMillis: 5000
+ * tombstoneMergeTimeThresholdMillis: 5000
+ * webViewTracing: io.sentry.android.core.SentryWebViewTracingOptions@2a9b23d
  */
 private fun SentryOptions.logObjectDetails() {
     if (!BuildConfig.DEBUG) return

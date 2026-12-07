@@ -860,7 +860,7 @@
     <string name="shortcut_tiles">Shortcuts tiles</string>
     <string name="shortcuts_tile_n">Shortcuts tile #%d</string>
     <string name="shortcuts_tile_select">Select shortcuts tile to manage</string>
-    <string name="shortcuts_tile_description">Select up to 7 entities</string>
+    <string name="shortcuts_tile_description">Select up to 14 entities</string>
     <string name="shortcuts_tile_empty">Choose entities in settings</string>
     <string name="shortcuts_tile_text_setting">Show names on tile</string>
     <string name="shortcuts_tile_log_in">Log in to add your first shortcut</string>
@@ -1088,6 +1088,7 @@
     <string name="widget_todo_label">To-do list</string>
     <string name="widget_todo_empty">You have no to-do items!</string>
     <string name="widget_todo_show_completed">Show completed items</string>
+    <string name="widget_todo_show_due_date">Show due dates</string>
     <string name="widget_todo_preview_list_name">Shopping list</string>
     <string name="widget_todo_preview_item_first">Eggs</string>
     <string name="widget_todo_preview_item_second">Milk</string>
@@ -1561,6 +1562,8 @@
     <string name="notification_permission_dialog_allow">Allow notifications</string>
     <string name="notification_permission_dialog_deny">Do not allow</string>
     <string name="connection_check_title">Connectivity checks</string>
+    <string name="connection_check_run_again">Run checks again</string>
+    <string name="connection_check_all_passed">Your server is reachable from this device. The error above occurred while loading Home Assistant itself.</string>
     <string name="connection_check_dns">DNS resolution</string>
     <string name="connection_check_port">Port reachability</string>
     <string name="connection_check_tls">TLS certificate</string>

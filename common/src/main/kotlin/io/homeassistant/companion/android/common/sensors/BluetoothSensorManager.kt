@@ -348,7 +348,7 @@ class BluetoothSensorManager @Inject constructor(
             bluetoothState,
             isBtOn(),
             icon,
-            mapOf(),
+            emptyMap(),
         )
     }
 

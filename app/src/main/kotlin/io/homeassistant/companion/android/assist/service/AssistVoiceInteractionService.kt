@@ -6,21 +6,17 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.service.voice.VoiceInteractionService
-import androidx.annotation.RequiresPermission
 import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.AndroidEntryPoint
-import io.homeassistant.companion.android.assist.service.AssistVoiceInteractionService.Companion.isActiveService
 import io.homeassistant.companion.android.assist.wakeword.MicroWakeWordModelConfig
 import io.homeassistant.companion.android.assist.wakeword.WakeWordListener
 import io.homeassistant.companion.android.assist.wakeword.WakeWordListenerFactory
@@ -33,9 +29,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
@@ -59,6 +53,9 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
     @Inject
     lateinit var wakeWordListenerFactory: WakeWordListenerFactory
 
+    @Inject
+    lateinit var wakeWordListeningUseCase: WakeWordListeningUseCase
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val wakeWordListener: WakeWordListener by lazy {
         wakeWordListenerFactory.create(
@@ -72,76 +69,54 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
     /** One-way latch set once the service has begun tearing down (via [onShutdown] or [onDestroy]). */
     private var isTornDown = false
 
-    /** Non-null only while the receiver is registered (between [onReady] and [onShutdown]). */
-    private var actionReceiver: BroadcastReceiver? = null
-
     override fun onReady() {
         super.onReady()
         if (isTornDown) {
             // The system can deliver onReady even after onShutdown/onDestroy while it is winding the
-            // service down. Registering a receiver on the dying context would later crash in
-            // onShutdown, so ignore this spurious signal
+            // service down, so ignore this spurious signal
             Timber.w("Ignoring onReady delivered after shutdown")
             return
         }
         isServiceReady = true
         Timber.d("VoiceInteractionService is ready")
-        actionReceiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
-                handleAction(intent.action)
-            }
-        }
-        ContextCompat.registerReceiver(
-            this,
-            actionReceiver,
-            IntentFilter().apply {
-                addAction(ACTION_START_LISTENING)
-                addAction(ACTION_STOP_LISTENING)
-                addAction(ACTION_RESUME_LISTENING)
-            },
-            ContextCompat.RECEIVER_NOT_EXPORTED,
-        )
+        // Commands run one at a time, in the order they were sent, starting with the initial one
         serviceScope.launch {
-            if (assistConfigManager.isWakeWordEnabled()) {
-                Timber.d("Wake word detection is enabled, starting listener")
-                startListening()
-            } else {
-                Timber.d("Wake word detection is disabled")
-            }
+            wakeWordListeningUseCase.commands
+                .onSubscription {
+                    if (assistConfigManager.isWakeWordEnabled()) {
+                        Timber.d("Wake word detection is enabled, starting listener")
+                        emit(WakeWordCommand.Start)
+                    } else {
+                        Timber.d("Wake word detection is disabled")
+                    }
+                }
+                .collect { handleCommand(it) }
         }
     }
 
     override fun onShutdown() {
         super.onShutdown()
-        isTornDown = true
-        isServiceReady = false
         Timber.d("VoiceInteractionService is shutting down")
-        actionReceiver?.let { receiver ->
-            actionReceiver = null
-            try {
-                unregisterReceiver(receiver)
-            } catch (e: IllegalArgumentException) {
-                // On some devices the framework tears down the receiver registration before
-                // onShutdown() runs while the service instance (and this field) survives. There is
-                // no API to query whether a receiver is still registered, so swallowing this is the
-                // documented way to handle the resulting "Receiver not registered" error
-                Timber.w(e, "Action receiver was already unregistered")
-            }
-        }
-        // Don't use stopListening() as it launches a coroutine that may not complete before cancel
-        serviceScope.cancel()
+        tearDown()
     }
 
     override fun onDestroy() {
-        // onShutdown is not guaranteed to run before onDestroy, so latch teardown here too to keep
-        // a late onReady from re-initializing an already-destroyed instance
-        isTornDown = true
+        // onShutdown is not guaranteed to run before onDestroy, so tear down here too to keep a
+        // late onReady or command from reaching an already-destroyed instance
+        tearDown()
         super.onDestroy()
     }
 
+    private fun tearDown() {
+        isTornDown = true
+        isServiceReady = false
+        // Don't send a stop command as it is handled in a coroutine that may not complete before cancel
+        serviceScope.cancel()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Fallback for commands delivered via startService() when the service is already running
-        handleAction(intent?.action)
+        // The stop action of the listening notification
+        if (intent?.action == ACTION_STOP_LISTENING) wakeWordListeningUseCase.stopListening()
         return super.onStartCommand(intent, flags, startId)
     }
 
@@ -150,11 +125,11 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
         launchAssist()
     }
 
-    private fun handleAction(action: String?) {
-        when (action) {
-            ACTION_START_LISTENING -> startListening()
-            ACTION_STOP_LISTENING -> stopListening()
-            ACTION_RESUME_LISTENING -> resumeListening()
+    private suspend fun handleCommand(command: WakeWordCommand) {
+        when (command) {
+            WakeWordCommand.Start -> startListening()
+            WakeWordCommand.Stop -> wakeWordListener.stop()
+            WakeWordCommand.Resume -> resumeListening()
         }
     }
 
@@ -168,18 +143,21 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
      *
      * Requires RECORD_AUDIO permission to be granted.
      */
-    @SuppressLint("MissingPermission")
-    private fun startListening() {
+    private suspend fun startListening() {
         if (!hasRecordAudioPermission()) {
             Timber.w("RECORD_AUDIO permission not granted, cannot start listening")
             return
         }
 
-        serviceScope.launch {
-            wakeWordListener.stop()
-            val model = loadWakeWordModel()
-            wakeWordListener.start(this, model)
-        }
+        restartListener()
+    }
+
+    /** Stops the current detection, if any, and starts a new one with the currently selected model. */
+    @SuppressLint("MissingPermission")
+    private suspend fun restartListener() {
+        wakeWordListener.stop()
+        val model = loadWakeWordModel()
+        wakeWordListener.start(serviceScope, model)
     }
 
     private suspend fun loadWakeWordModel(): MicroWakeWordModelConfig {
@@ -209,29 +187,20 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
     }
 
     /**
-     * Stop listening for wake word.
-     */
-    private fun stopListening() {
-        serviceScope.launch {
-            wakeWordListener.stop()
-        }
-    }
-
-    /**
      * Resume wake word listening if it is still enabled in settings.
+     *
+     * Closing the Assist screen asks to resume from several places, so the listener is only
+     * restarted when it is not already running instead of once per request.
      */
-    private fun resumeListening() {
-        serviceScope.launch {
-            if (assistConfigManager.isWakeWordEnabled()) {
-                startListening()
-            }
+    private suspend fun resumeListening() {
+        val canListen = assistConfigManager.isWakeWordEnabled() && hasRecordAudioPermission()
+        if (canListen && !wakeWordListener.isListening) {
+            restartListener()
         }
     }
 
     private fun onWakeWordDetected(model: MicroWakeWordModelConfig) {
-        sendBroadcast(
-            Intent(ACTION_WAKE_WORD_DETECTED).setPackage(packageName),
-        )
+        wakeWordListeningUseCase.notifyWakeWordDetected()
 
         Timber.i("Wake word '${model.wakeWord}' detected, launching Assist")
 
@@ -322,18 +291,10 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
         private const val NOTIFICATION_ID = 9001
 
         @VisibleForTesting
-        const val ACTION_START_LISTENING = "io.homeassistant.companion.android.START_LISTENING"
-
-        @VisibleForTesting
         const val ACTION_STOP_LISTENING = "io.homeassistant.companion.android.STOP_LISTENING"
-
-        @VisibleForTesting
-        const val ACTION_RESUME_LISTENING = "io.homeassistant.companion.android.RESUME_LISTENING"
 
         /** Bundle key for passing the detected wake word phrase to the session. */
         const val EXTRA_WAKE_WORD = "wake_word"
-
-        private const val ACTION_WAKE_WORD_DETECTED = "io.homeassistant.companion.android.WAKE_WORD_DETECTED"
 
         /**
          * Check if this VoiceInteractionService is currently the active system assistant.
@@ -344,80 +305,6 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
                 AssistVoiceInteractionService::class.java,
             )
             return isActiveService(context, componentName)
-        }
-
-        /**
-         * Start listening for wake words.
-         *
-         * Sends a package-scoped broadcast to the service to begin wake word detection.
-         * If already listening, the current listener is stopped and restarted with the
-         * currently selected wake word model. Call this method after changing the wake word
-         * selection to apply the new model.
-         *
-         * Requires [Manifest.permission.RECORD_AUDIO] permission to access the microphone.
-         */
-        @RequiresPermission(Manifest.permission.RECORD_AUDIO)
-        fun startListening(context: Context) {
-            broadcastAction(context, ACTION_START_LISTENING)
-        }
-
-        /**
-         * Stop listening for wake word.
-         */
-        fun stopListening(context: Context) {
-            broadcastAction(context, ACTION_STOP_LISTENING)
-        }
-
-        /**
-         * Resume wake word listening if it is still enabled in settings.
-         */
-        fun resumeListening(context: Context) {
-            broadcastAction(context, ACTION_RESUME_LISTENING)
-        }
-
-        /**
-         * Sends a package-scoped broadcast to communicate with the service.
-         *
-         * Unlike [Context.startService], broadcasts are not subject to background
-         * execution restrictions on Android 8+, making them safe to send from anywhere
-         * including FCM/WebSocket callbacks and [android.app.Activity.onDestroy].
-         *
-         * Note: The broadcast is only delivered to [AssistVoiceInteractionService] while it is
-         * running and its internal broadcast receiver is registered (after the service is ready).
-         * If the service is not running or not yet ready when this is called, the broadcast will
-         * be silently dropped. Callers that require guaranteed delivery should ensure the service
-         * is active before invoking this method using [isActiveService].
-         */
-        private fun broadcastAction(context: Context, action: String) {
-            context.sendBroadcast(
-                Intent(action).setPackage(context.packageName),
-            )
-        }
-
-        /**
-         * Returns a [Flow] that emits each time a wake word is detected by the service.
-         *
-         * Internally registers a package-scoped [BroadcastReceiver] for the detection
-         * broadcast and unregisters it when the flow collection is cancelled.
-         */
-        @SuppressLint("WrongConstant")
-        fun wakeWordDetections(context: Context): Flow<Unit> = callbackFlow {
-            val receiver = object : BroadcastReceiver() {
-                override fun onReceive(ctx: Context, intent: Intent) {
-                    trySend(Unit)
-                }
-            }
-
-            ContextCompat.registerReceiver(
-                context,
-                receiver,
-                IntentFilter(ACTION_WAKE_WORD_DETECTED),
-                ContextCompat.RECEIVER_NOT_EXPORTED,
-            )
-
-            awaitClose {
-                context.unregisterReceiver(receiver)
-            }
         }
     }
 }
