@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -131,7 +133,11 @@ private fun ChecksHeader(enabled: Boolean, onRetryConnectivityCheck: () -> Unit)
             },
             contentDescription = stringResource(commonR.string.connection_check_run_again),
             enabled = enabled,
-            modifier = Modifier.rotate(rotation.value),
+            modifier = Modifier
+                // Let the tap target overflow vertically so it does not add space around the title
+                .height(HADimens.SPACE6)
+                .wrapContentHeight(unbounded = true)
+                .rotate(rotation.value),
         )
     }
 }
