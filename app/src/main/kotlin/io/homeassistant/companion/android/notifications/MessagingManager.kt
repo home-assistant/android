@@ -35,7 +35,6 @@ import android.widget.Toast
 import androidx.annotation.ColorInt
 import androidx.annotation.ColorRes
 import androidx.annotation.RequiresApi
-import androidx.biometric.BiometricManager
 import androidx.car.app.notification.CarAppExtender
 import androidx.car.app.notification.CarNotificationManager
 import androidx.car.app.notification.CarPendingIntent
@@ -2390,10 +2389,7 @@ class MessagingManager @Inject constructor(
         val appLockTimeoutValue = data[APP_LOCK_TIMEOUT]?.toIntOrNull()
         val homeBypassEnableValue = data[HOME_BYPASS_ENABLED]?.lowercase()?.toBooleanStrictOrNull()
 
-        val canAuth = (
-            BiometricManager.from(context).canAuthenticate(Authenticator.AUTH_TYPES) ==
-                BiometricManager.BIOMETRIC_SUCCESS
-            )
+        val canAuth = Authenticator.canAuthenticate(context)
         val serverId = data[THIS_SERVER_ID]!!.toInt()
         if (canAuth) {
             if (appLockEnableValue != null) {

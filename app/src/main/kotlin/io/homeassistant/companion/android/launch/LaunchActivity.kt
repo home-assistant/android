@@ -28,7 +28,6 @@ import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowInsetsCompat.Type.systemBars
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavController
@@ -37,8 +36,8 @@ import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.withCreationCallback
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
-import io.homeassistant.companion.android.authenticator.Authenticator
 import io.homeassistant.companion.android.authenticator.Authenticator.Companion.AuthenticationResult
+import io.homeassistant.companion.android.authenticator.rememberAuthenticator
 import io.homeassistant.companion.android.changelog.navigation.ChangelogAutoShowEffect
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.compose.theme.HATheme
@@ -297,15 +296,13 @@ class LaunchActivity : AppCompatActivity() {
  */
 @Composable
 private fun AppLockEffect(isAppLocked: Boolean, onAuthSucceeded: () -> Unit) {
-    val activity = LocalActivity.current as? FragmentActivity ?: return
+    val activity = LocalActivity.current ?: return
     val biometricTitle = stringResource(commonR.string.biometric_title)
-    val authenticator = remember {
-        Authenticator(activity) { result ->
-            when (result) {
-                AuthenticationResult.ERROR, AuthenticationResult.CANCELED -> activity.finishAffinity()
-                AuthenticationResult.SUCCESS -> onAuthSucceeded()
-                AuthenticationResult.FAILED -> Unit
-            }
+    val authenticator = rememberAuthenticator { result ->
+        when (result) {
+            AuthenticationResult.ERROR, AuthenticationResult.CANCELED -> activity.finishAffinity()
+            AuthenticationResult.SUCCESS -> onAuthSucceeded()
+            AuthenticationResult.FAILED -> Unit
         }
     }
 
