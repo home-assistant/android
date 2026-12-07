@@ -289,9 +289,8 @@ class LaunchActivity : AppCompatActivity() {
         viewModel.onAppPaused()
     }
 
-    // While covered, keys that act on the content are consumed. System keys such as Back, volume and media keep
-    // their normal handling.
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        // While covered, consume events for non-system keys so it doesn't reach the content
         viewModel.appLockState.value.isCovered && !event.isSystem || super.dispatchKeyEvent(event)
 
     // The overlay only takes touches once it is composed, a frame after the content got covered

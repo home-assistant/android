@@ -235,7 +235,7 @@ class LaunchActivityTest {
     }
 
     @Test
-    fun `Given the content covered when keys are pressed then none reaches it until unlocked`() {
+    fun `Given the content covered when keys are pressed then none reach it until unlocked`() {
         launchLocked { activity ->
             val target = RecordingTarget(activity)
 
