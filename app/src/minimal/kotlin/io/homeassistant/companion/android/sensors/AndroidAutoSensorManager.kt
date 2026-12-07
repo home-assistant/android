@@ -20,7 +20,7 @@ class AndroidAutoSensorManager @Inject constructor(
         get() = commonR.string.sensor_name_android_auto
 
     override suspend fun getAvailableSensors(): List<SensorManager.BasicSensor> {
-        return listOf()
+        return emptyList()
     }
 
     override fun requiredPermissions(sensorId: String): Array<String> {

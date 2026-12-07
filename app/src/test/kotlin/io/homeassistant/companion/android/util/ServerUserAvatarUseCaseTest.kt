@@ -11,8 +11,10 @@ import coil3.request.allowHardware
 import io.homeassistant.companion.android.common.data.authentication.AuthenticationRepository
 import io.homeassistant.companion.android.common.data.authentication.AuthorizationException
 import io.homeassistant.companion.android.common.data.integration.Entity
+import io.homeassistant.companion.android.common.data.integration.EntityFilter
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.servers.ServerUpdater
 import io.homeassistant.companion.android.common.data.servers.UrlState
 import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.server.ServerConnectionInfo
@@ -42,6 +44,7 @@ class ServerUserAvatarUseCaseTest {
     // so a relaxed mock is enough and we avoid needing Robolectric.
     private val imageLoader: ImageLoader = mockk()
     private val serverManager: ServerManager = mockk()
+    private val personFilter = EntityFilter(domains = setOf("person"))
 
     private val useCase = ServerUserAvatarUseCase(
         context = mockk(relaxed = true),
@@ -77,9 +80,9 @@ class ServerUserAvatarUseCaseTest {
     /** Stubs [serverManager] so the user on [serverId] resolves to a person with [picture]. */
     private fun givenServerWithPersonPicture(serverId: Int, picture: String, previousPicture: String? = null) {
         coEvery { serverManager.getServer(serverId) } returns server(id = serverId, userId = "uid-$serverId", userPicturePath = previousPicture)
-        coEvery { serverManager.updateServer(any()) } just Runs
+        coEvery { serverManager.updateServer(any(), any()) } just Runs
         coEvery { serverManager.integrationRepository(serverId) } returns mockk<IntegrationRepository> {
-            coEvery { getEntities() } returns listOf(personEntity(userId = "uid-$serverId", picture = picture))
+            coEvery { getEntities(personFilter) } returns listOf(personEntity(userId = "uid-$serverId", picture = picture))
         }
         coEvery { serverManager.authenticationRepository(serverId) } returns mockk {
             coEvery { buildBearerToken() } returns "Bearer token"
@@ -106,15 +109,16 @@ class ServerUserAvatarUseCaseTest {
 
     @Test
     fun `Given no person entity matches the user when getUserAvatar then stores and returns null`() = runTest {
-        coEvery { serverManager.getServer(1) } returns server(id = 1, userId = "uid-1", userPicturePath = null)
+        val server = server(id = 1, userId = "uid-1", userPicturePath = "/previous.jpeg")
+        coEvery { serverManager.getServer(1) } returns server
         coEvery { serverManager.integrationRepository(1) } returns mockk<IntegrationRepository> {
-            coEvery { getEntities() } returns listOf(personEntity(userId = "someone-else", picture = "/picture.png"))
+            coEvery { getEntities(personFilter) } returns emptyList()
         }
-        val serverSlot = slot<Server>()
-        coEvery { serverManager.updateServer(capture(serverSlot)) } just Runs
+        val update = slot<ServerUpdater.() -> Unit>()
+        coEvery { serverManager.updateServer(1, capture(update)) } just Runs
 
         assertNull(useCase.getUserAvatar(1))
-        assertNull(serverSlot.captured.user.picturePath)
+        assertNull(ServerUpdater(server).apply(update.captured).user.picturePath)
     }
 
     @Test
@@ -122,13 +126,14 @@ class ServerUserAvatarUseCaseTest {
         val picturePath = "http://homeassistant.local:8123/api/image/serve/abc"
         givenServerWithPersonPicture(serverId = 1, picture = picturePath)
 
-        val serverSlot = slot<Server>()
-        coEvery { serverManager.updateServer(capture(serverSlot)) } just Runs
+        val update = slot<ServerUpdater.() -> Unit>()
+        coEvery { serverManager.updateServer(1, capture(update)) } just Runs
         coEvery { imageLoader.execute(any()) } returns imageResult()
 
         useCase.getUserAvatar(1)
 
-        assertEquals(picturePath, serverSlot.captured.user.picturePath)
+        val updater = ServerUpdater(server(id = 1, userId = "uid-1", userPicturePath = null)).apply(update.captured)
+        assertEquals(picturePath, updater.user.picturePath)
         coVerify { imageLoader.execute(any()) }
     }
 
@@ -139,14 +144,14 @@ class ServerUserAvatarUseCaseTest {
 
         // Entities don't load, so nothing to load picture from
         coEvery { serverManager.integrationRepository(1) } returns mockk {
-            coEvery { getEntities() } returns emptyList()
+            coEvery { getEntities(personFilter) } returns null
         }
         val imageRequestSlot = slot<ImageRequest>()
         coEvery { imageLoader.execute(capture(imageRequestSlot)) } returns imageResult()
 
         useCase.getUserAvatar(1)
 
-        coVerify(exactly = 0) { serverManager.updateServer(any()) }
+        coVerify(exactly = 0) { serverManager.updateServer(any(), any()) }
         assertNotNull(imageRequestSlot.captured)
         assertEquals(storedPicture, imageRequestSlot.captured.data.toString())
     }
@@ -197,7 +202,7 @@ class ServerUserAvatarUseCaseTest {
         val picture = "http://homeassistant.local:8123/api/image/serve/abc"
         givenServerWithPersonPicture(serverId = 1, picture = picture, previousPicture = picture)
         coEvery { serverManager.integrationRepository(1) } returns mockk {
-            coEvery { getEntities() } returns emptyList()
+            coEvery { getEntities(personFilter) } returns null
         }
         coEvery { serverManager.connectionStateProvider(1) } returns mockk {
             coEvery { canSafelySendCredentials(any()) } returns false
@@ -208,7 +213,7 @@ class ServerUserAvatarUseCaseTest {
         every { imageLoader.diskCache } returns null
 
         assertNull(useCase.getUserAvatar(1))
-        coVerify(exactly = 0) { serverManager.updateServer(any()) }
+        coVerify(exactly = 0) { serverManager.updateServer(any(), any()) }
         coVerify(exactly = 0) { imageLoader.execute(any()) }
         verify { memoryCache.get(MemoryCache.Key(avatarCacheKey(serverId = 1, picturePath = picture))) }
     }
@@ -227,7 +232,7 @@ class ServerUserAvatarUseCaseTest {
         givenServerWithPersonPicture(serverId = 1, picture = picture, previousPicture = picture)
         // No entities or base URL available, so the avatar can only come from the cache.
         coEvery { serverManager.integrationRepository(1) } returns mockk {
-            coEvery { getEntities() } returns emptyList()
+            coEvery { getEntities(personFilter) } returns null
         }
         coEvery { serverManager.connectionStateProvider(1) } returns mockk {
             every { urlFlow() } returns flowOf(UrlState.HasUrl(null))
@@ -238,7 +243,7 @@ class ServerUserAvatarUseCaseTest {
         every { imageLoader.diskCache } returns null
 
         assertNull(useCase.getUserAvatar(1))
-        coVerify(exactly = 0) { serverManager.updateServer(any()) }
+        coVerify(exactly = 0) { serverManager.updateServer(any(), any()) }
         verify { memoryCache.get(MemoryCache.Key(avatarCacheKey(serverId = 1, picturePath = picture))) }
         coVerify(exactly = 0) { imageLoader.execute(any()) }
     }
@@ -249,7 +254,7 @@ class ServerUserAvatarUseCaseTest {
         givenServerWithPersonPicture(serverId = 1, picture = picture, previousPicture = picture)
         // No entities or base URL available, so the avatar can only come from the cache.
         coEvery { serverManager.integrationRepository(1) } returns mockk {
-            coEvery { getEntities() } returns emptyList()
+            coEvery { getEntities(personFilter) } returns null
         }
         coEvery { serverManager.connectionStateProvider(1) } returns mockk {
             every { urlFlow() } returns flowOf(UrlState.HasUrl(null))
@@ -262,7 +267,7 @@ class ServerUserAvatarUseCaseTest {
         every { imageLoader.diskCache } returns diskCache
 
         assertNull(useCase.getUserAvatar(1))
-        coVerify(exactly = 0) { serverManager.updateServer(any()) }
+        coVerify(exactly = 0) { serverManager.updateServer(any(), any()) }
         verify { diskCache.openSnapshot(avatarCacheKey(serverId = 1, picturePath = picture)) }
     }
 
@@ -276,7 +281,7 @@ class ServerUserAvatarUseCaseTest {
             coEvery { canSafelySendCredentials(any()) } returns true
         }
         coEvery { serverManager.integrationRepository(1) } returns mockk {
-            coEvery { getEntities() } returns emptyList()
+            coEvery { getEntities(personFilter) } returns null
         }
         val authRepo = mockk<AuthenticationRepository> {
             coEvery { buildBearerToken() } throws AuthorizationException()
@@ -288,7 +293,7 @@ class ServerUserAvatarUseCaseTest {
         every { imageLoader.diskCache } returns null
 
         assertNull(useCase.getUserAvatar(1))
-        coVerify(exactly = 0) { serverManager.updateServer(any()) }
+        coVerify(exactly = 0) { serverManager.updateServer(any(), any()) }
         coVerify { authRepo.buildBearerToken() }
         verify { memoryCache.get(MemoryCache.Key(avatarCacheKey(serverId = 1, picturePath = picture))) }
         coVerify(exactly = 0) { imageLoader.execute(any()) }

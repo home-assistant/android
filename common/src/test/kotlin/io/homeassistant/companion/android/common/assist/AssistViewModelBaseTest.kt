@@ -2,6 +2,7 @@ package io.homeassistant.companion.android.common.assist
 
 import android.app.Application
 import android.content.pm.PackageManager
+import io.homeassistant.companion.android.common.R
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.websocket.WebSocketRepository
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineError
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -63,7 +65,7 @@ class AssistViewModelBaseTest {
         every { application.packageManager } returns packageManager
         every { packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE) } returns true
 
-        coEvery { voiceAudioRecorder.audioData() } returns audioDataFlow
+        coEvery { voiceAudioRecorder.audioData } returns audioDataFlow
         coEvery { serverManager.webSocketRepository(any()) } returns webSocketRepository
         coEvery { webSocketRepository.sendVoiceData(any(), any()) } returns true
         coEvery {
@@ -347,6 +349,35 @@ class AssistViewModelBaseTest {
     }
 
     @Test
+    fun `Given a pipeline that cannot be started When running it Then the error message is emitted`() = runTest {
+        every { application.getString(R.string.assist_error) } returns "error"
+        // The subscription of a pipeline that cannot be started completes without any event
+        coEvery {
+            webSocketRepository.runAssistPipelineForVoice(any(), any(), any(), any(), any())
+        } returns emptyFlow()
+        val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(testScheduler))
+
+        viewModel.runVoicePipeline()
+        advanceUntilIdle()
+
+        val event = viewModel.receivedEvents.single() as AssistEvent.Message.Output
+        assertEquals("error", event.message)
+    }
+
+    @Test
+    fun `Given a pipeline completing after its run ended When running it Then no error message is emitted`() = runTest {
+        coEvery {
+            webSocketRepository.runAssistPipelineForVoice(any(), any(), any(), any(), any())
+        } returns flowOf(AssistPipelineEvent(type = AssistPipelineEventType.RUN_END, data = null))
+        val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(testScheduler))
+
+        viewModel.runVoicePipeline()
+        advanceUntilIdle()
+
+        assertEquals(listOf(AssistEvent.PipelineEnded), viewModel.receivedEvents)
+    }
+
+    @Test
     fun `Given voice pipeline When duplicate wake-up error received Then Dismiss event is emitted`() = runTest {
         val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(testScheduler))
         viewModel.setupRecorder()
@@ -401,7 +432,7 @@ class AssistViewModelBaseTest {
     fun `Given external audio strategy When pipeline runs Then external audio is forwarded`() = runTest {
         val externalAudioFlow = MutableSharedFlow<ShortArray>(extraBufferCapacity = 10)
         val externalStrategy = object : AssistAudioStrategy {
-            override suspend fun audioData() = externalAudioFlow
+            override val audioData = externalAudioFlow
             override val wakeWordDetected: Flow<String> = emptyFlow()
             override fun requestFocus() {}
             override fun abandonFocus() {}
@@ -435,7 +466,7 @@ class AssistViewModelBaseTest {
     fun `Given external audio strategy When stopRecording called Then strategy abandonFocus is called`() = runTest {
         var focusAbandoned = false
         val externalStrategy = object : AssistAudioStrategy {
-            override suspend fun audioData() = MutableSharedFlow<ShortArray>()
+            override val audioData = MutableSharedFlow<ShortArray>()
             override val wakeWordDetected: Flow<String> = emptyFlow()
             override fun requestFocus() {}
             override fun abandonFocus() {
@@ -461,7 +492,7 @@ class AssistViewModelBaseTest {
     fun `Given audio collection fails When recorder is running Then onError is called`() = runTest {
         val audioError = RuntimeException("Microphone access lost")
         val errorStrategy = object : AssistAudioStrategy {
-            override suspend fun audioData() = flow<ShortArray> { throw audioError }
+            override val audioData = flow<ShortArray> { throw audioError }
             override val wakeWordDetected: Flow<String> = emptyFlow()
             override fun requestFocus() {}
             override fun abandonFocus() {}

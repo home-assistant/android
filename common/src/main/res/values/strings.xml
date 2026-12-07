@@ -91,6 +91,7 @@
     <string name="basic_sensor_name_device_secure">Device secure</string>
     <string name="basic_sensor_name_doze">Doze mode</string>
     <string name="basic_sensor_name_external_storage">External storage</string>
+    <string name="basic_sensor_name_hinge_status">Hinge status</string>
     <string name="basic_sensor_name_geolocation">Geocoded location</string>
     <string name="basic_sensor_name_headset_mounted">In use</string>
     <string name="basic_sensor_name_high_accuracy_mode">High accuracy mode</string>
@@ -119,6 +120,7 @@
     <string name="basic_sensor_name_sim2">SIM 2</string>
     <string name="basic_sensor_name_sleep_confidence">Sleep confidence</string>
     <string name="basic_sensor_name_sleep_segment">Sleep segment</string>
+    <string name="basic_sensor_name_total_active_calories_burned">Total active calories burned</string>
     <string name="basic_sensor_name_total_calories_burned">Total calories burned</string>
     <string name="basic_sensor_name_total_rx_gb">Total Rx GB</string>
     <string name="basic_sensor_name_total_tx_gb">Total Tx GB</string>
@@ -184,8 +186,8 @@
     <string name="confirm_delete_all_notification_title">Confirm deleting all notifications</string>
     <string name="confirm_delete_this_notification_message">Are you sure? This cannot be undone</string>
     <string name="confirm_delete_this_notification_title">Confirm deleting this notification</string>
-    <string name="confirm_negative">NO</string>
-    <string name="confirm_positive">YES</string>
+    <string name="confirm_negative">No</string>
+    <string name="confirm_positive">Yes</string>
     <string name="continue_on_phone">Continue on your phone</string>
     <string name="connect">Connect</string>
     <string name="continue_connect">Continue</string>
@@ -347,7 +349,7 @@
     <string name="icon">Icon</string>
     <string name="input_booleans">Input booleans</string>
     <string name="input_buttons">Input buttons</string>
-    <string name="input_cloud">Use Home Assistant Cloud</string>
+    <string name="input_cloud">Use Home Assistant Link</string>
     <string name="input_url_hint">https://example.duckdns.org</string>
     <string name="input_url">Home Assistant URL</string>
     <string name="install">Install</string>
@@ -468,11 +470,11 @@
     <string name="manage_ssids_ethernet">Ethernet connected</string>
     <string name="manage_ssids_input_exists">This SSID already exists</string>
     <string name="manage_ssids_input">New Wi-Fi SSID</string>
-    <string name="manage_ssids_introduction">Indicate when you\'re connected to your home network, based on Wi-Fi, ethernet or VPN. This can be used to, for example, use the internal connection URL or disable the app lock when at home.</string>
+    <string name="manage_ssids_introduction">Indicate when you\'re connected to your home network, based on Wi-Fi, Ethernet or VPN. This can be used to, for example, use the internal connection URL or disable the app lock when at home.</string>
     <string name="manage_ssids_permission">Home Assistant needs additional access to read Wi-Fi information.</string>
     <string name="manage_ssids_wifi">Wi-Fi network connected</string>
     <string name="manage_ssids_vpn">VPN connected</string>
-    <string name="manage_ssids_warning">Make sure to set up your home network correctly. Adding public Wi-Fi networks or using multiple ethernet/VPN connections may unintentionally expose information about or access to your app or server.</string>
+    <string name="manage_ssids_warning">Make sure to set up your home network correctly. Adding public Wi-Fi networks or using multiple Ethernet/VPN connections may unintentionally expose information about or access to your app or server.</string>
     <string name="manage_tiles_summary">Set up and manage quick settings tiles here. They will not function until you set them up here.</string>
     <string name="manage_tiles">Manage tiles</string>
     <string name="manage_wear_device">Manage device %1$s</string>
@@ -621,7 +623,7 @@
     <string name="select_entity_to_display">Select entity to display</string>
     <string name="select_file">Select file</string>
     <string name="sensor_description_active_calories_burned">Last recorded active calories burned from Health Connect</string>
-    <string name="sensor_description_active_notification_count">Total count of active notifications that are visible to the user including silent, persistent and the sensor updates notifications. Attributes will include the contents of all notifications if the corresponding setting is enabled. It\'s enabled by default.</string>
+    <string name="sensor_description_active_notification_count">Total count of active notifications that are visible to the user including silent, persistent and the sensor updates notifications. Attributes will include the contents of all notifications if the corresponding setting is enabled. It\'s disabled by default.</string>
     <string name="sensor_description_app_importance">If the app is in the foreground, background or any other state it can be</string>
     <string name="sensor_description_android_auto">If the phone is currently connected to an Android Auto head unit</string>
     <string name="sensor_description_android_os_version">Android OS version</string>
@@ -696,6 +698,7 @@
     <string name="sensor_description_sleep_segment">Details about the last sleep session</string>
     <string name="sensor_description_speakerphone">Whether speakerphone is enabled on the device</string>
     <string name="sensor_description_steps_sensor">The total number of steps since the last reboot of the device</string>
+    <string name="sensor_description_total_active_calories_burned">Total amount of active calories burned since midnight from Health Connect</string>
     <string name="sensor_description_total_calories_burned">Total amount of calories burned since midnight from Health Connect</string>
     <string name="sensor_description_total_rx_gb">Total Rx GB since last device reboot</string>
     <string name="sensor_description_total_tx_gb">Total Tx GB since last device reboot</string>
@@ -831,6 +834,8 @@
     <string name="setting_haptic_label">Haptics</string>
     <string name="setting_toast_label">Toast message</string>
     <string name="setting_entity_name_on_tile">Show name on tile</string>
+    <string name="setting_thermostat_power_button_on_tile">Show power button</string>
+    <string name="thermostat_tile_power_button_description">Toggle thermostat power</string>
     <string name="settings">Settings</string>
     <string name="share_failed">Sharing with Home Assistant failed!</string>
     <string name="share_logs_sens_message">Please note: by sharing the log, you could share sensitive data like location data or your Home Assistant URL.\n\nDo you want to continue?</string>
@@ -855,7 +860,7 @@
     <string name="shortcut_tiles">Shortcuts tiles</string>
     <string name="shortcuts_tile_n">Shortcuts tile #%d</string>
     <string name="shortcuts_tile_select">Select shortcuts tile to manage</string>
-    <string name="shortcuts_tile_description">Select up to 7 entities</string>
+    <string name="shortcuts_tile_description">Select up to 14 entities</string>
     <string name="shortcuts_tile_empty">Choose entities in settings</string>
     <string name="shortcuts_tile_text_setting">Show names on tile</string>
     <string name="shortcuts_tile_log_in">Log in to add your first shortcut</string>
@@ -1083,6 +1088,7 @@
     <string name="widget_todo_label">To-do list</string>
     <string name="widget_todo_empty">You have no to-do items!</string>
     <string name="widget_todo_show_completed">Show completed items</string>
+    <string name="widget_todo_show_due_date">Show due dates</string>
     <string name="widget_todo_preview_list_name">Shopping list</string>
     <string name="widget_todo_preview_item_first">Eggs</string>
     <string name="widget_todo_preview_item_second">Milk</string>
@@ -1205,6 +1211,8 @@
     <string name="sensor_name_tonal_palette_sensor">Tonal palette</string>
     <string name="sensor_description_tonal_palette_sensor">The name of the dynamic color palette theme currently in use</string>
     <string name="sensor_name_dynamic_color">Dynamic color</string>
+    <string name="sensor_name_foldable">Foldable sensors</string>
+    <string name="sensor_description_hinge_status">Whether the foldable device is closed, partially open or fully open.</string>
     <string name="basic_sensor_name_screen_brightness">Screen brightness</string>
     <string name="sensor_description_screen_brightness">The current screen brightness on the device, an attribute also indicates if auto-brightness is enabled</string>
     <string name="sensor_name_display_sensors">Display sensors</string>
@@ -1247,8 +1255,20 @@
     <string name="thread_debug_summary">Manually update device and server Thread credentials and verify results</string>
     <string name="thread_export_success">Imported credential</string>
     <string name="thread_export_none">You don\'t have any credentials to import.</string>
-    <string name="thread_export_not_connected">You are not connected to a local network. Connect to Wi-Fi or ethernet to import Thread credentials.</string>
+    <string name="thread_export_not_connected">You are not connected to a local network. Connect to Wi-Fi or Ethernet to import Thread credentials.</string>
     <string name="thread_export_unavailable">Thread is currently unavailable</string>
+    <string name="thread_store_unsupported">Thread credential management isn\'t supported on this version of the app.</string>
+    <string name="thread_store_invalid_payload">Home Assistant didn\'t send a usable Thread credential.</string>
+    <string name="thread_store_no_border_agent_id">This border router doesn\'t report an ID, so its Thread credentials can\'t be stored on this device.</string>
+    <string name="thread_store_already_preferred">\"%1$s\" is already this device\'s preferred Thread network. Nothing to do.</string>
+    <string name="thread_store_different_preferred">This device currently prefers \"%2$s\". Adding \"%1$s\" will store the credential, but the device will probably keep preferring \"%2$s\" - Android decides which Thread network is preferred and the app cannot change that. Add anyway?</string>
+    <string name="thread_store_likely_preferred">Home Assistant doesn\'t have any Thread credentials stored on this device yet. Unless another app (such as Google Home or IKEA Home smart) has already added a Thread network, adding \"%1$s\" will likely make it the preferred network - used when commissioning new Matter over Thread devices from this device. The preferred network can\'t be changed afterwards. Continue?</string>
+    <string name="thread_store_unknown_preferred">\"%1$s\" will be added to the Thread credentials stored on this device. Whether it becomes the preferred network depends on other Thread apps on this device and any Thread border routers nearby. Continue?</string>
+    <string name="thread_store_added_preferred">\"%1$s\" has been added and is now this device\'s preferred Thread network.</string>
+    <string name="thread_store_added_not_preferred">\"%1$s\" has been added, but this device still prefers a different Thread network.</string>
+    <string name="thread_store_added_unknown">\"%1$s\" has been added. The device\'s preferred Thread network couldn\'t be confirmed.</string>
+    <string name="thread_store_failed">Couldn\'t add \"%1$s\" to this device.\n\n(Error: %2$s)</string>
+    <string name="matter_thread_working">Working…</string>
     <string name="tile_vibrate">Vibrate when selected</string>
     <string name="tile_auth_required">Requires unlocked device</string>
     <string name="no_assist_support">You must be at least on Home Assistant %1$s and have the %2$s integration enabled</string>

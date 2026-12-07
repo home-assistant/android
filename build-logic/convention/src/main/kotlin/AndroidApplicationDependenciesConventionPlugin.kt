@@ -6,7 +6,6 @@ import org.gradle.kotlin.dsl.apply
 import org.gradle.kotlin.dsl.dependencies
 import org.gradle.kotlin.dsl.exclude
 import org.gradle.kotlin.dsl.getByType
-import org.gradle.kotlin.dsl.project
 
 /**
  * This convention plugin has been created to avoid duplicating dependencies
@@ -68,6 +67,7 @@ class AndroidApplicationDependenciesConventionPlugin : Plugin<Project> {
 
                     "implementation"(libs.biometric)
                     "implementation"(libs.webkit)
+                    "implementation"(libs.androidx.window)
 
                     "implementation"(libs.bundles.media3)
                     "fullImplementation"(libs.media3.datasource.cronet)

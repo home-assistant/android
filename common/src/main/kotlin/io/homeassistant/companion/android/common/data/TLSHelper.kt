@@ -107,7 +107,7 @@ class TLSHelper @Inject constructor(private val clientCertificateManager: Client
             }
 
             override fun getServerAliases(p0: String?, p1: Array<out Principal>?): Array<String> {
-                return arrayOf()
+                return emptyArray()
             }
 
             override fun chooseServerAlias(p0: String?, p1: Array<out Principal>?, p2: Socket?): String {

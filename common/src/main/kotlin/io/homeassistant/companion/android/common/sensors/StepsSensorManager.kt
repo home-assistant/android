@@ -118,7 +118,7 @@ class StepsSensorManager @Inject constructor(
                     stepsSensor,
                     event.values[0].roundToInt().toString(),
                     stepsSensor.statelessIcon,
-                    mapOf(),
+                    emptyMap(),
                 )
             }
         }

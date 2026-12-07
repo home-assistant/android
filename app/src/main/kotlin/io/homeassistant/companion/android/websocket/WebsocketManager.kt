@@ -26,10 +26,12 @@ import dagger.hilt.components.SingletonComponent
 import io.homeassistant.companion.android.BuildConfig
 import io.homeassistant.companion.android.common.R
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.util.AnySerializer
 import io.homeassistant.companion.android.common.util.CHANNEL_WEBSOCKET
 import io.homeassistant.companion.android.common.util.CHANNEL_WEBSOCKET_ISSUES
 import io.homeassistant.companion.android.common.util.CheckLocalNetworkPermissionUseCase
 import io.homeassistant.companion.android.common.util.SdkVersion
+import io.homeassistant.companion.android.common.util.kotlinJsonMapper
 import io.homeassistant.companion.android.database.settings.SettingsDao
 import io.homeassistant.companion.android.database.settings.WebsocketSetting
 import io.homeassistant.companion.android.launch.LaunchActivity
@@ -47,6 +49,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
+
+/** A running collection of the notifications of a server, with the webhook ID it subscribed with. */
+private data class NotificationJob(val job: Job, val webhookId: String?)
 
 class WebsocketManager(appContext: Context, workerParams: WorkerParameters) :
     CoroutineWorker(appContext, workerParams) {
@@ -146,7 +151,7 @@ class WebsocketManager(appContext: Context, workerParams: WorkerParameters) :
 
         // Start listening for notifications
         Timber.d("Starting to listen to Websocket")
-        val jobs = mutableMapOf<Int, Job>()
+        val jobs = mutableMapOf<Int, NotificationJob>()
         manageServerJobs(jobs, this)
 
         // play ping pong to ensure we have a connection and server changes are handled.
@@ -154,7 +159,7 @@ class WebsocketManager(appContext: Context, workerParams: WorkerParameters) :
             delay(30000)
         } while (isActive && shouldWeRun() && manageServerJobs(jobs, this))
 
-        jobs.forEach { it.value.cancel() }
+        jobs.forEach { it.value.job.cancel() }
         jobs.clear()
 
         Timber.d("Done listening to Websocket")
@@ -188,15 +193,23 @@ class WebsocketManager(appContext: Context, workerParams: WorkerParameters) :
         return true
     }
 
-    private suspend fun manageServerJobs(jobs: MutableMap<Int, Job>, coroutineScope: CoroutineScope): Boolean {
+    private suspend fun manageServerJobs(
+        jobs: MutableMap<Int, NotificationJob>,
+        coroutineScope: CoroutineScope,
+    ): Boolean {
         val servers = serverManager.servers()
 
-        // Clean up, including stopped jobs so they are started again below...
-        jobs.filter { (serverId, job) ->
-            servers.none { it.id == serverId } || !job.isActive || !shouldRunForServer(serverId)
+        // Clean up, including stopped jobs and jobs subscribed with a webhook ID replaced by a new
+        // registration of the device, so they are started again below...
+        jobs.filter { (serverId, notificationJob) ->
+            val server = servers.firstOrNull { it.id == serverId }
+            server == null ||
+                !notificationJob.job.isActive ||
+                server.connection.webhookId != notificationJob.webhookId ||
+                !shouldRunForServer(serverId)
         }
-            .forEach { (serverId, job) ->
-                job.cancel()
+            .forEach { (serverId, notificationJob) ->
+                notificationJob.job.cancel()
                 jobs.remove(serverId)
             }
         // Keep up existing connections...
@@ -206,7 +219,10 @@ class WebsocketManager(appContext: Context, workerParams: WorkerParameters) :
         // Start new connections...
         servers.filter { it.id !in jobs.keys && shouldRunForServer(it.id) }
             .forEach {
-                jobs[it.id] = coroutineScope.launch { collectNotifications(it.id) }
+                jobs[it.id] = NotificationJob(
+                    job = coroutineScope.launch { collectNotifications(it.id) },
+                    webhookId = it.connection.webhookId,
+                )
             }
 
         return true // for while
@@ -222,33 +238,41 @@ class WebsocketManager(appContext: Context, workerParams: WorkerParameters) :
                 }
             }
             val flattened = mutableMapOf<String, String>()
-            if (it.containsKey("data")) {
-                for ((key, value) in it["data"] as Map<*, *>) {
-                    if (key == "actions" && value is List<*>) {
-                        value.forEachIndexed { i, action ->
-                            if (action is Map<*, *>) {
-                                flattened["action_${i + 1}_key"] = action["action"].toString()
-                                flattened["action_${i + 1}_title"] = action["title"].toString()
-                                for (key in ACTION_EXTRA_KEYS) {
-                                    action[key]?.let { value -> flattened["action_${i + 1}_$key"] = value.toString() }
-                                }
-                            }
-                        }
-                    } else {
-                        flattened[key.toString()] = value.toString()
-                    }
-                }
-            }
-            // Message and title are in the root unlike all the others.
-            listOf("message", "title").forEach { key ->
-                if (it.containsKey(key)) {
-                    flattened[key] = it[key].toString()
-                }
-            }
+            flattened.flattenNotification(it)
             serverManager.getServer(serverId)?.let { server ->
                 flattened["webhook_id"] = server.connection.webhookId.toString()
             }
             messagingManager.handleMessage(flattened, SOURCE)
+        }
+    }
+
+    private fun MutableMap<String, String>.flattenNotification(notification: Map<String, Any>) {
+        if (notification.containsKey("data")) {
+            for ((key, value) in notification["data"] as Map<*, *>) {
+                if (key == "actions" && value is List<*>) {
+                    value.forEachIndexed { i, action ->
+                        if (action is Map<*, *>) {
+                            this["action_${i + 1}_key"] = action["action"].toString()
+                            this["action_${i + 1}_title"] = action["title"].toString()
+                            for (key in ACTION_EXTRA_KEYS) {
+                                action[key]?.let { value -> this["action_${i + 1}_$key"] = value.toString() }
+                            }
+                        }
+                    }
+                } else if (value is Map<*, *>) {
+                    this[key.toString()] = kotlinJsonMapper.encodeToString(AnySerializer, value)
+                } else if (value is Iterable<*>) {
+                    this[key.toString()] = kotlinJsonMapper.encodeToString(AnySerializer, value.toList())
+                } else {
+                    this[key.toString()] = value.toString()
+                }
+            }
+        }
+        // Message and title are in the root unlike all the others.
+        listOf("message", "title").forEach { key ->
+            if (notification.containsKey(key)) {
+                this[key] = notification[key].toString()
+            }
         }
     }
 

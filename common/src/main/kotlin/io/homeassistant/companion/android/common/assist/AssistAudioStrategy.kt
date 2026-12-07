@@ -11,14 +11,14 @@ import kotlinx.coroutines.flow.emptyFlow
 interface AssistAudioStrategy : AssistAudioFocus {
 
     /**
-     * Returns the shared flow emitting raw audio samples for the pipeline.
+     * Flow that emits raw audio samples for the pipeline.
      *
-     * Multiple callers receive the same underlying audio stream — only one
-     * [android.media.AudioRecord] is active at a time. Collecting the returned flow
+     * Multiple collectors share the same underlying audio stream — only one
+     * [android.media.AudioRecord] is active at a time. Collecting it
      * starts audio capture (if not already active); when all collectors cancel,
      * recording stops and the [android.media.AudioRecord] is released.
      */
-    suspend fun audioData(): Flow<ShortArray>
+    val audioData: Flow<ShortArray>
 
     /**
      * Flow that emits the detected wake word phrase each time a wake word is detected.
@@ -37,13 +37,11 @@ interface AssistAudioStrategy : AssistAudioFocus {
  * Audio focus is requested when [requestFocus] is called and abandoned when
  * [abandonFocus] is called.
  */
-class DefaultAssistAudioStrategy(
-    private val voiceAudioRecorder: VoiceAudioRecorder,
-    audioManager: AudioManager? = null,
-) : AssistAudioStrategy,
+class DefaultAssistAudioStrategy(voiceAudioRecorder: VoiceAudioRecorder, audioManager: AudioManager? = null) :
+    AssistAudioStrategy,
     AssistAudioFocus by AssistAudioFocusImpl(audioManager) {
 
-    override suspend fun audioData(): Flow<ShortArray> = voiceAudioRecorder.audioData()
+    override val audioData: Flow<ShortArray> = voiceAudioRecorder.audioData
 
     override val wakeWordDetected: Flow<String> = emptyFlow()
 }

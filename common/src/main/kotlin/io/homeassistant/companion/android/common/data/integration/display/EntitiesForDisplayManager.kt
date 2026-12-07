@@ -1,8 +1,11 @@
 package io.homeassistant.companion.android.common.data.integration.display
 
+import androidx.annotation.VisibleForTesting
 import io.github.timoptr.mdiicons.Mdi
 import io.github.timoptr.mdiicons.MdiIcon
 import io.homeassistant.companion.android.common.data.integration.Entity
+import io.homeassistant.companion.android.common.data.integration.EntityChange
+import io.homeassistant.companion.android.common.data.integration.EntityFilter
 import io.homeassistant.companion.android.common.data.integration.friendlyName
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.servers.integrationRepositoryOrNull
@@ -18,16 +21,20 @@ import io.homeassistant.companion.android.common.util.MDI_PREFIX
 import io.homeassistant.companion.android.common.util.fromHaName
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.launch
 import timber.log.Timber
 
 /**
@@ -46,104 +53,98 @@ import timber.log.Timber
  * The `observe`/`snapshot` variants resolve from the entity registry only; the `*InContext`
  * variants also resolve the area, floor and device registries into an [EntityDisplayWithContext].
  */
-class EntitiesForDisplayManager @Inject constructor(private val serverManager: ServerManager) {
+class EntitiesForDisplayManager @VisibleForTesting constructor(
+    private val serverManager: ServerManager,
+    private val backgroundDispatcher: CoroutineDispatcher,
+) {
+
+    @Inject
+    constructor(serverManager: ServerManager) : this(serverManager, Dispatchers.Default)
 
     /**
-     * Observes [entityIds] with their display information, or every entity of the server when it is
-     * null.
+     * Observes the entities selected by [filter] with their display information, or every entity
+     * of the server when it is empty.
      *
      * Each emission is a complete [EntityDisplayState.Loaded] snapshot of the entities that could
      * be retrieved. A new snapshot is emitted on every state change of the observed entities and
-     * on every entity registry update, even when it resolves to the same items, so consumers that
-     * refresh on the entities themselves see each change; apply `distinctUntilChanged` when only
-     * the resolved values matter.
+     * every time the entity registry is fetched again after an update, even when it resolves to the
+     * same items, so consumers that refresh on the entities themselves see each change; apply
+     * `distinctUntilChanged` when only the resolved values matter. An entity removed from the server
+     * leaves the snapshot.
      *
      * The flow completes with [EntityDisplayState.Error] when none of the entities can be
      * retrieved, and completes after the initial snapshot when the state changes cannot be
      * followed (for example when the websocket connection is unavailable), so collectors can tell
      * their last snapshot is no longer kept current.
      */
-    fun observe(serverId: Int, entityIds: List<String>? = null): Flow<EntityDisplayState<EntityDisplayWithoutContext>> =
-        flow {
-            emit(EntityDisplayState.Loading)
-
-            if (!hasRegisteredServer()) return@flow
-
-            val webSocketRepository = serverManager.webSocketRepositoryOrNull(serverId)
-            var registryEntries = webSocketRepository.fetchEntityRegistryEntries()
-
-            val entities = fetchEntities(serverId, entityIds).associateByTo(LinkedHashMap()) { it.entityId }
-            if (entities.isEmpty()) {
-                emit(EntityDisplayState.Error)
-                return@flow
-            }
-
-            fun snapshot() = EntityDisplayState.Loaded(entities.values.map { registryEntries.itemFor(it) })
-
-            emit(snapshot())
-
-            observeEntityEvents(serverId, webSocketRepository, entityIds).collect { event ->
-                when (event) {
-                    is ObserveEvent.EntityEvent.StateChanged -> entities[event.entity.entityId] = event.entity
-                    ObserveEvent.EntityEvent.EntityRegistryChanged -> {
-                        registryEntries = webSocketRepository.fetchEntityRegistryEntries()
-                    }
-                }
-                emit(snapshot())
-            }
-        }.flowOn(Dispatchers.Default)
-
-    /**
-     * Resolves [entityIds] with their display information once, the one-shot counterpart of
-     * [observe]. Use [observe] instead to follow the entities and their display information over
-     * time.
-     *
-     * The flow emits [EntityDisplayState.Loading], then [EntityDisplayState.Error] when none of the
-     * entities can be retrieved, otherwise a single [EntityDisplayState.Loaded] holding the entities
-     * that could be retrieved, in the requested order.
-     */
-    fun snapshot(serverId: Int, entityIds: List<String>): Flow<EntityDisplayState<EntityDisplayWithoutContext>> = flow {
+    fun observe(
+        serverId: Int,
+        filter: EntityFilter = EntityFilter(),
+    ): Flow<EntityDisplayState<EntityDisplayWithoutContext>> = flow {
         emit(EntityDisplayState.Loading)
 
         if (!hasRegisteredServer()) return@flow
 
-        val entities = fetchEntities(serverId, entityIds)
+        val webSocketRepository = serverManager.webSocketRepositoryOrNull(serverId)
+        var registryEntries = webSocketRepository.fetchEntityRegistryEntries(filter)
+
+        val entities = fetchEntities(serverId, filter).orEmpty().associateByTo(LinkedHashMap()) { it.entityId }
         if (entities.isEmpty()) {
             emit(EntityDisplayState.Error)
             return@flow
         }
 
-        val registryEntries = serverManager.webSocketRepositoryOrNull(serverId).fetchEntityRegistryEntries()
-        emit(EntityDisplayState.Loaded(entities.map { registryEntries.itemFor(it) }))
-    }.flowOn(Dispatchers.Default)
+        fun snapshot() = EntityDisplayState.Loaded(entities.values.map { registryEntries.itemFor(it) })
+
+        emit(snapshot())
+
+        observeEntityEvents(serverId, webSocketRepository, filter).collect { event ->
+            when (event) {
+                is ObserveEvent.EntityEvent.StateChanged -> entities[event.entity.entityId] = event.entity
+                is ObserveEvent.EntityEvent.Removed -> entities.remove(event.entityId)
+                is ObserveEvent.EntityEvent.EntityRegistryRefreshed -> registryEntries = event.entries
+            }
+            emit(snapshot())
+        }
+    }.flowOn(backgroundDispatcher)
 
     /**
-     * Observes the display state of [entityIds]: a new [EntityDisplayState.Loaded] is emitted
-     * whenever one of their state changes or an area, device, or entity registry update changes the
-     * resolved items, so each emission is the current display truth (including the state-dependent
-     * [EntityDisplayWithoutContext.icon] and [EntityDisplayWithoutContext.state]). Updates that
-     * leave the items unchanged are skipped. Since emissions are complete snapshots, slow consumers
-     * can safely `conflate()` the flow and only render the latest one.
+     * Resolves the entities selected by [filter] with their display information once, the one-shot
+     * counterpart of [observe]. Use [observe] instead to follow the entities and their display
+     * information over time.
      *
-     * The flow completes with [EntityDisplayState.Error] when the entities cannot be
-     * retrieved, and completes after the initial [EntityDisplayState.Loaded] when the state changes
-     * cannot be followed (for example when the websocket connection is unavailable), so collectors
-     * can tell their last snapshot is no longer kept current.
+     * The flow emits [EntityDisplayState.Loading], then [EntityDisplayState.Error] when none of the
+     * entities can be retrieved, otherwise a single [EntityDisplayState.Loaded] holding the entities
+     * that could be retrieved, sorted by entity id.
      */
-    fun observeInContext(serverId: Int, entityIds: List<String>): Flow<EntityDisplayState<EntityDisplayWithContext>> =
-        observeInContext(serverId, subscribedEntityIds = entityIds) { it.entityId in entityIds }
+    fun snapshot(serverId: Int, filter: EntityFilter): Flow<EntityDisplayState<EntityDisplayWithoutContext>> = flow {
+        emit(EntityDisplayState.Loading)
+
+        if (!hasRegisteredServer()) return@flow
+
+        val entities = fetchEntities(serverId, filter).orEmpty()
+        if (entities.isEmpty()) {
+            emit(EntityDisplayState.Error)
+            return@flow
+        }
+
+        val registryEntries = serverManager.webSocketRepositoryOrNull(serverId)
+            .fetchEntityRegistryEntries(filter)
+        emit(EntityDisplayState.Loaded(entities.map { registryEntries.itemFor(it) }))
+    }.flowOn(backgroundDispatcher)
 
     /**
-     * Observes the display state of the entities matching [filter]: a new [EntityDisplayState.Loaded]
-     * is emitted whenever an entity state change or an area, device, or entity registry update
-     * changes the resolved items, so each emission is the current display truth (including the
-     * state-dependent [EntityDisplayWithoutContext.icon] and [EntityDisplayWithoutContext.state]).
-     * Updates that leave the items unchanged are skipped. Since emissions are complete snapshots,
-     * slow consumers can safely `conflate()` the flow and only render the latest one.
+     * Observes the display state of the entities selected by [filter], or of every entity of the
+     * server when it is empty: a new [EntityDisplayState.Loaded] is emitted whenever one of their
+     * state changes or an area, device, or entity registry update changes the resolved items, so
+     * each emission is the current display truth (including the state-dependent
+     * [EntityDisplayWithoutContext.icon] and [EntityDisplayWithoutContext.state]). Updates that
+     * leave the items unchanged are skipped, and an entity removed from the server leaves the items.
+     * Since emissions are complete snapshots, slow consumers can safely `conflate()` the flow and
+     * only render the latest one.
      *
-     * The state changes of every entity of the server are followed, so entities that start matching
-     * [filter] are added to the items. Prefer the overload taking the entity ids when they are
-     * known, so that only their state changes are subscribed to.
+     * Only the selected states are requested from the server and followed, and entities that start
+     * being selected by [filter] are added to the items.
      *
      * The flow completes with [EntityDisplayState.Error] when the entities cannot be
      * retrieved, and completes after the initial [EntityDisplayState.Loaded] when the state changes
@@ -152,42 +153,25 @@ class EntitiesForDisplayManager @Inject constructor(private val serverManager: S
      */
     fun observeInContext(
         serverId: Int,
-        filter: (Entity) -> Boolean = { true },
-    ): Flow<EntityDisplayState<EntityDisplayWithContext>> =
-        observeInContext(serverId, subscribedEntityIds = null, filter)
-
-    /**
-     * Subscribes to the state changes of [subscribedEntityIds], or of every entity of the server
-     * when null, keeping the entities matching [filter].
-     */
-    private fun observeInContext(
-        serverId: Int,
-        subscribedEntityIds: List<String>?,
-        filter: (Entity) -> Boolean,
+        filter: EntityFilter = EntityFilter(),
     ): Flow<EntityDisplayState<EntityDisplayWithContext>> = flow {
-        val initial = loadEntities(serverId) ?: return@flow
+        val initial = loadEntities(serverId, filter) ?: return@flow
 
-        val entities = initial.filter(filter).associateByTo(LinkedHashMap()) { it.entityId }
+        val entities = initial.associateByTo(LinkedHashMap()) { it.entityId }
 
         val webSocketRepository = serverManager.webSocketRepositoryOrNull(serverId)
-        var snapshot = fetchRegistrySnapshot(webSocketRepository)
+        var snapshot = fetchRegistrySnapshot(webSocketRepository, filter)
         var lastItems = resolveEntityDisplayItems(entities = entities.values.toList(), snapshot = snapshot)
         emit(EntityDisplayState.Loaded(lastItems))
 
-        observeContextEvents(serverId, webSocketRepository, subscribedEntityIds).collect { event ->
+        observeContextEvents(serverId, webSocketRepository, filter).collect { event ->
             when (event) {
-                is ObserveEvent.EntityEvent.StateChanged -> with(event.entity) {
-                    if (filter(this)) entities[entityId] = this else entities.remove(entityId)
-                }
-                ObserveEvent.AreaRegistryChanged -> webSocketRepository?.let {
-                    snapshot = snapshot.copy(areas = it.fetchAreas(), floors = it.fetchFloors())
-                }
-                ObserveEvent.DeviceRegistryChanged -> webSocketRepository?.let {
-                    snapshot = snapshot.copy(devices = it.fetchDevices())
-                }
-                ObserveEvent.EntityEvent.EntityRegistryChanged -> webSocketRepository?.let {
-                    snapshot = snapshot.withEntityEntries(it)
-                }
+                is ObserveEvent.EntityEvent.StateChanged -> entities[event.entity.entityId] = event.entity
+                is ObserveEvent.EntityEvent.Removed -> entities.remove(event.entityId)
+                is ObserveEvent.AreaRegistryRefreshed ->
+                    snapshot = snapshot.copy(areas = event.areas, floors = event.floors)
+                is ObserveEvent.DeviceRegistryRefreshed -> snapshot = snapshot.copy(devices = event.devices)
+                is ObserveEvent.EntityEvent.EntityRegistryRefreshed -> snapshot = snapshot.copy(entries = event.entries)
             }
             val items = resolveEntityDisplayItems(entities = entities.values.toList(), snapshot = snapshot)
             if (items != lastItems) {
@@ -195,101 +179,125 @@ class EntitiesForDisplayManager @Inject constructor(private val serverManager: S
                 emit(EntityDisplayState.Loaded(items))
             }
         }
-    }.flowOn(Dispatchers.Default)
+    }.flowOn(backgroundDispatcher)
 
     /**
-     * Variant that retrieves all entities of the server itself before resolving them,
-     * keeping only the ones matching [filter] (which receives the raw [Entity] so it can
-     * inspect attributes, like domain based or capability based filtering).
+     * Resolves the display state of the entities selected by [filter] once, or of every entity of
+     * the server when it is empty, the one-shot counterpart of [observeInContext].
      *
      * When the entities cannot be retrieved the flow completes with [EntityDisplayState.Error].
      */
     fun snapshotInContext(
         serverId: Int,
-        filter: (Entity) -> Boolean = { true },
+        filter: EntityFilter = EntityFilter(),
     ): Flow<EntityDisplayState<EntityDisplayWithContext>> = flow {
-        val entities = loadEntities(serverId) ?: return@flow
-        emit(resolveState(serverId = serverId, entities = entities.filter(filter)))
-    }.flowOn(Dispatchers.Default)
+        val entities = loadEntities(serverId, filter) ?: return@flow
+        emit(resolveState(serverId = serverId, entities = entities, filter = filter))
+    }.flowOn(backgroundDispatcher)
 
     /**
      * Merges what an [EntityDisplayWithoutContext] depends on into a single [ObserveEvent] flow: the state
-     * changes of [entityIds] and the entity registry updates. The flow is empty when the state
-     * changes cannot be subscribed to, since the registry updates alone cannot keep the entities
-     * current; a registry subscription that cannot be established is skipped.
+     * changes of the entities selected by [entityFilter] and the entity registry refreshes. The flow
+     * completes when the state changes cannot be subscribed to, since the registry updates alone
+     * cannot keep the entities current; a registry subscription that cannot be established is
+     * skipped.
      */
     private suspend fun observeEntityEvents(
         serverId: Int,
         webSocketRepository: WebSocketRepository?,
-        entityIds: List<String>?,
+        entityFilter: EntityFilter,
     ): Flow<ObserveEvent.EntityEvent> {
-        val stateChanges = stateChanges(serverId, entityIds) ?: return emptyFlow()
-        return listOfNotNull(
-            stateChanges,
-            webSocketRepository?.entityRegistryChanges(),
-        ).merge()
+        val entityChanges = entityChanges(serverId, entityFilter) ?: return emptyFlow()
+        return mergeUntilFirstCompletes(
+            entityChanges,
+            listOfNotNull(webSocketRepository?.entityRegistryRefreshes(entityFilter)),
+        )
     }
 
     /**
-     * Fetches the entities of the server in a single call, keeping [entityIds] in the order they
-     * were requested and omitting the ones the server doesn't know, or all of them when it is null.
+     * Fetches the entities selected by [entityFilter] in a single call, or every entity of the
+     * server when it is empty, and null when they can't be retrieved.
      */
-    private suspend fun fetchEntities(serverId: Int, entityIds: List<String>?): List<Entity> {
-        val entities = serverManager.integrationRepositoryOrNull(serverId)
-            ?.let { repository -> orNull("entities") { repository.getEntities() } }
-            .orEmpty()
-        if (entityIds == null) return entities
-
-        val entitiesById = entities.associateBy { it.entityId }
-        return entityIds.mapNotNull { entitiesById[it] }
-    }
+    private suspend fun fetchEntities(serverId: Int, entityFilter: EntityFilter): List<Entity>? =
+        serverManager.integrationRepositoryOrNull(serverId)?.let { repository ->
+            orNull("entities") { repository.getEntities(entityFilter) }
+        }
 
     /**
-     * Merges the state changes of [entityIds], or of every entity of the server when it is null,
-     * and the registry update events of the server into a single [ObserveEvent] flow. The flow is
-     * empty when the state changes cannot be subscribed to, since the registry updates alone cannot
-     * keep the entities current; a registry subscription that cannot be established is skipped.
+     * Merges the state changes of the entities selected by [entityFilter], or of every entity of
+     * the server when it is empty, and the registry refreshes of the server into a single
+     * [ObserveEvent] flow. The flow completes when the state changes cannot be subscribed to, since
+     * the registry updates alone cannot keep the entities current; a registry subscription that
+     * cannot be established is skipped.
      */
     private suspend fun observeContextEvents(
         serverId: Int,
         webSocketRepository: WebSocketRepository?,
-        entityIds: List<String>?,
+        entityFilter: EntityFilter,
     ): Flow<ObserveEvent> {
-        val stateChanges = stateChanges(serverId, entityIds) ?: return emptyFlow()
-        return listOfNotNull(
-            stateChanges,
-            webSocketRepository?.areaRegistryChanges(),
-            webSocketRepository?.deviceRegistryChanges(),
-            webSocketRepository?.entityRegistryChanges(),
-        ).merge()
+        val entityChanges = entityChanges(serverId, entityFilter) ?: return emptyFlow()
+        return mergeUntilFirstCompletes(
+            entityChanges,
+            listOfNotNull(
+                webSocketRepository?.areaRegistryRefreshes(),
+                webSocketRepository?.deviceRegistryRefreshes(),
+                webSocketRepository?.entityRegistryRefreshes(entityFilter),
+            ),
+        )
     }
 
     /**
-     * Subscription to the state changes of [entityIds], or of every entity of the server when it
-     * is null, and null when it cannot be established.
+     * Subscription to the state changes and removals of the entities selected by [entityFilter], or
+     * of every entity of the server when it is empty, and null when the server cannot be asked for it.
      */
-    private suspend fun stateChanges(serverId: Int, entityIds: List<String>?): Flow<ObserveEvent.EntityEvent>? {
+    private suspend fun entityChanges(serverId: Int, entityFilter: EntityFilter): Flow<ObserveEvent.EntityEvent>? {
         val integrationRepository = serverManager.integrationRepositoryOrNull(serverId) ?: return null
-        val updates = orNull("entity updates") {
-            if (entityIds == null) {
-                integrationRepository.getEntityUpdates()
-            } else {
-                integrationRepository.getEntityUpdates(entityIds)
+        return orNull("entity changes") { integrationRepository.getEntityChanges(entityFilter) }?.map { change ->
+            when (change) {
+                is EntityChange.StateChanged -> ObserveEvent.EntityEvent.StateChanged(change.entity)
+                is EntityChange.Removed -> ObserveEvent.EntityEvent.Removed(change.entityId)
             }
         }
-
-        return updates?.map { ObserveEvent.EntityEvent.StateChanged(it) }
     }
 
-    private suspend fun WebSocketRepository.areaRegistryChanges(): Flow<ObserveEvent>? =
-        orNull("area registry updates") { getAreaRegistryUpdates() }?.map { ObserveEvent.AreaRegistryChanged }
+    private fun WebSocketRepository.areaRegistryRefreshes(): Flow<ObserveEvent> =
+        getAreaRegistryUpdates().refreshing { ObserveEvent.AreaRegistryRefreshed(fetchAreas(), fetchFloors()) }
 
-    private suspend fun WebSocketRepository.deviceRegistryChanges(): Flow<ObserveEvent>? =
-        orNull("device registry updates") { getDeviceRegistryUpdates() }?.map { ObserveEvent.DeviceRegistryChanged }
+    private fun WebSocketRepository.deviceRegistryRefreshes(): Flow<ObserveEvent> =
+        getDeviceRegistryUpdates().refreshing { ObserveEvent.DeviceRegistryRefreshed(fetchDevices()) }
 
-    private suspend fun WebSocketRepository.entityRegistryChanges(): Flow<ObserveEvent.EntityEvent>? =
-        orNull("entity registry updates") { getEntityRegistryUpdates() }
-            ?.map { ObserveEvent.EntityEvent.EntityRegistryChanged }
+    private fun WebSocketRepository.entityRegistryRefreshes(filter: EntityFilter): Flow<ObserveEvent.EntityEvent> =
+        getEntityRegistryUpdates().refreshing {
+            ObserveEvent.EntityEvent.EntityRegistryRefreshed(fetchEntityRegistryEntries(filter))
+        }
+
+    /**
+     * Emits the result of [fetch] after each update of this Flow. The updates received while a
+     * fetch is in flight are answered by a single other one. The fetch suspends the collector of
+     * the returned Flow, so [mergeUntilFirstCompletes] collects it apart from the entity events.
+     *
+     * For example, with five updates received while the first fetch takes 300ms:
+     * ```
+     * t=0    update 1 -> fetch A starts
+     * t=50   update 2 -> kept as the pending update
+     * t=100  update 3 -> replaces update 2
+     * t=150  update 4 -> replaces update 3
+     * t=200  update 5 -> replaces update 4
+     * t=300  fetch A done -> emitted, fetch B starts for the pending update
+     * t=600  fetch B done -> emitted, it holds what the five updates changed
+     * ```
+     */
+    private fun <T> Flow<*>.refreshing(fetch: suspend () -> T): Flow<T> = conflate().map { fetch() }
+
+    /**
+     * Merges [first] and [others] until [first] completes, which a subscription does when it cannot
+     * be established.
+     */
+    private fun <T> mergeUntilFirstCompletes(first: Flow<T>, others: List<Flow<T>>): Flow<T> = channelFlow {
+        val othersJob = launch { others.merge().collect(::send) }
+        first.collect(::send)
+        othersJob.cancel()
+    }
 
     /**
      * Emits [EntityDisplayState.Error] when no server is registered, returning whether one is, so
@@ -306,10 +314,14 @@ class EntitiesForDisplayManager @Inject constructor(private val serverManager: S
     private suspend fun resolveState(
         serverId: Int,
         entities: List<Entity>,
+        filter: EntityFilter,
     ): EntityDisplayState.Loaded<EntityDisplayWithContext> {
         if (entities.isEmpty()) return EntityDisplayState.Loaded(emptyList())
 
-        val snapshot = fetchRegistrySnapshot(serverManager.webSocketRepositoryOrNull(serverId))
+        val snapshot = fetchRegistrySnapshot(
+            serverManager.webSocketRepositoryOrNull(serverId),
+            filter,
+        )
 
         return EntityDisplayState.Loaded(resolveEntityDisplayItems(entities = entities, snapshot = snapshot))
     }
@@ -395,36 +407,40 @@ class EntitiesForDisplayManager @Inject constructor(private val serverManager: S
     }
 
     /**
-     * Emits [EntityDisplayState.Loading] and fetches the entities of the server, emitting
-     * [EntityDisplayState.Error] and returning null when they cannot be retrieved.
+     * Emits [EntityDisplayState.Loading] and fetches the entities selected by [entityFilter], or
+     * every entity of the server when it is empty, emitting [EntityDisplayState.Error] and returning
+     * null when they cannot be retrieved.
      */
     private suspend fun FlowCollector<EntityDisplayState<EntityDisplayWithContext>>.loadEntities(
         serverId: Int,
+        entityFilter: EntityFilter,
     ): List<Entity>? {
         emit(EntityDisplayState.Loading)
 
         if (!hasRegisteredServer()) return null
 
-        val entities = serverManager.integrationRepositoryOrNull(serverId)
-            ?.let { repository -> orNull("entities") { repository.getEntities() } }
+        val entities = fetchEntities(serverId, entityFilter)
         if (entities == null) emit(EntityDisplayState.Error)
         return entities
     }
 
-    private suspend fun fetchRegistrySnapshot(webSocketRepository: WebSocketRepository?): RegistrySnapshot =
-        coroutineScope {
-            if (webSocketRepository == null) return@coroutineScope RegistrySnapshot()
+    /** Fetches the registries, the entity one limited to [filter]. */
+    private suspend fun fetchRegistrySnapshot(
+        webSocketRepository: WebSocketRepository?,
+        filter: EntityFilter,
+    ): RegistrySnapshot = coroutineScope {
+        if (webSocketRepository == null) return@coroutineScope RegistrySnapshot()
 
-            val devices = async { webSocketRepository.fetchDevices() }
-            val areas = async { webSocketRepository.fetchAreas() }
-            val floors = async { webSocketRepository.fetchFloors() }
+        val devices = async { webSocketRepository.fetchDevices() }
+        val areas = async { webSocketRepository.fetchAreas() }
+        val floors = async { webSocketRepository.fetchFloors() }
 
-            RegistrySnapshot(
-                devices = devices.await(),
-                areas = areas.await(),
-                floors = floors.await(),
-            ).withEntityEntries(webSocketRepository)
-        }
+        RegistrySnapshot(
+            devices = devices.await(),
+            areas = areas.await(),
+            floors = floors.await(),
+        ).withEntityEntries(webSocketRepository, filter)
+    }
 
     private suspend fun WebSocketRepository.fetchDevices(): Map<String, DeviceRegistryResponse> =
         orNull("device registry") { getDeviceRegistry() }.orEmpty().associateBy { it.id }
@@ -435,29 +451,40 @@ class EntitiesForDisplayManager @Inject constructor(private val serverManager: S
     private suspend fun WebSocketRepository.fetchFloors(): Map<String, FloorRegistryResponse> =
         orNull("floor registry") { getFloorRegistry() }.orEmpty().associateBy { it.floorId }
 
-    /** Returns a copy of the snapshot with freshly fetched entity registry entries. */
-    private suspend fun RegistrySnapshot.withEntityEntries(webSocketRepository: WebSocketRepository) =
-        copy(entries = webSocketRepository.fetchEntityRegistryEntries())
+    /**
+     * Returns a copy of the snapshot with freshly fetched entity registry entries, limited to
+     * [filter].
+     */
+    private suspend fun RegistrySnapshot.withEntityEntries(
+        webSocketRepository: WebSocketRepository,
+        filter: EntityFilter,
+    ) = copy(entries = webSocketRepository.fetchEntityRegistryEntries(filter))
 }
 
 /**
- * Events driving new emissions of [EntitiesForDisplayManager.observe]. Registry events name
- * the registry that changed, so only that part of the [RegistrySnapshot] is refetched.
+ * Events driving new emissions of [EntitiesForDisplayManager.observe]. Registry events carry the
+ * registry fetched again after it changed, so only that part of the [RegistrySnapshot] is replaced.
  */
 private sealed interface ObserveEvent {
     sealed interface EntityEvent : ObserveEvent {
         /** An entity state changed. */
         data class StateChanged(val entity: Entity) : EntityEvent
 
-        /** An entity registry entry changed. */
-        data object EntityRegistryChanged : EntityEvent
+        /** An entity was removed from the server. */
+        data class Removed(val entityId: String) : EntityEvent
+
+        /** The entity registry fetched again after one of its entries changed. */
+        class EntityRegistryRefreshed(val entries: EntityRegistryEntries) : EntityEvent
     }
 
-    /** An area registry entry changed; the floors are refetched along, they resolve through areas. */
-    data object AreaRegistryChanged : ObserveEvent
+    /** The areas fetched again after one changed, along with the floors they resolve through. */
+    class AreaRegistryRefreshed(
+        val areas: Map<String, AreaRegistryResponse>,
+        val floors: Map<String, FloorRegistryResponse>,
+    ) : ObserveEvent
 
-    /** A device registry entry changed. */
-    data object DeviceRegistryChanged : ObserveEvent
+    /** The device registry fetched again after one of its entries changed. */
+    class DeviceRegistryRefreshed(val devices: Map<String, DeviceRegistryResponse>) : ObserveEvent
 }
 
 /**
@@ -520,13 +547,13 @@ private class EntityRegistryEntries(
 }
 
 /**
- * Fetches the entity registry of the server, falling back to the classic registry when the display
- * one is unavailable, and empty when there is no websocket to ask.
+ * Fetches the entity registry of the server, limited to [filter], falling back to the classic
+ * registry when the display one is unavailable, and empty when there is no websocket to ask.
  */
-private suspend fun WebSocketRepository?.fetchEntityRegistryEntries(): EntityRegistryEntries {
+private suspend fun WebSocketRepository?.fetchEntityRegistryEntries(filter: EntityFilter): EntityRegistryEntries {
     if (this == null) return EntityRegistryEntries()
 
-    val displayResponse = orNull("entity display registry") { getEntityRegistryDisplay() }
+    val displayResponse = orNull("entity display registry") { getEntityRegistryDisplay(filter) }
     // Fall back to the classic registry when the display command is unavailable or failed
     val classicEntries = if (displayResponse == null) orNull("entity registry") { getEntityRegistry() } else null
 

@@ -14,7 +14,6 @@ import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import timber.log.Timber
 
 @HiltViewModel
 class SetHomeNetworkViewModel @VisibleForTesting constructor(
@@ -69,19 +68,14 @@ class SetHomeNetworkViewModel @VisibleForTesting constructor(
     fun onNextClick() {
         viewModelScope.launch {
             val currentWifiNetwork = currentWifiNetwork.value
-            serverManager.getServer(serverId)?.let { server ->
-                serverManager.updateServer(
-                    server.copy(
-                        connection = server.connection.copy(
-                            internalVpn = isUsingVpn.value,
-                            internalEthernet = isUsingEthernet.value,
-                            // We don't want to add an empty network in the list
-                            internalSsids = currentWifiNetwork.takeIf { it.isNotEmpty() }
-                                ?.let { listOf(currentWifiNetwork) } ?: emptyList(),
-                        ),
-                    ),
-                )
-            } ?: Timber.e("Server not found cannot set the connection information")
+            serverManager.updateServer(serverId) {
+                connection {
+                    internalVpn = isUsingVpn.value
+                    internalEthernet = isUsingEthernet.value
+                    // We don't want to add an empty network in the list
+                    internalSsids = listOfNotNull(currentWifiNetwork.takeIf { it.isNotEmpty() })
+                }
+            }
         }
     }
 }

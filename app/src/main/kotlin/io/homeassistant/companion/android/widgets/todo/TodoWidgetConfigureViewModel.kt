@@ -8,6 +8,7 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
+import io.homeassistant.companion.android.common.data.integration.EntityFilter
 import io.homeassistant.companion.android.common.data.integration.IntegrationDomains.TODO_DOMAIN
 import io.homeassistant.companion.android.common.data.integration.display.EntitiesForDisplayManager
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayState
@@ -37,7 +38,7 @@ internal class TodoWidgetConfigureViewModel @AssistedInject constructor(
     initialState = TodoWidgetConfigureState(
         selectedEntityId = preselectedEntityId,
     ),
-    entityFilter = { it.domain == TODO_DOMAIN },
+    entityFilter = EntityFilter(domains = setOf(TODO_DOMAIN)),
 ) {
     override val widgetProviderClass: Class<*> = TodoWidget::class.java
 
@@ -47,6 +48,10 @@ internal class TodoWidgetConfigureViewModel @AssistedInject constructor(
 
     fun onShowCompletedChanged(showCompleted: Boolean) {
         updateState { it.copy(showCompleted = showCompleted) }
+    }
+
+    fun onShowDueDateChanged(showDueDate: Boolean) {
+        updateState { it.copy(showDueDate = showDueDate) }
     }
 
     fun onTextColorSelected(colorHex: String) {
@@ -68,6 +73,7 @@ internal class TodoWidgetConfigureViewModel @AssistedInject constructor(
         selectedServerId = widget.serverId,
         selectedEntityId = widget.entityId,
         showCompleted = widget.showCompleted,
+        showDueDate = widget.showDueDate,
         selectedBackgroundType = widget.backgroundType,
         textColorHex = widget.textColor,
         isUpdateWidget = true,
@@ -95,6 +101,7 @@ internal class TodoWidgetConfigureViewModel @AssistedInject constructor(
                     null
                 },
                 showCompleted = current.showCompleted,
+                showDueDate = current.showDueDate,
                 latestUpdateData = TodoWidgetEntity.LastUpdateData(
                     entityName = entity.name,
                     todos = todos,
@@ -144,6 +151,7 @@ private suspend fun ServerManager.loadTodos(serverId: Int, entityId: String): Li
                 uid = it.uid,
                 summary = it.summary,
                 status = it.status,
+                due = it.due,
             )
         }
 } catch (e: CancellationException) {

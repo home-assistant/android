@@ -30,7 +30,6 @@
     <ID>CyclomaticComplexMethod:CarSensorManager.kt:CarSensorManager$@androidx.annotation.OptIn(androidx.car.app.annotations.ExperimentalCarApi::class) private fun setListener</ID>
     <ID>CyclomaticComplexMethod:DeveloperSettingsPresenterImpl.kt:DeveloperSettingsPresenterImpl$override fun runThreadDebug</ID>
     <ID>CyclomaticComplexMethod:EntityGridVehicleScreen.kt:EntityGridVehicleScreen$private fun createEntityGrid: ItemList.Builder</ID>
-    <ID>CyclomaticComplexMethod:EntityWidget.kt:EntityWidget$private suspend fun resolveTextToShow: ResolvedText</ID>
     <ID>CyclomaticComplexMethod:FrontendBarcodeScannerHandler.kt:private fun BarcodeFormat.toFrontendWireFormat: String</ID>
     <ID>CyclomaticComplexMethod:FrontendGestureManager.kt:FrontendGestureManager$suspend fun handleGesture: GestureResult</ID>
     <ID>CyclomaticComplexMethod:FrontendMessageHandler.kt:FrontendMessageHandler$private suspend fun handleMessage: FrontendHandlerEvent</ID>
@@ -54,7 +53,6 @@
     <ID>CyclomaticComplexMethod:ServerSettingsFragment.kt:ServerSettingsFragment$@Deprecated("Deprecated in Java") override fun onCreatePreferences</ID>
     <ID>CyclomaticComplexMethod:SettingsActivity.kt:SettingsActivity$override fun onCreate</ID>
     <ID>CyclomaticComplexMethod:SettingsFragment.kt:SettingsFragment$override fun onCreatePreferences</ID>
-    <ID>CyclomaticComplexMethod:TileExtensions.kt:TileExtensions$private suspend fun setTileData: Boolean</ID>
     <ID>CyclomaticComplexMethod:WidgetDynamicFieldAdapter.kt:WidgetDynamicFieldAdapter$override fun onBindViewHolder</ID>
     <ID>DoubleMutabilityForCollection:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity$private var actions = mutableMapOf&lt;Int, HashMap&lt;String, Action&gt;&gt;()</ID>
     <ID>DoubleMutabilityForCollection:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity$private var dynamicFields = ArrayList&lt;ActionFieldBinder&gt;()</ID>
@@ -71,7 +69,6 @@
     <ID>EmptyFunctionBlock:ThreadManagerImpl.kt:ThreadManagerImpl${}</ID>
     <ID>FunctionOnlyReturningConstant:ApplicationModule.kt:ApplicationModule$@Provides @Singleton @PushWebsocketSupport fun providesPushWebsocketSupport: Boolean</ID>
     <ID>FunctionOnlyReturningConstant:SettingsWearDetection.kt:SettingsWearDetection$@Suppress("RedundantSuspendModifier") suspend fun hasAnyNodes: Boolean</ID>
-    <ID>ImplicitDefaultLocale:ContextExtensions.kt:String.format("#%06X", 0xFFFFFF and color)</ID>
     <ID>InjectDispatcher:AndroidAutoFavoritesView.kt:IO</ID>
     <ID>InjectDispatcher:BaseGlanceEntityWidgetReceiver.kt:Default</ID>
     <ID>InjectDispatcher:BaseWidgetProvider.kt:BaseWidgetProvider.Companion$Default</ID>
@@ -102,7 +99,6 @@
     <ID>InjectDispatcher:SettingsPresenterImpl.kt:SettingsPresenterImpl$IO</ID>
     <ID>InjectDispatcher:TLSWebViewClient.kt:SafeKeyChainAliasCallback$IO</ID>
     <ID>InjectDispatcher:TemplateWidget.kt:TemplateWidget.Companion$Default</ID>
-    <ID>InjectDispatcher:TileExtensions.kt:TileExtensions$IO</ID>
     <ID>InjectDispatcher:WakeWordListener.kt:IO</ID>
     <ID>InjectDispatcher:WebsocketBroadcastReceiver.kt:WebsocketBroadcastReceiver$Default</ID>
     <ID>InjectDispatcher:WebsocketManager.kt:WebsocketManager$IO</ID>
@@ -172,12 +168,12 @@
     <ID>LongMethod:TagReaderScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun TagReaderScreen</ID>
     <ID>LongMethod:TemplateComponents.kt:@RequiresApi(Build.VERSION_CODES.O) fun getDomainList: ItemList.Builder</ID>
     <ID>LongMethod:TemplateWidget.kt:TemplateWidget$private suspend fun getWidgetRemoteViews: RemoteViews</ID>
-    <ID>LongMethod:TileExtensions.kt:TileExtensions$private suspend fun setTileData: Boolean</ID>
     <ID>LongMethod:TileExtensions.kt:TileExtensions$private suspend fun tileClicked</ID>
     <ID>LongMethod:WebsocketManager.kt:WebsocketManager$private suspend fun createNotification: Boolean</ID>
     <ID>LongMethod:WebsocketSettingView.kt:@Composable fun WebsocketSettingView</ID>
     <ID>LongMethod:WidgetDynamicFieldAdapter.kt:WidgetDynamicFieldAdapter$override fun onBindViewHolder</ID>
     <ID>LongParameterList:AssistActivity.kt:AssistActivity.Companion$fun newInstance: Intent</ID>
+    <ID>LongParameterList:ChangelogViewModel.kt:ChangelogViewModel</ID>
     <ID>LongParameterList:EntityGridVehicleScreen.kt:EntityGridVehicleScreen</ID>
     <ID>LongParameterList:EntityWidget.kt:EntityWidget$private suspend fun resolveTextToShow: ResolvedText</ID>
     <ID>LongParameterList:FrontendMessageHandler.kt:FrontendMessageHandler</ID>
@@ -347,6 +343,13 @@
     <ID>ReturnCount:WidgetDynamicFieldAdapter.kt:WidgetDynamicFieldAdapter$private fun String.toJsonType: Any?</ID>
     <ID>SpreadOperator:FrontendEvent.kt:FrontendEvent.ShowSnackbar$(messageResId, *formatArgs.toTypedArray())</ID>
     <ID>SpreadOperator:SensorDetailViewModel.kt:SensorDetailViewModel$(stringId, *convertRawVarsToStringVars(rawVars))</ID>
+    <ID>StringShouldBeRawString:HtmlText.kt:"(\r\n|\r|\n)|(\\\\r\\\\n|\\\\r|\\\\n)"</ID>
+    <ID>StringShouldBeRawString:MessagingManager.kt:MessagingManager$"Remove group notification with tag \"$previousGroup\" and id \"$previousGroupId\""</ID>
+    <ID>StringShouldBeRawString:MessagingManager.kt:MessagingManager$"Show group notification with tag \"$group\" and id \"$groupId\""</ID>
+    <ID>StringShouldBeRawString:MessagingManager.kt:MessagingManager$"Show notification with tag \"$tag\" and id \"$messageId\""</ID>
+    <ID>StringShouldBeRawString:PreviewData.kt:"{\"message\":\"test\"}"</ID>
+    <ID>StringShouldBeRawString:SensorDetailViewModel.kt:SensorDetailViewModel$"Convert raw var \"$rawVar\" to string var \"$stringVar\""</ID>
+    <ID>StringShouldBeRawString:SettingsFragment.kt:SettingsFragment$it.summary = "\n${getString( commonR.string.successful, )}: ${rateLimits.successful} ${getString( commonR.string.errors, )}: ${rateLimits.errors}" + "\n\n${getString( commonR.string.remaining, )}/${getString(commonR.string.maximum)}: ${rateLimits.remaining}/${rateLimits.maximum}" + "\n\n${getString(commonR.string.resets_at)}: $formattedDate"</ID>
     <ID>SuspendFunWithFlowReturnType:SettingsPresenter.kt:SettingsPresenter$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:SettingsPresenterImpl.kt:SettingsPresenterImpl$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:WakeWordAssistAudioStrategy.kt:WakeWordAssistAudioStrategy$suspend</ID>
@@ -456,10 +459,6 @@
     <ID>UnusedParameter:LocationSensorManager.kt:LocationSensorManager.Companion$updateInterval: Int</ID>
     <ID>UnusedParameter:QuestSensorManager.kt:QuestSensorManager$applicationContext: Context</ID>
     <ID>UnusedParameter:SettingsWearDetection.kt:SettingsWearDetection$context: Context</ID>
-    <ID>UnusedPrivateProperty:HomeAssistantSearcher.kt:HomeAssistantSearcherImpl$private val nsdManager: NsdManager</ID>
-    <ID>UnusedPrivateProperty:HomeAssistantSearcher.kt:HomeAssistantSearcherImpl$private val wifiManager: WifiManager?</ID>
-    <ID>UnusedPrivateProperty:LaunchViewModel.kt:LaunchViewModel$private val prefsRepository: PrefsRepository</ID>
-    <ID>UnusedPrivateProperty:SensorDetailViewModel.kt:SensorDetailViewModel$private val managers: Set&lt;@JvmSuppressWildcards SensorManager&gt;</ID>
     <ID>UnusedPrivateProperty:SettingsPresenterImpl.kt:SettingsPresenterImpl$private val settingsDao: SettingsDao</ID>
     <ID>UseOrEmpty:AssistViewModel.kt:AssistViewModel$server?.friendlyName ?: ""</ID>
     <ID>UseOrEmpty:AssistViewModel.kt:AssistViewModel$serverManager.getServer(selectedServerId)?.friendlyName ?: ""</ID>
@@ -470,7 +469,6 @@
     <ID>UseOrEmpty:CarSensorManager.kt:CarSensorManager$carSensorsList.firstOrNull { it.sensor.id == sensorId }?.let { if (isAutomotive) { it.automotivePermissions.toTypedArray() } else { it.autoPermissions.toTypedArray() } } ?: emptyArray()</ID>
     <ID>UseOrEmpty:ClimateControl.kt:ClimateControl$controls?.temperatureUnit ?: ""</ID>
     <ID>UseOrEmpty:ClimateControl.kt:ClimateControl$temperatureControlModes.entries.find { it.value == action.newMode }?.key ?: ""</ID>
-    <ID>UseOrEmpty:EntityWidget.kt:EntityWidget$entity.attributes as? Map&lt;*, *&gt; ?: mapOf&lt;String, String&gt;()</ID>
     <ID>UseOrEmpty:ExposedDropdownMenu.kt:currentIndex?.let { keys[it] } ?: ""</ID>
     <ID>UseOrEmpty:ExternalUrlInputView.kt:urlInput ?: ""</ID>
     <ID>UseOrEmpty:GesturesListView.kt:action?.let { stringResource(it.description) } ?: ""</ID>

@@ -46,7 +46,7 @@ jobs:
       E2E_MTLS_URL: https://homeassistant.internal:8443
       E2E_MTLS_P12_PASSWORD: e2ep12pass
       E2E_MTLS_CERT_ALIAS: e2eclient
-      MAESTRO_VERSION: 2.12.1
+      MAESTRO_VERSION: 2.13.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

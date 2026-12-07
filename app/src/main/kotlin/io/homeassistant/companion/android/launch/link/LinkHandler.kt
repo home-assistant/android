@@ -16,6 +16,8 @@ private const val INVITE_URL_PATH = "/invite/"
 private const val NAVIGATE_URL_PATH = "/navigate/"
 
 private const val MY_BASE_DOMAIN = "my.home-assistant.io"
+private const val WWW_BASE_DOMAIN = "www.home-assistant.io"
+private const val GET_MOBILE_APP_URL_PATH = "/get-mobile-app"
 private const val BASE_MY_REDIRECT_URL = "https://$MY_BASE_DOMAIN$REDIRECT_URL_PATH"
 
 internal const val HA_DEEP_LINK_SCHEME = "homeassistant"
@@ -103,17 +105,23 @@ sealed interface LinkDestination {
     data class ServerPicker(val target: FrontendTarget, val servers: List<Server>) : LinkDestination
 
     /**
+     * Open the app as the launcher would, the link carries nothing else to handle.
+     */
+    data object OpenApp : LinkDestination
+
+    /**
      * Nowhere to go from this link.
      */
     data object NoDestination : LinkDestination
 }
 
 /**
- * Handles universal links from `https://my.home-assistant.io` and some of the deep links from `homeassistant://`
+ * Handles universal links from `https://my.home-assistant.io` and `https://www.home-assistant.io`, and some of
+ * the deep links from `homeassistant://`
  */
 interface LinkHandler {
     /**
-     * Processes the given [uri] from `https://my.home-assistant.io` or `homeassistant://` and determines the
+     * Processes the given [uri] from a universal link or `homeassistant://` and determines the
      * intended navigation destination within the application.
      *
      * @param uri The universal link to handle.
@@ -156,15 +164,10 @@ class LinkHandlerImpl @Inject constructor(private val serverManager: ServerManag
     private suspend fun handleUniversalLink(uri: Uri): LinkDestination {
         val path = uri.path.orEmpty()
 
-        if (uri.host != MY_BASE_DOMAIN) {
-            FailFast.fail {
-                "Invalid deep link host: $uri should be $MY_BASE_DOMAIN"
-            }
-            return LinkDestination.NoDestination
-        }
-        return when {
-            path.startsWith(REDIRECT_URL_PATH) -> handleRedirectLink(uri)
-            path.startsWith(INVITE_URL_PATH) -> handleInviteLink(uri)
+        return when (uri.host) {
+            MY_BASE_DOMAIN if path.startsWith(REDIRECT_URL_PATH) -> handleRedirectLink(uri)
+            MY_BASE_DOMAIN if path.startsWith(INVITE_URL_PATH) -> handleInviteLink(uri)
+            WWW_BASE_DOMAIN if path.startsWith(GET_MOBILE_APP_URL_PATH) -> LinkDestination.OpenApp
             else -> {
                 FailFast.fail { "Unknown or invalid universal link: $uri" }
                 LinkDestination.NoDestination
