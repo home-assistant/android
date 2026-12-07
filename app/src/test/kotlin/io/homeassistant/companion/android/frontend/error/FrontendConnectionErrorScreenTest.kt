@@ -236,7 +236,7 @@ class FrontendConnectionErrorScreenTest {
                 .performScrollTo()
                 .assertIsDisplayed()
 
-            onNodeWithText(stringResource(R.string.connection_check_run_again))
+            onNodeWithContentDescription(stringResource(R.string.connection_check_run_again))
                 .performScrollTo()
                 .performClick()
 
