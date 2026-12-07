@@ -1562,6 +1562,8 @@
     <string name="notification_permission_dialog_allow">Allow notifications</string>
     <string name="notification_permission_dialog_deny">Do not allow</string>
     <string name="connection_check_title">Connectivity checks</string>
+    <string name="connection_check_run_again">Run checks again</string>
+    <string name="connection_check_all_passed">Your server is reachable from this device. The error above comes from loading Home Assistant itself.</string>
     <string name="connection_check_dns">DNS resolution</string>
     <string name="connection_check_port">Port reachability</string>
     <string name="connection_check_tls">TLS certificate</string>

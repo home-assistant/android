@@ -232,7 +232,11 @@ class FrontendConnectionErrorScreenTest {
                 .performScrollTo()
                 .performClick()
 
-            onNodeWithText(stringResource(R.string.retry))
+            onNodeWithText(stringResource(R.string.connection_check_all_passed))
+                .performScrollTo()
+                .assertIsDisplayed()
+
+            onNodeWithText(stringResource(R.string.connection_check_run_again))
                 .performScrollTo()
                 .performClick()
 

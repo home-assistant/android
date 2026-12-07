@@ -29,7 +29,7 @@ import io.github.timoptr.mdiicons.generated.CheckCircleOutline
 import io.github.timoptr.mdiicons.generated.CircleOutline
 import io.github.timoptr.mdiicons.rememberImageVector
 import io.homeassistant.companion.android.common.R as commonR
-import io.homeassistant.companion.android.common.compose.composable.HAAccentButton
+import io.homeassistant.companion.android.common.compose.composable.HAPlainButton
 import io.homeassistant.companion.android.common.compose.theme.HADimens
 import io.homeassistant.companion.android.common.compose.theme.HAFontSize
 import io.homeassistant.companion.android.common.compose.theme.HATextStyle
@@ -43,7 +43,7 @@ import io.homeassistant.companion.android.common.data.connectivity.ConnectivityC
  * Can be embedded in error screens or standalone connectivity check screens.
  *
  * @param connectivityCheckState The current connectivity check state
- * @param onRetryConnectivityCheck Callback when retry is requested
+ * @param onRetryConnectivityCheck Callback when running the checks again is requested
  * @param modifier Optional modifier
  */
 @Composable
@@ -86,8 +86,16 @@ fun ConnectivityChecksSection(
             result = connectivityCheckState.homeAssistantVerification,
         )
 
-        HAAccentButton(
-            text = stringResource(commonR.string.retry),
+        if (connectivityCheckState.isComplete && !connectivityCheckState.hasFailure) {
+            Text(
+                text = stringResource(commonR.string.connection_check_all_passed),
+                style = HATextStyle.BodyMedium.copy(textAlign = TextAlign.Start),
+                color = LocalHAColorScheme.current.colorTextSecondary,
+            )
+        }
+
+        HAPlainButton(
+            text = stringResource(commonR.string.connection_check_run_again),
             onClick = onRetryConnectivityCheck,
             enabled = connectivityCheckState.isComplete,
             modifier = Modifier
