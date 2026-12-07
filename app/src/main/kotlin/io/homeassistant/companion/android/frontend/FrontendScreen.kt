@@ -44,7 +44,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -746,8 +745,6 @@ private fun WebViewEffects(
     webViewActions: Flow<WebViewAction>,
     autoPlayVideoEnabled: Boolean?,
 ) {
-    // Read right before loadUrl: the value can change while the load effect is suspended.
-    val currentAutoPlayVideoEnabled by rememberUpdatedState(autoPlayVideoEnabled)
     if (webView != null) {
         // Keyed on whether the preference is known, not on its value: a change later goes through the reload below.
         LaunchedEffect(webView, url, autoPlayVideoEnabled != null) {
@@ -761,7 +758,7 @@ private fun WebViewEffects(
             // Must run after the WebViewClient is set and before loadUrl, see
             // FrontendViewModel.prepareUrlLoad.
             prepareUrlLoad(url)
-            webView.settings.mediaPlaybackRequiresUserGesture = currentAutoPlayVideoEnabled != true
+            webView.settings.mediaPlaybackRequiresUserGesture = !autoPlayVideoEnabled
             Timber.v("Load url ${sensitive(url)}")
             webView.loadUrl(url)
         }
@@ -780,7 +777,6 @@ private fun WebViewEffects(
             val target = !autoPlayVideoEnabled
             if (webView.settings.mediaPlaybackRequiresUserGesture == target) return@LaunchedEffect
             webView.settings.mediaPlaybackRequiresUserGesture = target
-            // Nothing to reload before the first loadUrl, which applies the value itself.
             if (webView.url != null) webView.reload()
         }
     }

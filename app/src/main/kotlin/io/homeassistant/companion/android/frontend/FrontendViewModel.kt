@@ -391,7 +391,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
      * The user's "Autoplay video" preference, null until the pref is read.
      *
      * Lives outside [FrontendViewState] because the WebView is rendered during `Loading`,
-     * `Content`, and `Error`states , and all three states need the value. The screen holds the
+     * `Content`, and `Error` states, and all three states need the value. The screen holds the
      * first URL load until the value is known, so the page does not need a reload once the persisted
      * value lands, and reloads only when the value changes afterwards.
      */

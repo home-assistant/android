@@ -599,7 +599,7 @@ class FrontendScreenTest {
     }
 
     @Test
-    fun `Given autoplay preference enabled before the WebView exists then the URL is loaded once with it applied and not reloaded`() {
+    fun `Given autoplay preference enabled before the WebView exists when the screen starts then the URL is loaded once with it applied and not reloaded`() {
         val url = "https://example.com"
         var urlLoads = 0
         setFrontendScreenWithAutoPlay(url = url, autoPlayVideoEnabled = { true }, prepareUrlLoad = { urlLoads++ })
@@ -614,9 +614,9 @@ class FrontendScreenTest {
     }
 
     @Test
-    fun `Given autoplay preference changes while the URL load is suspended then the page is loaded with the new value and not reloaded`() {
+    fun `Given autoplay preference not read yet when it arrives while the URL load is suspended then the page is not reloaded`() {
         val url = "https://example.com"
-        val autoPlayState = mutableStateOf<Boolean?>(false)
+        val autoPlayState = mutableStateOf<Boolean?>(null)
         val prepareUrlLoadGate = CompletableDeferred<Unit>()
         setFrontendScreenWithAutoPlay(
             url = url,
@@ -624,11 +624,14 @@ class FrontendScreenTest {
             prepareUrlLoad = { prepareUrlLoadGate.await() },
         )
 
+        autoPlayState.value = true
+
         composeTestRule.runOnIdle {
-            assertNull(shadowOf(findWebView()).lastLoadedUrl)
+            val webView = findWebView()
+            assertNull(shadowOf(webView).lastLoadedUrl)
+            assertEquals(0, shadowOf(webView).reloadInvocations)
         }
 
-        autoPlayState.value = true
         composeTestRule.runOnIdle { prepareUrlLoadGate.complete(Unit) }
 
         composeTestRule.runOnIdle {
@@ -663,7 +666,12 @@ class FrontendScreenTest {
     fun `Given a loaded page when autoplay preference changes then it is applied and the page is reloaded`() {
         val url = "https://example.com"
         val autoPlayState = mutableStateOf<Boolean?>(false)
-        setFrontendScreenWithAutoPlay(url = url, autoPlayVideoEnabled = { autoPlayState.value })
+        var urlLoads = 0
+        setFrontendScreenWithAutoPlay(
+            url = url,
+            autoPlayVideoEnabled = { autoPlayState.value },
+            prepareUrlLoad = { urlLoads++ },
+        )
 
         composeTestRule.runOnIdle {
             val webView = findWebView()
@@ -678,6 +686,7 @@ class FrontendScreenTest {
             val webView = findWebView()
             assertFalse(webView.settings.mediaPlaybackRequiresUserGesture)
             assertEquals(1, shadowOf(webView).reloadInvocations)
+            assertEquals(1, urlLoads)
         }
     }
 
