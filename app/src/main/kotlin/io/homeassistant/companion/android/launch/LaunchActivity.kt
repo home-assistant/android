@@ -295,7 +295,6 @@ class LaunchActivity : AppCompatActivity() {
         // While covered, consume events for non-system keys so it doesn't reach the content
         viewModel.appLockState.value.isCovered && !event.isSystem || super.dispatchKeyEvent(event)
 
-    // The overlay only takes touches once it is composed, a frame after the content got covered
     override fun dispatchTouchEvent(event: MotionEvent): Boolean =
         viewModel.appLockState.value.isCovered || super.dispatchTouchEvent(event)
 
@@ -303,8 +302,7 @@ class LaunchActivity : AppCompatActivity() {
         lifecycleScope.launch {
             viewModel.isAppLockEnabled.collect(::setRecentsScreenshotProtection)
         }
-        // While covered, the content is hidden from accessibility services, which act on views without touches. It
-        // is hidden as a view, embedded views like the WebView included: hiding a Compose node leaves its children.
+        // While covered, the content is hidden from accessibility services, which act on views without touches
         val content = findViewById<ViewGroup>(android.R.id.content)
         lifecycleScope.launch {
             viewModel.appLockState.collect { state ->
