@@ -30,6 +30,7 @@ import io.mockk.mockk
 import io.mockk.unmockkAll
 import java.net.URL
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
@@ -38,6 +39,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -123,6 +125,8 @@ class AssistViewModelTest {
                 // No-op for testing
             }
         },
+        // Shares the scheduler of the main test dispatcher so runCurrent() also runs the audio coroutines.
+        audioDispatcher: CoroutineDispatcher = StandardTestDispatcher(),
     ): AssistViewModel {
         return AssistViewModel(
             serverManager = serverManager,
@@ -130,8 +134,7 @@ class AssistViewModelTest {
             chimeUseCase = chimeUseCase,
             application = application,
             initialAudioStrategy = audioStrategy,
-            // Shares the scheduler of the main test dispatcher so runCurrent() also runs the audio coroutines.
-            audioDispatcher = StandardTestDispatcher(),
+            audioDispatcher = audioDispatcher,
         )
     }
 
@@ -642,11 +645,27 @@ class AssistViewModelTest {
         }
 
         @Test
-        fun `Given listening when recording fails then stop listening and show an error`() = runTest {
+        fun `Given listening when recording fails then stop listening and show an error from the main dispatcher`() = runTest {
             val failingStrategy = object : AssistAudioStrategy by audioStrategy {
                 override val audioData: Flow<ShortArray> = flow { throw IllegalStateException("Microphone busy") }
             }
-            viewModel = createAndInitialize(hasPermission = true, audioStrategy = failingStrategy)
+            // Its own scheduler, so the failure is reported before anything runs on the main dispatcher
+            val audioScheduler = TestCoroutineScheduler()
+            viewModel = createViewModel(failingStrategy, audioDispatcher = StandardTestDispatcher(audioScheduler))
+            viewModel.onCreate(
+                hasPermission = true,
+                serverId = null,
+                pipelineId = null,
+                startListening = null,
+                launchTrigger = AssistTrigger.ScreenUi,
+            )
+            runCurrent()
+
+            audioScheduler.runCurrent()
+
+            assertFalse(viewModel.conversation.any { it.isError })
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_ACTIVE, viewModel.inputMode)
+
             runCurrent()
 
             assertTrue(viewModel.conversation.last().isError)
