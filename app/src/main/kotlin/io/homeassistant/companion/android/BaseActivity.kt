@@ -78,8 +78,8 @@ open class BaseActivity : AppCompatActivity() {
             ).putExtra("TRANSITION_LAUNCH", true).addFlags(FLAG_ACTIVITY_NEW_TASK),
         )
         overridePendingTransition(
-            androidx.appcompat.R.anim.abc_slide_in_bottom,
-            androidx.appcompat.R.anim.abc_slide_in_bottom,
+            R.anim.slide_in_bottom,
+            R.anim.slide_in_bottom,
         )
     }
 }
