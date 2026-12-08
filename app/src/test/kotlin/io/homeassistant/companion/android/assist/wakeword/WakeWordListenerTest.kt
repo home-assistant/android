@@ -10,6 +10,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -284,6 +285,29 @@ class WakeWordListenerTest {
 
             assertTrue(stoppedCalled)
             verify { microWakeWord.close() }
+        }
+
+        @Test
+        fun `Given a detection ending on its own when stop is called while its stop is reported then stop returns after the report`() = runTest {
+            coEvery { voiceAudioRecorder.audioData } returns flow { throw VoiceRecordingException("No microphone") }
+            val events = mutableListOf<String>()
+            lateinit var listener: WakeWordListener
+            listener = createListener(
+                onListenerStopped = {
+                    // The detection job is already completed at this point, only its report is still running
+                    backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        listener.stop()
+                        events += "stop returned"
+                    }
+                    events += "stop reported"
+                },
+            )
+
+            listener.start(backgroundScope, testModelConfig, testScheduler)
+            advanceTimeBy(RECORDING_RETRY_DELAY)
+            runCurrent()
+
+            assertEquals(listOf("stop reported", "stop returned"), events)
         }
 
         @Test
