@@ -10,6 +10,7 @@ import io.homeassistant.companion.android.common.assist.AssistAudioStrategy
 import io.homeassistant.companion.android.common.util.VoiceAudioRecorder
 import io.homeassistant.companion.android.settings.assist.AssistConfigManager
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.callbackFlow
@@ -40,6 +41,7 @@ import timber.log.Timber
  * @param onListenerStopped Called when the listener is fully stopped. Callers can use
  *   this to resume other audio operations (e.g. a background wake word service).
  */
+@Suppress("LongParameterList")
 class WakeWordAssistAudioStrategy(
     voiceAudioRecorder: VoiceAudioRecorder,
     wakeWordListenerFactory: WakeWordListenerFactory,
@@ -75,6 +77,11 @@ class WakeWordAssistAudioStrategy(
      */
     @SuppressLint("MissingPermission")
     override val wakeWordDetected: Flow<String> = callbackFlow {
+        if (!assistConfigManager.isWakeWordEnabled()) {
+            // Disabled in the settings since this screen was opened
+            awaitClose()
+            return@callbackFlow
+        }
         val model = resolveModelFromPhrase()
 
         // A previous collection can still be stopping: wait for it to report its stop

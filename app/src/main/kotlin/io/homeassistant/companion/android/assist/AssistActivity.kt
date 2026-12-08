@@ -177,9 +177,12 @@ class AssistActivity : BaseActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val launchTrigger = intent.launchTrigger()
-        if (launchTrigger == AssistTrigger.ScreenUi) {
-            // A shortcut or the frontend asks for its own server, pipeline and input: only the wake
-            // word and the system assistant continue the conversation that was kept.
+        // A shortcut or the frontend asks for its own server, pipeline and input: only the wake word
+        // and the system assistant continue the conversation that was kept. An Assist that could not
+        // be set up has nothing to continue, and gets another chance.
+        if (launchTrigger == AssistTrigger.ScreenUi ||
+            viewModel.inputMode == AssistViewModelBase.AssistInputMode.BLOCKED
+        ) {
             finish()
             startActivity(
                 newInstance(
@@ -188,6 +191,8 @@ class AssistActivity : BaseActivity() {
                     pipelineId = intent.getStringExtra(EXTRA_PIPELINE),
                     startListening = intent.getBooleanExtra(EXTRA_START_LISTENING, true),
                     fromFrontend = intent.getBooleanExtra(EXTRA_FROM_FRONTEND, false),
+                    wakeWordPhrase = intent.getStringExtra(EXTRA_FROM_WAKE_WORD_PHRASE),
+                    fromSystemAssistant = intent.isSystemAssistantLaunch(),
                 ),
             )
             return

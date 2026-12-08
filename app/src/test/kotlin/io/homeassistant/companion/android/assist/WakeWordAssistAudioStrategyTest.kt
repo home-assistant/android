@@ -55,7 +55,9 @@ class WakeWordAssistAudioStrategyTest {
                 )
             } returns listener
         }
-        assistConfigManager = mockk()
+        assistConfigManager = mockk {
+            coEvery { isWakeWordEnabled() } returns true
+        }
 
         strategy = WakeWordAssistAudioStrategy(
             voiceAudioRecorder = voiceAudioRecorder,
@@ -174,6 +176,17 @@ class WakeWordAssistAudioStrategyTest {
         strategy.wakeWordDetected.test {
             expectNoEvents()
         }
+    }
+
+    @Test
+    fun `Given wake word disabled When wakeWordDetected collected Then listener does not start`() = runTest {
+        coEvery { assistConfigManager.isWakeWordEnabled() } returns false
+
+        strategy.wakeWordDetected.test {
+            expectNoEvents()
+        }
+
+        coVerify(exactly = 0) { listener.start(any(), any(), any()) }
     }
 
     @Test

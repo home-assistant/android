@@ -178,9 +178,12 @@ class AssistViewModel internal constructor(
                 serverManager.getServer(selectedServerId) != null &&
                 serverManager.integrationRepository(selectedServerId).getLastUsedPipelineSttSupport()
             ) {
-                // Start microphone recording to prevent missing voice input while doing network checks
-                pendingWakeWordConfirmation = wakeWordPhrase != null
-                onMicrophoneInput(proactive = true, trigger = sessionTrigger)
+                // The checks above suspend, the screen can be hidden by now
+                if (!isHidden) {
+                    // Start microphone recording to prevent missing voice input while doing network checks
+                    pendingWakeWordConfirmation = wakeWordPhrase != null
+                    onMicrophoneInput(proactive = true, trigger = sessionTrigger)
+                }
             }
 
             val supported = checkSupport()
@@ -236,7 +239,11 @@ class AssistViewModel internal constructor(
         if (!lockedMatches && inputMode != AssistInputMode.BLOCKED) {
             _conversation.clear()
             _conversation.add(startMessage)
+            // The conversation kept by the server must not cross the lock screen either
+            clearPipelineData()
         }
+        // The wake word and the system assistant ask to listen, even if the keyboard was used last
+        if (inputMode == AssistInputMode.TEXT) inputMode = AssistInputMode.VOICE_INACTIVE
         if (inputMode == AssistInputMode.VOICE_ACTIVE || inputMode == AssistInputMode.VOICE_INACTIVE) {
             sessionTrigger = launchTrigger
             if (launchTrigger is AssistTrigger.WakeWord && inputMode == AssistInputMode.VOICE_INACTIVE) {
@@ -382,8 +389,13 @@ class AssistViewModel internal constructor(
             if (hasMicrophone && it.sttEngine != null) {
                 if (recorderAutoStart && (hasPermission || requestSilently)) {
                     inputMode = AssistInputMode.VOICE_INACTIVE
-                    // The pipeline can finish loading after the screen was hidden
-                    if (!isHidden) onMicrophoneInput(proactive = null, trigger = trigger)
+                    if (isHidden) {
+                        // The pipeline finished loading after the screen was hidden: nothing will
+                        // confirm the wake word, so the screen must not wait for it when shown again
+                        pendingWakeWordConfirmation = false
+                    } else {
+                        onMicrophoneInput(proactive = null, trigger = trigger)
+                    }
                 } else { // already requested permission once and was denied
                     inputMode = AssistInputMode.TEXT
                 }

@@ -198,7 +198,6 @@
     <ID>LongParameterList:TemplateComponents.kt:@RequiresApi(Build.VERSION_CODES.O) fun getDomainList: ItemList.Builder</ID>
     <ID>LongParameterList:TemplateComponents.kt:@RequiresApi(Build.VERSION_CODES.O) fun getDomainsGridItem: GridItem.Builder</ID>
     <ID>LongParameterList:TemplateComponents.kt:fun getChangeServerGridItem: GridItem.Builder</ID>
-    <ID>LongParameterList:WakeWordAssistAudioStrategy.kt:WakeWordAssistAudioStrategy</ID>
     <ID>LoopWithTooManyJumpStatements:OnSwipeListener.kt:OnSwipeListener$for</ID>
     <ID>MagicNumber:AssistSheet.kt:0.5f</ID>
     <ID>MagicNumber:AssistShortcutViewModel.kt:AssistShortcutViewModel$2023</ID>

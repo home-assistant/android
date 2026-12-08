@@ -34,7 +34,9 @@ class AssistAudioStrategyFactoryTest {
     fun setUp() {
         voiceAudioRecorder = mockk(relaxed = true)
         wakeWordListenerFactory = mockk(relaxed = true)
-        assistConfigManager = mockk(relaxed = true)
+        assistConfigManager = mockk(relaxed = true) {
+            coEvery { isWakeWordEnabled() } returns true
+        }
         context = mockk(relaxed = true) {
             every { getSystemService(AudioManager::class.java) } returns mockk<AudioManager>()
         }

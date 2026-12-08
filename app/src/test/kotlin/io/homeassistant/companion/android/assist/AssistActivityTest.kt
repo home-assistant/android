@@ -127,7 +127,27 @@ class AssistActivityTest {
     }
 
     @Test
+    fun `Given Assist that could not be set up when a wake word opens it then a new one replaces it`() {
+        // The mocked server does not support Assist, so the screen ends up blocked
+        launchAssist { scenario ->
+            scenario.onActivity { activity ->
+                getInstrumentation().callActivityOnNewIntent(
+                    activity,
+                    AssistActivity.newInstance(context, wakeWordPhrase = "Okay Nabu", fromSystemAssistant = true),
+                )
+
+                assertTrue(activity.isFinishing)
+                val restarted = shadowOf(activity).nextStartedActivity
+                assertEquals("Okay Nabu", restarted.getStringExtra("from_wake_word_phrase"))
+                assertTrue(restarted.isSystemAssistantLaunch())
+            }
+        }
+    }
+
+    @Test
     fun `Given Assist kept when a wake word opens it then it is reused`() {
+        // Still setting up, so the screen is not blocked
+        coEvery { serverManager.integrationRepository(any()) } coAnswers { awaitCancellation() }
         launchAssist { scenario ->
             scenario.onActivity { activity ->
                 getInstrumentation().callActivityOnNewIntent(
