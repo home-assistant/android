@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.pm.PackageManager
 import io.homeassistant.companion.android.common.assist.AssistAudioStrategy
 import io.homeassistant.companion.android.common.assist.AssistChimeUseCase
+import io.homeassistant.companion.android.common.assist.AssistViewModelBase
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.servers.ServerConnectionStateProvider
 import io.homeassistant.companion.android.common.data.servers.ServerManager
@@ -638,6 +639,18 @@ class AssistViewModelTest {
             runCurrent()
 
             assertEquals(listOf(CHIME, CAPTURE), events)
+        }
+
+        @Test
+        fun `Given listening when recording fails then stop listening and show an error`() = runTest {
+            val failingStrategy = object : AssistAudioStrategy by audioStrategy {
+                override val audioData: Flow<ShortArray> = flow { throw IllegalStateException("Microphone busy") }
+            }
+            viewModel = createAndInitialize(hasPermission = true, audioStrategy = failingStrategy)
+            runCurrent()
+
+            assertTrue(viewModel.conversation.last().isError)
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_INACTIVE, viewModel.inputMode)
         }
 
         @Test
