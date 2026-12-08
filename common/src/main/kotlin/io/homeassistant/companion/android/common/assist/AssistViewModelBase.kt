@@ -111,9 +111,6 @@ abstract class AssistViewModelBase(
      */
     private var producerJob: Job? = null
 
-    /** The recording started by the last [setupRecorder], until it is stopped or replaced. */
-    private var currentRecording: Any? = null
-
     /**
      * Signals when the server is ready to receive audio data. Completed with the
      * binary handler ID when [handleSttStart] is called. The consumer coroutine
@@ -356,10 +353,9 @@ abstract class AssistViewModelBase(
         sttReady = sttReadyDeferred
         val serverId = selectedServerId
         val audioChannel = Channel<ByteArray>(Channel.UNLIMITED)
-        val recording = Any()
-        currentRecording = recording
         val reportError: (Throwable) -> Unit = { error ->
-            viewModelScope.launch { if (currentRecording === recording) onError(error) }
+            // Ignored once this recording was stopped or replaced by a new one
+            viewModelScope.launch { if (sttReady === sttReadyDeferred) onError(error) }
         }
 
         producerJob = viewModelScope.launch(audioDispatcher) {
@@ -469,7 +465,6 @@ abstract class AssistViewModelBase(
         producerJob = null
         recorderJob?.cancel()
         recorderJob = null
-        currentRecording = null
         sttReady = null
         binaryHandlerId = null
     }
