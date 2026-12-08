@@ -22,7 +22,7 @@ jobs:
     concurrency:
       group: knowledge-triage-${{ github.event.issue.number || inputs.issue-number }}
       cancel-in-progress: false
-    uses: TimoPtr/auto-triage/.github/workflows/triage.lock.yml@5bf773a97be4915ee3bb96813be2558f4f6572f8 # v0.2.2
+    uses: TimoPtr/auto-triage/.github/workflows/triage.lock.yml@7ae03b17fd9e0a65d7ab781ab3bd29a138c3160e # v0.2.3
     permissions:
       contents: read  # checkouts of this repository and of the bot scripts
       actions: read  # restores the index artifact and passes the handoff between jobs

@@ -20,7 +20,7 @@ permissions: {}
 jobs:
   append:
     if: github.repository == 'home-assistant/android'
-    uses: TimoPtr/auto-triage/.github/workflows/append-on-close.yml@5bf773a97be4915ee3bb96813be2558f4f6572f8 # v0.2.2
+    uses: TimoPtr/auto-triage/.github/workflows/append-on-close.yml@7ae03b17fd9e0a65d7ab781ab3bd29a138c3160e # v0.2.3
     permissions:
       contents: read  # the called workflow checks this repository out
       actions: read  # restores the index artifact of the last build
