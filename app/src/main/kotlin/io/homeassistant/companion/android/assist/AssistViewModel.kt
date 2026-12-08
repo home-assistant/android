@@ -452,10 +452,13 @@ class AssistViewModel internal constructor(
             audioStrategy.requestFocus()
             setupRecorder(
                 onError = {
-                    stopRecording()
-                    _conversation.add(
-                        AssistMessage(app.getString(commonR.string.assist_error), isInput = false, isError = true),
-                    )
+                    // Reported from the audio dispatcher, the state is only touched from the main thread
+                    viewModelScope.launch {
+                        stopRecording()
+                        _conversation.add(
+                            AssistMessage(app.getString(commonR.string.assist_error), isInput = false, isError = true),
+                        )
+                    }
                 },
                 beforeRecording = {
                     if (trigger != AssistTrigger.ScreenUi) chimeUseCase.playListeningChimeIfEnabled()
