@@ -26,9 +26,8 @@ class AssistAudioStrategyFactory @Inject constructor(
      * Creates an [AssistAudioStrategy] based on the requested mode.
      *
      * When [wakeWordPhrase] is not null, creates a [WakeWordAssistAudioStrategy] that listens for
-     * wake words before starting the Assist pipeline. The strategy's `onListenerStopped` callback
-     * automatically resumes the background wake word service via
-     * [WakeWordListeningUseCase.resumeListening].
+     * wake words before starting the Assist pipeline. The strategy stops the background wake word
+     * service when its listener starts, and resumes it when its listener stopped.
      *
      * When [wakeWordPhrase] is null, creates a [DefaultAssistAudioStrategy] that streams audio
      * directly to the pipeline with audio focus management.
@@ -46,6 +45,7 @@ class AssistAudioStrategyFactory @Inject constructor(
             assistConfigManager = assistConfigManager,
             wakeWordPhrase = wakeWordPhrase,
             audioManager = context.getSystemService(),
+            onListenerStart = wakeWordListeningUseCase::stopListening,
             onListenerStopped = wakeWordListeningUseCase::resumeListening,
         )
     } else {

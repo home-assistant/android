@@ -9,9 +9,9 @@ import io.homeassistant.companion.android.common.assist.AssistAudioFocusImpl
 import io.homeassistant.companion.android.common.assist.AssistAudioStrategy
 import io.homeassistant.companion.android.common.util.VoiceAudioRecorder
 import io.homeassistant.companion.android.settings.assist.AssistConfigManager
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.consumeEach
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.callbackFlow
 import timber.log.Timber
 
@@ -35,6 +35,8 @@ import timber.log.Timber
  *   used for detection.
  * @param audioManager System audio manager for focus management. When `null`, focus
  *   requests are no-ops.
+ * @param onListenerStart Called each time the listener is about to start. Callers can use this
+ *   to stop other audio operations (e.g. a background wake word service).
  * @param onListenerStopped Called when the listener is fully stopped. Callers can use
  *   this to resume other audio operations (e.g. a background wake word service).
  */
@@ -44,16 +46,20 @@ class WakeWordAssistAudioStrategy(
     private val assistConfigManager: AssistConfigManager,
     private val wakeWordPhrase: String,
     audioManager: AudioManager? = null,
+    onListenerStart: () -> Unit = {},
     onListenerStopped: () -> Unit = {},
 ) : AssistAudioStrategy,
     AssistAudioFocus by AssistAudioFocusImpl(audioManager) {
 
-    private val wakeWordChannel = Channel<String>(Channel.CONFLATED)
+    private val detections = MutableSharedFlow<String>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
 
     private val listener by lazy {
         wakeWordListenerFactory.create(
             onWakeWordDetected = { modelConfig ->
-                wakeWordChannel.trySend(modelConfig.wakeWord)
+                detections.tryEmit(modelConfig.wakeWord)
             },
             onListenerStopped = { onListenerStopped() },
         )
@@ -71,10 +77,11 @@ class WakeWordAssistAudioStrategy(
     override val wakeWordDetected: Flow<String> = callbackFlow {
         val model = resolveModelFromPhrase()
 
+        onListenerStart()
         listener.start(coroutineScope = this, modelConfig = model)
 
-        wakeWordChannel.consumeEach {
-            trySend(it)
+        detections.collect {
+            send(it)
         }
     }
 

@@ -79,17 +79,6 @@ class AssistViewModel internal constructor(
         fun create(audioStrategy: AssistAudioStrategy): AssistViewModel
     }
 
-    init {
-        viewModelScope.launch {
-            audioStrategy.wakeWordDetected.collect { detectedPhrase ->
-                if (inputMode != AssistInputMode.VOICE_ACTIVE) {
-                    wakeWordPhrase = detectedPhrase
-                    onMicrophoneInput(trigger = AssistTrigger.WakeWord(detectedPhrase))
-                }
-            }
-        }
-    }
-
     private var filteredServerId: Int? = null
     private val allPipelines = mutableMapOf<Int, List<AssistPipelineResponse>>()
     private var selectedPipeline: AssistPipelineResponse? = null
@@ -136,6 +125,12 @@ class AssistViewModel internal constructor(
     /** What opened this session, reused when listening restarts on its own (continued conversation). */
     private var sessionTrigger: AssistTrigger = AssistTrigger.ScreenUi
     private var inactivityTimerJob: Job? = null
+
+    /** Listens for the wake word while the screen is visible. */
+    private var wakeWordJob: Job? = null
+
+    /** Whether the screen is hidden: the conversation is kept, but the microphone must not open on its own. */
+    private var isHidden = false
 
     fun onCreate(
         hasPermission: Boolean,
@@ -256,11 +251,11 @@ class AssistViewModel internal constructor(
      * placeholder (assistant finished processing).
      *
      * Disabled for non wake word sessions to avoid auto-closing the dialog while the user
-     * is interacting with hands.
+     * is interacting with hands, and while the screen is hidden to keep its conversation.
      */
     private fun restartInactivityTimer() {
         inactivityTimerJob?.cancel()
-        if (sessionTrigger !is AssistTrigger.WakeWord) return
+        if (isHidden || sessionTrigger !is AssistTrigger.WakeWord) return
         fun isInactive(): Boolean {
             val shouldRun = when (inputMode) {
                 AssistInputMode.VOICE_INACTIVE -> true
@@ -529,7 +524,9 @@ class AssistViewModel internal constructor(
                 is AssistEvent.PlaybackFinished,
                 -> restartInactivityTimer()
 
-                is AssistEvent.ContinueConversation -> onMicrophoneInput(trigger = AssistTrigger.ContinueConversation)
+                is AssistEvent.ContinueConversation -> if (!isHidden) {
+                    onMicrophoneInput(trigger = AssistTrigger.ContinueConversation)
+                }
                 is AssistEvent.Dismiss -> shouldFinish = true
             }
             if (!shouldFinish && pendingWakeWordConfirmation) {
@@ -562,6 +559,35 @@ class AssistViewModel internal constructor(
         }
         restartInactivityTimer()
         if (!proactive) requestSilently = false
+    }
+
+    /**
+     * Listens for the wake word again, now that the screen is visible.
+     */
+    fun onStart() {
+        isHidden = false
+        restartInactivityTimer()
+        if (wakeWordJob?.isActive == true) return
+        val previousJob = wakeWordJob
+        wakeWordJob = viewModelScope.launch {
+            // A listener still stopping would otherwise report its stop after the new one started
+            previousJob?.join()
+            audioStrategy.wakeWordDetected.collect { detectedPhrase ->
+                if (inputMode != AssistInputMode.VOICE_ACTIVE) {
+                    wakeWordPhrase = detectedPhrase
+                    onMicrophoneInput(trigger = AssistTrigger.WakeWord(detectedPhrase))
+                }
+            }
+        }
+    }
+
+    /**
+     * Stops listening for the wake word while the screen is hidden. The conversation and a running
+     * pipeline are kept, so they are still there when the screen is shown again.
+     */
+    fun onStop() {
+        isHidden = true
+        wakeWordJob?.cancel()
     }
 
     fun onPause() {

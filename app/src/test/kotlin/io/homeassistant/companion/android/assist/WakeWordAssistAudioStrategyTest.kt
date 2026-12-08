@@ -149,6 +149,52 @@ class WakeWordAssistAudioStrategyTest {
     }
 
     @Test
+    fun `Given a cancelled collection When wakeWordDetected collected again Then listener starts again and detections are emitted`() = runTest {
+        coEvery { assistConfigManager.getAvailableModels() } returns availableModels
+        strategy.wakeWordDetected.test {
+            cancelAndConsumeRemainingEvents()
+        }
+
+        strategy.wakeWordDetected.test {
+            onWakeWordDetectedSlot.captured.invoke(availableModels[0])
+
+            assertEquals(availableModels[0].wakeWord, awaitItem())
+        }
+        coVerify(exactly = 2) { listener.start(any(), any(), any()) }
+    }
+
+    @Test
+    fun `Given a wake word detected while nothing collects When wakeWordDetected collected again Then it is not emitted`() = runTest {
+        coEvery { assistConfigManager.getAvailableModels() } returns availableModels
+        strategy.wakeWordDetected.test {
+            cancelAndConsumeRemainingEvents()
+        }
+        onWakeWordDetectedSlot.captured.invoke(availableModels[0])
+
+        strategy.wakeWordDetected.test {
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `Given onListenerStart callback When wakeWordDetected collected Then calls it before starting the listener`() = runTest {
+        val events = mutableListOf<String>()
+        coEvery { listener.start(any(), any(), any()) } coAnswers { events += "listener started" }
+        coEvery { assistConfigManager.getAvailableModels() } returns availableModels
+        val strategyUnderTest = WakeWordAssistAudioStrategy(
+            voiceAudioRecorder = voiceAudioRecorder,
+            wakeWordListenerFactory = wakeWordListenerFactory,
+            assistConfigManager = assistConfigManager,
+            wakeWordPhrase = "",
+            onListenerStart = { events += "onListenerStart" },
+        )
+
+        strategyUnderTest.wakeWordDetected.test {
+            assertEquals(listOf("onListenerStart", "listener started"), events)
+        }
+    }
+
+    @Test
     fun `Given onListenerStopped callback When strategy created Then passes it to listener factory`() = runTest {
         val onListenerStoppedSlot = slot<(WakeWordListenerStopReason) -> Unit>()
         val factoryWithStoppedCapture = mockk<WakeWordListenerFactory> {
