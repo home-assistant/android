@@ -77,6 +77,9 @@ class WakeWordAssistAudioStrategy(
     override val wakeWordDetected: Flow<String> = callbackFlow {
         val model = resolveModelFromPhrase()
 
+        // A previous collection can still be stopping: wait for it to report its stop
+        // before invoking onListenerStart
+        listener.stop()
         onListenerStart()
         listener.start(coroutineScope = this, modelConfig = model)
 

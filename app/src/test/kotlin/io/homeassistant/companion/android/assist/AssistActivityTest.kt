@@ -5,6 +5,7 @@ import android.os.Looper
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry.getInstrumentation
 import dagger.hilt.android.testing.BindValue
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -24,6 +25,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -46,6 +49,9 @@ class AssistActivityTest {
     val serverManager: ServerManager = mockk(relaxed = true) {
         coEvery { isRegistered() } returns true
     }
+
+    private val context: Context
+        get() = ApplicationProvider.getApplicationContext()
 
     /** Starts and stops of the wake word listener of the screen, in order. */
     private val listenerEvents = mutableListOf<String>()
@@ -103,8 +109,39 @@ class AssistActivityTest {
         }
     }
 
+    @Test
+    fun `Given Assist kept when a shortcut opens it then a new one replaces it`() {
+        launchAssist { scenario ->
+            scenario.onActivity { activity ->
+                getInstrumentation().callActivityOnNewIntent(
+                    activity,
+                    AssistActivity.newInstance(context, serverId = 2, pipelineId = "other"),
+                )
+
+                assertTrue(activity.isFinishing)
+                val restarted = shadowOf(activity).nextStartedActivity
+                assertEquals(AssistActivity::class.java.name, restarted.component?.className)
+                assertEquals("other", restarted.getStringExtra("pipeline"))
+            }
+        }
+    }
+
+    @Test
+    fun `Given Assist kept when a wake word opens it then it is reused`() {
+        launchAssist { scenario ->
+            scenario.onActivity { activity ->
+                getInstrumentation().callActivityOnNewIntent(
+                    activity,
+                    AssistActivity.newInstance(context, wakeWordPhrase = "Okay Nabu", fromSystemAssistant = true),
+                )
+
+                assertFalse(activity.isFinishing)
+                assertNull(shadowOf(activity).nextStartedActivity)
+            }
+        }
+    }
+
     private fun launchAssist(block: (ActivityScenario<AssistActivity>) -> Unit) {
-        val context = ApplicationProvider.getApplicationContext<Context>()
         ActivityScenario.launch<AssistActivity>(AssistActivity.newInstance(context)).use { scenario ->
             idleMainLooper()
             block(scenario)

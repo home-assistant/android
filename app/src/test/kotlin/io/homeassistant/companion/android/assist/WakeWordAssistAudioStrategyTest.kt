@@ -177,8 +177,10 @@ class WakeWordAssistAudioStrategyTest {
     }
 
     @Test
-    fun `Given onListenerStart callback When wakeWordDetected collected Then calls it before starting the listener`() = runTest {
+    fun `Given onListenerStart callback When wakeWordDetected collected Then calls it after the previous stop and before starting the listener`() = runTest {
         val events = mutableListOf<String>()
+        // Stopping first lets a previous collection report its stop before onListenerStart
+        coEvery { listener.stop() } coAnswers { events += "listener stopped" }
         coEvery { listener.start(any(), any(), any()) } coAnswers { events += "listener started" }
         coEvery { assistConfigManager.getAvailableModels() } returns availableModels
         val strategyUnderTest = WakeWordAssistAudioStrategy(
@@ -190,7 +192,7 @@ class WakeWordAssistAudioStrategyTest {
         )
 
         strategyUnderTest.wakeWordDetected.test {
-            assertEquals(listOf("onListenerStart", "listener started"), events)
+            assertEquals(listOf("listener stopped", "onListenerStart", "listener started"), events)
         }
     }
 
