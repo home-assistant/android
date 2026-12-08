@@ -23,13 +23,16 @@ import io.mockk.unmockkAll
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -308,6 +311,54 @@ class AssistViewModelBaseTest {
 
         // No voice data should be sent since there's no handler
         coVerify(exactly = 0) { webSocketRepository.sendVoiceData(any(), any()) }
+    }
+
+    @Test
+    fun `Given a recording failing When the error is reported Then it is delivered from the main dispatcher`() = runTest {
+        coEvery { voiceAudioRecorder.audioData } returns flow { throw IllegalStateException("Microphone busy") }
+        // Its own scheduler, so the failure happens before anything runs on the main dispatcher
+        val audioScheduler = TestCoroutineScheduler()
+        val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(audioScheduler))
+        viewModel.setupRecorder()
+
+        audioScheduler.runCurrent()
+        assertTrue(viewModel.receivedErrors.isEmpty())
+
+        runCurrent()
+        assertEquals(1, viewModel.receivedErrors.size)
+    }
+
+    @Test
+    fun `Given a recording failing When it was replaced by a new one Then its error is not reported`() = runTest {
+        var recordings = 0
+        coEvery { voiceAudioRecorder.audioData } returns flow {
+            if (recordings++ == 0) throw IllegalStateException("Microphone busy")
+            awaitCancellation()
+        }
+        val audioScheduler = TestCoroutineScheduler()
+        val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(audioScheduler))
+        viewModel.setupRecorder()
+        audioScheduler.runCurrent()
+
+        viewModel.setupRecorder()
+        audioScheduler.runCurrent()
+        runCurrent()
+
+        assertTrue(viewModel.receivedErrors.isEmpty())
+    }
+
+    @Test
+    fun `Given a recording failing When it was stopped Then its error is not reported`() = runTest {
+        coEvery { voiceAudioRecorder.audioData } returns flow { throw IllegalStateException("Microphone busy") }
+        val audioScheduler = TestCoroutineScheduler()
+        val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(audioScheduler))
+        viewModel.setupRecorder()
+        audioScheduler.runCurrent()
+
+        viewModel.callStopRecording()
+        runCurrent()
+
+        assertTrue(viewModel.receivedErrors.isEmpty())
     }
 
     @Test

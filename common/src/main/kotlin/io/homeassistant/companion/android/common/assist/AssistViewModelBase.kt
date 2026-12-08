@@ -111,6 +111,9 @@ abstract class AssistViewModelBase(
      */
     private var producerJob: Job? = null
 
+    /** The recording started by the last [setupRecorder], until it is stopped or replaced. */
+    private var currentRecording: Any? = null
+
     /**
      * Signals when the server is ready to receive audio data. Completed with the
      * binary handler ID when [handleSttStart] is called. The consumer coroutine
@@ -342,7 +345,8 @@ abstract class AssistViewModelBase(
      * Chunks queued while a send is in progress are batched into the next frame, so
      * throughput adapts to the connection instead of paying one round trip per chunk.
      *
-     * @param onError called when capturing or sending audio fails
+     * @param onError called on the main thread when capturing or sending audio fails. A recording
+     * that was stopped or replaced by a new one no longer reports its errors.
      * @param beforeRecording runs before audio capture starts. Stopping the recording cancels it.
      */
     @VisibleForTesting(otherwise = PROTECTED)
@@ -352,12 +356,17 @@ abstract class AssistViewModelBase(
         sttReady = sttReadyDeferred
         val serverId = selectedServerId
         val audioChannel = Channel<ByteArray>(Channel.UNLIMITED)
+        val recording = Any()
+        currentRecording = recording
+        val reportError: (Throwable) -> Unit = { error ->
+            viewModelScope.launch { if (currentRecording === recording) onError(error) }
+        }
 
         producerJob = viewModelScope.launch(audioDispatcher) {
             beforeRecording()
             audioStrategy.audioData.catch {
                 Timber.e(it, "Error collecting audio data")
-                onError(it)
+                reportError(it)
             }.collect { samples ->
                 audioChannel.send(samples.toAudioBytes())
             }
@@ -378,7 +387,7 @@ abstract class AssistViewModelBase(
                 throw e
             } catch (e: Exception) {
                 Timber.e(e, "Error sending audio data to server")
-                onError(e)
+                reportError(e)
             }
         }
     }
@@ -460,6 +469,7 @@ abstract class AssistViewModelBase(
         producerJob = null
         recorderJob?.cancel()
         recorderJob = null
+        currentRecording = null
         sttReady = null
         binaryHandlerId = null
     }
