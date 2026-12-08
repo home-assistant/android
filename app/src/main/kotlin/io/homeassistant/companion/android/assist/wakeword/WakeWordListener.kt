@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -112,8 +113,8 @@ class WakeWordListener(
      * Start listening for wake words.
      *
      * This method loads the wake word model, and starts processing audio from
-     * [voiceAudioRecorder]. If already listening, the existing detection is cancelled
-     * before starting the new one (to support model changes).
+     * [voiceAudioRecorder]. If already listening, this suspends until the existing detection
+     * is cancelled and has completed before starting the new one (to support model changes).
      *
      * Requires RECORD_AUDIO permission to be granted.
      */
@@ -124,7 +125,7 @@ class WakeWordListener(
         coroutineContext: CoroutineContext = Dispatchers.Default,
     ) {
         detectionMutex.withLock {
-            detectionJob?.cancel()
+            detectionJob?.cancelAndJoin()
             var stopReason: WakeWordListenerStopReason = WakeWordListenerStopReason.Stopped
             detectionJob = coroutineScope.launch {
                 // Run detection on background thread to avoid blocking Main
@@ -158,15 +159,16 @@ class WakeWordListener(
     /**
      * Stop listening for wake words.
      *
-     * This cancels the detection job and cleans up all resources (both [MicroWakeWord]
-     * and [android.media.AudioRecord] via [VoiceAudioRecorder] flow cancellation).
+     * This cancels the detection job and suspends until it has completed: all resources are
+     * cleaned up (both [MicroWakeWord] and [android.media.AudioRecord] via [VoiceAudioRecorder]
+     * flow cancellation) and [onListenerStopped] was invoked when it returns.
      * If [start] is currently initializing, this suspends on [detectionMutex] until
      * initialization completes, then cancels the job.
      */
     suspend fun stop() {
         detectionMutex.withLock {
             Timber.d("Stopping WakeWordListener")
-            detectionJob?.cancel()
+            detectionJob?.cancelAndJoin()
         }
     }
 
