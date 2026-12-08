@@ -1,0 +1,33 @@
+name: Knowledge index
+
+on: # yamllint disable-line rule:truthy
+  schedule:
+    - cron: "0 3 * * *" # Every night at 03:00 UTC
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Force a full rebuild instead of an incremental build
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - .github/knowledge-bot.yaml
+      - .github/workflows/knowledge-index.yml
+
+permissions: {}
+
+jobs:
+  build:
+    if: github.repository == 'home-assistant/android'
+    uses: TimoPtr/auto-triage/.github/workflows/build-index.yml@5bf773a97be4915ee3bb96813be2558f4f6572f8 # v0.2.2
+    permissions:
+      contents: read  # the called workflow checks this repository out for the config, code and files sources
+      actions: read  # restores the previous index and eval artifacts
+      issues: write  # keeps the index tracking, feedback digest and eval regression issues
+    with:
+      slug: android
+      checkouts: |
+        home-assistant/companion.home-assistant
+        home-assistant/contributors.home-assistant.io
+      full: ${{ github.event_name == 'workflow_dispatch' && inputs.full || false }}

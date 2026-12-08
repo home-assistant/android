@@ -1,0 +1,36 @@
+name: Knowledge triage
+
+on: # yamllint disable-line rule:truthy
+  issues:
+    types: [opened, labeled]
+  workflow_dispatch:
+    inputs:
+      issue-number:
+        description: Issue to triage
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  triage:
+    if: >-
+      github.repository == 'home-assistant/android'
+      && (github.event_name == 'workflow_dispatch'
+          || github.event.action == 'opened'
+          || github.event.label.name == 'ai-recheck')
+    concurrency:
+      group: knowledge-triage-${{ github.event.issue.number || inputs.issue-number }}
+      cancel-in-progress: false
+    uses: TimoPtr/auto-triage/.github/workflows/triage.lock.yml@5bf773a97be4915ee3bb96813be2558f4f6572f8 # v0.2.2
+    permissions:
+      contents: read  # checkouts of this repository and of the bot scripts
+      actions: read  # restores the index artifact and passes the handoff between jobs
+      issues: write  # removes the ai-recheck label, minimizes older bot comments, posts the comment
+      checks: read  # required by the gh-aw conclusion job
+      pull-requests: read  # required by the gh-aw conclusion job
+      copilot-requests: write  # the agent job runs on Copilot with the workflow token
+    with:
+      issue-number: ${{ github.event.issue.number || inputs.issue-number }}
+      event-action: ${{ github.event.action || 'dispatch' }}
+      label: ${{ github.event.label.name || '' }}

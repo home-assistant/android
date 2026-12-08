@@ -1,0 +1,29 @@
+name: Knowledge index append
+
+# Adds an issue or pull request to the knowledge index as soon as it closes, so
+# its resolution is searchable by the triage before the next nightly build.
+#
+# Pull requests use pull_request_target on purpose: a pull_request run writes the
+# updated index to a cache scoped to the pull request, which the nightly build and
+# the triage never see. pull_request_target runs on the default branch, where they
+# restore it from. No pull request code is checked out, the item is read through
+# the API with a read-only token.
+
+on: # yamllint disable-line rule:truthy
+  issues:
+    types: [closed]
+  pull_request_target: # zizmor: ignore[dangerous-triggers] no PR code is checked out, the called workflow only reads the API
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  append:
+    if: github.repository == 'home-assistant/android'
+    uses: TimoPtr/auto-triage/.github/workflows/append-on-close.yml@5bf773a97be4915ee3bb96813be2558f4f6572f8 # v0.2.2
+    permissions:
+      contents: read  # the called workflow checks this repository out
+      actions: read  # restores the index artifact of the last build
+    with:
+      slug: android
+      item: ${{ github.event_name == 'issues' && format('issue:{0}', github.event.issue.number) || format('pull:{0}', github.event.pull_request.number) }}
