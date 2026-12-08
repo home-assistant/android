@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -148,7 +149,7 @@ internal fun FrontendScreen(
     val pendingPermissionRequest by viewModel.pendingPermissionRequest.collectAsStateWithLifecycle()
     val pendingDialog by viewModel.pendingDialog.collectAsStateWithLifecycle()
     val pendingFileChooser by viewModel.pendingFileChooser.collectAsStateWithLifecycle()
-    val autoPlayVideoEnabled by viewModel.autoPlayVideoEnabled.collectAsStateWithLifecycle()
+    val webViewSettings by viewModel.webViewSettings.collectAsStateWithLifecycle()
     val webViewDebugEnabled by viewModel.webViewDebugEnabled.collectAsStateWithLifecycle()
     val nightModeTheme by viewModel.nightModeTheme.collectAsStateWithLifecycle()
     val screenOrientation by viewModel.screenOrientation.collectAsStateWithLifecycle()
@@ -211,7 +212,7 @@ internal fun FrontendScreen(
         onImprovDismiss = viewModel::onImprovSheetDismissed,
         onBarcodeScanned = viewModel::onBarcodeScanned,
         onBarcodeCancelled = viewModel::onBarcodeCancelled,
-        autoPlayVideoEnabled = autoPlayVideoEnabled,
+        webViewSettings = webViewSettings,
         webViewDebugEnabled = webViewDebugEnabled,
         nightModeTheme = nightModeTheme,
         screenOrientation = screenOrientation,
@@ -242,7 +243,7 @@ internal fun FrontendScreenContent(
     modifier: Modifier = Modifier,
     onErrorAction: (ErrorActionIntent) -> Unit = {},
     customView: View? = null,
-    autoPlayVideoEnabled: Boolean? = false,
+    webViewSettings: FrontendWebViewSettings? = FrontendWebViewSettings(autoPlayVideo = false),
     webViewDebugEnabled: Boolean? = null,
     nightModeTheme: NightModeTheme? = null,
     screenOrientation: ScreenOrientation = ScreenOrientation.SYSTEM,
@@ -288,7 +289,7 @@ internal fun FrontendScreenContent(
         frontendJsCallback = frontendJsCallback,
         webViewActions = webViewActions,
         pendingFileChooser = pendingFileChooser,
-        autoPlayVideoEnabled = autoPlayVideoEnabled,
+        webViewSettings = webViewSettings,
         improvScanRequested = improvScanRequested,
         processImprovScanRequests = processImprovScanRequests,
         screenOrientation = screenOrientation,
@@ -384,7 +385,7 @@ private fun FrontendScreenEffects(
     frontendJsCallback: FrontendJsCallback,
     webViewActions: Flow<WebViewAction>,
     pendingFileChooser: FileChooserRequest?,
-    autoPlayVideoEnabled: Boolean?,
+    webViewSettings: FrontendWebViewSettings?,
     improvScanRequested: Boolean,
     processImprovScanRequests: suspend () -> Unit,
     screenOrientation: ScreenOrientation,
@@ -420,7 +421,7 @@ private fun FrontendScreenEffects(
         prepareUrlLoad = prepareUrlLoad,
         frontendJsCallback = frontendJsCallback,
         webViewActions = webViewActions,
-        autoPlayVideoEnabled = autoPlayVideoEnabled,
+        webViewSettings = webViewSettings,
     )
 
     FileChooserEffect(
@@ -729,11 +730,11 @@ private fun WebView.configureForFrontend(
 }
 
 /**
- * Handles WebView side effects: URL loading, [WebViewAction] dispatch, and applying the
- * "Autoplay video" preference (which requires a [WebView.reload] to take effect on the loaded page).
+ * Handles WebView side effects: URL loading, [WebViewAction] dispatch, and applying
+ * [webViewSettings].
  *
- * The URL is loaded only once [autoPlayVideoEnabled] is known (not null), with the preference applied
- * first, so a cold start does not reload the page when the stored value arrives.
+ * The URL is loaded only once [webViewSettings] is known (not null), with the settings applied
+ * first, so a cold start does not reload the page when the stored values arrive.
  */
 @Composable
 private fun WebViewEffects(
@@ -743,12 +744,13 @@ private fun WebViewEffects(
     prepareUrlLoad: suspend (String) -> Unit,
     frontendJsCallback: FrontendJsCallback,
     webViewActions: Flow<WebViewAction>,
-    autoPlayVideoEnabled: Boolean?,
+    webViewSettings: FrontendWebViewSettings?,
 ) {
     if (webView != null) {
-        // Keyed on whether the preference is known, not on its value: a change later goes through the reload below.
-        LaunchedEffect(webView, url, autoPlayVideoEnabled != null) {
-            if (autoPlayVideoEnabled == null) return@LaunchedEffect
+        val currentWebViewSettings by rememberUpdatedState(webViewSettings)
+        // Keyed on whether the settings are known, not on their value: a change later goes through the reload below.
+        LaunchedEffect(webView, url, webViewSettings != null) {
+            if (webViewSettings == null) return@LaunchedEffect
             val webViewClient = getWebViewClient()
             webView.webViewClient = webViewClient
             // Every listener must be registered before loadUrl to avoid a native crash.
@@ -758,7 +760,8 @@ private fun WebViewEffects(
             // Must run after the WebViewClient is set and before loadUrl, see
             // FrontendViewModel.prepareUrlLoad.
             prepareUrlLoad(url)
-            webView.settings.mediaPlaybackRequiresUserGesture = !autoPlayVideoEnabled
+            // Current value, not the one captured at launch: it can change while prepareUrlLoad suspends.
+            currentWebViewSettings?.let { webView.applyFrontendSettings(it) }
             Timber.v("Load url ${sensitive(url)}")
             webView.loadUrl(url)
         }
@@ -772,12 +775,10 @@ private fun WebViewEffects(
                 action.run(webView)
             }
         }
-        LaunchedEffect(autoPlayVideoEnabled, webView) {
-            if (autoPlayVideoEnabled == null) return@LaunchedEffect
-            val target = !autoPlayVideoEnabled
-            if (webView.settings.mediaPlaybackRequiresUserGesture == target) return@LaunchedEffect
-            webView.settings.mediaPlaybackRequiresUserGesture = target
-            if (webView.url != null) webView.reload()
+        LaunchedEffect(webViewSettings, webView) {
+            if (webViewSettings == null) return@LaunchedEffect
+            val changed = webView.applyFrontendSettings(webViewSettings)
+            if (changed && webView.url != null) webView.reload()
         }
     }
 }

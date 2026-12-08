@@ -2772,12 +2772,12 @@ class FrontendViewModelTest {
             val viewModel = createViewModel()
             advanceUntilIdle()
 
-            assertEquals(false, viewModel.autoPlayVideoEnabled.value)
+            assertEquals(FrontendWebViewSettings(autoPlayVideo = false), viewModel.webViewSettings.value)
 
             autoPlayVideoFlow.value = true
             advanceUntilIdle()
 
-            assertEquals(true, viewModel.autoPlayVideoEnabled.value)
+            assertEquals(FrontendWebViewSettings(autoPlayVideo = true), viewModel.webViewSettings.value)
         }
 
         @ParameterizedTest
@@ -2790,16 +2790,16 @@ class FrontendViewModelTest {
             val viewModel = createViewModel()
             advanceUntilIdle()
 
-            assertEquals(value, viewModel.autoPlayVideoEnabled.value)
+            assertEquals(FrontendWebViewSettings(autoPlayVideo = value), viewModel.webViewSettings.value)
         }
 
         @Test
-        fun `Given the setting not read yet when created then autoPlayVideoEnabled is null`() = runTest {
+        fun `Given the setting not read yet when created then webViewSettings is null`() = runTest {
             coEvery { prefsRepository.autoPlayVideoFlow() } returns MutableSharedFlow()
 
             val viewModel = createViewModel()
 
-            assertNull(viewModel.autoPlayVideoEnabled.value)
+            assertNull(viewModel.webViewSettings.value)
         }
     }
 

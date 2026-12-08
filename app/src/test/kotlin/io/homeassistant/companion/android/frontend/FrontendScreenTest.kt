@@ -689,6 +689,33 @@ class FrontendScreenTest {
         }
     }
 
+    @Test
+    fun `Given a suspended URL load when autoplay preference changes then the load uses the new value`() {
+        val url = "https://example.com"
+        val autoPlayState = mutableStateOf<Boolean?>(false)
+        val prepareUrlLoadGate = CompletableDeferred<Unit>()
+        setFrontendScreenWithAutoPlay(
+            url = url,
+            autoPlayVideoEnabled = { autoPlayState.value },
+            prepareUrlLoad = { prepareUrlLoadGate.await() },
+        )
+
+        composeTestRule.runOnIdle {
+            assertNull(shadowOf(findWebView()).lastLoadedUrl)
+        }
+
+        autoPlayState.value = true
+
+        composeTestRule.runOnIdle { prepareUrlLoadGate.complete(Unit) }
+
+        composeTestRule.runOnIdle {
+            val webView = findWebView()
+            assertEquals(url, shadowOf(webView).lastLoadedUrl)
+            assertFalse(webView.settings.mediaPlaybackRequiresUserGesture)
+            assertEquals(0, shadowOf(webView).reloadInvocations)
+        }
+    }
+
     private fun setFrontendScreenWithAutoPlay(
         url: String,
         autoPlayVideoEnabled: () -> Boolean?,
@@ -710,7 +737,7 @@ class FrontendScreenTest {
                 onSecurityLevelHelpClick = {},
                 onShowSnackbar = { _, _ -> true },
                 onWebViewCreationFailed = {},
-                autoPlayVideoEnabled = autoPlayVideoEnabled(),
+                webViewSettings = autoPlayVideoEnabled()?.let { FrontendWebViewSettings(autoPlayVideo = it) },
                 prepareUrlLoad = prepareUrlLoad,
             )
         }
