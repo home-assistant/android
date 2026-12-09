@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -154,6 +155,7 @@ internal fun FrontendScreen(
     val screenOrientation by viewModel.screenOrientation.collectAsStateWithLifecycle()
     val keepScreenOnEnabled by viewModel.keepScreenOnEnabled.collectAsStateWithLifecycle()
     val improvScanRequested by viewModel.improvScanRequested.collectAsStateWithLifecycle()
+    val webViewGeneration by viewModel.webViewGeneration.collectAsStateWithLifecycle()
 
     // The fullscreen View handed over by the WebView is Activity-scoped. Keep it in screen
     // state so it does not leak across configuration changes via the ViewModel.
@@ -219,6 +221,7 @@ internal fun FrontendScreen(
         onPipReadinessChanged = onPipReadinessChanged,
         improvScanRequested = improvScanRequested,
         processImprovScanRequests = viewModel::processImprovScanRequests,
+        webViewGeneration = webViewGeneration,
         modifier = modifier,
     )
 }
@@ -269,8 +272,11 @@ internal fun FrontendScreenContent(
     improvScanRequested: Boolean = false,
     processImprovScanRequests: suspend () -> Unit = {},
     prepareUrlLoad: suspend (String) -> Unit = {},
+    webViewGeneration: Int = 0,
 ) {
-    var webView by remember { mutableStateOf<WebView?>(null) }
+    // A new generation means the renderer of the current WebView is gone: forget it so that no effect
+    // touches it anymore, the new WebView replaces it once created.
+    var webView by remember(webViewGeneration) { mutableStateOf<WebView?>(null) }
     val content = (viewState as? FrontendViewState.Content)
 
     // Until the frontend theme is read, fall back to the loading surface color (shown behind the
@@ -308,18 +314,20 @@ internal fun FrontendScreenContent(
     )
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Always render WebView at base layer
-        SafeHAWebView(
-            onWebViewCreated = { webView = it },
-            webChromeClient = webChromeClient,
-            contentState = viewState as? FrontendViewState.Content,
-            onWebViewCreationFailed = onWebViewCreationFailed,
-            onDownloadRequested = onDownloadRequested,
-            onGesture = onGesture,
-            autoPlayVideoEnabled = autoPlayVideoEnabled,
-            webViewDebugEnabled = webViewDebugEnabled,
-            nightModeTheme = nightModeTheme,
-        )
+        // Always render WebView at base layer, a new WebView is created for each generation
+        key(webViewGeneration) {
+            SafeHAWebView(
+                onWebViewCreated = { webView = it },
+                webChromeClient = webChromeClient,
+                contentState = viewState as? FrontendViewState.Content,
+                onWebViewCreationFailed = onWebViewCreationFailed,
+                onDownloadRequested = onDownloadRequested,
+                onGesture = onGesture,
+                autoPlayVideoEnabled = autoPlayVideoEnabled,
+                webViewDebugEnabled = webViewDebugEnabled,
+                nightModeTheme = nightModeTheme,
+            )
+        }
 
         PipEligibleOverlays(
             contentState = viewState as? FrontendViewState.Content,

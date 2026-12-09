@@ -2,7 +2,9 @@ package io.homeassistant.companion.android.util
 
 import android.net.Uri
 import android.net.http.SslError
+import android.os.Build
 import android.webkit.HttpAuthHandler
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -20,8 +22,10 @@ import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.keychain.ClientCertProvider
 import io.homeassistant.companion.android.common.data.keychain.ClientCertificate
 import io.homeassistant.companion.android.common.data.keychain.KeyChainRepository
+import io.homeassistant.companion.android.common.util.SdkVersion
 import io.homeassistant.companion.android.frontend.error.FrontendConnectionError
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
+import io.homeassistant.companion.android.util.compose.webview.RenderProcessGoneWebViews
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -70,6 +74,36 @@ class HAWebViewClientTest {
             onReceivedHttpAuthRequest = null,
             onSubresourceSslError = { subresourceSslErrorUrls += it },
         )
+    }
+
+    @Test
+    fun `Given renderer process gone when handled then marks the WebView as gone and invokes crash callback`() {
+        var crashCount = 0
+        // Strict mock: any call on the WebView would fail the test, only destroy() is allowed on it
+        val webView: WebView = mockk()
+        val client = HAWebViewClient(
+            keyChainRepository = keyChainRepository,
+            clientCertProvider = clientCertProvider,
+            currentUrlFlow = currentUrlFlow,
+            onFrontendError = { capturedError = it },
+            onCrash = { crashCount++ },
+            onUrlIntercepted = null,
+            onPageFinished = null,
+            onReceivedHttpAuthRequest = null,
+        )
+
+        val detail: RenderProcessGoneDetail = mockk { every { didCrash() } returns false }
+        SdkVersion.sdkInt = Build.VERSION_CODES.O
+
+        val handled = try {
+            client.onRenderProcessGone(webView, detail)
+        } finally {
+            SdkVersion.resetSdkInt()
+        }
+
+        assertTrue(handled)
+        assertEquals(1, crashCount)
+        assertTrue(RenderProcessGoneWebViews.isGone(webView))
     }
 
     @Test

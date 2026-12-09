@@ -127,8 +127,16 @@ fun HAWebView(
             },
             modifier = modifier,
             onRelease = {
-                Timber.d("onRelease WebView, stopping loading")
-                (it as? WebView)?.stopLoading()
+                (it as? WebView)?.let { webView ->
+                    if (RenderProcessGoneWebViews.isGone(webView)) {
+                        // destroy() is the only call allowed once the renderer process is gone
+                        Timber.d("onRelease WebView, destroying WebView whose renderer is gone")
+                        webView.destroy()
+                    } else {
+                        Timber.d("onRelease WebView, stopping loading")
+                        webView.stopLoading()
+                    }
+                }
                 webview = null
             },
         )
@@ -165,7 +173,7 @@ internal fun WebViewLifecycleEffect(webView: WebView?, manager: WebViewTimersMan
             webView.onResume()
             onStopOrDispose {
                 Timber.d("Webview stopped")
-                webView.onPause()
+                if (!RenderProcessGoneWebViews.isGone(webView)) webView.onPause()
                 manager.onWebViewStopped(webView)
             }
         }
@@ -201,7 +209,8 @@ internal class WebViewTimersManager {
             return
         }
         startedWebViews--
-        if (startedWebViews == 0) {
+        // A WebView whose renderer is gone must not be used, the next started WebView resumes the timers anyway
+        if (startedWebViews == 0 && !RenderProcessGoneWebViews.isGone(webView)) {
             webView.pauseTimers()
         }
     }

@@ -14,6 +14,7 @@ import io.homeassistant.companion.android.database.server.ServerSessionInfo
 import io.homeassistant.companion.android.database.server.ServerUserInfo
 import io.homeassistant.companion.android.frontend.externalbus.frontendExternalBusJson
 import io.homeassistant.companion.android.frontend.session.AuthPayload
+import io.homeassistant.companion.android.util.compose.webview.RenderProcessGoneWebViews
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -274,6 +275,26 @@ class FrontendJsBridgeTest {
 
             verify { webView.removeJavascriptInterface(FrontendJsBridge.EXTERNAL_APP_V1) }
             verify { WebViewCompat.removeWebMessageListener(webView, FrontendJsBridge.EXTERNAL_APP_V2_LISTENER) }
+        }
+
+        @Test
+        fun `Given WebView renderer gone then does not touch the WebView and allows attaching a new one`() = runTest {
+            mockGetServer(version = "2026.4.2")
+            mockWebViewFeatureSupported(supported = true)
+            mockWebViewCompat()
+            val goneWebView: WebView = mockk(relaxed = true)
+            val newWebView: WebView = mockk(relaxed = true)
+            val bridge = createBridge(scope = this)
+            bridge.attachToWebView(goneWebView)
+            RenderProcessGoneWebViews.markGone(goneWebView)
+
+            bridge.detachFromWebView(goneWebView)
+            bridge.attachToWebView(newWebView)
+
+            // Only the calls made while attaching, none once the renderer is gone
+            verify(exactly = 1) { goneWebView.removeJavascriptInterface(any()) }
+            verify(exactly = 1) { WebViewCompat.removeWebMessageListener(goneWebView, any()) }
+            verify { WebViewCompat.addWebMessageListener(newWebView, FrontendJsBridge.EXTERNAL_APP_V2_LISTENER, any(), any()) }
         }
 
         @Test

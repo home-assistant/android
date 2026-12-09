@@ -521,6 +521,42 @@ class FrontendViewModelTest {
             assertEquals(2, viewModel.viewState.value.serverId)
             assertTrue(viewModel.viewState.value.url.contains("server2.com"))
         }
+
+        @Test
+        fun `Given content shown when the WebView renderer is gone then a new WebView is requested and the server reloads`() = runTest {
+            var capturedOnCrash: (() -> Unit)? = null
+            coEvery {
+                webViewClientFactory.create(
+                    currentUrlFlow = any(),
+                    onFrontendError = any(),
+                    onCrash = any(),
+                    onUrlIntercepted = any(),
+                    onPageFinished = any(),
+                    onPageStarted = any(),
+                    onReceivedHttpAuthRequest = any(),
+                    onCanGoBackChanged = any(),
+                    onSubresourceSslError = any(),
+                )
+            } answers {
+                // onCrash is at parameter index 2 in HAWebViewClientFactory.create
+                capturedOnCrash = arg(2)
+                mockk(relaxed = true)
+            }
+            val urlFlow = MutableSharedFlow<UrlLoadResult>()
+            every { urlManager.serverUrlFlow(any(), any()) } returns urlFlow
+            val viewModel = createViewModel()
+            viewModel.getWebViewClient()
+            advanceUntilIdle()
+            urlFlow.emit(UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId))
+            advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
+            assertEquals(0, viewModel.webViewGeneration.value)
+
+            checkNotNull(capturedOnCrash).invoke()
+            advanceUntilIdle()
+
+            assertEquals(1, viewModel.webViewGeneration.value)
+            assertInstanceOf(FrontendViewState.LoadServer::class.java, viewModel.viewState.value)
+        }
     }
 
     @Nested

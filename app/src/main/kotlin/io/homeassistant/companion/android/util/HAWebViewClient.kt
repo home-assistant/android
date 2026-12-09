@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
+import android.os.Build
 import android.webkit.HttpAuthHandler
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
@@ -18,7 +19,9 @@ import androidx.webkit.WebViewFeature
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.keychain.ClientCertProvider
 import io.homeassistant.companion.android.common.data.keychain.KeyChainRepository
+import io.homeassistant.companion.android.common.util.SdkVersion
 import io.homeassistant.companion.android.frontend.error.FrontendConnectionError
+import io.homeassistant.companion.android.util.compose.webview.RenderProcessGoneWebViews
 import java.lang.ref.WeakReference
 import javax.inject.Inject
 import kotlinx.coroutines.flow.StateFlow
@@ -301,7 +304,10 @@ class HAWebViewClient internal constructor(
     }
 
     override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
-        Timber.e("onRenderProcessGone: webView crashed")
+        val didCrash = if (SdkVersion.isAtLeast(Build.VERSION_CODES.O)) detail?.didCrash() else null
+        Timber.e("onRenderProcessGone: webView crashed (didCrash=$didCrash)")
+        // From now on only destroy() may be called on this instance, the caller has to use a new WebView.
+        view?.let(RenderProcessGoneWebViews::markGone)
         onCrash?.invoke()
         return true
     }

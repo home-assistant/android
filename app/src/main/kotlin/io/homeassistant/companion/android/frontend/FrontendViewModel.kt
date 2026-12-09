@@ -280,7 +280,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         webViewClientFactory.create(
             currentUrlFlow = urlFlow,
             onFrontendError = ::onError,
-            onCrash = ::onRetry,
+            onCrash = ::onRenderProcessGone,
             onPageFinished = ::onPageFinished,
             onPageStarted = { onPageStarted() },
             onUrlIntercepted = { uri, _ -> onUrlIntercepted(uri) },
@@ -602,6 +602,25 @@ internal class FrontendViewModel @VisibleForTesting constructor(
     }
 
     fun onRetry() {
+        startLoad()
+    }
+
+    private val _webViewGeneration = MutableStateFlow(0)
+
+    /**
+     * Identifies the WebView instance the screen must display. It changes every time the WebView renderer
+     * process is gone, so the screen drops the unusable WebView and creates a new one.
+     */
+    val webViewGeneration: StateFlow<Int> = _webViewGeneration.asStateFlow()
+
+    /**
+     * Called when the renderer process of the WebView is gone (crashed or killed by the system).
+     *
+     * The current WebView instance can only be destroyed at this point, reusing it (e.g. to reload the page)
+     * can crash the app. A new WebView is requested through [webViewGeneration] before reloading the server.
+     */
+    private fun onRenderProcessGone() {
+        _webViewGeneration.update { it + 1 }
         startLoad()
     }
 

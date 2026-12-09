@@ -155,6 +155,30 @@ class HAWebViewTest {
     }
 
     @Test
+    fun `Given a started WebView whose renderer is gone when it stops then the WebView is not used`() {
+        val timersManager = WebViewTimersManager()
+        timersManager.onWebViewStarted(webView)
+        RenderProcessGoneWebViews.markGone(webView)
+
+        timersManager.onWebViewStopped(webView)
+
+        verify(exactly = 0) { webView.pauseTimers() }
+    }
+
+    @Test
+    fun `Given a WebView whose renderer is gone stopped when a new WebView starts then timers resume`() {
+        val timersManager = WebViewTimersManager()
+        val newWebView = mockk<WebView>(relaxed = true)
+        timersManager.onWebViewStarted(webView)
+        RenderProcessGoneWebViews.markGone(webView)
+        timersManager.onWebViewStopped(webView)
+
+        timersManager.onWebViewStarted(newWebView)
+
+        verify(exactly = 1) { newWebView.resumeTimers() }
+    }
+
+    @Test
     fun `Given all WebViews stopped when a WebView starts again then timers resume again`() {
         val timersManager = WebViewTimersManager()
         timersManager.onWebViewStarted(webView)

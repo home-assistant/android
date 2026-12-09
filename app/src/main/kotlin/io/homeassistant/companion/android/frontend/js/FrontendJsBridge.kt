@@ -18,6 +18,7 @@ import io.homeassistant.companion.android.common.util.UnknownJsonContentDeserial
 import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.frontend.externalbus.frontendExternalBusJson
 import io.homeassistant.companion.android.frontend.session.AuthPayload
+import io.homeassistant.companion.android.util.compose.webview.RenderProcessGoneWebViews
 import io.homeassistant.companion.android.util.hasSameOrigin
 import io.homeassistant.companion.android.util.sensitive
 import kotlinx.coroutines.CoroutineScope
@@ -166,6 +167,8 @@ class FrontendJsBridge @AssistedInject constructor(
     @SuppressLint("RequiresFeature")
     override fun detachFromWebView(webView: WebView) {
         attachedVersion = null
+        // Once the renderer process is gone only destroy() may be called on the WebView
+        if (RenderProcessGoneWebViews.isGone(webView)) return
         val webMessageListenerSupported = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
         webView.removeJavascriptInterface(EXTERNAL_APP_V1)
         if (webMessageListenerSupported) {
