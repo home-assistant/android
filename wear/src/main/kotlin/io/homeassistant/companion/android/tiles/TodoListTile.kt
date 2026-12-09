@@ -60,6 +60,9 @@ private const val TAP_ID_UID_INDEX = 2
 // on its own, and a tap must not be done twice. Kept for the process, not per service, as the system recreates it.
 private val handledTaps = ConcurrentHashMap<Int, String>()
 
+// The last tap each tile was asked about, so the watch only vibrates for a tap it did not see yet
+private val seenTaps = ConcurrentHashMap<Int, String>()
+
 // Together well under the 10 seconds a tile has to respond in
 private const val REFRESH_TIMEOUT_MS = 5_000L
 private const val NAME_TIMEOUT_MS = 2_000L
@@ -69,7 +72,8 @@ private const val NAME_TIMEOUT_MS = 2_000L
 class TodoListTile : TileService() {
 
     companion object {
-        private const val TAG = "TodoListTile"
+        // The resources are only the refresh icon, which never changes
+        private const val RESOURCES_VERSION = "1"
         const val DEFAULT_REFRESH_INTERVAL = 600L
     }
 
@@ -105,7 +109,8 @@ class TodoListTile : TileService() {
             val tileConfig = todoListTileDao.get(tileId)
             val lastId = requestParams.currentState.lastClickableId
 
-            if (lastId.isNotEmpty() && wearPrefsRepository.getWearHapticFeedback()) hapticClick(applicationContext)
+            val isNewTap = lastId.isNotEmpty() && seenTaps.put(tileId, lastId) != lastId
+            if (isNewTap && wearPrefsRepository.getWearHapticFeedback()) hapticClick(applicationContext)
 
             val entityId = tileConfig?.entityId
             val timeline = when {
@@ -125,7 +130,7 @@ class TodoListTile : TileService() {
             }
 
             Tile.Builder()
-                .setResourcesVersion("$TAG$tileId.${clock.now().toEpochMilliseconds()}")
+                .setResourcesVersion(RESOURCES_VERSION)
                 .setFreshnessIntervalMillis(TimeUnit.SECONDS.toMillis(freshnessSeconds(tileConfig)))
                 .setTileTimeline(timeline)
                 .build()
@@ -232,6 +237,7 @@ class TodoListTile : TileService() {
 
     override fun onTileRemoveEvent(requestParams: EventBuilders.TileRemoveEvent) {
         handledTaps.remove(requestParams.tileId)
+        seenTaps.remove(requestParams.tileId)
         writeConfig { todoListTileDao.delete(requestParams.tileId) }
     }
 

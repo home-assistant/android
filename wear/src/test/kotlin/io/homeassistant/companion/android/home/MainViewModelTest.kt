@@ -12,12 +12,15 @@ import io.homeassistant.companion.android.database.wear.CameraTileDao
 import io.homeassistant.companion.android.database.wear.FavoriteCachesDao
 import io.homeassistant.companion.android.database.wear.FavoritesDao
 import io.homeassistant.companion.android.database.wear.ThermostatTileDao
+import io.homeassistant.companion.android.database.wear.TodoListTile
 import io.homeassistant.companion.android.database.wear.TodoListTileDao
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -84,5 +87,54 @@ class MainViewModelTest {
         assertEquals(listOf("climate.living"), uiState.climateItems.map { it.entityId })
         assertEquals(setOf("light.kitchen"), uiState.displayItems.keys)
         assertEquals(setOf("light"), uiState.allDisplayItemsByDomain.keys)
+    }
+
+    @Test
+    fun `Given a tile that was never configured when setting its list then it is created with that list`() = runTest {
+        coEvery { todoListTileDao.get(7) } returns null
+        coEvery { todoListTileDao.add(any()) } returns Unit
+        val viewModel = createViewModel()
+
+        viewModel.setTodoListTileEntity(7, "todo.shopping")
+        advanceUntilIdle()
+
+        coVerify { todoListTileDao.add(TodoListTile(id = 7, entityId = "todo.shopping")) }
+    }
+
+    @Test
+    fun `Given a configured tile when setting its list then the refresh interval is kept`() = runTest {
+        coEvery { todoListTileDao.get(7) } returns TodoListTile(id = 7, entityId = "todo.old", refreshInterval = 60L)
+        coEvery { todoListTileDao.add(any()) } returns Unit
+        val viewModel = createViewModel()
+
+        viewModel.setTodoListTileEntity(7, "todo.shopping")
+        advanceUntilIdle()
+
+        coVerify { todoListTileDao.add(TodoListTile(id = 7, entityId = "todo.shopping", refreshInterval = 60L)) }
+    }
+
+    @Test
+    fun `Given a configured tile when setting its refresh interval then the list is kept`() = runTest {
+        coEvery { todoListTileDao.get(7) } returns TodoListTile(id = 7, entityId = "todo.shopping", refreshInterval = 60L)
+        coEvery { todoListTileDao.add(any()) } returns Unit
+        val viewModel = createViewModel()
+
+        viewModel.setTodoListTileRefreshInterval(7, 600L)
+        advanceUntilIdle()
+
+        coVerify { todoListTileDao.add(TodoListTile(id = 7, entityId = "todo.shopping", refreshInterval = 600L)) }
+    }
+
+    @Test
+    fun `Given a tile when saving its list then the tile is told only once the list is stored`() = runTest {
+        val steps = mutableListOf<String>()
+        coEvery { todoListTileDao.get(7) } returns null
+        coEvery { todoListTileDao.add(any()) } coAnswers { steps += "stored" }
+        val viewModel = createViewModel()
+
+        viewModel.setTodoListTileEntity(7, "todo.shopping") { steps += "told" }
+        advanceUntilIdle()
+
+        assertEquals(listOf("stored", "told"), steps)
     }
 }
