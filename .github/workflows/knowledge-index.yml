@@ -20,7 +20,7 @@ permissions: {}
 jobs:
   build:
     if: github.repository == 'home-assistant/android'
-    uses: TimoPtr/auto-triage/.github/workflows/build-index.yml@7ae03b17fd9e0a65d7ab781ab3bd29a138c3160e # v0.2.3
+    uses: TimoPtr/auto-triage/.github/workflows/build-index.yml@5508bc46bdcc5a3270fa3bb2c50177c4c3cf15d0 # v0.3.0
     permissions:
       contents: read  # the called workflow checks this repository out for the config, code and files sources
       actions: read  # restores the previous index and eval artifacts
