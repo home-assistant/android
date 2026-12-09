@@ -81,7 +81,7 @@ internal class OpenSocket(private val webSocket: WebSocket, private val open: At
 }
 
 /**
- * A socket that passed the authentication, the only kind messages are exchanged on.
+ * A socket that completed the authentication. Regular messages are only sent and received through it.
  * The raw [WebSocket] and the handshake messages are not reachable from here.
  */
 internal class AuthenticatedSocket(
@@ -167,8 +167,10 @@ internal fun OkHttpClient.openWebSocket(request: Request): Flow<SocketEvent> = c
  * Emits at most one [AuthenticatedSocket]. The socket lives for as long as the collector's block
  * for that emission runs: when the block returns or is cancelled, the socket is cancelled unless
  * it is being closed.
- * Fails with [AuthenticationRejectedException] when the token is rejected, [AuthenticationTimeoutException]
- * when the server does not answer in time, or the socket's own failure.
+ *
+ * @throws AuthenticationRejectedException when the token is rejected
+ * @throws AuthenticationTimeoutException when the server does not answer in time
+ * @throws IOException when the socket fails or closes before the authentication completes
  */
 internal fun Flow<SocketEvent>.authenticated(accessToken: String): Flow<AuthenticatedSocket> = flow {
     coroutineScope {

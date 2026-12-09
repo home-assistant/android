@@ -184,7 +184,7 @@ internal class WebSocketCoreImpl(
      * **Thread safety:** Written while holding [connectedMutex], read from anywhere.
      */
     @Volatile
-    private var lastConnectionEnd: ConnectionEnd? = null
+    private var lastConnectionEnd: ConnectionEndReason? = null
 
     /**
      * The senders counted from before they connect until their message is sent, so [closeIfIdle]
@@ -345,14 +345,14 @@ internal class WebSocketCoreImpl(
 
     /** Runs [running] until its socket ends, then decides what follows from how it ended. */
     private suspend fun connectAndServe(running: Connection) {
-        var end: ConnectionEnd = ConnectionEnd.Cancelled
+        var end: ConnectionEndReason = ConnectionEndReason.Cancelled
         try {
             end = serveOnLatestUrl(running)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Timber.e(e, "Unable to observe the URL of the server")
-            end = ConnectionEnd.Failed
+            end = ConnectionEndReason.Failed
         } finally {
             withContext(NonCancellable) { onConnectionEnded(running, end) }
         }
@@ -365,29 +365,29 @@ internal class WebSocketCoreImpl(
      * authenticated yet, and ending the connection once it is.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun serveOnLatestUrl(running: Connection): ConnectionEnd = connectionStateProvider().urlFlow()
+    private suspend fun serveOnLatestUrl(running: Connection): ConnectionEndReason = connectionStateProvider().urlFlow()
         .map { (it as? UrlState.HasUrl)?.url }
         .distinctUntilChanged()
         .mapLatest { url ->
             when {
                 running.wasAuthenticated -> {
                     Timber.w("URL changed or insecure state, disconnecting immediately")
-                    ConnectionEnd.UrlChanged
+                    ConnectionEndReason.UrlChanged
                 }
 
                 url == null -> {
                     Timber.w("No URL available to open WebSocket connection")
-                    ConnectionEnd.NoUrl
+                    ConnectionEndReason.NoUrl
                 }
 
                 else -> openAndServe(running, url)
             }
         }
         // Null when the URLs completed before giving any
-        .firstOrNull() ?: ConnectionEnd.NoUrl
+        .firstOrNull() ?: ConnectionEndReason.NoUrl
 
     /** Opens a socket on [url], authenticates and serves it until it ends. */
-    private suspend fun openAndServe(running: Connection, url: URL): ConnectionEnd {
+    private suspend fun openAndServe(running: Connection, url: URL): ConnectionEndReason {
         return try {
             Timber.d("Creating WebSocket connection")
             val accessToken = serverManager.authenticationRepository(serverId).retrieveAccessToken()
@@ -397,16 +397,16 @@ internal class WebSocketCoreImpl(
             okHttpClient.openWebSocket(request)
                 .authenticated(accessToken)
                 .collect { socket -> serve(running, socket) }
-            ConnectionEnd.SocketClosed
+            ConnectionEndReason.SocketClosed
         } catch (e: CancellationException) {
             throw e
         } catch (e: AuthenticationRejectedException) {
             Timber.e(e, "Unable to authenticate")
-            ConnectionEnd.AuthInvalid
+            ConnectionEndReason.AuthInvalid
         } catch (e: Exception) {
             // Includes a token that could not be retrieved: unlike a rejection by the server, it can be temporary
             Timber.e(e, "Connection failed")
-            ConnectionEnd.Failed
+            ConnectionEndReason.Failed
         }
     }
 
@@ -437,7 +437,7 @@ internal class WebSocketCoreImpl(
      * Applies the end of [ended]: its state, the cleanup of what was waiting on it, and the
      * reconnection when subscriptions are still tracked.
      */
-    private suspend fun onConnectionEnded(ended: Connection, end: ConnectionEnd) = connectedMutex.withLock {
+    private suspend fun onConnectionEnded(ended: Connection, end: ConnectionEndReason) = connectedMutex.withLock {
         // Replaced means it was closed on purpose, and [closeConnection] already cleaned up
         val replaced = connection !== ended
         if (!replaced) {
@@ -450,11 +450,11 @@ internal class WebSocketCoreImpl(
 
         cleanupClosingSocket()
         val hasSubscriptions = activeMessages.any { it.value is ActiveMessage.Subscription }
-        if (end != ConnectionEnd.Cancelled && hasSubscriptions && wsScope.isActive) {
+        if (end != ConnectionEndReason.Cancelled && hasSubscriptions && wsScope.isActive) {
             reconnectJob?.cancel()
             reconnectJob = wsScope.launch {
                 // Delay before reconnect unless URL changed
-                if (end != ConnectionEnd.UrlChanged) {
+                if (end != ConnectionEndReason.UrlChanged) {
                     delay(DELAY_BEFORE_RECONNECT)
                 }
                 reconnectForSubscriptions()
@@ -484,7 +484,7 @@ internal class WebSocketCoreImpl(
 
     override fun getConnectionState(): WebSocketState = when {
         connection?.openSocket != null -> WebSocketState.Active
-        lastConnectionEnd == ConnectionEnd.AuthInvalid -> WebSocketState.Unauthorized
+        lastConnectionEnd == ConnectionEndReason.AuthInvalid -> WebSocketState.Unauthorized
         else -> WebSocketState.Inactive
     }
 
@@ -652,10 +652,13 @@ internal class WebSocketCoreImpl(
         messages.forEach(::handleSocketResponse)
     }
 
-    /** A message that cannot be handled is skipped: it must not end a socket that works. */
+    /**
+     * Dispatches [message] to its handler. A message that cannot be handled is skipped, so it
+     * does not end a working socket.
+     */
     private fun handleSocketResponse(message: SocketResponse) {
         Timber.d("Message id ${message.maybeId()} received")
-        try {
+        FailFast.failOnCatch(message = { "Unable to handle message ${message.maybeId()}, skipping it" }) {
             when (message) {
                 is EventSocketResponse -> handleEvent(message)
                 is MessageSocketResponse, is PongSocketResponse -> handleMessage(message)
@@ -663,10 +666,6 @@ internal class WebSocketCoreImpl(
                 // Only expected during the authentication
                 is AuthRequiredSocketResponse, is AuthOkSocketResponse, is AuthInvalidSocketResponse -> Unit
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Timber.e(e, "Unable to handle message ${message.maybeId()}, skipping it")
         }
     }
 
@@ -858,7 +857,9 @@ internal class WebSocketCoreImpl(
                 Timber.i("No more subscriptions, closing connection")
                 closeConnection(GOING_AWAY_CLOSE_CODE, "Done listening to subscriptions.")
             } else {
-                Timber.i("Connection still in use, not closing it")
+                Timber.i(
+                    "Connection still in use (${activeMessages.size} active, ${pendingSends.get()} pending), not closing it",
+                )
             }
         }
     }
@@ -1109,7 +1110,7 @@ internal class WebSocketCoreImpl(
         var retryDelay = DELAY_BEFORE_RECONNECT
         while (activeMessages.any { it.value is ActiveMessage.Subscription }) {
             if (connect()) return
-            if (lastConnectionEnd == ConnectionEnd.AuthInvalid) {
+            if (lastConnectionEnd == ConnectionEndReason.AuthInvalid) {
                 Timber.e("Authentication failed, not retrying to reconnect for active subscriptions")
                 return
             }
@@ -1263,24 +1264,24 @@ private class Connection(
 /**
  * How a [Connection] ended.
  */
-private sealed interface ConnectionEnd {
+private sealed interface ConnectionEndReason {
     /** There was no URL to connect to. */
-    data object NoUrl : ConnectionEnd
+    data object NoUrl : ConnectionEndReason
 
     /** The URL changed or became unavailable while authenticated. */
-    data object UrlChanged : ConnectionEnd
+    data object UrlChanged : ConnectionEndReason
 
     /** The server rejected the authentication. */
-    data object AuthInvalid : ConnectionEnd
+    data object AuthInvalid : ConnectionEndReason
 
     /** The socket was closed by the server. */
-    data object SocketClosed : ConnectionEnd
+    data object SocketClosed : ConnectionEndReason
 
     /** The access token could not be retrieved, or the socket could not be created, failed, or its authentication got no answer. */
-    data object Failed : ConnectionEnd
+    data object Failed : ConnectionEndReason
 
     /** The job of the connection was cancelled, by [WebSocketCoreImpl] closing it or with its scope. */
-    data object Cancelled : ConnectionEnd
+    data object Cancelled : ConnectionEndReason
 }
 
 /**
