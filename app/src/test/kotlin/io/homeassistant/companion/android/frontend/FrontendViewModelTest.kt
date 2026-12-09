@@ -39,6 +39,7 @@ import io.homeassistant.companion.android.frontend.download.FrontendDownloadMana
 import io.homeassistant.companion.android.frontend.error.ErrorActionIntent
 import io.homeassistant.companion.android.frontend.error.FrontendConnectionError
 import io.homeassistant.companion.android.frontend.error.errorActions
+import io.homeassistant.companion.android.frontend.error.whileRetrying
 import io.homeassistant.companion.android.frontend.exoplayer.ExoPlayerUiState
 import io.homeassistant.companion.android.frontend.exoplayer.FrontendExoPlayerManager
 import io.homeassistant.companion.android.frontend.externalbus.FrontendExternalBusRepository
@@ -86,6 +87,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -406,7 +408,7 @@ class FrontendViewModelTest {
 
             val state = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
             assertInstanceOf(FrontendConnectionError.Unreachable::class.java, state.error)
-            assertEquals(errorActions(state.error, isInternalConnection = false), state.actions)
+            assertEquals(errorActions(state.error), state.actions)
         }
 
         @Test
@@ -1242,6 +1244,84 @@ class FrontendViewModelTest {
 
     @Nested
     inner class ConnectivityChecks {
+
+        private val passingChecks = ConnectivityCheckState(
+            dnsResolution = ConnectivityCheckResult.Success(commonR.string.connection_check_dns),
+            portReachability = ConnectivityCheckResult.Success(commonR.string.connection_check_port),
+            tlsCertificate = ConnectivityCheckResult.NotApplicable(commonR.string.connection_check_tls_not_applicable),
+            serverConnection = ConnectivityCheckResult.Success(commonR.string.connection_check_server_success),
+            homeAssistantVerification = ConnectivityCheckResult.Success(
+                commonR.string.connection_check_home_assistant_success,
+            ),
+        )
+        private val failingChecks = passingChecks.copy(
+            serverConnection = ConnectivityCheckResult.Failure(commonR.string.connection_check_error_server),
+        )
+
+        private fun TestScope.createViewModelWithUnreachableError(): FrontendViewModel {
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(UrlLoadResult.ServerNotFound(serverId))
+            val viewModel = createViewModel()
+            advanceUntilIdle()
+            assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+            return viewModel
+        }
+
+        @Test
+        fun `Given an error when refreshing when reachable and checks fail then error stays without reloading`() = runTest {
+            every { connectivityCheckRepository.runChecks(any()) } returns flowOf(failingChecks)
+            val viewModel = createViewModelWithUnreachableError()
+            val errorState = viewModel.viewState.value
+
+            viewModel.onErrorAction(ErrorActionIntent.RefreshWhenReachable)
+            advanceUntilIdle()
+
+            assertEquals(errorState, viewModel.viewState.value)
+            assertEquals(failingChecks, viewModel.connectivityCheckState.value)
+            verify(exactly = 1) { urlManager.serverUrlFlow(any(), any()) }
+        }
+
+        @Test
+        fun `Given an error when refreshing when reachable and checks pass then server is loaded again`() = runTest {
+            every { connectivityCheckRepository.runChecks(any()) } returns flowOf(passingChecks)
+            val viewModel = createViewModelWithUnreachableError()
+
+            viewModel.onErrorAction(ErrorActionIntent.RefreshWhenReachable)
+            advanceUntilIdle()
+
+            verify(exactly = 2) { urlManager.serverUrlFlow(any(), any()) }
+        }
+
+        @Test
+        fun `Given an error when checks are running for a refresh then actions show retrying until they complete`() = runTest {
+            val checks = MutableSharedFlow<ConnectivityCheckState>()
+            every { connectivityCheckRepository.runChecks(any()) } returns checks.takeWhile { !it.isComplete }
+            val viewModel = createViewModelWithUnreachableError()
+            val errorState = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+
+            viewModel.onErrorAction(ErrorActionIntent.RefreshWhenReachable)
+            runCurrent()
+
+            assertEquals(errorState.copy(actions = errorState.actions.whileRetrying()), viewModel.viewState.value)
+
+            checks.emit(failingChecks)
+            runCurrent()
+
+            assertEquals(errorState, viewModel.viewState.value)
+        }
+
+        @Test
+        fun `Given a refresh waiting for checks when checks are requested again then actions are restored`() = runTest {
+            every { connectivityCheckRepository.runChecks(any()) } returns MutableSharedFlow()
+            val viewModel = createViewModelWithUnreachableError()
+            val errorState = viewModel.viewState.value
+            viewModel.onErrorAction(ErrorActionIntent.RefreshWhenReachable)
+            runCurrent()
+
+            viewModel.runConnectivityChecks()
+            runCurrent()
+
+            assertEquals(errorState, viewModel.viewState.value)
+        }
 
         @Test
         fun `Given connectivity checks requested when error occurs then repository is called`() = runTest {

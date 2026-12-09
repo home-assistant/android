@@ -2,6 +2,11 @@ package io.homeassistant.companion.android.frontend.error
 
 import androidx.annotation.StringRes
 import io.homeassistant.companion.android.common.R as commonR
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+/** Delay before the error screen tries to refresh the connection on its own. */
+internal val AUTO_REFRESH_DELAY = 10.seconds
 
 /**
  * A single button shown on the connection-error screen.
@@ -9,9 +14,30 @@ import io.homeassistant.companion.android.common.R as commonR
  * @property labelRes The button label.
  * @property style How prominently to render the button.
  * @property intent What happens when the button is tapped.
+ * @property enabled Whether the button can be tapped.
+ * @property autoTriggerAfter When set, the button counts down this delay and then triggers on
+ *   its own.
  */
-data class ErrorAction(@param:StringRes val labelRes: Int, val style: Style, val intent: ErrorActionIntent) {
+data class ErrorAction(
+    @param:StringRes val labelRes: Int,
+    val style: Style,
+    val intent: ErrorActionIntent,
+    val enabled: Boolean = true,
+    val autoTriggerAfter: Duration? = null,
+) {
     enum class Style { Primary, Secondary }
+}
+
+/**
+ * The actions to show while an automatic trigger is in progress: the triggering button is
+ * disabled and labeled as retrying, the others stay available.
+ */
+fun List<ErrorAction>.whileRetrying(): List<ErrorAction> = map { action ->
+    if (action.autoTriggerAfter == null) {
+        action
+    } else {
+        action.copy(labelRes = commonR.string.error_action_retrying, enabled = false, autoTriggerAfter = null)
+    }
 }
 
 /**
@@ -19,11 +45,8 @@ data class ErrorAction(@param:StringRes val labelRes: Int, val style: Style, val
  *
  * The first action is the recommended recovery action; the rest are secondary. "Go to Settings"
  * is always offered as the universal escape hatch.
- *
- * @param isInternalConnection whether the active connection is the internal one, used to label the
- *   [ErrorActionIntent.Refresh] action.
  */
-fun errorActions(error: FrontendConnectionError, isInternalConnection: Boolean): List<ErrorAction> {
+fun errorActions(error: FrontendConnectionError): List<ErrorAction> {
     val settings = ErrorAction(
         labelRes = commonR.string.open_settings,
         style = ErrorAction.Style.Secondary,
@@ -33,7 +56,7 @@ fun errorActions(error: FrontendConnectionError, isInternalConnection: Boolean):
     return when (error) {
         is FrontendConnectionError.TlsCertNotFound -> listOf(
             installCertificate(),
-            refresh(isInternalConnection, ErrorAction.Style.Secondary),
+            refresh(ErrorAction.Style.Secondary),
             removeServer(style = ErrorAction.Style.Secondary),
             settings,
         )
@@ -45,7 +68,7 @@ fun errorActions(error: FrontendConnectionError, isInternalConnection: Boolean):
                 style = ErrorAction.Style.Secondary,
                 intent = ErrorActionIntent.ClearKeychainAndRelaunch,
             ),
-            refresh(isInternalConnection, ErrorAction.Style.Secondary),
+            refresh(ErrorAction.Style.Secondary),
             settings,
         )
 
@@ -65,7 +88,7 @@ fun errorActions(error: FrontendConnectionError, isInternalConnection: Boolean):
         -> listOf(settings.copy(style = ErrorAction.Style.Primary))
 
         is FrontendConnectionError.ExternalBusTimeout -> listOf(
-            refresh(isInternalConnection),
+            refresh(),
             settings,
             ErrorAction(
                 labelRes = commonR.string.wait,
@@ -74,19 +97,26 @@ fun errorActions(error: FrontendConnectionError, isInternalConnection: Boolean):
             ),
         )
 
-        is FrontendConnectionError.Unknown -> listOf(
-            settings.copy(style = ErrorAction.Style.Primary),
-            refresh(isInternalConnection, ErrorAction.Style.Secondary),
-        )
-
+        // Same layout for every error that refreshes on its own, since consecutive attempts can
+        // fail with different ones and the buttons must not move between them.
         is FrontendConnectionError.Timeout,
+        is FrontendConnectionError.Unknown,
         is FrontendConnectionError.Unreachable,
-        -> listOf(refresh(isInternalConnection), settings)
+        -> listOf(autoRefresh(), settings)
     }
 }
 
-private fun refresh(isInternalConnection: Boolean, style: ErrorAction.Style = ErrorAction.Style.Primary) = ErrorAction(
-    labelRes = if (isInternalConnection) commonR.string.refresh_internal else commonR.string.refresh_external,
+/**
+ * A [refresh] that only reloads once the server is reachable and also triggers on its own, for
+ * errors that can clear without user action.
+ */
+private fun autoRefresh() = refresh().copy(
+    intent = ErrorActionIntent.RefreshWhenReachable,
+    autoTriggerAfter = AUTO_REFRESH_DELAY,
+)
+
+private fun refresh(style: ErrorAction.Style = ErrorAction.Style.Primary) = ErrorAction(
+    labelRes = commonR.string.refresh,
     style = style,
     intent = ErrorActionIntent.Refresh,
 )

@@ -140,7 +140,7 @@ class FrontendScreenTest {
                     serverId = 1,
                     url = "https://example.com",
                     error = error,
-                    actions = errorActions(error, isInternalConnection = false),
+                    actions = errorActions(error),
                 ),
                 errorStateProvider = FakeConnectionErrorStateProvider(url = "https://example.com", error = error),
                 onErrorAction = { action = it },
@@ -151,9 +151,10 @@ class FrontendScreenTest {
 
             onNodeWithText(stringResource(commonR.string.error_connection_failed)).assertIsDisplayed()
             onNodeWithText(stringResource(commonR.string.webview_error_HOST_LOOKUP)).assertIsDisplayed()
-            // The external-connection actions refresh the external URL.
-            onNodeWithText(stringResource(commonR.string.refresh_external)).performScrollTo().performClick()
-            assertEquals(ErrorActionIntent.Refresh, action)
+            onNodeWithText(stringResource(commonR.string.refresh), substring = true)
+                .performScrollTo()
+                .performClick()
+            assertEquals(ErrorActionIntent.RefreshWhenReachable, action)
         }
     }
 
@@ -782,7 +783,7 @@ class FrontendScreenTest {
                         serverId = 1,
                         url = "https://example.com",
                         error = error,
-                        actions = errorActions(error, isInternalConnection = false),
+                        actions = errorActions(error),
                     ),
                     errorStateProvider = FakeConnectionErrorStateProvider(
                         url = "https://example.com",
@@ -813,8 +814,7 @@ class FrontendScreenTest {
             // Error message should be displayed
             onNodeWithText(stringResource(commonR.string.webview_creation_failed)).assertIsDisplayed()
             // No refresh action for an unrecoverable error
-            onNodeWithText(stringResource(commonR.string.refresh_external)).assertDoesNotExist()
-            onNodeWithText(stringResource(commonR.string.refresh_internal)).assertDoesNotExist()
+            onNodeWithText(stringResource(commonR.string.refresh)).assertDoesNotExist()
             // Open Settings action should be displayed and dispatch GoToSettings
             onNodeWithText(stringResource(commonR.string.open_settings)).performScrollTo().performClick()
             assertEquals(ErrorActionIntent.GoToSettings, action)
