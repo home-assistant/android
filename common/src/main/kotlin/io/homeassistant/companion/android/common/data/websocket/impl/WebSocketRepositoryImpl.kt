@@ -54,7 +54,6 @@ import io.homeassistant.companion.android.common.data.websocket.impl.entities.to
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.webRtcJsonMapper
 import io.homeassistant.companion.android.common.util.kotlinJsonMapper
 import io.homeassistant.companion.android.common.util.toHexString
-import io.homeassistant.companion.android.database.server.ServerUserInfo
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.flow.Flow
@@ -598,18 +597,15 @@ class WebSocketRepositoryImpl internal constructor(
      */
     private suspend fun updateServerWithUser(user: CurrentUserResponse) {
         webSocketCore.server()?.let { server ->
-            val userIdChanged = server.user.id != user.id
-            serverManager.updateServer(
-                server.copy(
-                    user = ServerUserInfo(
-                        id = user.id,
-                        name = user.name,
-                        isOwner = user.isOwner,
-                        isAdmin = user.isAdmin,
-                        picturePath = if (userIdChanged) null else server.user.picturePath,
-                    ),
-                ),
-            )
+            serverManager.updateServer(server.id) {
+                this.user {
+                    if (id != user.id) picturePath = null
+                    id = user.id
+                    name = user.name
+                    isOwner = user.isOwner
+                    isAdmin = user.isAdmin
+                }
+            }
         }
     }
 

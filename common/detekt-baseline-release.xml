@@ -75,6 +75,7 @@
     <ID>LongMethod:DatabaseMigration.kt:Migration40to41$override suspend fun migrate</ID>
     <ID>LongMethod:DeviceCommands.kt:suspend fun commandBleTransmitter: Boolean</ID>
     <ID>LongMethod:Entity.kt:private fun Entity.getIcon: MdiIcon</ID>
+    <ID>LongMethod:Entity.kt:private fun coverIcon: MdiIcon</ID>
     <ID>LongMethod:Entity.kt:private fun sensorIcon: MdiIcon</ID>
     <ID>LongMethod:FriendlyState.kt:private fun Entity.stateResource: Int?</ID>
     <ID>LongMethod:HARadioGroup.kt:@Composable private fun HARadioButton</ID>

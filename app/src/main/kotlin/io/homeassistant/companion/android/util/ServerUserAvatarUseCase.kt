@@ -98,9 +98,7 @@ class ServerUserAvatarUseCase @VisibleForTesting constructor(
         } else {
             // Read current path, and store in database
             val path = persons.firstOrNull { it.isPersonOf(userId) }?.entityPicturePath()
-            serverManager.getServer(serverId)?.let { server ->
-                serverManager.updateServer(server.copy(user = server.user.copy(picturePath = path)))
-            }
+            serverManager.updateServer(serverId) { user { picturePath = path } }
             path
         }
     }

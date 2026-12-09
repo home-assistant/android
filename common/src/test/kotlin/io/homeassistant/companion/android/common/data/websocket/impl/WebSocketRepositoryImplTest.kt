@@ -2,6 +2,7 @@ package io.homeassistant.companion.android.common.data.websocket.impl
 
 import io.homeassistant.companion.android.common.data.integration.EntityFilter
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.servers.ServerUpdater
 import io.homeassistant.companion.android.common.data.websocket.SubscriptionReconnectPolicy
 import io.homeassistant.companion.android.common.data.websocket.WebSocketCore
 import io.homeassistant.companion.android.common.data.websocket.impl.WebSocketConstants.SUBSCRIBE_TYPE_ASSIST_PIPELINE_RUN
@@ -261,24 +262,24 @@ class WebSocketRepositoryImplTest {
             mockUserResponse()
             val server = createServer()
             coEvery { webSocketCore.server() } returns server
-            val serverSlot = slot<Server>()
-            coEvery { serverManager.updateServer(capture(serverSlot)) } just Runs
+            val update = slot<ServerUpdater.() -> Unit>()
+            coEvery { serverManager.updateServer(server.id, capture(update)) } just Runs
 
             repository.getCurrentUser()
-            assertEquals(userInfo(), serverSlot.captured.user)
+            assertEquals(userInfo(), ServerUpdater(server).apply(update.captured).applyTo(server).user)
         }
 
         @Test
         fun `Given different user info when getting current user then picture path is cleared`() = runTest {
             val server = createServer(user = userInfo(picturePath = "/person.anna/picture.jpeg"))
             coEvery { webSocketCore.server() } returns server
-            val serverSlot = slot<Server>()
-            coEvery { serverManager.updateServer(capture(serverSlot)) } just Runs
+            val update = slot<ServerUpdater.() -> Unit>()
+            coEvery { serverManager.updateServer(server.id, capture(update)) } just Runs
 
             mockUserResponse(userId = "2")
 
             repository.getCurrentUser()
-            assertEquals(userInfo(userId = "2", picturePath = null), serverSlot.captured.user)
+            assertEquals(userInfo(userId = "2", picturePath = null), ServerUpdater(server).apply(update.captured).applyTo(server).user)
         }
 
         @Test
@@ -286,7 +287,7 @@ class WebSocketRepositoryImplTest {
             coEvery { webSocketCore.sendMessage(mapOf("type" to "auth/current_user")) } returns null
 
             repository.getCurrentUser()
-            coVerify(exactly = 0) { serverManager.updateServer(any()) }
+            coVerify(exactly = 0) { serverManager.updateServer(any(), any()) }
         }
     }
 

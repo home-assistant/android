@@ -1,6 +1,7 @@
 package io.homeassistant.companion.android.settings.assist
 
 import android.content.Intent
+import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
 import io.homeassistant.companion.android.util.microWakeWordModelConfigs
 import io.mockk.coEvery
@@ -30,6 +31,7 @@ class AssistSettingsViewModelTest {
 
     private val defaultAssistantManager: DefaultAssistantManager = mockk(relaxed = true)
     private val assistConfigManager: AssistConfigManager = mockk(relaxed = true)
+    private val wakeWordListeningUseCase = WakeWordListeningUseCase()
 
     private lateinit var viewModel: AssistSettingsViewModel
 
@@ -45,6 +47,7 @@ class AssistSettingsViewModelTest {
         return AssistSettingsViewModel(
             defaultAssistantManager = defaultAssistantManager,
             assistConfigManager = assistConfigManager,
+            wakeWordListeningUseCase = wakeWordListeningUseCase,
         )
     }
 
@@ -299,12 +302,12 @@ class AssistSettingsViewModelTest {
         }
 
         @Test
-        fun `Given testing when onWakeWordDetected then show detected and reset after debounce`() = runTest {
+        fun `Given testing when wake word detected then show detected and reset after debounce`() = runTest {
             viewModel = createViewModel()
             runCurrent()
 
             viewModel.setTestingWakeWord(true)
-            viewModel.onWakeWordDetected()
+            wakeWordListeningUseCase.notifyWakeWordDetected()
             runCurrent()
 
             assertTrue(viewModel.uiState.value.wakeWordDetected)
@@ -316,11 +319,11 @@ class AssistSettingsViewModelTest {
         }
 
         @Test
-        fun `Given not testing when onWakeWordDetected then ignore detection`() = runTest {
+        fun `Given not testing when wake word detected then ignore detection`() = runTest {
             viewModel = createViewModel()
             runCurrent()
 
-            viewModel.onWakeWordDetected()
+            wakeWordListeningUseCase.notifyWakeWordDetected()
             runCurrent()
 
             assertFalse(viewModel.uiState.value.wakeWordDetected)
