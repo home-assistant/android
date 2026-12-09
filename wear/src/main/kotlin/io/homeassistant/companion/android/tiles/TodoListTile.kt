@@ -109,7 +109,10 @@ class TodoListTile : TileService() {
             val tileConfig = todoListTileDao.get(tileId)
             val lastId = requestParams.currentState.lastClickableId
 
-            val isNewTap = lastId.isNotEmpty() && seenTaps.put(tileId, lastId) != lastId
+            // Item taps carry a per-render id, so a repeated id is a replayed request. Refresh and
+            // retry taps share a fixed id and vibrate on every tap, like the other tiles.
+            val isNewTap = lastId.isNotEmpty() &&
+                (!lastId.startsWith(CLICK_COMPLETE_PREFIX) || seenTaps.put(tileId, lastId) != lastId)
             if (isNewTap && wearPrefsRepository.getWearHapticFeedback()) hapticClick(applicationContext)
 
             val entityId = tileConfig?.entityId
