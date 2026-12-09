@@ -1,7 +1,5 @@
 package io.homeassistant.companion.android.loading
 
-import android.annotation.SuppressLint
-import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.VectorConverter
@@ -16,14 +14,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,7 +46,6 @@ import io.homeassistant.companion.android.common.compose.theme.HADimens
 import io.homeassistant.companion.android.common.compose.theme.HATextStyle
 import io.homeassistant.companion.android.common.compose.theme.HAThemeForPreview
 import io.homeassistant.companion.android.common.compose.theme.LocalHAColorScheme
-import io.homeassistant.companion.android.common.util.SdkVersion
 import io.homeassistant.companion.android.util.compose.HAPreviews
 
 /**
@@ -125,9 +119,7 @@ fun LoadingScreen(modifier: Modifier = Modifier, showBrand: Boolean = false) {
     }
     BoxWithConstraints(
         contentAlignment = Alignment.Center,
-        modifier = modifier
-            .fillMaxSize()
-            .splashScreenArea(),
+        modifier = modifier.fillMaxSize(),
     ) {
         val navigationBarsPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val brandBottomPadding = navigationBarsPadding + HADimens.SPACE10
@@ -179,24 +171,6 @@ fun LoadingScreen(modifier: Modifier = Modifier, showBrand: Boolean = false) {
             }
         }
     }
-}
-
-/**
- * Constrains content to the area the launch screen draws in, so this screen's centered icon lines
- * up with it.
- *
- * Before API 31 the starting window is laid out between the system bars, so its centered launch
- * icon sits below the true screen center.
- * From API 31 the system splash screen draws edge-to-edge and content stays
- * centered on the full screen.
- */
-@SuppressLint("ComposeRedundantComposable")
-@Composable
-private fun Modifier.splashScreenArea(): Modifier = if (SdkVersion.isAtLeast(Build.VERSION_CODES.S)) {
-    this
-} else {
-    windowInsetsPadding(WindowInsets.systemBars)
-        .consumeWindowInsets(WindowInsets.systemBars)
 }
 
 /**
