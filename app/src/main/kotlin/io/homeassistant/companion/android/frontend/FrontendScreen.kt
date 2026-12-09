@@ -733,8 +733,8 @@ private fun WebView.configureForFrontend(
  * Handles WebView side effects: URL loading, [WebViewAction] dispatch, and applying
  * [webViewSettings].
  *
- * The URL is loaded only once [webViewSettings] is known (not null), with the settings applied
- * first, so a cold start does not reload the page when the stored values arrive.
+ * Nothing runs until [webViewSettings] is known (not null), so the URL is loaded with the settings
+ * applied and a cold start does not reload the page when the stored values arrive.
  */
 @Composable
 private fun WebViewEffects(
@@ -746,11 +746,9 @@ private fun WebViewEffects(
     webViewActions: Flow<WebViewAction>,
     webViewSettings: FrontendWebViewSettings?,
 ) {
-    if (webView != null) {
+    if (webView != null && webViewSettings != null) {
         val currentWebViewSettings by rememberUpdatedState(webViewSettings)
-        // Keyed on whether the settings are known, not on their value: a change later goes through the reload below.
-        LaunchedEffect(webView, url, webViewSettings != null) {
-            if (webViewSettings == null) return@LaunchedEffect
+        LaunchedEffect(webView, url) {
             val webViewClient = getWebViewClient()
             webView.webViewClient = webViewClient
             // Every listener must be registered before loadUrl to avoid a native crash.
@@ -761,7 +759,7 @@ private fun WebViewEffects(
             // FrontendViewModel.prepareUrlLoad.
             prepareUrlLoad(url)
             // Current value, not the one captured at launch: it can change while prepareUrlLoad suspends.
-            currentWebViewSettings?.let { webView.applyFrontendSettings(it) }
+            webView.applyFrontendSettings(currentWebViewSettings)
             Timber.v("Load url ${sensitive(url)}")
             webView.loadUrl(url)
         }
@@ -776,7 +774,6 @@ private fun WebViewEffects(
             }
         }
         LaunchedEffect(webViewSettings, webView) {
-            if (webViewSettings == null) return@LaunchedEffect
             val changed = webView.applyFrontendSettings(webViewSettings)
             if (changed && webView.url != null) webView.reload()
         }

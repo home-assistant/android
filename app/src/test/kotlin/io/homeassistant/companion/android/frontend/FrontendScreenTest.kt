@@ -613,7 +613,7 @@ class FrontendScreenTest {
     }
 
     @Test
-    fun `Given autoplay preference not read yet when it arrives while the URL load is suspended then the page is not reloaded`() {
+    fun `Given autoplay preference not read yet when it arrives and the URL load then suspends then the empty WebView is not reloaded`() {
         val url = "https://example.com"
         val autoPlayState = mutableStateOf<Boolean?>(null)
         val prepareUrlLoadGate = CompletableDeferred<Unit>()
