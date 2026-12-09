@@ -20,12 +20,14 @@ import io.mockk.verify
 import io.mockk.verifyOrder
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -90,6 +92,55 @@ class HAWebViewTest {
         composeTestRule.waitForIdle()
 
         assertEquals("lock owner unknown", failure?.message)
+    }
+
+    // endregion
+
+    // region Release
+
+    @Test
+    fun `Given a WebView whose renderer is gone when it leaves composition then it is destroyed`() {
+        val showWebView = mutableStateOf(true)
+        var createdWebView: WebView? = null
+        composeTestRule.setContent {
+            val show by showWebView
+            if (show) {
+                HAWebView(
+                    onWebViewCreationFailed = {},
+                    debuggingEnabled = null,
+                    factory = { WebView(composeTestRule.activity).also { createdWebView = it } },
+                )
+            }
+        }
+        val webView = composeTestRule.runOnIdle { checkNotNull(createdWebView) }
+        RenderProcessGoneWebViews.markGone(webView)
+
+        showWebView.value = false
+        composeTestRule.waitForIdle()
+
+        assertTrue(shadowOf(webView).wasDestroyCalled())
+    }
+
+    @Test
+    fun `Given a WebView whose renderer is alive when it leaves composition then it is not destroyed`() {
+        val showWebView = mutableStateOf(true)
+        var createdWebView: WebView? = null
+        composeTestRule.setContent {
+            val show by showWebView
+            if (show) {
+                HAWebView(
+                    onWebViewCreationFailed = {},
+                    debuggingEnabled = null,
+                    factory = { WebView(composeTestRule.activity).also { createdWebView = it } },
+                )
+            }
+        }
+        val webView = composeTestRule.runOnIdle { checkNotNull(createdWebView) }
+
+        showWebView.value = false
+        composeTestRule.waitForIdle()
+
+        assertFalse(shadowOf(webView).wasDestroyCalled())
     }
 
     // endregion
@@ -245,6 +296,39 @@ class HAWebViewTest {
             webView.onPause()
             manager.onWebViewStopped(webView)
         }
+    }
+
+    @Test
+    fun `Given webview whose renderer is gone when host activity stops then it is not paused but unregisters from the timers`() {
+        composeTestRule.setContent {
+            WebViewLifecycleEffect(webView = webView, manager = manager)
+        }
+        composeTestRule.waitForIdle()
+        RenderProcessGoneWebViews.markGone(webView)
+
+        composeTestRule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+
+        verify(exactly = 0) { webView.onPause() }
+        verify(exactly = 1) { manager.onWebViewStopped(webView) }
+    }
+
+    @Test
+    fun `Given webview whose renderer is gone when effect leaves composition then it is not paused`() {
+        val showEffect = mutableStateOf(true)
+        composeTestRule.setContent {
+            val show by showEffect
+            if (show) {
+                WebViewLifecycleEffect(webView = webView, manager = manager)
+            }
+        }
+        composeTestRule.waitForIdle()
+        RenderProcessGoneWebViews.markGone(webView)
+
+        showEffect.value = false
+        composeTestRule.waitForIdle()
+
+        verify(exactly = 0) { webView.onPause() }
+        verify(exactly = 1) { manager.onWebViewStopped(webView) }
     }
 
     @Test

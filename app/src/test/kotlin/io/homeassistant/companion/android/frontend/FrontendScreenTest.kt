@@ -13,6 +13,7 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -57,6 +58,7 @@ import io.homeassistant.companion.android.frontend.error.FrontendConnectionError
 import io.homeassistant.companion.android.frontend.error.errorActions
 import io.homeassistant.companion.android.frontend.improv.ImprovUIState
 import io.homeassistant.companion.android.frontend.js.FrontendJsBridge
+import io.homeassistant.companion.android.frontend.js.FrontendJsCallback
 import io.homeassistant.companion.android.frontend.permissions.PermissionManager
 import io.homeassistant.companion.android.frontend.permissions.PermissionRequest
 import io.homeassistant.companion.android.launch.PipReadiness
@@ -65,19 +67,25 @@ import io.homeassistant.companion.android.util.FakePermissionResultRegistry
 import io.homeassistant.companion.android.util.HAWebViewClient
 import io.homeassistant.companion.android.util.HISTORY_CHANGED_LISTENER
 import io.homeassistant.companion.android.util.compose.webview.HA_WEBVIEW_TAG
+import io.homeassistant.companion.android.util.compose.webview.RenderProcessGoneWebViews
+import io.mockk.coEvery
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkStatic
+import io.mockk.runs
 import io.mockk.unmockkStatic
 import io.mockk.verify
 import junit.framework.TestCase.assertTrue
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -593,6 +601,142 @@ class FrontendScreenTest {
             unmockkStatic(WebViewFeature::class, WebViewCompat::class)
         }
     }
+
+    // region WebView generation
+
+    @Test
+    fun `Given a WebView whose renderer is gone when the WebView generation changes then a new WebView replaces it`() {
+        val url = "https://example.com"
+        val jsCallback = RecordingFrontendJsCallback()
+        val webViewGeneration = mutableIntStateOf(0)
+        composeTestRule.setFrontendScreenForGeneration(
+            viewState = { FrontendViewState.Content(serverId = 1, url = url) },
+            webViewGeneration = { webViewGeneration.intValue },
+            frontendJsCallback = jsCallback,
+        )
+        val goneWebView = composeTestRule.runOnIdle { jsCallback.attached.single() }
+        RenderProcessGoneWebViews.markGone(goneWebView)
+
+        webViewGeneration.intValue = 1
+
+        composeTestRule.runOnIdle {
+            assertEquals(2, jsCallback.attached.size)
+            val newWebView = jsCallback.attached.last()
+            assertNotSame(goneWebView, newWebView)
+            assertEquals(url, shadowOf(newWebView).lastLoadedUrl)
+            assertEquals(listOf(goneWebView), jsCallback.detached)
+            assertTrue(shadowOf(goneWebView).wasDestroyCalled())
+        }
+    }
+
+    @Test
+    fun `Given a WebView whose renderer is gone when the new WebView cannot be created then the gone WebView is no longer used`() {
+        val firstUrl = "https://example.com"
+        val secondUrl = "https://example.com/other"
+        val jsCallback = RecordingFrontendJsCallback()
+        val webViewGeneration = mutableIntStateOf(0)
+        val viewState = mutableStateOf<FrontendViewState>(FrontendViewState.Content(serverId = 1, url = firstUrl))
+        var creationFailures = 0
+        mockkStatic(WebView::class)
+        try {
+            every { WebView.setWebContentsDebuggingEnabled(any()) } just runs
+            composeTestRule.setFrontendScreenForGeneration(
+                viewState = { viewState.value },
+                webViewGeneration = { webViewGeneration.intValue },
+                frontendJsCallback = jsCallback,
+                onWebViewCreationFailed = { creationFailures++ },
+            )
+            val goneWebView = composeTestRule.runOnIdle { jsCallback.attached.single() }
+            RenderProcessGoneWebViews.markGone(goneWebView)
+            // The WebView factory fails from now on, so the screen ends up without any WebView
+            every { WebView.setWebContentsDebuggingEnabled(any()) } throws RuntimeException("WebView unavailable")
+
+            webViewGeneration.intValue = 1
+            composeTestRule.waitForIdle()
+            viewState.value = FrontendViewState.Content(serverId = 1, url = secondUrl)
+
+            composeTestRule.runOnIdle {
+                assertEquals(1, creationFailures)
+                assertEquals(listOf(goneWebView), jsCallback.detached)
+                assertEquals(listOf(goneWebView), jsCallback.attached)
+                assertEquals(firstUrl, shadowOf(goneWebView).lastLoadedUrl)
+            }
+        } finally {
+            unmockkStatic(WebView::class)
+        }
+    }
+
+    @Test
+    fun `Given FrontendScreen when the ViewModel WebView generation changes then a new WebView is created`() {
+        val jsCallback = RecordingFrontendJsCallback()
+        val webViewGeneration = MutableStateFlow(0)
+        val viewModel = mockk<FrontendViewModel>(relaxed = true) {
+            every { viewState } returns MutableStateFlow(FrontendViewState.Content(serverId = 1, url = "https://example.com"))
+            every { pendingPermissionRequest } returns MutableStateFlow(null)
+            every { pendingDialog } returns MutableStateFlow(null)
+            every { pendingFileChooser } returns MutableStateFlow(null)
+            every { autoPlayVideoEnabled } returns MutableStateFlow(false)
+            every { webViewDebugEnabled } returns MutableStateFlow(null)
+            every { nightModeTheme } returns MutableStateFlow(null)
+            every { screenOrientation } returns MutableStateFlow(ScreenOrientation.SYSTEM)
+            every { keepScreenOnEnabled } returns MutableStateFlow(false)
+            every { improvScanRequested } returns MutableStateFlow(false)
+            every { this@mockk.webViewGeneration } returns webViewGeneration
+            every { webViewActions } returns emptyFlow()
+            every { frontendJsCallback } returns jsCallback
+            coEvery { getWebViewClient() } returns mockk(relaxed = true)
+        }
+        composeTestRule.setContent {
+            FrontendScreen(
+                viewModel = viewModel,
+                onOpenExternalLink = {},
+                onBlockInsecureHelpClick = {},
+                onOpenSettings = {},
+                onOpenLocationSettings = {},
+                onConfigureHomeNetwork = { _ -> },
+                onSecurityLevelHelpClick = {},
+                onShowSnackbar = { _, _ -> true },
+            )
+        }
+        val goneWebView = composeTestRule.runOnIdle { jsCallback.attached.single() }
+        RenderProcessGoneWebViews.markGone(goneWebView)
+
+        webViewGeneration.value = 1
+
+        composeTestRule.runOnIdle {
+            assertEquals(2, jsCallback.attached.size)
+            assertNotSame(goneWebView, jsCallback.attached.last())
+        }
+    }
+
+    private fun AndroidComposeTestRule<ActivityScenarioRule<HiltComponentActivity>, HiltComponentActivity>.setFrontendScreenForGeneration(
+        viewState: () -> FrontendViewState,
+        webViewGeneration: () -> Int,
+        frontendJsCallback: FrontendJsCallback,
+        onWebViewCreationFailed: (Throwable) -> Unit = {},
+    ) {
+        setContent {
+            FrontendScreenContent(
+                viewState = viewState(),
+                getWebViewClient = { WebViewClient() },
+                webChromeClient = WebChromeClient(),
+                frontendJsCallback = frontendJsCallback,
+                onBlockInsecureRetry = {},
+                onOpenExternalLink = {},
+                onBlockInsecureHelpClick = {},
+                onOpenSettings = {},
+                onChangeSecurityLevel = {},
+                onOpenLocationSettings = {},
+                onConfigureHomeNetwork = { _ -> },
+                onSecurityLevelHelpClick = {},
+                onShowSnackbar = { _, _ -> true },
+                onWebViewCreationFailed = onWebViewCreationFailed,
+                webViewGeneration = webViewGeneration(),
+            )
+        }
+    }
+
+    // endregion
 
     private fun AndroidComposeTestRule<ActivityScenarioRule<HiltComponentActivity>, HiltComponentActivity>.setFrontendScreen(
         viewState: FrontendViewState,
@@ -1316,4 +1460,18 @@ private class FakeConnectionErrorStateProvider(
     override val connectivityCheckState: StateFlow<ConnectivityCheckState> =
         MutableStateFlow(ConnectivityCheckState())
     override fun runConnectivityChecks() = Unit
+}
+
+/** Records the WebViews the screen attaches the frontend bridge to and detaches it from. */
+private class RecordingFrontendJsCallback : FrontendJsCallback {
+    val attached = mutableListOf<WebView>()
+    val detached = mutableListOf<WebView>()
+
+    override suspend fun attachToWebView(webView: WebView) {
+        attached += webView
+    }
+
+    override fun detachFromWebView(webView: WebView) {
+        detached += webView
+    }
 }
