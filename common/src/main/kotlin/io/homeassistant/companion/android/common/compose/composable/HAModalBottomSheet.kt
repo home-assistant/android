@@ -8,6 +8,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetState
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberStandardBottomSheetState
 import androidx.compose.runtime.Composable
@@ -30,14 +31,17 @@ import io.homeassistant.companion.android.common.compose.util.isLight
  * because [rememberModalBottomSheetState] requires a fully running Compose runtime, and [rememberStandardBottomSheetState]
  * doesn't animate properly.
  *
- * @param skipPartiallyExpanded Whether the runtime modal sheet should always open fully expanded.
- * No effect in inspection mode.
+ * @param skipPartiallyExpanded Whether the runtime modal sheet should always open fully expanded. In inspection
+ * mode this will force the sheet to be fully expanded instead of partially expanded by default.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun rememberHAModalBottomSheetState(skipPartiallyExpanded: Boolean = false): SheetState =
     if (LocalInspectionMode.current) {
-        rememberStandardBottomSheetState(skipHiddenState = false)
+        rememberStandardBottomSheetState(
+            initialValue = (if (skipPartiallyExpanded) SheetValue.Expanded else SheetValue.PartiallyExpanded),
+            skipHiddenState = false,
+        )
     } else {
         rememberModalBottomSheetState(skipPartiallyExpanded = skipPartiallyExpanded)
     }
