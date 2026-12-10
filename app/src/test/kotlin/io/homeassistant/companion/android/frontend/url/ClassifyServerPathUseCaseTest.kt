@@ -36,33 +36,61 @@ class ClassifyServerPathUseCaseTest {
         coVerify(exactly = 0) { serverManager.webSocketRepository(any()) }
     }
 
-    @ParameterizedTest(name = "{0} admin={1}")
-    @CsvSource(
-        "/lovelace, true",
-        "/lovelace/cameras?kiosk, false",
-        "/d5369777_music_assistant, false",
-        "/config/api, true",
-        "/lovelace/local, false",
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(
+        strings = [
+            "/lovelace",
+            "/lovelace/cameras?kiosk",
+            "/lovelace/local",
+            "/config/api",
+            "/profile",
+            "/history",
+            "/logbook",
+            "/energy",
+            "/media-browser/browser",
+            "/todo",
+            "/calendar",
+            "/marketplace",
+            "/hacs/repository/123",
+        ],
     )
-    fun `Given path of a panel when classify then returns Frontend`(path: String, isAdmin: Boolean) = runTest {
-        givenServer(isAdmin = isAdmin, panels = listOf("lovelace", "config", "d5369777_music_assistant"))
-
+    fun `Given known frontend path when classify then returns Frontend without getting the panels`(
+        path: String,
+    ) = runTest {
         assertEquals(ServerPathType.Frontend, classify(path))
+
+        coVerify(exactly = 0) { serverManager.webSocketRepository(any()) }
     }
 
     @ParameterizedTest(name = "{0} admin={1}")
     @CsvSource(
-        "/local/video.mp4, true",
-        "/local/video.mp4, false",
-        "/api/frigate/notifications/1.2-abc/clip.mp4, false",
-        "/media/local/video.mp4?authSig=abc, false",
-        "/hacsfiles/card/card.js, false",
-        "/static/icons/favicon.ico, false",
+        "/custom-panel, true",
+        "/dashboard-home/cameras?kiosk, false",
+        "/d5369777_music_assistant, false",
+        "/custom-panel/local, false",
     )
-    fun `Given known non frontend path when classify then returns NotFrontend`(path: String, isAdmin: Boolean) = runTest {
-        givenServer(isAdmin = isAdmin, panels = listOf("lovelace"))
+    fun `Given path of a panel when classify then returns Frontend`(path: String, isAdmin: Boolean) = runTest {
+        givenServer(isAdmin = isAdmin, panels = listOf("custom-panel", "dashboard-home", "d5369777_music_assistant"))
 
+        assertEquals(ServerPathType.Frontend, classify(path))
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(
+        strings = [
+            "/local/video.mp4",
+            "/api/frigate/notifications/1.2-abc/clip.mp4",
+            "/media/local/video.mp4?authSig=abc",
+            "/hacsfiles/card/card.js",
+            "/static/icons/favicon.ico",
+        ],
+    )
+    fun `Given known non frontend path when classify then returns NotFrontend without getting the panels`(
+        path: String,
+    ) = runTest {
         assertEquals(ServerPathType.NotFrontend, classify(path))
+
+        coVerify(exactly = 0) { serverManager.webSocketRepository(any()) }
     }
 
     @ParameterizedTest(name = "{0}")
@@ -80,31 +108,30 @@ class ClassifyServerPathUseCaseTest {
     ) = runTest {
         givenServer(isAdmin = isAdmin, panels = listOf("lovelace"))
 
-        assertEquals(ServerPathType.Unknown, classify("/config/automation"))
+        assertEquals(ServerPathType.Unknown, classify("/custom-panel/entities"))
     }
 
     @Test
-    fun `Given panels not returned when classify then only known non frontend path is NotFrontend`() = runTest {
+    fun `Given panels not returned when classify then returns PanelsUnavailable`() = runTest {
         givenServer(isAdmin = true, panels = null)
 
-        assertEquals(ServerPathType.NotFrontend, classify("/local/video.mp4"))
-        assertEquals(ServerPathType.Unknown, classify("/lovelace"))
+        assertEquals(ServerPathType.PanelsUnavailable, classify("/custom-panel"))
     }
 
     @Test
-    fun `Given panels failing to decode when classify then classifies without them`() = runTest {
+    fun `Given panels failing to decode when classify then returns PanelsUnavailable`() = runTest {
         givenServer(isAdmin = true, panels = null)
         coEvery { webSocketRepository.getPanels() } throws SerializationException("Unexpected JSON")
 
-        assertEquals(ServerPathType.Unknown, classify("/lovelace"))
+        assertEquals(ServerPathType.PanelsUnavailable, classify("/custom-panel"))
     }
 
     @Test
-    fun `Given server without repository when classify then classifies without the panels`() = runTest {
+    fun `Given server without repository when classify then returns PanelsUnavailable`() = runTest {
         givenServer(isAdmin = true, panels = null)
         coEvery { serverManager.webSocketRepository(SERVER_ID) } throws IllegalStateException("No server")
 
-        assertEquals(ServerPathType.Unknown, classify("/lovelace"))
+        assertEquals(ServerPathType.PanelsUnavailable, classify("/custom-panel"))
     }
 
     private suspend fun classify(path: String): ServerPathType = classifyServerPath(serverId = SERVER_ID, url = "$BASE_URL$path".toHttpUrl())

@@ -496,6 +496,38 @@ class FrontendUrlManagerTest {
     }
 
     @Test
+    fun `Given panels unavailable when serverUrlFlow then returns PanelsUnavailable and keeps the target`() = runTest {
+        val server = createTestServer(id = 1, externalUrl = "https://home.example.com")
+        coEvery { serverManager.getServer(1) } returns server
+        coEvery { sessionManager.isSessionConnected(1) } returns true
+        coEvery { serverManager.activateServer(1) } just runs
+        coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
+        every { connectionStateProvider.urlFlow(null) } returns flowOf(
+            UrlState.HasUrl(URL("https://home.example.com")),
+            UrlState.HasUrl(URL("https://home.example.com")),
+        )
+        coEvery {
+            classifyServerPath(1, "https://home.example.com/dashboard".toHttpUrl())
+        } returnsMany listOf(ServerPathType.PanelsUnavailable, ServerPathType.Frontend)
+
+        urlManager.serverUrlFlow(serverId = 1, target = FrontendTarget.Path("/dashboard")).test {
+            assertEquals(
+                UrlLoadResult.PanelsUnavailable(
+                    url = "https://home.example.com/",
+                    targetUrl = "https://home.example.com/dashboard",
+                    serverId = 1,
+                ),
+                awaitItem(),
+            )
+            assertEquals(
+                UrlLoadResult.Success(url = "https://home.example.com/dashboard?external_auth=1", serverId = 1),
+                awaitItem(),
+            )
+            awaitComplete()
+        }
+    }
+
+    @Test
     fun `Given no base URL and absolute target when serverUrlFlow then returns ExternalUrl`() = runTest {
         givenConnectedServer(baseUrl = null)
 

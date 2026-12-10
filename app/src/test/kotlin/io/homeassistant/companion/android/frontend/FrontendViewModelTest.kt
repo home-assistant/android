@@ -412,6 +412,25 @@ class FrontendViewModelTest {
         }
 
         @Test
+        fun `Given url manager returns panels unavailable when collecting then error state shows the target url`() = runTest {
+            val serverRootUrl = "https://home.example.com/"
+            val targetUrl = "https://home.example.com/dashboard"
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                UrlLoadResult.PanelsUnavailable(url = serverRootUrl, targetUrl = targetUrl, serverId = serverId),
+            )
+
+            val viewModel = createViewModel()
+            advanceUntilIdle()
+
+            val state = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+            assertEquals(serverRootUrl, state.url)
+            assertEquals(targetUrl, state.displayUrl)
+            assertEquals(targetUrl, viewModel.urlFlow.value)
+            assertInstanceOf(FrontendConnectionError.Unreachable::class.java, state.error)
+            assertEquals(errorActions(state.error), state.actions)
+        }
+
+        @Test
         fun `Given external url target when loading then sends OpenExternalLink and loads the server without it`() = runTest {
             val externalUrl = "https://example.com/"
             val externalTarget = FrontendTarget.Path(externalUrl)
@@ -739,6 +758,52 @@ class FrontendViewModelTest {
             advanceTimeBy(1.seconds)
 
             verify(exactly = 2) { urlManager.serverUrlFlow(serverId, target) }
+        }
+
+        @Test
+        fun `Given an error on a deep link when onRetry then the same target is loaded again`() = runTest {
+            val target = FrontendTarget.Path("/dashboard")
+            every { urlManager.serverUrlFlow(serverId, target) } returns flowOf(
+                UrlLoadResult.PanelsUnavailable(
+                    url = "https://example.com/",
+                    targetUrl = "https://example.com/dashboard",
+                    serverId = serverId,
+                ),
+            )
+
+            val viewModel = createViewModel(path = "/dashboard")
+            advanceUntilIdle()
+            assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+
+            viewModel.onRetry()
+            advanceUntilIdle()
+
+            verify(exactly = 2) { urlManager.serverUrlFlow(serverId, target) }
+        }
+
+        @Test
+        fun `Given the content of a deep link shown when onRetry then the server is loaded without the target`() = runTest {
+            val target = FrontendTarget.Path("/dashboard")
+            val messageFlow = MutableSharedFlow<FrontendHandlerEvent>()
+            every { frontendBusObserver.messageResults() } returns messageFlow
+            every { urlManager.serverUrlFlow(serverId, target) } returns flowOf(
+                UrlLoadResult.Success(url = "https://example.com/dashboard?external_auth=1", serverId = serverId),
+            )
+            every { urlManager.serverUrlFlow(serverId, FrontendTarget.Default) } returns flowOf(
+                UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
+            )
+
+            val viewModel = createViewModel(path = "/dashboard")
+            advanceTimeBy(1.seconds)
+            messageFlow.emit(FrontendHandlerEvent.Connected)
+            advanceTimeBy(1.seconds)
+            assertInstanceOf(FrontendViewState.Content::class.java, viewModel.viewState.value)
+
+            viewModel.onRetry()
+            advanceTimeBy(1.seconds)
+
+            verify(exactly = 1) { urlManager.serverUrlFlow(serverId, target) }
+            verify(exactly = 1) { urlManager.serverUrlFlow(serverId, FrontendTarget.Default) }
         }
 
         @Test
@@ -1289,6 +1354,27 @@ class FrontendViewModelTest {
             advanceUntilIdle()
 
             verify(exactly = 2) { urlManager.serverUrlFlow(any(), any()) }
+        }
+
+        @Test
+        fun `Given an error on a deep link when refreshing when reachable then the same target is loaded again`() = runTest {
+            val target = FrontendTarget.Path("/dashboard")
+            every { connectivityCheckRepository.runChecks(any()) } returns flowOf(passingChecks)
+            every { urlManager.serverUrlFlow(serverId, target) } returns flowOf(
+                UrlLoadResult.PanelsUnavailable(
+                    url = "https://example.com/",
+                    targetUrl = "https://example.com/dashboard",
+                    serverId = serverId,
+                ),
+            )
+            val viewModel = createViewModel(path = "/dashboard")
+            advanceUntilIdle()
+            assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+
+            viewModel.onErrorAction(ErrorActionIntent.RefreshWhenReachable)
+            advanceUntilIdle()
+
+            verify(exactly = 2) { urlManager.serverUrlFlow(serverId, target) }
         }
 
         @Test
