@@ -137,4 +137,20 @@ class MainViewModelTest {
 
         assertEquals(listOf("stored", "told"), steps)
     }
+
+    @Test
+    fun `Given a configured tile when hiding its list name then the rest of the configuration is kept`() = runTest {
+        coEvery { todoListTileDao.get(7) } returns TodoListTile(id = 7, entityId = "todo.shopping", refreshInterval = 60L)
+        coEvery { todoListTileDao.add(any()) } returns Unit
+        val viewModel = createViewModel()
+
+        viewModel.setTodoListTileShowName(7, false)
+        advanceUntilIdle()
+
+        coVerify {
+            todoListTileDao.add(
+                TodoListTile(id = 7, entityId = "todo.shopping", refreshInterval = 60L, showListName = false),
+            )
+        }
+    }
 }

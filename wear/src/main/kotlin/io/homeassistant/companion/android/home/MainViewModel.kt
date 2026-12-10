@@ -545,6 +545,15 @@ class MainViewModel @Inject constructor(
         onSaved()
     }
 
+    /** Saves whether the tile shows the name of the list, [onSaved] is called once it is stored. */
+    fun setTodoListTileShowName(tileId: Int, showName: Boolean, onSaved: () -> Unit = {}) = viewModelScope.launch {
+        val current = todoListTileDao.get(tileId)
+        todoListTileDao.add(
+            current?.copy(showListName = showName) ?: TodoListTile(id = tileId, showListName = showName),
+        )
+        onSaved()
+    }
+
     fun setThermostatTileEntity(tileId: Int, entityId: String) = viewModelScope.launch {
         val current = thermostatTileDao.get(tileId)
         // A presumed power state and target temperature belong to the previous entity

@@ -8,8 +8,11 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.SwitchButton
 import androidx.wear.compose.material3.Text
 import io.github.timoptr.mdiicons.Mdi
+import io.github.timoptr.mdiicons.generated.Alphabetical
+import io.github.timoptr.mdiicons.generated.AlphabeticalOff
 import io.github.timoptr.mdiicons.generated.FormatListChecks
 import io.github.timoptr.mdiicons.generated.TimerCog
 import io.github.timoptr.mdiicons.rememberImageVector
@@ -18,6 +21,7 @@ import io.homeassistant.companion.android.common.data.integration.display.Entity
 import io.homeassistant.companion.android.database.wear.TodoListTile
 import io.homeassistant.companion.android.theme.WearAppTheme
 import io.homeassistant.companion.android.theme.getFilledTonalButtonColors
+import io.homeassistant.companion.android.theme.getSwitchButtonColors
 import io.homeassistant.companion.android.theme.wearColorScheme
 import io.homeassistant.companion.android.tiles.TodoListTile.Companion.DEFAULT_REFRESH_INTERVAL
 import io.homeassistant.companion.android.util.intervalToString
@@ -30,6 +34,7 @@ fun SetTodoListTileView(
     entityItem: EntityDisplay?,
     onSelectEntity: () -> Unit,
     onSelectRefreshInterval: () -> Unit,
+    onNameEnabled: (Boolean) -> Unit,
 ) {
     WearAppTheme {
         ThemeLazyColumn {
@@ -71,6 +76,25 @@ fun SetTodoListTileView(
                         )
                     },
                     onClick = onSelectRefreshInterval,
+                )
+            }
+            item {
+                val showName = tile?.showListName != false
+                SwitchButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    checked = showName,
+                    enabled = tile != null,
+                    onCheckedChange = onNameEnabled,
+                    label = { Text(stringResource(commonR.string.setting_entity_name_on_tile)) },
+                    icon = {
+                        Image(
+                            imageVector = (if (showName) Mdi.Alphabetical else Mdi.AlphabeticalOff)
+                                .rememberImageVector(),
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(wearColorScheme.onSurface),
+                        )
+                    },
+                    colors = getSwitchButtonColors(),
                 )
             }
         }

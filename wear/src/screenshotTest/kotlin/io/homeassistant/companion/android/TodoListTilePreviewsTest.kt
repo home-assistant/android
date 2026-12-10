@@ -10,6 +10,7 @@ import com.android.tools.screenshot.PreviewTest
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
 import io.homeassistant.companion.android.tiles.RESOURCE_CHECKBOX
 import io.homeassistant.companion.android.tiles.RESOURCE_REFRESH
+import io.homeassistant.companion.android.tiles.TodoListContent
 import io.homeassistant.companion.android.tiles.todoListTimeline
 
 private const val LIST_ID = "todo.groceries"
@@ -40,13 +41,17 @@ private fun previewResources(): ResourceBuilders.Resources = ResourceBuilders.Re
     )
     .build()
 
-private fun previewData(context: Context, items: List<TodoItem>) = TilePreviewData(
+private fun previewData(context: Context, items: List<TodoItem>, listName: String? = LIST_NAME) = TilePreviewData(
     onTileResourceRequest = { previewResources() },
 ) { request ->
     Tile.Builder()
         .setResourcesVersion("preview")
         .setTileTimeline(
-            todoListTimeline(context, LIST_ID, LIST_NAME, items, request.deviceConfiguration.screenHeightDp),
+            todoListTimeline(
+                context,
+                TodoListContent(LIST_ID, listName, items),
+                request.deviceConfiguration.screenHeightDp,
+            ),
         )
         .build()
 }
@@ -64,12 +69,15 @@ private val manyItems = listOf(
 @Preview(device = WearDevices.SMALL_ROUND)
 fun todoListTileWithItems(context: Context): TilePreviewData = previewData(
     context,
-    listOf(openItem("1", "Milk"), openItem("2", "Bread")),
+    listOf(openItem("1", "Milk"), openItem("2", "Bread"), openItem("3", "Eggs")),
 )
-
 @PreviewTest
 @Preview(device = WearDevices.SMALL_ROUND)
 fun todoListTileWithMoreItems(context: Context): TilePreviewData = previewData(context, manyItems)
+
+@PreviewTest
+@Preview(device = WearDevices.SMALL_ROUND)
+fun todoListTileWithoutName(context: Context): TilePreviewData = previewData(context, manyItems, listName = null)
 
 @PreviewTest
 @Preview(device = WearDevices.LARGE_ROUND)

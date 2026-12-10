@@ -20,4 +20,7 @@ data class TodoListTile(
     /** The refresh interval of this tile, in seconds */
     @ColumnInfo(name = "refresh_interval")
     val refreshInterval: Long? = null,
+    /** Whether the tile shows the name of the list */
+    @ColumnInfo(name = "show_list_name")
+    val showListName: Boolean? = true,
 )

@@ -47,8 +47,16 @@ import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 
 // Rows of the 40 dp Wear OS allows as smallest tap target, as many as fit the round screen
-private const val MAX_VISIBLE_ITEMS_SMALL_SCREEN = 2
-private const val MAX_VISIBLE_ITEMS_LARGE_SCREEN = 3
+private const val MAX_VISIBLE_ITEMS_SMALL_SCREEN = 3
+private const val MAX_VISIBLE_ITEMS_LARGE_SCREEN = 4
+
+// The list name follows the top edge, where a longer name would not fit the arc
+private const val MAX_TITLE_LENGTH = 18
+private const val TITLE_TEXT_SIZE_SP = 14f
+
+// The items stay between the curved list name at the top and the refresh button at the bottom
+private const val TITLE_SPACE_DP = 30f
+private const val REFRESH_SPACE_DP = 22f
 
 // Between the 192 dp of a small round watch and the 227 dp of a large one
 private const val LARGE_SCREEN_MIN_HEIGHT_DP = 210
@@ -57,6 +65,7 @@ private const val ITEM_GAP_DP = 4f
 private const val ITEM_PADDING_START_DP = 10f
 private const val ITEM_PADDING_END_DP = 12f
 private const val CHECKBOX_SIZE_DP = 20f
+private const val CHECKBOX_GAP_DP = 8f
 
 // The list is this many times as wide as each side margin
 private const val LIST_WIDTH_WEIGHT = 6f
@@ -143,7 +152,7 @@ class TodoListTile : TileService() {
                     commonR.string.todo_list_tile_no_entity_yet,
                     HomeActivity.Companion.LaunchMode.TodoListTile,
                 )
-                else -> listTimeline(requestParams, entityId, lastId)
+                else -> listTimeline(requestParams, entityId, lastId, showName = tileConfig.showListName != false)
             }
 
             Tile.Builder()
@@ -158,11 +167,15 @@ class TodoListTile : TileService() {
         return if (interval <= 1) 0 else interval
     }
 
-    /** The open items of the list, after completing the one tapped on the previous request, as the To-do widget does. */
+    /**
+     * The open items of the list, after completing the one tapped on the previous request, as the To-do widget does.
+     * The name of the list is only looked up when the tile is set to [showName].
+     */
     private suspend fun listTimeline(
         requestParams: RequestBuilders.TileRequest,
         entityId: String,
         lastId: String,
+        showName: Boolean,
     ): Timeline = try {
         val webSocket = serverManager.webSocketRepository()
         // A tile has to answer within seconds, so completing the tapped item and loading the list share one time limit
@@ -173,18 +186,20 @@ class TodoListTile : TileService() {
         if (items == null) {
             loadFailedTimeline(requestParams)
         } else {
-            val listName = withTimeoutOrNull(NAME_TIMEOUT_MS) {
-                entitiesForDisplayManager
-                    .snapshot(ServerManager.SERVER_ID_ACTIVE, EntityFilter(entityIds = setOf(entityId)))
-                    .awaitLoadedOrNull()
-                    ?.entity(entityId)
-                    ?.name
+            val listName = if (showName) {
+                withTimeoutOrNull(NAME_TIMEOUT_MS) {
+                    entitiesForDisplayManager
+                        .snapshot(ServerManager.SERVER_ID_ACTIVE, EntityFilter(entityIds = setOf(entityId)))
+                        .awaitLoadedOrNull()
+                        ?.entity(entityId)
+                        ?.name
+                } ?: entityId
+            } else {
+                null
             }
             todoListTimeline(
                 this,
-                entityId,
-                listName ?: entityId,
-                items.filter { it.status == TodoItem.NEEDS_ACTION_STATUS },
+                TodoListContent(entityId, listName, items.filter { it.status == TodoItem.NEEDS_ACTION_STATUS }),
                 screenHeightDp = requestParams.deviceConfiguration.screenHeightDp,
                 renderId = clock.now().toEpochMilliseconds(),
             )
@@ -350,7 +365,9 @@ private fun itemRow(context: Context, item: TodoItem, entityId: String, renderId
                         )
                         .build(),
                 )
-                .addContent(LayoutElementBuilders.Spacer.Builder().setWidth(DimensionBuilders.dp(8f)).build())
+                .addContent(
+                    LayoutElementBuilders.Spacer.Builder().setWidth(DimensionBuilders.dp(CHECKBOX_GAP_DP)).build(),
+                )
                 .addContent(
                     LayoutElementBuilders.Text.Builder()
                         .setText(item.summary.orEmpty())
@@ -365,15 +382,43 @@ private fun itemRow(context: Context, item: TodoItem, entityId: String, renderId
 }
 
 /**
+ * The list name curved along the top of the screen, as on the thermostat tile, followed by the count of the
+ * [hiddenItems] if there are any. It leaves the middle of the screen to the items. Without a [listName], as the tile
+ * can be set to hide it, only the count is shown, and nothing when there is no count either.
+ */
+private fun titleArc(context: Context, listName: String?, hiddenItems: Int): LayoutElementBuilders.Arc? {
+    val name = listName?.let { if (it.length > MAX_TITLE_LENGTH) "${it.take(MAX_TITLE_LENGTH - 1)}…" else it }
+    // Only the count, so the arc stays short enough to clear the items
+    val count = if (hiddenItems > 0) "+$hiddenItems" else null
+    val text = listOfNotNull(name, count).joinToString(" · ").ifEmpty { return null }
+    return LayoutElementBuilders.Arc.Builder()
+        .setAnchorAngle(DimensionBuilders.DegreesProp.Builder(0f).build())
+        .setAnchorType(LayoutElementBuilders.ARC_ANCHOR_CENTER)
+        .addContent(
+            LayoutElementBuilders.ArcText.Builder()
+                .setText(text)
+                .setFontStyle(
+                    LayoutElementBuilders.FontStyle.Builder()
+                        .setSize(DimensionBuilders.sp(TITLE_TEXT_SIZE_SP))
+                        .setColor(ColorBuilders.argb(context.getColor(commonR.color.colorPrimary)))
+                        .build(),
+                )
+                .build(),
+        )
+        .build()
+}
+
+/** What the tile shows of the list [entityId]: its [listName], `null` when the tile hides it, and its open [items]. */
+internal data class TodoListContent(val entityId: String, val listName: String?, val items: List<TodoItem>)
+
+/**
  * The layout of the tile: the list name above the open items, a tap on an item completes it. A screen of
  * [screenHeightDp] shows as many items as fit it. The [renderId] tells this layout from the ones before it, so a tap
  * that is asked again is not mistaken for a new one.
  */
 internal fun todoListTimeline(
     context: Context,
-    entityId: String,
-    listName: String,
-    items: List<TodoItem>,
+    content: TodoListContent,
     screenHeightDp: Int,
     renderId: Long = 0L,
 ): Timeline {
@@ -382,66 +427,67 @@ internal fun todoListTimeline(
     } else {
         MAX_VISIBLE_ITEMS_SMALL_SCREEN
     }
+    val hiddenItems = content.items.size - maxVisibleItems
+    return Timeline.fromLayoutElement(
+        LayoutElementBuilders.Box.Builder()
+            .addContent(listArea(itemColumn(context, content, maxVisibleItems, renderId)))
+            .apply { titleArc(context, content.listName, hiddenItems)?.let(::addContent) }
+            .addContent(getRefreshButton())
+            .setModifiers(getRefreshModifiers())
+            .build(),
+    )
+}
+
+/** The first [maxVisibleItems] open items of the list, or a note that there are none. */
+private fun itemColumn(
+    context: Context,
+    content: TodoListContent,
+    maxVisibleItems: Int,
+    renderId: Long,
+): LayoutElementBuilders.Column {
     val column = LayoutElementBuilders.Column.Builder()
         .setWidth(DimensionBuilders.weight(LIST_WIDTH_WEIGHT))
         .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
-        .addContent(
-            LayoutElementBuilders.Text.Builder()
-                .setText(listName)
-                .setMaxLines(1)
-                .setOverflow(LayoutElementBuilders.TEXT_OVERFLOW_ELLIPSIZE_END)
-                .setFontStyle(
-                    LayoutElementBuilders.FontStyle.Builder()
-                        .setSize(DimensionBuilders.sp(16f))
-                        .setColor(ColorBuilders.argb(context.getColor(commonR.color.colorPrimary)))
-                        .build(),
-                )
-                .build(),
-        )
-
-    // The hidden items are counted under the list name, as the bottom of the tile is the refresh button's
-    val hidden = items.size - maxVisibleItems
-    if (hidden > 0) {
-        column.addContent(
-            LayoutElementBuilders.Text.Builder()
-                .setText(context.resources.getQuantityString(commonR.plurals.todo_list_tile_more, hidden, hidden))
-                .setFontStyle(LayoutElementBuilders.FontStyle.Builder().setSize(DimensionBuilders.sp(12f)).build())
-                .build(),
-        )
-    } else {
-        column.addContent(LayoutElementBuilders.Spacer.Builder().setHeight(DimensionBuilders.dp(6f)).build())
-    }
-
-    if (items.isEmpty()) {
+    if (content.items.isEmpty()) {
         column.addContent(
             LayoutElementBuilders.Text.Builder()
                 .setText(context.getString(commonR.string.todo_list_tile_empty))
                 .build(),
         )
     }
-    items.take(maxVisibleItems).forEachIndexed { index, item ->
+    content.items.take(maxVisibleItems).forEachIndexed { index, item ->
         if (index > 0) {
             column.addContent(
                 LayoutElementBuilders.Spacer.Builder().setHeight(DimensionBuilders.dp(ITEM_GAP_DP)).build(),
             )
         }
-        column.addContent(itemRow(context, item, entityId, renderId))
+        column.addContent(itemRow(context, item, content.entityId, renderId))
     }
+    return column.build()
+}
 
-    // The list takes the middle of the width, so the chips stay inside a round screen
+/**
+ * The [column] of items in the middle of the width, so the chips stay inside a round screen, and between the list
+ * name at the top and the refresh button at the bottom.
+ */
+private fun listArea(column: LayoutElementBuilders.Column): LayoutElementBuilders.Row {
     val margin = LayoutElementBuilders.Spacer.Builder().setWidth(DimensionBuilders.weight(1f)).build()
-    return Timeline.fromLayoutElement(
-        LayoutElementBuilders.Box.Builder()
-            .addContent(
-                LayoutElementBuilders.Row.Builder()
-                    .setWidth(DimensionBuilders.expand())
-                    .addContent(margin)
-                    .addContent(column.build())
-                    .addContent(margin)
-                    .build(),
-            )
-            .addContent(getRefreshButton())
-            .setModifiers(getRefreshModifiers())
-            .build(),
-    )
+    return LayoutElementBuilders.Row.Builder()
+        .setWidth(DimensionBuilders.expand())
+        .setHeight(DimensionBuilders.expand())
+        .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+        .setModifiers(
+            ModifiersBuilders.Modifiers.Builder()
+                .setPadding(
+                    ModifiersBuilders.Padding.Builder()
+                        .setTop(DimensionBuilders.dp(TITLE_SPACE_DP))
+                        .setBottom(DimensionBuilders.dp(REFRESH_SPACE_DP))
+                        .build(),
+                )
+                .build(),
+        )
+        .addContent(margin)
+        .addContent(column)
+        .addContent(margin)
+        .build()
 }

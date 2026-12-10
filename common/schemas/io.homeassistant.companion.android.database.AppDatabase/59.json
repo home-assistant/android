@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 59,
-    "identityHash": "d6921fa2fc5e5a539ab6e29e109296db",
+    "identityHash": "3632150ac4bd0b6b5e640a555a568be6",
     "entities": [
       {
         "tableName": "sensor_attributes",
@@ -951,7 +951,7 @@
       },
       {
         "tableName": "todo_list_tiles",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `entity_id` TEXT, `refresh_interval` INTEGER, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `entity_id` TEXT, `refresh_interval` INTEGER, `show_list_name` INTEGER, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -967,6 +967,11 @@
           {
             "fieldPath": "refreshInterval",
             "columnName": "refresh_interval",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "showListName",
+            "columnName": "show_list_name",
             "affinity": "INTEGER"
           }
         ],
@@ -1237,7 +1242,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'd6921fa2fc5e5a539ab6e29e109296db')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '3632150ac4bd0b6b5e640a555a568be6')"
     ]
   }
 }

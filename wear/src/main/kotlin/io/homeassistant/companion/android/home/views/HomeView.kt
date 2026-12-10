@@ -591,6 +591,7 @@ private fun NavGraphBuilder.todoListTileScreens(
     ) { backStackEntry ->
         val tileId = backStackEntry.arguments?.getInt(ARG_SCREEN_TODO_LIST_TILE_ID)
         val todoTile = mainViewModel.todoListTiles.value.firstOrNull { it.id == tileId }
+        val context = LocalContext.current
         SetTodoListTileView(
             tile = todoTile,
             entityItem = uiState().todoItems.firstOrNull { it.entityId == todoTile?.entityId },
@@ -603,6 +604,13 @@ private fun NavGraphBuilder.todoListTileScreens(
                 navController.navigate(
                     "$ROUTE_TODO_LIST_TILE/$tileId/$SCREEN_SET_TODO_LIST_TILE_REFRESH_INTERVAL",
                 )
+            },
+            onNameEnabled = { showName ->
+                tileId?.let {
+                    mainViewModel.setTodoListTileShowName(it, showName) {
+                        TileService.getUpdater(context).requestUpdate(TodoListTile::class.java)
+                    }
+                }
             },
         )
     }

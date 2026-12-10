@@ -1486,10 +1486,6 @@
     <string name="todo_list_tile_no_entity_yet">Open the tile settings to select a to-do list</string>
     <string name="todo_list_tile_log_in">Log in to add a to-do list tile</string>
     <string name="todo_list_tile_empty">Nothing to do</string>
-    <plurals name="todo_list_tile_more">
-        <item quantity="one">+%d more</item>
-        <item quantity="other">+%d more</item>
-    </plurals>
     <string name="todo_list_load_failed">Unable to load the list</string>
     <string name="climate_heating">Heating</string>
     <string name="climate_cooling">Cooling</string>
