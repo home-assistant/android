@@ -13,6 +13,25 @@ import timber.log.Timber
  */
 private val NON_FRONTEND_PATH_SEGMENTS = setOf("api", "local", "media", "hacsfiles", "static")
 
+/**
+ * First path segments of the built-in panels of Home Assistant, considered to be the frontend
+ * without asking the server for its panels.
+ */
+private val FRONTEND_PATH_SEGMENTS = setOf(
+    "lovelace",
+    "config",
+    "profile",
+    "history",
+    "logbook",
+    "energy",
+    "media-browser",
+    "todo",
+    "calendar",
+    "marketplace",
+    // Panel of the HACS custom integration, redirected to the marketplace by the servers having it
+    "hacs",
+)
+
 /** What Home Assistant serves under a path of the server. */
 sealed interface ServerPathType {
     /** The path is served by the frontend. */
@@ -26,6 +45,9 @@ sealed interface ServerPathType {
      * which the frontend shows the default panel, or content that is not the frontend.
      */
     data object Unknown : ServerPathType
+
+    /** The path could not be classified because the panels of the server could not be retrieved. */
+    data object PanelsUnavailable : ServerPathType
 }
 
 /**
@@ -43,13 +65,19 @@ class ClassifyServerPathUseCase @Inject constructor(private val serverManager: S
      */
     suspend operator fun invoke(serverId: Int, url: HttpUrl): ServerPathType {
         val firstSegment = url.pathSegments.first()
-        if (firstSegment.isEmpty()) return ServerPathType.Frontend
+        return when {
+            firstSegment.isEmpty() || firstSegment in FRONTEND_PATH_SEGMENTS -> ServerPathType.Frontend
+            firstSegment in NON_FRONTEND_PATH_SEGMENTS -> ServerPathType.NotFrontend
+            else -> classifyWithPanels(serverId = serverId, firstSegment = firstSegment)
+        }
+    }
 
+    private suspend fun classifyWithPanels(serverId: Int, firstSegment: String): ServerPathType {
         val panelUrlPaths = getPanelUrlPaths(serverId)
         return when {
-            panelUrlPaths != null && firstSegment in panelUrlPaths -> ServerPathType.Frontend
-            firstSegment in NON_FRONTEND_PATH_SEGMENTS -> ServerPathType.NotFrontend
-            panelUrlPaths != null && isAdmin(serverId) -> ServerPathType.NotFrontend
+            panelUrlPaths == null -> ServerPathType.PanelsUnavailable
+            firstSegment in panelUrlPaths -> ServerPathType.Frontend
+            isAdmin(serverId) -> ServerPathType.NotFrontend
             else -> ServerPathType.Unknown
         }
     }
