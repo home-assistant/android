@@ -153,17 +153,21 @@ sealed interface WebViewAction {
         private val completedFlag = "$PING_COMPLETED_FLAG_PREFIX${NEXT_PING_ID.getAndIncrement()}"
 
         override fun run(webView: WebView) {
-            val urlJson = Json.encodeToString(url)
+            pollCompletion(webView, Json.encodeToString(url))
+        }
 
-            // The completion variable holds the pinged URL rather than a boolean so a stale completion
-            // from a previous ping cannot be mistaken for this one.
-            val script = """
+        // The completion variable holds the pinged URL rather than a boolean so a stale completion
+        // from a previous ping cannot be mistaken for this one.
+        // The request starts in any document without the variable, so a document replacing the one
+        // it started in (e.g. a reload, or about:blank committing late) gets its own request.
+        private fun pollScript(urlJson: String): String = """
+            if (window.$completedFlag === undefined) {
                 window.$completedFlag = null;
                 fetch($urlJson, { method: 'HEAD', cache: 'no-store', mode: 'no-cors' })
                     .finally(function() { window.$completedFlag = $urlJson; });
-            """.trimIndent()
-            webView.evaluateJavascript(script) { pollCompletion(webView, urlJson) }
-        }
+            }
+            window.$completedFlag;
+        """.trimIndent()
 
         override suspend fun await() {
             try {
@@ -177,19 +181,18 @@ sealed interface WebViewAction {
 
         private fun pollCompletion(webView: WebView, urlJson: String) {
             if (!result.isActive) return
-            webView.evaluateJavascript("window.$completedFlag") { value ->
-                if (value == urlJson) {
-                    result.complete(Unit)
-                } else {
-                    // The variable [completedFlag] is polled every [PING_POLL_INTERVAL] because there
-                    // is no completion callback available: a synchronous XHR
-                    // would block the renderer's JS thread, which the timeout cannot unblock.
-                    webView.postDelayed(
-                        { pollCompletion(webView, urlJson) },
-                        PING_POLL_INTERVAL.inWholeMilliseconds,
-                    )
-                }
+            webView.evaluateJavascript(pollScript(urlJson)) { value ->
+                if (value == urlJson) result.complete(Unit)
             }
+            // The variable [completedFlag] is polled every [PING_POLL_INTERVAL] because there
+            // is no completion callback available: a synchronous XHR
+            // would block the renderer's JS thread, which the timeout cannot unblock.
+            // The next poll does not wait for this one's answer, which is lost when its document
+            // is replaced.
+            webView.postDelayed(
+                { pollCompletion(webView, urlJson) },
+                PING_POLL_INTERVAL.inWholeMilliseconds,
+            )
         }
 
         companion object {
