@@ -13,7 +13,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -23,9 +22,6 @@ import androidx.wear.compose.foundation.lazy.ScalingLazyListState
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.Button
-import androidx.wear.compose.material3.CheckboxButton
-import androidx.wear.compose.material3.CheckboxButtonColors
-import androidx.wear.compose.material3.CheckboxButtonDefaults
 import androidx.wear.compose.material3.ChildButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
@@ -35,6 +31,8 @@ import androidx.wear.compose.material3.rememberRevealState
 import androidx.wear.input.RemoteInputIntentHelper
 import androidx.wear.tooling.preview.devices.WearDevices
 import io.github.timoptr.mdiicons.Mdi
+import io.github.timoptr.mdiicons.generated.CheckboxBlankCircleOutline
+import io.github.timoptr.mdiicons.generated.CheckboxMarkedCircle
 import io.github.timoptr.mdiicons.generated.ChevronDown
 import io.github.timoptr.mdiicons.generated.ChevronUp
 import io.github.timoptr.mdiicons.generated.Delete
@@ -210,18 +208,10 @@ private fun CompletedHeader(count: Int, expanded: Boolean, onClick: () -> Unit) 
     )
 }
 
-/** No background for the items, open or completed, only the checkbox tells them apart. */
-@Composable
-private fun plainCheckboxColors(): CheckboxButtonColors {
-    val content = MaterialTheme.colorScheme.onSurface
-    return CheckboxButtonDefaults.checkboxButtonColors(
-        checkedContainerColor = Color.Transparent,
-        checkedContentColor = content,
-        uncheckedContainerColor = Color.Transparent,
-        uncheckedContentColor = content,
-    )
-}
-
+/**
+ * An item as a chip with a round checkbox in front of it, as on the to-do list tile: empty while it is open, ticked
+ * and struck through once it is completed.
+ */
 @Composable
 private fun TodoItemRow(
     item: TodoItem,
@@ -241,11 +231,18 @@ private fun TodoItemRow(
         onSwipePrimaryAction = { onRemove(item) },
         revealState = revealState,
     ) {
-        CheckboxButton(
+        Button(
             modifier = Modifier.fillMaxWidth(),
-            checked = checked,
-            onCheckedChange = { onSetCompleted(item, it) },
-            colors = plainCheckboxColors(),
+            onClick = { onSetCompleted(item, !checked) },
+            colors = getFilledTonalButtonColors(),
+            icon = {
+                Icon(
+                    imageVector = (if (checked) Mdi.CheckboxMarkedCircle else Mdi.CheckboxBlankCircleOutline)
+                        .rememberImageVector(),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            },
             label = {
                 Text(
                     text = item.summary.orEmpty(),
