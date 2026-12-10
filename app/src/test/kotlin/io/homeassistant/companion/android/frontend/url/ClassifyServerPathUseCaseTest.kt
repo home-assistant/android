@@ -10,6 +10,9 @@ import io.homeassistant.companion.android.database.server.ServerUserInfo
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.SerializationException
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -132,6 +135,67 @@ class ClassifyServerPathUseCaseTest {
         coEvery { serverManager.webSocketRepository(SERVER_ID) } throws IllegalStateException("No server")
 
         assertEquals(ServerPathType.PanelsUnavailable, classify("/custom-panel"))
+    }
+
+    @Test
+    fun `Given panels in memory containing the path when classify then does not get the panels again`() = runTest {
+        givenServer(isAdmin = true, panels = listOf("custom-panel", "dashboard-home"))
+
+        assertEquals(ServerPathType.Frontend, classify("/custom-panel"))
+        assertEquals(ServerPathType.Frontend, classify("/dashboard-home/cameras"))
+
+        coVerify(exactly = 1) { webSocketRepository.getPanels() }
+    }
+
+    @Test
+    fun `Given panels in memory missing the path when classify then gets the panels again`() = runTest {
+        givenServer(isAdmin = true, panels = listOf("custom-panel"))
+        classify("/custom-panel")
+        givenServer(isAdmin = true, panels = listOf("custom-panel", "dashboard-new"))
+
+        assertEquals(ServerPathType.Frontend, classify("/dashboard-new"))
+
+        coVerify(exactly = 2) { webSocketRepository.getPanels() }
+    }
+
+    @Test
+    fun `Given panels not returned when classify again then gets the panels again`() = runTest {
+        givenServer(isAdmin = true, panels = null)
+        assertEquals(ServerPathType.PanelsUnavailable, classify("/custom-panel"))
+        givenServer(isAdmin = true, panels = listOf("custom-panel"))
+
+        assertEquals(ServerPathType.Frontend, classify("/custom-panel"))
+    }
+
+    @Test
+    fun `Given another server when classify then gets the panels of that server`() = runTest {
+        val otherServerId = 2
+        val otherWebSocketRepository: WebSocketRepository = mockk()
+        givenServer(isAdmin = true, panels = listOf("custom-panel"))
+        coEvery { serverManager.getServer(otherServerId) } returns null
+        coEvery { serverManager.webSocketRepository(otherServerId) } returns otherWebSocketRepository
+        coEvery { otherWebSocketRepository.getPanels() } returns listOf(PanelResponse(urlPath = "dashboard-other"))
+        classify("/custom-panel")
+
+        val type = classifyServerPath(serverId = otherServerId, url = "$BASE_URL/custom-panel".toHttpUrl())
+
+        assertEquals(ServerPathType.Unknown, type)
+    }
+
+    @Test
+    fun `Given the panels being fetched when classify is called again then waits instead of fetching`() = runTest {
+        val panels = CompletableDeferred<List<PanelResponse>?>()
+        givenServer(isAdmin = true, panels = null)
+        coEvery { webSocketRepository.getPanels() } coAnswers { panels.await() }
+
+        val first = async { classify("/custom-panel") }
+        val second = async { classify("/custom-panel") }
+        runCurrent()
+        panels.complete(listOf(PanelResponse(urlPath = "custom-panel")))
+
+        assertEquals(ServerPathType.Frontend, first.await())
+        assertEquals(ServerPathType.Frontend, second.await())
+        coVerify(exactly = 1) { webSocketRepository.getPanels() }
     }
 
     private suspend fun classify(path: String): ServerPathType = classifyServerPath(serverId = SERVER_ID, url = "$BASE_URL$path".toHttpUrl())
