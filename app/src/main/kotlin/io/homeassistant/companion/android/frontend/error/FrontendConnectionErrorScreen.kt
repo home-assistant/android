@@ -179,7 +179,6 @@ fun FrontendConnectionErrorScreen(
 ) {
     Scaffold(
         modifier = modifier,
-        // Insets are applied inside the scrollable content so it can draw behind the system bars.
         contentWindowInsets = WindowInsets(),
     ) { contentPadding ->
         FrontendErrorContent(
