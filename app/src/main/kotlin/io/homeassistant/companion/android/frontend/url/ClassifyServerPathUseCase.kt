@@ -1,9 +1,12 @@
 package io.homeassistant.companion.android.frontend.url
 
+import dagger.hilt.android.scopes.ViewModelScoped
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.servers.webSocketRepositoryOrNull
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl
 import timber.log.Timber
 
@@ -53,8 +56,16 @@ sealed interface ServerPathType {
 /**
  * Classifies a path of the server the same way Home Assistant does: the frontend is served on the
  * root and on the paths starting with the url path of a panel, anything else is not the frontend.
+ *
+ * The url paths of the panels are kept in memory for the lifetime of the frontend screen, to not
+ * ask the server for its panels on every classification.
  */
+@ViewModelScoped
 class ClassifyServerPathUseCase @Inject constructor(private val serverManager: ServerManager) {
+
+    /** Also makes concurrent callers wait for the fetch in progress instead of starting their own. */
+    private val mutex = Mutex()
+    private val panelUrlPathsByServer = mutableMapOf<Int, Set<String>>()
 
     /**
      * Classifies the path of [url], which must be on the origin of the server [serverId].
@@ -73,7 +84,7 @@ class ClassifyServerPathUseCase @Inject constructor(private val serverManager: S
     }
 
     private suspend fun classifyWithPanels(serverId: Int, firstSegment: String): ServerPathType {
-        val panelUrlPaths = getPanelUrlPaths(serverId)
+        val panelUrlPaths = getPanelUrlPaths(serverId = serverId, expectedUrlPath = firstSegment)
         return when {
             panelUrlPaths == null -> ServerPathType.PanelsUnavailable
             firstSegment in panelUrlPaths -> ServerPathType.Frontend
@@ -82,7 +93,16 @@ class ClassifyServerPathUseCase @Inject constructor(private val serverManager: S
         }
     }
 
-    private suspend fun getPanelUrlPaths(serverId: Int): Set<String>? {
+    /**
+     * Returns the url paths kept in memory when they contain [expectedUrlPath]. Otherwise they are
+     * fetched again, since a panel can be added to the server at any time.
+     */
+    private suspend fun getPanelUrlPaths(serverId: Int, expectedUrlPath: String): Set<String>? = mutex.withLock {
+        panelUrlPathsByServer[serverId]?.takeIf { expectedUrlPath in it }
+            ?: fetchPanelUrlPaths(serverId)?.also { panelUrlPathsByServer[serverId] = it }
+    }
+
+    private suspend fun fetchPanelUrlPaths(serverId: Int): Set<String>? {
         val panels = try {
             serverManager.webSocketRepositoryOrNull(serverId)?.getPanels()
         } catch (e: CancellationException) {
