@@ -46,8 +46,22 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 
-private const val MAX_VISIBLE_ITEMS = 4
-private const val ITEM_PADDING_DP = 3f
+// Rows of the 40 dp Wear OS allows as smallest tap target, as many as fit the round screen
+private const val MAX_VISIBLE_ITEMS_SMALL_SCREEN = 2
+private const val MAX_VISIBLE_ITEMS_LARGE_SCREEN = 3
+
+// Between the 192 dp of a small round watch and the 227 dp of a large one
+private const val LARGE_SCREEN_MIN_HEIGHT_DP = 210
+private const val ITEM_ROW_HEIGHT_DP = 40f
+private const val ITEM_GAP_DP = 4f
+private const val ITEM_PADDING_START_DP = 10f
+private const val ITEM_PADDING_END_DP = 12f
+private const val CHECKBOX_SIZE_DP = 20f
+
+// The list is this many times as wide as each side margin
+private const val LIST_WIDTH_WEIGHT = 6f
+
+internal const val RESOURCE_CHECKBOX = "checkbox"
 private const val CLICK_COMPLETE_PREFIX = "complete:"
 private const val CLICK_ID_SEPARATOR = ':'
 
@@ -72,8 +86,8 @@ private const val NAME_TIMEOUT_MS = 2_000L
 class TodoListTile : TileService() {
 
     companion object {
-        // The resources are only the refresh icon, which never changes
-        private const val RESOURCES_VERSION = "1"
+        // The resources are the refresh and checkbox icons, which never change
+        private const val RESOURCES_VERSION = "2"
         const val DEFAULT_REFRESH_INTERVAL = 600L
     }
 
@@ -171,6 +185,7 @@ class TodoListTile : TileService() {
                 entityId,
                 listName ?: entityId,
                 items.filter { it.status == TodoItem.NEEDS_ACTION_STATUS },
+                screenHeightDp = requestParams.deviceConfiguration.screenHeightDp,
                 renderId = clock.now().toEpochMilliseconds(),
             )
         }
@@ -227,6 +242,15 @@ class TodoListTile : TileService() {
                                 .build(),
                         ).build(),
                 )
+                .addIdToImageMapping(
+                    RESOURCE_CHECKBOX,
+                    ResourceBuilders.ImageResource.Builder()
+                        .setAndroidResourceByResId(
+                            ResourceBuilders.AndroidImageResourceByResId.Builder()
+                                .setResourceId(R.drawable.ic_checkbox_blank_circle_outline)
+                                .build(),
+                        ).build(),
+                )
                 .build()
         }
 
@@ -276,49 +300,91 @@ class TodoListTile : TileService() {
     }
 }
 
-private fun itemRow(item: TodoItem, entityId: String, renderId: Long): LayoutElementBuilders.Text {
+/**
+ * A row of the list, drawn as a chip with an empty checkbox so it reads as something to tap and tick off. It is
+ * [ITEM_ROW_HEIGHT_DP] high, the tap target size Wear OS allows for small screens.
+ */
+private fun itemRow(context: Context, item: TodoItem, entityId: String, renderId: Long): LayoutElementBuilders.Box {
     val uid = item.uid
-    val modifiers = if (uid != null) {
-        clickModifiers(
-            "$CLICK_COMPLETE_PREFIX$renderId$CLICK_ID_SEPARATOR$entityId$CLICK_ID_SEPARATOR$uid",
-            ActionBuilders.LoadAction.Builder().build(),
-            paddingDp = ITEM_PADDING_DP,
+    val modifiers = ModifiersBuilders.Modifiers.Builder()
+        .setBackground(
+            ModifiersBuilders.Background.Builder()
+                .setColor(ColorBuilders.argb(context.getColor(R.color.colorOverlay)))
+                .setCorner(
+                    ModifiersBuilders.Corner.Builder().setRadius(DimensionBuilders.dp(ITEM_ROW_HEIGHT_DP / 2)).build(),
+                )
+                .build(),
         )
-    } else {
-        ModifiersBuilders.Modifiers.Builder().build()
-    }
-    return LayoutElementBuilders.Text.Builder()
-        .setText("○ ${item.summary.orEmpty()}")
-        .setMaxLines(1)
-        .setOverflow(LayoutElementBuilders.TEXT_OVERFLOW_ELLIPSIZE_END)
-        .setModifiers(modifiers)
-        .build()
-}
-
-private fun clickModifiers(id: String, action: ActionBuilders.Action, paddingDp: Float = 0f) =
-    ModifiersBuilders.Modifiers.Builder()
-        .setClickable(Clickable.Builder().setId(id).setOnClick(action).build())
         .setPadding(
             ModifiersBuilders.Padding.Builder()
-                .setTop(DimensionBuilders.dp(paddingDp))
-                .setBottom(DimensionBuilders.dp(paddingDp))
+                .setStart(DimensionBuilders.dp(ITEM_PADDING_START_DP))
+                .setEnd(DimensionBuilders.dp(ITEM_PADDING_END_DP))
+                .build(),
+        )
+    if (uid != null) {
+        modifiers.setClickable(
+            Clickable.Builder()
+                .setId("$CLICK_COMPLETE_PREFIX$renderId$CLICK_ID_SEPARATOR$entityId$CLICK_ID_SEPARATOR$uid")
+                .setOnClick(ActionBuilders.LoadAction.Builder().build())
+                .build(),
+        )
+    }
+    return LayoutElementBuilders.Box.Builder()
+        .setWidth(DimensionBuilders.expand())
+        .setHeight(DimensionBuilders.dp(ITEM_ROW_HEIGHT_DP))
+        .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_START)
+        .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+        .setModifiers(modifiers.build())
+        .addContent(
+            LayoutElementBuilders.Row.Builder()
+                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+                .addContent(
+                    LayoutElementBuilders.Image.Builder()
+                        .setResourceId(RESOURCE_CHECKBOX)
+                        .setWidth(DimensionBuilders.dp(CHECKBOX_SIZE_DP))
+                        .setHeight(DimensionBuilders.dp(CHECKBOX_SIZE_DP))
+                        .setColorFilter(
+                            LayoutElementBuilders.ColorFilter.Builder()
+                                .setTint(ColorBuilders.argb(context.getColor(commonR.color.colorPrimary)))
+                                .build(),
+                        )
+                        .build(),
+                )
+                .addContent(LayoutElementBuilders.Spacer.Builder().setWidth(DimensionBuilders.dp(8f)).build())
+                .addContent(
+                    LayoutElementBuilders.Text.Builder()
+                        .setText(item.summary.orEmpty())
+                        .setMultilineAlignment(LayoutElementBuilders.TEXT_ALIGN_START)
+                        .setMaxLines(1)
+                        .setOverflow(LayoutElementBuilders.TEXT_OVERFLOW_ELLIPSIZE_END)
+                        .build(),
+                )
                 .build(),
         )
         .build()
+}
 
 /**
- * The layout of the tile: the list name above the open items, a tap on an item completes it. The [renderId] tells this
- * layout from the ones before it, so a tap that is asked again is not mistaken for a new one.
+ * The layout of the tile: the list name above the open items, a tap on an item completes it. A screen of
+ * [screenHeightDp] shows as many items as fit it. The [renderId] tells this layout from the ones before it, so a tap
+ * that is asked again is not mistaken for a new one.
  */
 internal fun todoListTimeline(
     context: Context,
     entityId: String,
     listName: String,
     items: List<TodoItem>,
+    screenHeightDp: Int,
     renderId: Long = 0L,
 ): Timeline {
+    val maxVisibleItems = if (screenHeightDp >= LARGE_SCREEN_MIN_HEIGHT_DP) {
+        MAX_VISIBLE_ITEMS_LARGE_SCREEN
+    } else {
+        MAX_VISIBLE_ITEMS_SMALL_SCREEN
+    }
     val column = LayoutElementBuilders.Column.Builder()
-        .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_START)
+        .setWidth(DimensionBuilders.weight(LIST_WIDTH_WEIGHT))
+        .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
         .addContent(
             LayoutElementBuilders.Text.Builder()
                 .setText(listName)
@@ -332,7 +398,19 @@ internal fun todoListTimeline(
                 )
                 .build(),
         )
-        .addContent(LayoutElementBuilders.Spacer.Builder().setHeight(DimensionBuilders.dp(6f)).build())
+
+    // The hidden items are counted under the list name, as the bottom of the tile is the refresh button's
+    val hidden = items.size - maxVisibleItems
+    if (hidden > 0) {
+        column.addContent(
+            LayoutElementBuilders.Text.Builder()
+                .setText(context.resources.getQuantityString(commonR.plurals.todo_list_tile_more, hidden, hidden))
+                .setFontStyle(LayoutElementBuilders.FontStyle.Builder().setSize(DimensionBuilders.sp(12f)).build())
+                .build(),
+        )
+    } else {
+        column.addContent(LayoutElementBuilders.Spacer.Builder().setHeight(DimensionBuilders.dp(6f)).build())
+    }
 
     if (items.isEmpty()) {
         column.addContent(
@@ -341,24 +419,27 @@ internal fun todoListTimeline(
                 .build(),
         )
     }
-    items.take(MAX_VISIBLE_ITEMS).forEach { column.addContent(itemRow(it, entityId, renderId)) }
-    if (items.size > MAX_VISIBLE_ITEMS) {
-        column.addContent(
-            LayoutElementBuilders.Text.Builder()
-                .setText(
-                    context.resources.getQuantityString(
-                        commonR.plurals.todo_list_tile_more,
-                        items.size - MAX_VISIBLE_ITEMS,
-                        items.size - MAX_VISIBLE_ITEMS,
-                    ),
-                )
-                .build(),
-        )
+    items.take(maxVisibleItems).forEachIndexed { index, item ->
+        if (index > 0) {
+            column.addContent(
+                LayoutElementBuilders.Spacer.Builder().setHeight(DimensionBuilders.dp(ITEM_GAP_DP)).build(),
+            )
+        }
+        column.addContent(itemRow(context, item, entityId, renderId))
     }
 
+    // The list takes the middle of the width, so the chips stay inside a round screen
+    val margin = LayoutElementBuilders.Spacer.Builder().setWidth(DimensionBuilders.weight(1f)).build()
     return Timeline.fromLayoutElement(
         LayoutElementBuilders.Box.Builder()
-            .addContent(column.build())
+            .addContent(
+                LayoutElementBuilders.Row.Builder()
+                    .setWidth(DimensionBuilders.expand())
+                    .addContent(margin)
+                    .addContent(column.build())
+                    .addContent(margin)
+                    .build(),
+            )
             .addContent(getRefreshButton())
             .setModifiers(getRefreshModifiers())
             .build(),

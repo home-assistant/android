@@ -8,6 +8,7 @@ import androidx.wear.tiles.tooling.preview.TilePreviewData
 import androidx.wear.tooling.preview.devices.WearDevices
 import com.android.tools.screenshot.PreviewTest
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
+import io.homeassistant.companion.android.tiles.RESOURCE_CHECKBOX
 import io.homeassistant.companion.android.tiles.RESOURCE_REFRESH
 import io.homeassistant.companion.android.tiles.todoListTimeline
 
@@ -28,37 +29,51 @@ private fun previewResources(): ResourceBuilders.Resources = ResourceBuilders.Re
                     .build(),
             ).build(),
     )
+    .addIdToImageMapping(
+        RESOURCE_CHECKBOX,
+        ResourceBuilders.ImageResource.Builder()
+            .setAndroidResourceByResId(
+                ResourceBuilders.AndroidImageResourceByResId.Builder()
+                    .setResourceId(R.drawable.ic_checkbox_blank_circle_outline)
+                    .build(),
+            ).build(),
+    )
     .build()
 
 private fun previewData(context: Context, items: List<TodoItem>) = TilePreviewData(
     onTileResourceRequest = { previewResources() },
-) {
+) { request ->
     Tile.Builder()
         .setResourcesVersion("preview")
-        .setTileTimeline(todoListTimeline(context, LIST_ID, LIST_NAME, items))
+        .setTileTimeline(
+            todoListTimeline(context, LIST_ID, LIST_NAME, items, request.deviceConfiguration.screenHeightDp),
+        )
         .build()
 }
+
+private val manyItems = listOf(
+    openItem("1", "Milk"),
+    openItem("2", "Bread and a very long description"),
+    openItem("3", "Eggs"),
+    openItem("4", "Butter"),
+    openItem("5", "Cheese"),
+    openItem("6", "Apples"),
+)
 
 @PreviewTest
 @Preview(device = WearDevices.SMALL_ROUND)
 fun todoListTileWithItems(context: Context): TilePreviewData = previewData(
     context,
-    listOf(openItem("1", "Milk"), openItem("2", "Bread"), openItem("3", "Eggs")),
+    listOf(openItem("1", "Milk"), openItem("2", "Bread")),
 )
 
 @PreviewTest
 @Preview(device = WearDevices.SMALL_ROUND)
-fun todoListTileWithMoreItems(context: Context): TilePreviewData = previewData(
-    context,
-    listOf(
-        openItem("1", "Milk"),
-        openItem("2", "Bread"),
-        openItem("3", "Eggs"),
-        openItem("4", "Butter"),
-        openItem("5", "Cheese"),
-        openItem("6", "Apples"),
-    ),
-)
+fun todoListTileWithMoreItems(context: Context): TilePreviewData = previewData(context, manyItems)
+
+@PreviewTest
+@Preview(device = WearDevices.LARGE_ROUND)
+fun todoListTileWithMoreItemsLargeScreen(context: Context): TilePreviewData = previewData(context, manyItems)
 
 @PreviewTest
 @Preview(device = WearDevices.SMALL_ROUND)
