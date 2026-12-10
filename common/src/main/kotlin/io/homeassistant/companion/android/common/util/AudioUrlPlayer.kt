@@ -16,9 +16,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
-import io.homeassistant.companion.android.common.util.di.SuspendProvider
+import io.homeassistant.companion.android.common.util.di.MediaDataSourceFactoryProvider
+import io.homeassistant.companion.android.common.util.di.create
+import kotlin.time.Duration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -45,18 +46,18 @@ enum class PlaybackState {
  */
 class AudioUrlPlayer @VisibleForTesting constructor(
     private val audioManager: AudioManager?,
-    private val playerCreator: suspend (ExoPlayer.() -> Unit) -> ExoPlayer,
+    private val playerCreator: suspend (timeout: Duration?, configure: ExoPlayer.() -> Unit) -> ExoPlayer,
 ) {
 
     constructor(
         context: Context,
         audioManager: AudioManager?,
-        dataSourceFactoryProvider: SuspendProvider<DataSource.Factory>,
+        dataSourceFactoryProvider: MediaDataSourceFactoryProvider,
     ) : this(
         audioManager,
-        {
-            val player = initializePlayer(context, dataSourceFactoryProvider())
-            player.apply(it)
+        { timeout, configure ->
+            val player = initializePlayer(context, dataSourceFactoryProvider.create(timeout))
+            player.apply(configure)
         },
     )
 
@@ -74,78 +75,82 @@ class AudioUrlPlayer @VisibleForTesting constructor(
      *
      * @param url the URL to stream audio from
      * @param isAssistant whether the usage/stream should be set to Assistant on supported versions
+     * @param timeout how long the media request can wait for data, or null for the default. It
+     *   covers the wait for the response to start, so it must be at least as long as the expected
+     *   idle period before the server sends the first byte.
      * @return a Flow that emits [PlaybackState] changes
      */
     @OptIn(UnstableApi::class)
-    fun playAudio(url: String, isAssistant: Boolean = true): Flow<PlaybackState> = callbackFlow {
-        if (!canPlayMusic(isAssistant)) {
-            close()
-            return@callbackFlow
-        }
-        var request: AudioFocusRequestCompat? = null
+    fun playAudio(url: String, isAssistant: Boolean = true, timeout: Duration? = null): Flow<PlaybackState> =
+        callbackFlow {
+            if (!canPlayMusic(isAssistant)) {
+                close()
+                return@callbackFlow
+            }
+            var request: AudioFocusRequestCompat? = null
 
-        val player = playerCreator {
-            setAudioAttributes(
-                buildAudioAttributes(isAssistant),
-                false, // handleAudioFocus doesn't support USAGE_ASSISTANT
-            )
+            val player = playerCreator(timeout) {
+                setAudioAttributes(
+                    buildAudioAttributes(isAssistant),
+                    false, // handleAudioFocus doesn't support USAGE_ASSISTANT
+                )
 
-            var hasStartedPlayback = false
+                var hasStartedPlayback = false
 
-            addListener(
-                object : Player.Listener {
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        when (playbackState) {
-                            Player.STATE_READY -> {
-                                if (!hasStartedPlayback) {
-                                    hasStartedPlayback = true
-                                    trySend(PlaybackState.READY)
-                                    request = requestFocus(isAssistant)
-                                    play()
-                                    trySend(PlaybackState.PLAYING)
+                addListener(
+                    object : Player.Listener {
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            when (playbackState) {
+                                Player.STATE_READY -> {
+                                    if (!hasStartedPlayback) {
+                                        hasStartedPlayback = true
+                                        trySend(PlaybackState.READY)
+                                        request = requestFocus(isAssistant)
+                                        play()
+                                        trySend(PlaybackState.PLAYING)
+                                    }
+                                }
+
+                                Player.STATE_BUFFERING -> {
+                                    if (hasStartedPlayback) {
+                                        Timber.d("Stream buffering - no data currently available")
+                                    }
+                                }
+
+                                Player.STATE_ENDED -> {
+                                    Timber.d("Stream playback ended")
+                                    trySend(PlaybackState.STOP_PLAYING)
+                                }
+
+                                Player.STATE_IDLE -> {
+                                    // Player is idle, nothing to do
                                 }
                             }
+                        }
 
-                            Player.STATE_BUFFERING -> {
-                                if (hasStartedPlayback) {
-                                    Timber.d("Stream buffering - no data currently available")
-                                }
-                            }
-
-                            Player.STATE_ENDED -> {
-                                Timber.d("Stream playback ended")
+                        override fun onPlayerError(error: PlaybackException) {
+                            val isStreamEnded = hasEofException(error)
+                            if (isStreamEnded) {
+                                Timber.d("Stream ended - no more data from server")
                                 trySend(PlaybackState.STOP_PLAYING)
+                            } else {
+                                Timber.e(error, "ExoPlayer encountered error")
                             }
-
-                            Player.STATE_IDLE -> {
-                                // Player is idle, nothing to do
-                            }
+                            releasePlayer(this@playerCreator, request)
+                            close()
                         }
-                    }
+                    },
+                )
 
-                    override fun onPlayerError(error: PlaybackException) {
-                        val isStreamEnded = hasEofException(error)
-                        if (isStreamEnded) {
-                            Timber.d("Stream ended - no more data from server")
-                            trySend(PlaybackState.STOP_PLAYING)
-                        } else {
-                            Timber.e(error, "ExoPlayer encountered error")
-                        }
-                        releasePlayer(this@playerCreator, request)
-                        close()
-                    }
-                },
-            )
+                setMediaItem(MediaItem.fromUri(url))
+                prepare()
+            }
 
-            setMediaItem(MediaItem.fromUri(url))
-            prepare()
-        }
-
-        awaitClose {
-            Timber.d("Flow closed, releasing player")
-            releasePlayer(player, request)
-        }
-    }.flowOn(Dispatchers.Main)
+            awaitClose {
+                Timber.d("Flow closed, releasing player")
+                releasePlayer(player, request)
+            }
+        }.flowOn(Dispatchers.Main)
 
     private fun canPlayMusic(isAssistant: Boolean): Boolean {
         return try {

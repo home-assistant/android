@@ -8,11 +8,11 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
-import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.android.scopes.ViewModelScoped
-import io.homeassistant.companion.android.common.util.di.SuspendProvider
+import io.homeassistant.companion.android.common.util.di.MediaDataSourceFactoryProvider
+import io.homeassistant.companion.android.common.util.di.create
 import io.homeassistant.companion.android.common.util.initializePlayer
 import io.homeassistant.companion.android.frontend.handler.FrontendHandlerEvent
 import java.io.Closeable
@@ -40,10 +40,10 @@ class FrontendExoPlayerManager @VisibleForTesting constructor(
     @Inject
     constructor(
         @ApplicationContext context: Context,
-        dataSourceFactoryProvider: SuspendProvider<DataSource.Factory>,
+        dataSourceFactoryProvider: MediaDataSourceFactoryProvider,
     ) : this(
         { configure ->
-            initializePlayer(context, dataSourceFactoryProvider()).apply(configure)
+            initializePlayer(context, dataSourceFactoryProvider.create()).apply(configure)
         },
     )
 

@@ -23,6 +23,8 @@ import io.homeassistant.companion.android.common.util.VOICE_SAMPLE_RATE
 import io.homeassistant.companion.android.common.util.toAudioBytes
 import io.homeassistant.companion.android.util.UrlUtil
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -139,6 +141,13 @@ abstract class AssistViewModelBase(
 
     private var currentPathBeingPlayed: String? = null
 
+    /**
+     * Timeout advertised by the server for the current pipeline run, used for TTS playback. With
+     * streaming TTS the media request stays open until the conversation agent has answered.
+     * Null when the server did not advertise one, in which case the player default applies.
+     */
+    private var pipelineTimeout: Duration? = null
+
     /** Whether TTS audio is currently being played back. Updated by playback handlers. */
     protected var isPlayingAudio = false
 
@@ -233,6 +242,8 @@ abstract class AssistViewModelBase(
     private fun handleRunStart(data: AssistPipelineRunStart?, isVoice: Boolean, onEvent: (AssistEvent) -> Unit) {
         if (!isVoice) return
 
+        pipelineTimeout = data.mediaTimeout()
+
         data?.ttsOutput?.let { ttsOutput ->
             val audioPath = ttsOutput.url
             val shouldPlay = currentPathBeingPlayed != audioPath || currentPlayAudioJob?.isActive != true
@@ -241,7 +252,7 @@ abstract class AssistViewModelBase(
                 stopPlayback()
                 currentPlayAudioJob = viewModelScope.launch {
                     try {
-                        playAudio(audioPath).collect { state ->
+                        playAudio(audioPath, pipelineTimeout).collect { state ->
                             when (state) {
                                 PlaybackState.PLAYING -> isPlayingAudio = true
                                 PlaybackState.STOP_PLAYING -> {
@@ -304,7 +315,7 @@ abstract class AssistViewModelBase(
             if (!audioPath.isNullOrBlank()) {
                 isPlayingAudio = true
                 try {
-                    playAudio(audioPath).first { state -> state == PlaybackState.STOP_PLAYING }
+                    playAudio(audioPath, pipelineTimeout).first { state -> state == PlaybackState.STOP_PLAYING }
                 } finally {
                     isPlayingAudio = false
                 }
@@ -407,7 +418,7 @@ abstract class AssistViewModelBase(
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun playAudio(path: String): Flow<PlaybackState> {
+    private suspend fun playAudio(path: String, timeout: Duration?): Flow<PlaybackState> {
         return serverManager.connectionStateProvider(selectedServerId).urlFlow().flatMapLatest { urlState ->
             val baseUrl = if (urlState is UrlState.HasUrl) {
                 urlState.url
@@ -415,9 +426,19 @@ abstract class AssistViewModelBase(
                 null
             }
             UrlUtil.handle(baseUrl, path)?.let {
-                audioUrlPlayer.playAudio(it.toString())
+                audioUrlPlayer.playAudio(it.toString(), timeout = timeout)
             } ?: emptyFlow()
         }
+    }
+
+    /**
+     * Timeout advertised by the server for this pipeline run. `run-start` exposes it in seconds
+     * in `runner_data.timeout`; the whole pipeline, including the conversation agent, is expected
+     * to complete within it.
+     */
+    private fun AssistPipelineRunStart?.mediaTimeout(): Duration? {
+        val timeoutSeconds = (this?.runnerData?.get("timeout") as? Number)?.toInt()
+        return timeoutSeconds?.takeIf { it > 0 }?.seconds
     }
 
     protected fun stopRecording(sendRecorded: Boolean = true) {

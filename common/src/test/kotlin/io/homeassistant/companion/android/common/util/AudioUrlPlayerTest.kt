@@ -21,6 +21,8 @@ import io.mockk.unmockkAll
 import io.mockk.verify
 import io.mockk.verifyOrder
 import java.util.stream.Stream
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
@@ -65,7 +67,7 @@ class AudioUrlPlayerTest {
         exoPlayer = mockk(relaxed = true)
         SdkVersion.sdkInt = PRE_ANDROID_17_SDK
 
-        player = AudioUrlPlayer(audioManager) { block ->
+        player = AudioUrlPlayer(audioManager) { _, block ->
             exoPlayer.apply { block() }
             exoPlayer
         }
@@ -95,6 +97,29 @@ class AudioUrlPlayerTest {
 
         assertTrue(states.isEmpty())
         verify(exactly = 0) { exoPlayer.play() }
+    }
+
+    @Test
+    fun `Given a timeout when playAudio then the player is created with that timeout`() = runTest {
+        val listenerSlot = slot<Player.Listener>()
+        var requestedTimeout: Duration? = null
+
+        every { audioManager.getStreamVolume(any()) } returns 1
+        every { exoPlayer.addListener(capture(listenerSlot)) } just Runs
+        every { exoPlayer.prepare() } answers {
+            listenerSlot.captured.onPlaybackStateChanged(Player.STATE_READY)
+        }
+
+        AudioUrlPlayer(audioManager) { timeout, block ->
+            requestedTimeout = timeout
+            exoPlayer.apply { block() }
+            exoPlayer
+        }.playAudio(url = "test_url", timeout = 2.minutes).test {
+            assertEquals(PlaybackState.READY, awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        assertEquals(2.minutes, requestedTimeout)
     }
 
     @Test
@@ -195,7 +220,7 @@ class AudioUrlPlayerTest {
 
     @Test
     fun `Given null audioManager when playAudio then does not play audio nor create an instance of ExoPlayer`() = runTest {
-        val playerWithNullAudioManager = AudioUrlPlayer(null) { block ->
+        val playerWithNullAudioManager = AudioUrlPlayer(null) { _, block ->
             exoPlayer.apply { block() }
             exoPlayer
         }
