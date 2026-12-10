@@ -78,25 +78,27 @@ fun SetTodoListTileView(
                     onClick = onSelectRefreshInterval,
                 )
             }
-            item {
-                val showName = tile?.showListName != false
-                SwitchButton(
-                    modifier = Modifier.fillMaxWidth(),
-                    checked = showName,
-                    enabled = tile != null,
-                    onCheckedChange = onNameEnabled,
-                    label = { Text(stringResource(commonR.string.setting_entity_name_on_tile)) },
-                    icon = {
-                        Image(
-                            imageVector = (if (showName) Mdi.Alphabetical else Mdi.AlphabeticalOff)
-                                .rememberImageVector(),
-                            contentDescription = null,
-                            colorFilter = ColorFilter.tint(wearColorScheme.onSurface),
-                        )
-                    },
-                    colors = getSwitchButtonColors(),
-                )
-            }
+            item { ShowNameSwitch(tile = tile, onNameEnabled = onNameEnabled) }
         }
     }
+}
+
+@Composable
+private fun ShowNameSwitch(tile: TodoListTile?, onNameEnabled: (Boolean) -> Unit) {
+    val showName = tile?.showListName != false
+    SwitchButton(
+        modifier = Modifier.fillMaxWidth(),
+        checked = showName,
+        enabled = tile != null,
+        onCheckedChange = onNameEnabled,
+        label = { Text(stringResource(commonR.string.setting_entity_name_on_tile)) },
+        icon = {
+            Image(
+                imageVector = (if (showName) Mdi.Alphabetical else Mdi.AlphabeticalOff).rememberImageVector(),
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(wearColorScheme.onSurface),
+            )
+        },
+        colors = getSwitchButtonColors(),
+    )
 }

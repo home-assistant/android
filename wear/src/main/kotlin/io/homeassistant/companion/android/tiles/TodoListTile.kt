@@ -58,10 +58,16 @@ private const val TITLE_TEXT_SIZE_SP = 14f
 private const val TITLE_SPACE_DP = 30f
 private const val REFRESH_SPACE_DP = 22f
 
-// Between the 192 dp of a small round watch and the 227 dp of a large one
-private const val LARGE_SCREEN_MIN_HEIGHT_DP = 210
 private const val ITEM_ROW_HEIGHT_DP = 40f
 private const val ITEM_GAP_DP = 4f
+
+// The refresh button of TileViews is 24 dp high and overlaps the bottom space a little
+private const val REFRESH_BUTTON_SIZE_DP = 24f
+
+// The screen height the rows of a large screen need with the title and the whole refresh button, 226 dp: a
+// 227 dp large round watch fits them, a 192 dp small one does not
+private const val LARGE_SCREEN_MIN_HEIGHT_DP = TITLE_SPACE_DP + REFRESH_BUTTON_SIZE_DP +
+    MAX_VISIBLE_ITEMS_LARGE_SCREEN * ITEM_ROW_HEIGHT_DP + (MAX_VISIBLE_ITEMS_LARGE_SCREEN - 1) * ITEM_GAP_DP
 private const val ITEM_PADDING_START_DP = 10f
 private const val ITEM_PADDING_END_DP = 12f
 private const val CHECKBOX_SIZE_DP = 20f
@@ -270,11 +276,8 @@ class TodoListTile : TileService() {
         }
 
     override fun onTileAddEvent(requestParams: EventBuilders.TileAddEvent) {
-        writeConfig {
-            if (todoListTileDao.get(requestParams.tileId) == null) {
-                todoListTileDao.add(TodoListTile(id = requestParams.tileId))
-            }
-        }
+        // The settings may already have stored a configuration for this tile, which must be kept
+        writeConfig { todoListTileDao.addIfAbsent(TodoListTile(id = requestParams.tileId)) }
     }
 
     override fun onTileRemoveEvent(requestParams: EventBuilders.TileRemoveEvent) {
@@ -353,18 +356,7 @@ private fun itemRow(context: Context, item: TodoItem, entityId: String, renderId
         .addContent(
             LayoutElementBuilders.Row.Builder()
                 .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
-                .addContent(
-                    LayoutElementBuilders.Image.Builder()
-                        .setResourceId(RESOURCE_CHECKBOX)
-                        .setWidth(DimensionBuilders.dp(CHECKBOX_SIZE_DP))
-                        .setHeight(DimensionBuilders.dp(CHECKBOX_SIZE_DP))
-                        .setColorFilter(
-                            LayoutElementBuilders.ColorFilter.Builder()
-                                .setTint(ColorBuilders.argb(context.getColor(commonR.color.colorPrimary)))
-                                .build(),
-                        )
-                        .build(),
-                )
+                .addContent(checkbox(context))
                 .addContent(
                     LayoutElementBuilders.Spacer.Builder().setWidth(DimensionBuilders.dp(CHECKBOX_GAP_DP)).build(),
                 )
@@ -380,6 +372,18 @@ private fun itemRow(context: Context, item: TodoItem, entityId: String, renderId
         )
         .build()
 }
+
+/** The empty checkbox in front of an item, tinted in the primary color. */
+private fun checkbox(context: Context): LayoutElementBuilders.Image = LayoutElementBuilders.Image.Builder()
+    .setResourceId(RESOURCE_CHECKBOX)
+    .setWidth(DimensionBuilders.dp(CHECKBOX_SIZE_DP))
+    .setHeight(DimensionBuilders.dp(CHECKBOX_SIZE_DP))
+    .setColorFilter(
+        LayoutElementBuilders.ColorFilter.Builder()
+            .setTint(ColorBuilders.argb(context.getColor(commonR.color.colorPrimary)))
+            .build(),
+    )
+    .build()
 
 /**
  * The list name curved along the top of the screen, as on the thermostat tile, followed by the count of the

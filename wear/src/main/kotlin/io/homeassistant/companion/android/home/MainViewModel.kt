@@ -530,29 +530,27 @@ class MainViewModel @Inject constructor(
     }
 
     /** Saves the list of the tile, [onSaved] is called once it is stored so the tile reads the new value. */
-    fun setTodoListTileEntity(tileId: Int, entityId: String, onSaved: () -> Unit = {}) = viewModelScope.launch {
-        val current = todoListTileDao.get(tileId)
-        todoListTileDao.add(current?.copy(entityId = entityId) ?: TodoListTile(id = tileId, entityId = entityId))
-        onSaved()
-    }
+    fun setTodoListTileEntity(tileId: Int, entityId: String, onSaved: () -> Unit = {}) =
+        updateTodoListTile(tileId, onSaved) { todoListTileDao.updateEntityId(tileId, entityId) }
 
     /** Saves the refresh interval of the tile, [onSaved] is called once it is stored. */
-    fun setTodoListTileRefreshInterval(tileId: Int, interval: Long, onSaved: () -> Unit = {}) = viewModelScope.launch {
-        val current = todoListTileDao.get(tileId)
-        todoListTileDao.add(
-            current?.copy(refreshInterval = interval) ?: TodoListTile(id = tileId, refreshInterval = interval),
-        )
-        onSaved()
-    }
+    fun setTodoListTileRefreshInterval(tileId: Int, interval: Long, onSaved: () -> Unit = {}) =
+        updateTodoListTile(tileId, onSaved) { todoListTileDao.updateRefreshInterval(tileId, interval) }
 
     /** Saves whether the tile shows the name of the list, [onSaved] is called once it is stored. */
-    fun setTodoListTileShowName(tileId: Int, showName: Boolean, onSaved: () -> Unit = {}) = viewModelScope.launch {
-        val current = todoListTileDao.get(tileId)
-        todoListTileDao.add(
-            current?.copy(showListName = showName) ?: TodoListTile(id = tileId, showListName = showName),
-        )
-        onSaved()
-    }
+    fun setTodoListTileShowName(tileId: Int, showName: Boolean, onSaved: () -> Unit = {}) =
+        updateTodoListTile(tileId, onSaved) { todoListTileDao.updateShowListName(tileId, showName) }
+
+    /**
+     * Changes one setting of a to-do list tile. The tile is added first when it is not stored yet, and [update] only
+     * changes its own column, so settings saved at the same time do not undo each other.
+     */
+    private fun updateTodoListTile(tileId: Int, onSaved: () -> Unit, update: suspend () -> Unit) =
+        viewModelScope.launch {
+            todoListTileDao.addIfAbsent(TodoListTile(id = tileId))
+            update()
+            onSaved()
+        }
 
     fun setThermostatTileEntity(tileId: Int, entityId: String) = viewModelScope.launch {
         val current = thermostatTileDao.get(tileId)
