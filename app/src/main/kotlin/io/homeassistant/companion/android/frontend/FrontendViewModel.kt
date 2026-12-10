@@ -32,6 +32,7 @@ import io.homeassistant.companion.android.frontend.error.ErrorActionIntent
 import io.homeassistant.companion.android.frontend.error.FrontendConnectionError
 import io.homeassistant.companion.android.frontend.error.FrontendConnectionErrorStateProvider
 import io.homeassistant.companion.android.frontend.error.errorActions
+import io.homeassistant.companion.android.frontend.error.whileRetrying
 import io.homeassistant.companion.android.frontend.exoplayer.FrontendExoPlayerManager
 import io.homeassistant.companion.android.frontend.externalbus.FrontendExternalBusRepository
 import io.homeassistant.companion.android.frontend.externalbus.outgoing.NavigateToMessage
@@ -83,8 +84,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.lastOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -531,11 +534,32 @@ internal class FrontendViewModel @VisibleForTesting constructor(
      * Results are emitted to [connectivityCheckState].
      */
     override fun runConnectivityChecks() {
-        val currentUrl = _viewState.value.url
+        connectivityCheckJob?.cancel()
+        connectivityCheckJob = viewModelScope.launch { collectConnectivityChecks() }
+    }
+
+    /** Runs the checks, emitting them to [connectivityCheckState], and returns the final state. */
+    private suspend fun collectConnectivityChecks(): ConnectivityCheckState? =
+        connectivityCheckRepository.runChecks(_viewState.value.url)
+            .onEach { state -> _connectivityCheckState.value = state }
+            .lastOrNull()
+
+    /**
+     * Runs the connectivity checks and reloads only when they all pass, so the error screen stays
+     * in place while the server is still down. The error shows [whileRetrying] actions meanwhile.
+     */
+    private fun refreshWhenReachable() {
+        val errorState = _viewState.value as? FrontendViewState.Error ?: return
+        val retryingState = errorState.copy(actions = errorState.actions.whileRetrying())
         connectivityCheckJob?.cancel()
         connectivityCheckJob = viewModelScope.launch {
-            connectivityCheckRepository.runChecks(currentUrl).collect { state ->
-                _connectivityCheckState.value = state
+            _viewState.update { state -> if (state == errorState) retryingState else state }
+            try {
+                val checks = collectConnectivityChecks()
+                val isReachable = checks?.isComplete == true && !checks.hasFailure
+                if (isReachable && _viewState.value == retryingState) startLoad()
+            } finally {
+                _viewState.update { state -> if (state == retryingState) errorState else state }
             }
         }
     }
@@ -625,6 +649,8 @@ internal class FrontendViewModel @VisibleForTesting constructor(
             ErrorActionIntent.UpdateWebView -> _events.trySend(FrontendEvent.UpdateWebView)
 
             ErrorActionIntent.Refresh -> onRetry()
+
+            ErrorActionIntent.RefreshWhenReachable -> refreshWhenReachable()
 
             ErrorActionIntent.Wait -> _viewState.update { state ->
                 if (state is FrontendViewState.Error) {
@@ -1208,34 +1234,17 @@ internal class FrontendViewModel @VisibleForTesting constructor(
 
     private fun onError(error: FrontendConnectionError) {
         Timber.w("Frontend error: ${error::class.simpleName}")
-        // Resolve the connection type so the error screen can label the "Refresh" action, then
-        // build the recovery actions for the screen to render.
-        viewModelScope.launch {
-            val serverId = _viewState.value.serverId
-            val isInternal = resolveIsInternalConnection(serverId)
-            val actions = errorActions(error, isInternalConnection = isInternal)
-            _viewState.update { currentState ->
-                FrontendViewState.Error(
-                    serverId = currentState.serverId,
-                    url = currentState.url,
-                    error = error,
-                    actions = actions,
-                )
-            }
+        val actions = errorActions(error)
+        _viewState.update { currentState ->
+            FrontendViewState.Error(
+                serverId = currentState.serverId,
+                url = currentState.url,
+                error = error,
+                actions = actions,
+            )
         }
         // Automatically run connectivity checks when an error occurs
         runConnectivityChecks()
-    }
-
-    private suspend fun resolveIsInternalConnection(serverId: Int): Boolean = try {
-        // requiresUrl = true so we only report (and offer to force) "internal" when an internal URL
-        // actually exists to load. Matches legacy WebViewActivity's isInternal() call.
-        serverManager.connectionStateProvider(serverId).isInternal(requiresUrl = true)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Timber.w(e, "Unable to resolve connection type for the error screen")
-        false
     }
 
     /**
