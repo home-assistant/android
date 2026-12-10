@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test
 class ExoPlayerExtTest {
 
     @Test
-    fun `Given a base client when applying media timeouts then connect and read use the timeout and call timeout is disabled`() {
+    fun `Given a base client when applying media timeouts then read uses the timeout, call timeout is disabled and connect timeout is kept`() {
         val baseClient = OkHttpClient.Builder()
             .callTimeout(30, TimeUnit.SECONDS)
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -18,11 +18,11 @@ class ExoPlayerExtTest {
 
         val mediaClient = baseClient.withMediaTimeouts(5.minutes)
 
-        assertEquals(5.minutes.inWholeMilliseconds.toInt(), mediaClient.connectTimeoutMillis)
+        assertEquals(10_000, mediaClient.connectTimeoutMillis)
         assertEquals(5.minutes.inWholeMilliseconds.toInt(), mediaClient.readTimeoutMillis)
         assertEquals(0, mediaClient.callTimeoutMillis)
         // The shared client must be left untouched.
-        assertEquals(10_000, baseClient.connectTimeoutMillis)
+        assertEquals(30_000, baseClient.readTimeoutMillis)
         assertEquals(30_000, baseClient.callTimeoutMillis)
     }
 }

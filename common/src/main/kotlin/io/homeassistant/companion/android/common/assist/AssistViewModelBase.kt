@@ -18,7 +18,6 @@ import io.homeassistant.companion.android.common.data.websocket.impl.entities.As
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineSttEnd
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineTtsEnd
 import io.homeassistant.companion.android.common.util.AudioUrlPlayer
-import io.homeassistant.companion.android.common.util.DEFAULT_MEDIA_TIMEOUT
 import io.homeassistant.companion.android.common.util.PlaybackState
 import io.homeassistant.companion.android.common.util.VOICE_SAMPLE_RATE
 import io.homeassistant.companion.android.common.util.toAudioBytes
@@ -143,10 +142,11 @@ abstract class AssistViewModelBase(
     private var currentPathBeingPlayed: String? = null
 
     /**
-     * Timeout advertised by the server for the current pipeline run, used for the streaming TTS
-     * media request which stays open until the conversation agent has answered.
+     * Timeout advertised by the server for the current pipeline run, used for TTS playback. With
+     * streaming TTS the media request stays open until the conversation agent has answered.
+     * Null when the server did not advertise one, in which case the player default applies.
      */
-    private var pipelineTimeout: Duration = DEFAULT_MEDIA_TIMEOUT
+    private var pipelineTimeout: Duration? = null
 
     /** Whether TTS audio is currently being played back. Updated by playback handlers. */
     protected var isPlayingAudio = false
@@ -418,7 +418,7 @@ abstract class AssistViewModelBase(
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun playAudio(path: String, timeout: Duration): Flow<PlaybackState> {
+    private suspend fun playAudio(path: String, timeout: Duration?): Flow<PlaybackState> {
         return serverManager.connectionStateProvider(selectedServerId).urlFlow().flatMapLatest { urlState ->
             val baseUrl = if (urlState is UrlState.HasUrl) {
                 urlState.url
@@ -436,13 +436,9 @@ abstract class AssistViewModelBase(
      * in `runner_data.timeout`; the whole pipeline, including the conversation agent, is expected
      * to complete within it.
      */
-    private fun AssistPipelineRunStart?.mediaTimeout(): Duration {
+    private fun AssistPipelineRunStart?.mediaTimeout(): Duration? {
         val timeoutSeconds = (this?.runnerData?.get("timeout") as? Number)?.toInt()
-        return if (timeoutSeconds != null && timeoutSeconds > 0) {
-            timeoutSeconds.seconds
-        } else {
-            DEFAULT_MEDIA_TIMEOUT
-        }
+        return timeoutSeconds?.takeIf { it > 0 }?.seconds
     }
 
     protected fun stopRecording(sendRecorded: Boolean = true) {

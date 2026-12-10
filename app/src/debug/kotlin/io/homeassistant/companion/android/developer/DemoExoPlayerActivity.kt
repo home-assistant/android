@@ -31,8 +31,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.datasource.DataSource
 import dagger.hilt.android.AndroidEntryPoint
-import io.homeassistant.companion.android.common.util.DEFAULT_MEDIA_TIMEOUT
 import io.homeassistant.companion.android.common.util.di.MediaDataSourceFactoryProvider
+import io.homeassistant.companion.android.common.util.di.create
 import io.homeassistant.companion.android.common.util.initializePlayer
 import io.homeassistant.companion.android.util.compose.HomeAssistantAppTheme
 import io.homeassistant.companion.android.util.compose.media.player.HAMediaPlayer
@@ -55,7 +55,7 @@ class DemoExoPlayerActivity : AppCompatActivity() {
 
         setContent {
             val dataSourceFactory by produceState<DataSource.Factory?>(initialValue = null, dataSourceFactoryProvider) {
-                value = dataSourceFactoryProvider.create(DEFAULT_MEDIA_TIMEOUT)
+                value = dataSourceFactoryProvider.create()
             }
             HomeAssistantAppTheme {
                 Box(modifier = Modifier.fillMaxSize()) {

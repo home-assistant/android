@@ -18,25 +18,12 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import java.io.File
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import org.chromium.net.CronetEngine
 import timber.log.Timber
-
-/**
- * Default connection and read timeout for Cronet and HttpEngine data sources.
- *
- * Increased from the default 8 seconds to accommodate streams that may remain idle
- * before sending data. Callers that know a request can stay idle for longer, such as Assist
- * streaming TTS which opens the stream before the conversation agent has answered, can pass a
- * larger timeout instead. The connection timeout also covers the wait for the first byte, so it
- * has to be at least as long as the expected idle period.
- */
-val DEFAULT_MEDIA_TIMEOUT = 30.seconds
 
 /**
  * Initializes and returns an ExoPlayer instance optimized for live streaming,
@@ -169,15 +156,14 @@ private fun buildHttpEngineFactory(context: Context, timeout: Duration): DataSou
  * Returns a copy of this client with timeouts suitable for media playback.
  *
  * The whole-call timeout is disabled because media streams can outlive it even while data is
- * flowing. The given [timeout] is applied to both connecting and reading, so a request that stays
- * idle before the server starts responding is not cut short, and it matches the behaviour of the
- * Cronet and HttpEngine data sources.
+ * flowing. The given [timeout] is the read timeout: it bounds each wait for data on an established
+ * connection, including the wait for the response to start. The connect timeout is left untouched
+ * since it only covers opening the TCP socket, so an unreachable server still fails fast.
  */
 @VisibleForTesting
 internal fun OkHttpClient.withMediaTimeouts(timeout: Duration): OkHttpClient = newBuilder()
-    .callTimeout(0, TimeUnit.MILLISECONDS)
-    .connectTimeout(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
-    .readTimeout(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+    .callTimeout(Duration.ZERO)
+    .readTimeout(timeout)
     .build()
 
 /**
@@ -196,15 +182,14 @@ internal fun OkHttpClient.withMediaTimeouts(timeout: Duration): OkHttpClient = n
  * @param context application context for initializing HttpEngine/Cronet
  * @param okHttpClient the shared [OkHttpClient] configured with mTLS
  * @param usesMtls called on every [createDataSource] to check if mTLS is currently used
- * @param timeout connection and read timeout for the media requests. It covers the wait for the
- *   first byte, so a request that stays idle before the server starts responding needs a timeout
- *   at least as long as the expected idle period.
+ * @param timeout how long a media request can wait for data, including the wait for the response
+ *   to start
  */
 internal class MtlsAwareDataSourceFactory(
     context: Context,
     okHttpClient: OkHttpClient,
     private val usesMtls: () -> Boolean,
-    timeout: Duration = DEFAULT_MEDIA_TIMEOUT,
+    timeout: Duration,
 ) : DataSource.Factory {
     private val okHttpDelegate by lazy {
         OkHttpDataSource.Factory(okHttpClient.withMediaTimeouts(timeout))
