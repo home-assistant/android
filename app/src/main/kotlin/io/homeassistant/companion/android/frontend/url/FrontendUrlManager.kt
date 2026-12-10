@@ -82,7 +82,7 @@ class FrontendUrlManager @Inject constructor(
                 target = currentTarget,
             )
             // Only consume the target when a URL was actually loaded with it
-            if (urlState is UrlState.HasUrl) {
+            if (urlState is UrlState.HasUrl && result !is UrlLoadResult.PanelsUnavailable) {
                 targetConsumed = true
             }
             emit(result)
@@ -161,6 +161,16 @@ class FrontendUrlManager @Inject constructor(
             ServerPathType.Unknown -> {
                 Timber.w("Target ${sensitive(url.toString())} is not a known frontend page, loading the server URL")
                 frontendUrl(baseUrl, serverId, moreInfoEntityIdForJs)
+            }
+
+            ServerPathType.PanelsUnavailable -> {
+                Timber.w("Target ${sensitive(url.toString())} cannot be classified without the panels")
+                // The WebView loads the URL of the error state, only the server URL is known to be the frontend
+                UrlLoadResult.PanelsUnavailable(
+                    url = baseUrl.toString(),
+                    targetUrl = url.toString(),
+                    serverId = serverId,
+                )
             }
         }
     }
