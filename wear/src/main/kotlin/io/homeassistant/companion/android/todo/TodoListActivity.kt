@@ -76,7 +76,7 @@ class TodoListActivity : ComponentActivity() {
                         arguments = listOf(navArgument(ARG_ENTITY_ID) { type = NavType.StringType }),
                     ) { backStackEntry ->
                         val entityId = backStackEntry.arguments?.getString(ARG_ENTITY_ID) ?: return@composable
-                        TodoListDestination(entityId, lists, state, viewModel)
+                        TodoListDestination(entityId, state, viewModel)
                     }
                 }
             }
@@ -86,12 +86,7 @@ class TodoListActivity : ComponentActivity() {
 
 /** The items of one list, loaded each time the screen resumes: they can change on the phone or elsewhere. */
 @Composable
-private fun TodoListDestination(
-    entityId: String,
-    lists: List<TodoListViewModel.TodoList>,
-    state: TodoListViewModel.UiState,
-    viewModel: TodoListViewModel,
-) {
+private fun TodoListDestination(entityId: String, state: TodoListViewModel.UiState, viewModel: TodoListViewModel) {
     LifecycleResumeEffect(entityId) {
         viewModel.load(entityId)
         onPauseOrDispose {}
@@ -103,7 +98,6 @@ private fun TodoListDestination(
         TodoListViewModel.UiState(entityId = entityId, isLoading = true)
     }
     TodoListView(
-        listName = lists.firstOrNull { it.entityId == entityId }?.name ?: entityId,
         state = shownState,
         onSetCompleted = { item, completed -> viewModel.setCompleted(entityId, item, completed) },
         onAddItem = { viewModel.addItem(entityId, it) },

@@ -5,13 +5,15 @@ import android.app.RemoteInput
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -21,31 +23,39 @@ import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
 import androidx.wear.compose.foundation.lazy.ScalingLazyListState
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.foundation.pager.HorizontalPager
+import androidx.wear.compose.foundation.pager.rememberPagerState
+import androidx.wear.compose.material3.AlertDialog
+import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.Button
-import androidx.wear.compose.material3.ChildButton
+import androidx.wear.compose.material3.HorizontalPageIndicator
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.SwipeToReveal
 import androidx.wear.compose.material3.Text
-import androidx.wear.compose.material3.rememberRevealState
 import androidx.wear.input.RemoteInputIntentHelper
 import androidx.wear.tooling.preview.devices.WearDevices
 import io.github.timoptr.mdiicons.Mdi
 import io.github.timoptr.mdiicons.generated.CheckboxBlankCircleOutline
 import io.github.timoptr.mdiicons.generated.CheckboxMarkedCircle
-import io.github.timoptr.mdiicons.generated.ChevronDown
-import io.github.timoptr.mdiicons.generated.ChevronUp
-import io.github.timoptr.mdiicons.generated.Delete
+import io.github.timoptr.mdiicons.generated.DeleteSweep
+import io.github.timoptr.mdiicons.generated.Plus
 import io.github.timoptr.mdiicons.rememberImageVector
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
 import io.homeassistant.companion.android.home.TodoListViewModel
 import io.homeassistant.companion.android.theme.WearAppTheme
 import io.homeassistant.companion.android.theme.getFilledTonalButtonColors
-import io.homeassistant.companion.android.views.ListHeader
 import io.homeassistant.companion.android.views.ThemeLazyColumn
 
 private const val REMOTE_INPUT_KEY = "todo_item"
+
+/** The page of a list with its open items, the completed ones are on the page after it. */
+const val OPEN_PAGE = 0
+const val COMPLETED_PAGE = 1
+
+// Items and actions share one width, a little narrower than the screen so they stay clear of its round edge
+private const val ROW_WIDTH_FRACTION = 0.9f
+private val rowModifier = Modifier.fillMaxWidth(ROW_WIDTH_FRACTION)
 
 /** The to-do lists (entities of the `todo` domain) of the server, to pick one to open. */
 @Composable
@@ -57,8 +67,7 @@ fun TodoListsView(
     listState: ScalingLazyListState = rememberScalingLazyListState(),
 ) {
     WearAppTheme {
-        ThemeLazyColumn(state = listState) {
-            item { ListHeader(id = commonR.string.todo_lists) }
+        ThemeLazyColumn(state = listState, curvedTitle = stringResource(commonR.string.todo_lists)) {
             if (lists.isEmpty()) {
                 item {
                     when (status) {
@@ -67,7 +76,7 @@ fun TodoListsView(
                             textAlign = TextAlign.Center,
                         )
                         TodoListViewModel.ListsStatus.Error -> Button(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = rowModifier,
                             label = { Text(stringResource(commonR.string.todo_lists_load_failed)) },
                             secondaryLabel = { Text(stringResource(commonR.string.refresh)) },
                             onClick = onRetry,
@@ -82,7 +91,7 @@ fun TodoListsView(
             } else {
                 items(lists, key = { it.entityId }) { list ->
                     Button(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = rowModifier,
                         label = { Text(list.name) },
                         onClick = { onSelectList(list.entityId) },
                         colors = getFilledTonalButtonColors(),
@@ -94,51 +103,87 @@ fun TodoListsView(
 }
 
 /**
- * The items of one to-do list: tap to complete or reopen, swipe to remove, and a button after them to add an item
- * with the keyboard or voice input of the watch. The completed items are collapsed until [initiallyShowCompleted]
- * or a tap on their header, where they can also be cleared.
+ * The items of one to-do list on two pages, with dots to tell there is a second one. The first page has the open
+ * items and a button after them to add an item with the keyboard or voice input of the watch. The second page, shown
+ * once an item is completed, has the completed items and a button to clear them. A tap completes or reopens an item,
+ * a long press asks to remove it, so a slip of the finger does not remove anything. The pages start at
+ * [initialPage].
  */
 @Composable
 fun TodoListView(
-    listName: String,
     state: TodoListViewModel.UiState,
     onSetCompleted: (TodoItem, Boolean) -> Unit,
     onAddItem: (String) -> Unit,
     onRemoveItem: (TodoItem) -> Unit,
     onClearCompleted: () -> Unit,
     onRetry: () -> Unit,
-    initiallyShowCompleted: Boolean = false,
+    initialPage: Int = OPEN_PAGE,
     listState: ScalingLazyListState = rememberScalingLazyListState(),
 ) {
-    var showCompleted by rememberSaveable { mutableStateOf(initiallyShowCompleted) }
     val (open, completed) = state.items.partition { it.status != TodoItem.COMPLETED_STATUS }
+    val pagerState = rememberPagerState(initialPage = initialPage) { if (completed.isEmpty()) 1 else 2 }
+    var itemToRemove by remember { mutableStateOf<TodoItem?>(null) }
+    val askToRemove: (TodoItem) -> Unit = { itemToRemove = it }
 
     WearAppTheme {
-        ThemeLazyColumn(state = listState) {
-            item { ListHeader(listName) }
-            statusItems(state, onRetry)
-            items(open, key = { "open.${it.uid ?: it.summary}" }) { item ->
-                TodoItemRow(item, checked = false, onSetCompleted = onSetCompleted, onRemove = onRemoveItem)
-            }
-            item { AddItemButton(onAddItem = onAddItem) }
-            if (completed.isNotEmpty()) {
-                item { CompletedHeader(completed.size, showCompleted) { showCompleted = !showCompleted } }
-                if (showCompleted) {
-                    item {
-                        Button(
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text(stringResource(commonR.string.todo_list_clear_completed)) },
-                            onClick = onClearCompleted,
-                            colors = getFilledTonalButtonColors(),
-                        )
+        Box(modifier = Modifier.fillMaxSize()) {
+            HorizontalPager(state = pagerState) { page ->
+                if (page == OPEN_PAGE) {
+                    ThemeLazyColumn(state = listState) {
+                        statusItems(state, onRetry)
+                        items(open, key = { "open.${it.uid ?: it.summary}" }) { item ->
+                            TodoItemRow(item, checked = false, onSetCompleted, onLongClick = askToRemove)
+                        }
+                        item { AddItemButton(onAddItem = onAddItem) }
                     }
-                    items(completed, key = { "done.${it.uid ?: it.summary}" }) { item ->
-                        TodoItemRow(item, checked = true, onSetCompleted = onSetCompleted, onRemove = onRemoveItem)
-                    }
+                } else {
+                    CompletedPage(completed, onSetCompleted, onClearCompleted, onLongClick = askToRemove)
                 }
             }
+            if (pagerState.pageCount > 1) {
+                HorizontalPageIndicator(pagerState = pagerState, modifier = Modifier.align(Alignment.BottomCenter))
+            }
         }
+        RemoveItemDialog(
+            item = itemToRemove,
+            onConfirm = {
+                itemToRemove?.let(onRemoveItem)
+                itemToRemove = null
+            },
+            onDismiss = { itemToRemove = null },
+        )
     }
+}
+
+/** The completed items, with a button after them to clear them. */
+@Composable
+private fun CompletedPage(
+    completed: List<TodoItem>,
+    onSetCompleted: (TodoItem, Boolean) -> Unit,
+    onClearCompleted: () -> Unit,
+    onLongClick: (TodoItem) -> Unit,
+) {
+    ThemeLazyColumn {
+        items(completed, key = { "done.${it.uid ?: it.summary}" }) { item ->
+            TodoItemRow(item, checked = true, onSetCompleted, onLongClick)
+        }
+        item { ClearCompletedButton(onClearCompleted) }
+    }
+}
+
+/** Asks whether to remove [item], it shows while there is one. */
+@Composable
+private fun RemoveItemDialog(item: TodoItem?, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    // The dialog keeps its text while it fades out after the item was cleared
+    var shownItem by remember { mutableStateOf(item) }
+    if (item != null) shownItem = item
+    AlertDialog(
+        visible = item != null,
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(commonR.string.todo_list_remove_item_confirm, shownItem?.summary.orEmpty())) },
+        confirmButton = { AlertDialogDefaults.ConfirmButton(onClick = onConfirm) },
+        dismissButton = { AlertDialogDefaults.DismissButton(onClick = onDismiss) },
+    )
 }
 
 /** What the user should know about the list: a change the server refused, or a list that did not load. */
@@ -158,7 +203,7 @@ private fun ScalingLazyListScope.refreshStatusItems(@StringRes status: Int, onRe
     item { Text(text = stringResource(status), textAlign = TextAlign.Center) }
     item {
         Button(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = rowModifier,
             label = { Text(stringResource(commonR.string.refresh)) },
             onClick = onRetry,
             colors = getFilledTonalButtonColors(),
@@ -177,8 +222,10 @@ private fun AddItemButton(onAddItem: (String) -> Unit) {
             }
         }
     }
+    // Filled in the primary color, the main action of the list stands apart from the items
     Button(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = rowModifier,
+        icon = { Icon(imageVector = Mdi.Plus.rememberImageVector(), contentDescription = null) },
         label = { Text(stringResource(commonR.string.todo_list_add_item)) },
         onClick = {
             val intent = RemoteInputIntentHelper.createActionRemoteInputIntent()
@@ -188,77 +235,59 @@ private fun AddItemButton(onAddItem: (String) -> Unit) {
             )
             launcher.launch(intent)
         },
-        colors = getFilledTonalButtonColors(),
     )
 }
 
-/** The toggle showing or hiding the completed items, with how many there are. */
+/** Filled in the primary color like the add button, the action of the completed page stands apart from the items. */
 @Composable
-private fun CompletedHeader(count: Int, expanded: Boolean, onClick: () -> Unit) {
-    ChildButton(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = onClick,
-        icon = {
-            Icon(
-                imageVector = (if (expanded) Mdi.ChevronUp else Mdi.ChevronDown).rememberImageVector(),
-                contentDescription = null,
-            )
-        },
-        label = { Text(stringResource(commonR.string.todo_list_completed, count)) },
+private fun ClearCompletedButton(onClearCompleted: () -> Unit) {
+    Button(
+        modifier = rowModifier,
+        icon = { Icon(imageVector = Mdi.DeleteSweep.rememberImageVector(), contentDescription = null) },
+        label = { Text(stringResource(commonR.string.todo_list_clear_completed)) },
+        onClick = onClearCompleted,
     )
 }
 
 /**
  * An item as a chip with a round checkbox in front of it, as on the to-do list tile: empty while it is open, ticked
- * and struck through once it is completed.
+ * and struck through once it is completed. A tap completes or reopens it, a long press calls [onLongClick].
  */
 @Composable
 private fun TodoItemRow(
     item: TodoItem,
     checked: Boolean,
     onSetCompleted: (TodoItem, Boolean) -> Unit,
-    onRemove: (TodoItem) -> Unit,
+    onLongClick: (TodoItem) -> Unit,
 ) {
-    val revealState = rememberRevealState()
-    SwipeToReveal(
-        primaryAction = {
-            PrimaryActionButton(
-                onClick = { onRemove(item) },
-                icon = { Image(imageVector = Mdi.Delete.rememberImageVector(), contentDescription = null) },
-                text = { Text(stringResource(commonR.string.todo_list_remove_item)) },
+    Button(
+        modifier = rowModifier,
+        onClick = { onSetCompleted(item, !checked) },
+        onLongClick = { onLongClick(item) },
+        onLongClickLabel = stringResource(commonR.string.todo_list_remove_item),
+        colors = getFilledTonalButtonColors(),
+        icon = {
+            Icon(
+                imageVector = (if (checked) Mdi.CheckboxMarkedCircle else Mdi.CheckboxBlankCircleOutline)
+                    .rememberImageVector(),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
             )
         },
-        onSwipePrimaryAction = { onRemove(item) },
-        revealState = revealState,
-    ) {
-        Button(
-            modifier = Modifier.fillMaxWidth(),
-            onClick = { onSetCompleted(item, !checked) },
-            colors = getFilledTonalButtonColors(),
-            icon = {
-                Icon(
-                    imageVector = (if (checked) Mdi.CheckboxMarkedCircle else Mdi.CheckboxBlankCircleOutline)
-                        .rememberImageVector(),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-            },
-            label = {
-                Text(
-                    text = item.summary.orEmpty(),
-                    maxLines = 3,
-                    textDecoration = if (checked) TextDecoration.LineThrough else null,
-                )
-            },
-        )
-    }
+        label = {
+            Text(
+                text = item.summary.orEmpty(),
+                maxLines = 3,
+                textDecoration = if (checked) TextDecoration.LineThrough else null,
+            )
+        },
+    )
 }
 
 @Preview(device = WearDevices.LARGE_ROUND)
 @Composable
 private fun PreviewTodoListView() {
     TodoListView(
-        listName = "Groceries",
         state = TodoListViewModel.UiState(
             entityId = "todo.groceries",
             items = listOf(

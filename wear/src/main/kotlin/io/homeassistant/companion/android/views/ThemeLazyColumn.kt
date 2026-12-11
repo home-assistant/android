@@ -18,6 +18,7 @@ import io.homeassistant.companion.android.home.views.TimeText
 @Composable
 fun ThemeLazyColumn(
     state: ScalingLazyListState = rememberScalingLazyListState(),
+    curvedTitle: String? = null,
     content: ScalingLazyListScope.() -> Unit,
 ) {
     Scaffold(
@@ -26,7 +27,7 @@ fun ThemeLazyColumn(
                 PositionIndicator(scalingLazyListState = state)
             }
         },
-        timeText = { TimeText(scalingLazyListState = state) },
+        timeText = { TimeText(scalingLazyListState = state, title = curvedTitle) },
     ) {
         ScalingLazyColumn(
             modifier = Modifier.fillMaxSize(),

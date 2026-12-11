@@ -2,25 +2,15 @@ package io.homeassistant.companion.android
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import com.android.tools.screenshot.PreviewTest
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
 import io.homeassistant.companion.android.home.TodoListViewModel
+import io.homeassistant.companion.android.home.views.COMPLETED_PAGE
 import io.homeassistant.companion.android.home.views.TodoListView
 import io.homeassistant.companion.android.home.views.TodoListsView
 
-// A round screen larger than a watch, so the whole scrolling list is rendered,
-// a real watch face only shows its first rows
-private const val ROUND_DEVICE = "spec:width=460dp,height=460dp,isRound=true,dpi=320"
-
-// The list starts at its title, near the top of the screen, instead of with its second row in the middle
-private const val TITLE_SCROLL_OFFSET_PX = 330
-
-@Composable
-private fun titleAtTop() = rememberScalingLazyListState(
-    initialCenterItemIndex = 0,
-    initialCenterItemScrollOffset = TITLE_SCROLL_OFFSET_PX,
-)
+// A large round watch of 466 by 466 pixels at 320 dpi, so the screenshots show what such a watch shows
+private const val ROUND_DEVICE = "spec:width=233dp,height=233dp,isRound=true,dpi=320"
 
 class TodoListViewPreviewsTest {
 
@@ -36,7 +26,6 @@ class TodoListViewPreviewsTest {
             status = TodoListViewModel.ListsStatus.Loaded,
             onSelectList = {},
             onRetry = {},
-            listState = titleAtTop(),
         )
     }
 
@@ -49,7 +38,6 @@ class TodoListViewPreviewsTest {
             status = TodoListViewModel.ListsStatus.Error,
             onSelectList = {},
             onRetry = {},
-            listState = titleAtTop(),
         )
     }
 
@@ -58,7 +46,6 @@ class TodoListViewPreviewsTest {
     @Composable
     private fun PreviewTodoListWithCompletedItems() {
         TodoListView(
-            listName = "Groceries",
             state = TodoListViewModel.UiState(
                 entityId = groceries.entityId,
                 items = listOf(
@@ -72,21 +59,20 @@ class TodoListViewPreviewsTest {
             onRemoveItem = {},
             onClearCompleted = {},
             onRetry = {},
-            listState = titleAtTop(),
         )
     }
 
     @PreviewTest
     @Preview(device = ROUND_DEVICE, showBackground = true, backgroundColor = 0xFF000000)
     @Composable
-    private fun PreviewTodoListCompletedExpanded() {
+    private fun PreviewTodoListCompletedPage() {
         TodoListView(
-            listName = "Groceries",
             state = TodoListViewModel.UiState(
                 entityId = groceries.entityId,
                 items = listOf(
                     TodoItem(uid = "1", summary = "Milk", status = TodoItem.NEEDS_ACTION_STATUS),
                     TodoItem(uid = "3", summary = "Eggs", status = TodoItem.COMPLETED_STATUS),
+                    TodoItem(uid = "4", summary = "Butter", status = TodoItem.COMPLETED_STATUS),
                 ),
             ),
             onSetCompleted = { _, _ -> },
@@ -94,8 +80,7 @@ class TodoListViewPreviewsTest {
             onRemoveItem = {},
             onClearCompleted = {},
             onRetry = {},
-            initiallyShowCompleted = true,
-            listState = titleAtTop(),
+            initialPage = COMPLETED_PAGE,
         )
     }
 
@@ -104,14 +89,12 @@ class TodoListViewPreviewsTest {
     @Composable
     private fun PreviewTodoListEmpty() {
         TodoListView(
-            listName = "Groceries",
             state = TodoListViewModel.UiState(entityId = groceries.entityId),
             onSetCompleted = { _, _ -> },
             onAddItem = {},
             onRemoveItem = {},
             onClearCompleted = {},
             onRetry = {},
-            listState = titleAtTop(),
         )
     }
 
@@ -120,14 +103,12 @@ class TodoListViewPreviewsTest {
     @Composable
     private fun PreviewTodoListLoadError() {
         TodoListView(
-            listName = "Groceries",
             state = TodoListViewModel.UiState(entityId = groceries.entityId, hasLoadError = true),
             onSetCompleted = { _, _ -> },
             onAddItem = {},
             onRemoveItem = {},
             onClearCompleted = {},
             onRetry = {},
-            listState = titleAtTop(),
         )
     }
 }
