@@ -1,6 +1,7 @@
 package io.homeassistant.companion.android.assist.service
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.test.core.app.ApplicationProvider
 import dagger.hilt.android.testing.HiltTestApplication
@@ -12,6 +13,7 @@ import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.verify
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -44,6 +46,24 @@ class AssistVoiceInteractionSessionTest {
 
         // finish() is posted to the handler to avoid BadTokenException
         verify(exactly = 0) { session.finish() }
+        ShadowLooper.idleMainLooper()
+        verify(exactly = 1) { session.finish() }
+    }
+
+    // startAssistantActivity only exists from API 26 (minSdk is 24), so below that we use Context.startActivity
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.N])
+    fun `Given session below API 26 when onShow then start AssistActivity through Context and finish session`() {
+        val session = spyk(AssistVoiceInteractionSession(context))
+        every { session.finish() } just runs
+
+        session.onShow(Bundle(), 0)
+
+        val startedIntent = Shadows.shadowOf(context).nextStartedActivity
+        assertNotNull(startedIntent)
+        assertEquals(AssistActivity::class.java.name, startedIntent.component?.className)
+        assertTrue(startedIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+
         ShadowLooper.idleMainLooper()
         verify(exactly = 1) { session.finish() }
     }

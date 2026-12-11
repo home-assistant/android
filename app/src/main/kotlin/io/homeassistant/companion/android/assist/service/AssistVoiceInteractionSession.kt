@@ -2,11 +2,13 @@ package io.homeassistant.companion.android.assist.service
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.service.voice.VoiceInteractionSession
 import io.homeassistant.companion.android.assist.AssistActivity
+import io.homeassistant.companion.android.common.util.SdkVersion
 import timber.log.Timber
 
 /**
@@ -36,9 +38,7 @@ class AssistVoiceInteractionSession(context: Context) : VoiceInteractionSession(
             wakeWordPhrase = wakeWord,
             fromSystemAssistant = true,
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        // Context.startActivity is a background activity launch from the assistant service process
-        // and is blocked on Android 17. startAssistantActivity is the API meant for this and is exempt.
-        startAssistantActivity(intent)
+        launchAssistActivity(intent)
 
         // Finish this session since the activity will handle everything
 
@@ -46,6 +46,21 @@ class AssistVoiceInteractionSession(context: Context) : VoiceInteractionSession(
         // Calling finish() synchronously inside onShow() invalidates the window token
         // before doShow() can display the session window, causing BadTokenException.
         Handler(Looper.getMainLooper()).post { finish() }
+    }
+
+    /**
+     * Launches [intent] from the assistant session.
+     *
+     * [startAssistantActivity] (API 26+) is the API meant for this and, unlike [Context.startActivity],
+     * is not treated as a blocked background activity launch from the assistant service process on
+     * Android 17. It doesn't exist below API 26, so we fall back to [Context.startActivity] there.
+     */
+    private fun launchAssistActivity(intent: Intent) {
+        if (SdkVersion.isAtLeast(Build.VERSION_CODES.O)) {
+            startAssistantActivity(intent)
+        } else {
+            context.startActivity(intent)
+        }
     }
 
     override fun onHandleAssist(state: AssistState) {
