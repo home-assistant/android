@@ -152,9 +152,25 @@ class CameraWidgetConfigureViewModelTest {
         val viewModel = createViewModel(preselectedEntityId = "camera.deleted")
         advanceUntilIdle()
 
+        assertFalse(viewModel.state.value.isActionEnabled)
         assertFalse(viewModel.updateWidgetConfiguration(widgetContext))
 
         coVerify(exactly = 0) { dao.add(any()) }
+    }
+
+    @Test
+    fun `Given a preselected entity while entities are loading or failed then action is disabled`() = runTest {
+        every { entitiesForDisplayManager.snapshotInContext(any(), any()) } returns flowOf(EntityDisplayState.Loading)
+        val loadingViewModel = createViewModel(preselectedEntityId = cameraEntity.entityId)
+        advanceUntilIdle()
+
+        assertFalse(loadingViewModel.state.value.isActionEnabled)
+
+        every { entitiesForDisplayManager.snapshotInContext(any(), any()) } returns flowOf(EntityDisplayState.Error)
+        val errorViewModel = createViewModel(preselectedEntityId = cameraEntity.entityId)
+        advanceUntilIdle()
+
+        assertFalse(errorViewModel.state.value.isActionEnabled)
     }
 
     @Test

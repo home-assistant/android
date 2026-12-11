@@ -24,7 +24,7 @@ internal data class CameraWidgetConfigureState(
 
     val showConfiguration = selectedEntityId != null
 
-    override val isActionEnabled = selectedEntityId != null
+    override val isActionEnabled = selectedEntity != null
 
     override fun withServersDropdownItems(items: List<HADropdownItem<Int>>) = copy(serversDropdownItems = items)
 
