@@ -36,7 +36,9 @@ class AssistVoiceInteractionSession(context: Context) : VoiceInteractionSession(
             wakeWordPhrase = wakeWord,
             fromSystemAssistant = true,
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
+        // Context.startActivity is a background activity launch from the assistant service process
+        // and is blocked on Android 17. startAssistantActivity is the API meant for this and is exempt.
+        startAssistantActivity(intent)
 
         // Finish this session since the activity will handle everything
 
