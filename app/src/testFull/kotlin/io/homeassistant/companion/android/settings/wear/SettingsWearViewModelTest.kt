@@ -15,6 +15,7 @@ import io.homeassistant.companion.android.common.util.WearDataMessages
 import io.homeassistant.companion.android.common.util.kotlinJsonMapper
 import io.homeassistant.companion.android.fakes.FakeCapabilityClient
 import io.homeassistant.companion.android.fakes.FakeNodeClient
+import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -23,6 +24,7 @@ import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -34,6 +36,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.RegisterExtension
 
 private const val CAPABILITY_WEAR_APP = "verify_wear_app"
 
@@ -152,6 +155,10 @@ class SettingsWearViewModelTest {
 
     @Nested
     inner class ConfigFromWearTest {
+        @JvmField
+        @RegisterExtension
+        val mainDispatcherExtension = MainDispatcherJUnit5Extension()
+
         // The only value of the config that is a valid secret, so the secret can't come from another key
         private val secret = "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0"
         private val registeredServer = slot<WearServer>()
@@ -199,19 +206,21 @@ class SettingsWearViewModelTest {
         }
 
         @Test
-        fun `Given a secret in the config of the watch when rendering its templates then the secret is used`() {
+        fun `Given a secret in the config of the watch when rendering its templates then the secret is used`() = runTest {
             receiveConfig { putString(WearDataMessages.CONFIG_SERVER_SECRET, secret) }
+            advanceUntilIdle()
 
-            coVerify(timeout = 5_000) { settingsWearRepository.renderTemplate(any(), "{{ 1 }}") }
+            coVerify { settingsWearRepository.renderTemplate(any(), "{{ 1 }}") }
             assertNotNull(registeredServer.captured.secret)
             assertSame(registeredServer.captured.secret, renderedServer.captured.secret)
         }
 
         @Test
-        fun `Given no secret in the config of an older watch app when rendering its templates then no secret is used`() {
+        fun `Given no secret in the config of an older watch app when rendering its templates then no secret is used`() = runTest {
             receiveConfig {}
+            advanceUntilIdle()
 
-            coVerify(timeout = 5_000) { settingsWearRepository.renderTemplate(any(), "{{ 1 }}") }
+            coVerify { settingsWearRepository.renderTemplate(any(), "{{ 1 }}") }
             assertNull(registeredServer.captured.secret)
             assertNull(renderedServer.captured.secret)
         }
