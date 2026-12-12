@@ -24,6 +24,8 @@ import io.homeassistant.companion.android.frontend.navigation.FrontendRoute
 import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.onboarding.OnboardingRoute
 import io.homeassistant.companion.android.onboarding.WearOnboardingRoute
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -60,6 +62,29 @@ internal sealed interface LaunchUiState {
      * Wear OS onboarding was requested but is not supported in the minimal flavor.
      */
     data object WearUnsupported : LaunchUiState
+}
+
+/**
+ * Whether the app content must be covered while app lock is on.
+ *
+ * Distinguishes being covered from being prompted: when the app becomes visible again the lock
+ * state is not known yet, so the content is covered without asking the user to authenticate until
+ * the check resolves. This keeps the content out of reach during that moment instead of leaving it
+ * live until the asynchronous check returns.
+ */
+internal sealed interface AppLockUiState {
+
+    /** The content is visible and interactive. */
+    data object Unlocked : AppLockUiState
+
+    /** The lock state is not known yet, at launch or when coming back: cover the content, but do not prompt. */
+    data object Checking : AppLockUiState
+
+    /** The content is locked: cover it and ask the user to authenticate. */
+    data object Locked : AppLockUiState
+
+    /** Whether the lock overlay must cover the content. */
+    val isCovered: Boolean get() = this != Unlocked
 }
 
 /**
@@ -132,8 +157,11 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     ) { preference, requested -> preference || requested }
         .stateIn(viewModelScope, SharingStarted.Eagerly, initialValue = false)
 
-    private val _isAppLocked = MutableStateFlow(false)
-    val isAppLocked: StateFlow<Boolean> = _isAppLocked.asStateFlow()
+    /** The running lock check, replaced by each refresh so the late result of an older one is never applied. */
+    private var lockCheck: Job? = null
+
+    private val _appLockState = MutableStateFlow<AppLockUiState>(AppLockUiState.Checking)
+    val appLockState: StateFlow<AppLockUiState> = _appLockState.asStateFlow()
 
     /**
      * Emits whether app lock is turned on for the active server, so the app content must stay out of
@@ -167,11 +195,17 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     fun shouldShowSplashScreen(): Boolean = _uiState.value is LaunchUiState.Loading
 
     /**
-     * Refresh the [isAppLocked] state.
+     * Refresh the [appLockState], called when the app becomes visible.
      */
     fun refreshAppLockState() {
-        viewModelScope.launch {
-            _isAppLocked.value = appLockStateManager.isAppLocked()
+        if (isAppLockEnabled.value && _appLockState.value is AppLockUiState.Unlocked) {
+            _appLockState.value = AppLockUiState.Checking
+        }
+        lockCheck?.cancel()
+        lockCheck = viewModelScope.launch {
+            val locked = appLockStateManager.isAppLocked()
+            ensureActive()
+            _appLockState.value = if (locked) AppLockUiState.Locked else AppLockUiState.Unlocked
         }
     }
 
@@ -191,7 +225,7 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     fun onAuthenticated() {
         viewModelScope.launch {
             appLockStateManager.setAppActive(active = true)
-            _isAppLocked.value = false
+            _appLockState.value = AppLockUiState.Unlocked
         }
     }
 
