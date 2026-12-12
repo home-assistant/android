@@ -58,6 +58,7 @@ import io.homeassistant.companion.android.di.qualifiers.NamedIntegrationStorage
 import io.homeassistant.companion.android.di.qualifiers.NamedManufacturer
 import io.homeassistant.companion.android.di.qualifiers.NamedModel
 import io.homeassistant.companion.android.di.qualifiers.NamedOsVersion
+import java.io.IOException
 import java.net.HttpURLConnection.HTTP_GONE
 import java.net.HttpURLConnection.HTTP_NOT_FOUND
 import java.net.HttpURLConnection.HTTP_OK
@@ -741,7 +742,10 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
 
         val secret = webhookSecret()
         val responses = tryOnUrls("update_sensor_states") { url ->
-            integrationService.updateSensors(url, integrationRequest, secret)
+            integrationService.updateSensors(url, integrationRequest, secret).also {
+                // Home Assistant answers for each sensor, so an empty reply didn't come from it
+                if (it.isEmpty() && sensors.isNotEmpty()) throw IOException("No result for the sensors")
+            }
         }
         return responses.values.none { it.success == false }
     }

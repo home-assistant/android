@@ -9,10 +9,12 @@ import io.homeassistant.companion.android.common.data.integration.EntityChange
 import io.homeassistant.companion.android.common.data.integration.EntityFilter
 import io.homeassistant.companion.android.common.data.integration.IntegrationException
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
+import io.homeassistant.companion.android.common.data.integration.SensorRegistration
 import io.homeassistant.companion.android.common.data.integration.impl.IntegrationRepositoryImpl.Companion.PREF_ASK_NOTIFICATION_PERMISSION
 import io.homeassistant.companion.android.common.data.integration.impl.entities.EntityResponse
 import io.homeassistant.companion.android.common.data.integration.impl.entities.RegisterDeviceRequest
 import io.homeassistant.companion.android.common.data.integration.impl.entities.RegisterDeviceResponse
+import io.homeassistant.companion.android.common.data.integration.impl.entities.UpdateSensorResponse
 import io.homeassistant.companion.android.common.data.servers.ServerConnectionStateProvider
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.servers.ServerUpdater
@@ -687,6 +689,30 @@ class IntegrationRepositoryImplTest {
             repository.fireEvent("event", emptyMap())
 
             assertNull(secrets.single())
+        }
+
+        @Test
+        fun `Given an empty reply to a sensor update when updating sensors then the next url is used`() = runTest {
+            val cloudhookUrl = "https://hooks.nabu.casa/cloudhook".toHttpUrl()
+            val externalUrl = "http://homeassistant:8123/api/webhook/id".toHttpUrl()
+            coEvery { connectionStateProvider.getApiUrls() } returns listOf(cloudhookUrl, externalUrl)
+            // Home Assistant answers for each sensor, so only the relay could have sent this
+            coEvery { integrationService.updateSensors(cloudhookUrl, any(), any()) } returns emptyMap()
+            coEvery { integrationService.updateSensors(externalUrl, any(), any()) } returns
+                kotlinJsonMapper.decodeFromString<Map<String, UpdateSensorResponse>>("""{"battery_level": {"success": true}}""")
+            val sensor = SensorRegistration<Any>(
+                uniqueId = "battery_level",
+                serverId = serverID,
+                state = 42,
+                type = "sensor",
+                icon = "mdi:battery",
+                attributes = emptyMap(),
+                name = "Battery level",
+                disabled = false,
+            )
+
+            assertTrue(repository.updateSensors(listOf(sensor)))
+            coVerify { integrationService.updateSensors(externalUrl, any(), any()) }
         }
     }
 
