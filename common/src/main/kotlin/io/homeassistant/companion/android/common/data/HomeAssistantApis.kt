@@ -59,6 +59,23 @@ class HomeAssistantApis @Inject constructor(
         }
     }
 
+    /**
+     * Uses the same certificate validation and cookies as the API client. The caller must verify
+     * each redirect before making another request with credentials.
+     */
+    suspend fun getDownloadClient(): OkHttpClient {
+        val builder = getOkHttpClient().newBuilder()
+            .callTimeout(0, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+        // BODY logging buffers the whole response and can expose credentials or file contents.
+        builder.interceptors().removeAll { it is HttpLoggingInterceptor }
+        // API calls may have opened a connection before the user selected their client certificate.
+        // Use a fresh socket factory and TLS session cache so the download presents the current identity.
+        tlsHelper.setupOkHttpClientSSLSocketFactory(builder)
+        return builder.build()
+    }
+
     suspend fun getRetrofit(): Retrofit {
         return retrofit ?: retrofitMutex.withLock {
             retrofit ?: Retrofit

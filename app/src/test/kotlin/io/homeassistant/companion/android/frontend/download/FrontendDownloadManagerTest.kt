@@ -4,6 +4,7 @@ import android.app.DownloadManager
 import android.net.Uri
 import android.webkit.URLUtil
 import io.homeassistant.companion.android.common.R as commonR
+import io.homeassistant.companion.android.database.server.ServerConnectionInfo
 import io.homeassistant.companion.android.frontend.EvaluateJavascriptUsage
 import io.homeassistant.companion.android.frontend.externalbus.FrontendExternalBusRepository
 import io.homeassistant.companion.android.frontend.session.ServerSessionManager
@@ -17,8 +18,10 @@ import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.verify
 import java.net.URL
+import java.security.KeyStoreException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -30,6 +33,7 @@ class FrontendDownloadManagerTest {
     private val systemDownloadManager: DownloadManager = mockk(relaxed = true)
     private val dataUriDownloadManager: DataUriDownloadManager = mockk(relaxed = true)
     private val sessionManager: ServerSessionManager = mockk(relaxed = true)
+    private val certificateDownloadManager: ClientCertificateDownloadManager = mockk(relaxed = true)
     private val externalBusRepository: FrontendExternalBusRepository = mockk(relaxed = true)
 
     private lateinit var manager: FrontendDownloadManager
@@ -57,6 +61,7 @@ class FrontendDownloadManagerTest {
             systemDownloadManager = systemDownloadManager,
             dataUriDownloadManager = dataUriDownloadManager,
             sessionManager = sessionManager,
+            certificateDownloadManager = certificateDownloadManager,
             externalBusRepository = externalBusRepository,
         )
     }
@@ -116,6 +121,69 @@ class FrontendDownloadManagerTest {
     inner class HttpDownload {
 
         @Test
+        fun `Given a client certificate when downloading from the active HTTPS server then uses the app client`() = runTest {
+            val url = "https://example.com/backup.tar"
+            coEvery { sessionManager.canSafelySendCredentials(2, url) } returns true
+            coEvery { sessionManager.getAuthorizationHeader(2) } returns "Bearer token2"
+            coEvery { certificateDownloadManager.hasClientCertificate() } returns true
+            coEvery { certificateDownloadManager.download(url.toHttpUrl(), "", "application/x-tar", "Bearer token2") } returns
+                DownloadResult.Forwarded
+
+            assertEquals(DownloadResult.Forwarded, manager.downloadFile(url, "", "application/x-tar", 2))
+
+            coVerify(exactly = 1) { certificateDownloadManager.download(url.toHttpUrl(), "", "application/x-tar", "Bearer token2") }
+            coVerify(exactly = 0) { systemDownloadManager.enqueue(any()) }
+        }
+
+        @Test
+        fun `Given two servers when switching then only the matching server authorizes a download`() = runTest {
+            val servers = mapOf(
+                1 to ServerConnectionInfo(externalUrl = "https://ha.example"),
+                2 to ServerConnectionInfo(externalUrl = "https://ha.example:8443"),
+            )
+            val url = "https://ha.example:8443/file"
+            coEvery { sessionManager.canSafelySendCredentials(any(), any()) } answers {
+                servers.getValue(firstArg<Int>()).isKnownUrl(secondArg())
+            }
+            coEvery { sessionManager.getAuthorizationHeader(2) } returns "Bearer second"
+            coEvery { certificateDownloadManager.hasClientCertificate() } returns true
+            coEvery { certificateDownloadManager.download(url.toHttpUrl(), "", "", "Bearer second") } returns DownloadResult.Forwarded
+
+            assertEquals(DownloadResult.Forwarded, manager.downloadFile(url, "", "", 1))
+            coVerify(exactly = 0) { certificateDownloadManager.download(any(), any(), any(), any()) }
+            coVerify(exactly = 0) { sessionManager.getAuthorizationHeader(any()) }
+
+            assertEquals(DownloadResult.Forwarded, manager.downloadFile(url, "", "", 2))
+            coVerify(exactly = 1) { certificateDownloadManager.download(url.toHttpUrl(), "", "", "Bearer second") }
+            coVerify(exactly = 1) { systemDownloadManager.enqueue(any()) }
+        }
+
+        @Test
+        fun `Given a failed certificate lookup when downloading then fails without forwarding credentials`() = runTest {
+            val url = "https://ha.example/file"
+            coEvery { sessionManager.canSafelySendCredentials(1, url) } returns true
+            coEvery { certificateDownloadManager.hasClientCertificate() } throws KeyStoreException()
+
+            assertEquals(DownloadResult.Error(commonR.string.downloads_failed), manager.downloadFile(url, "", "", 1))
+
+            coVerify(exactly = 0) { sessionManager.getAuthorizationHeader(any()) }
+            coVerify(exactly = 0) { systemDownloadManager.enqueue(any()) }
+            coVerify(exactly = 0) { certificateDownloadManager.download(any(), any(), any(), any()) }
+        }
+
+        @Test
+        fun `Given a certificate when using plain HTTP then preserves the system download`() = runTest {
+            val url = "http://example.com/backup.tar"
+            coEvery { sessionManager.canSafelySendCredentials(2, url) } returns true
+            coEvery { certificateDownloadManager.hasClientCertificate() } returns true
+
+            assertEquals(DownloadResult.Forwarded, manager.downloadFile(url, "", "application/x-tar", 2))
+
+            coVerify(exactly = 1) { systemDownloadManager.enqueue(any()) }
+            coVerify(exactly = 0) { certificateDownloadManager.download(any(), any(), any(), any()) }
+        }
+
+        @Test
         fun `Given https URL with safe credentials when downloadFile called then enqueues download with auth and returns Forwarded`() = runTest {
             coEvery { sessionManager.canSafelySendCredentials(serverId = 1, url = "https://example.com/file.pdf") } returns true
             coEvery { sessionManager.getAuthorizationHeader(serverId = 1) } returns "Bearer token123"
@@ -156,6 +224,7 @@ class FrontendDownloadManagerTest {
                 systemDownloadManager = null,
                 dataUriDownloadManager = dataUriDownloadManager,
                 sessionManager = sessionManager,
+                certificateDownloadManager = certificateDownloadManager,
                 externalBusRepository = externalBusRepository,
             )
 

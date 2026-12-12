@@ -18,6 +18,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import timber.log.Timber
 
 /**
@@ -26,7 +27,8 @@ import timber.log.Timber
  * Handles four URI schemes:
  * - `blob:` — Injects JavaScript that reads the blob and sends it back as a data URI
  *   via the external bus (arriving as a [io.homeassistant.companion.android.frontend.externalbus.incoming.HandleBlobMessage])
- * - `http/https:` — Delegates to the system [DownloadManager] with auth headers and cookies
+ * - `http/https:` — Uses the app HTTP client for a configured HTTPS server when a client certificate
+ *   is available. Other downloads use the system [DownloadManager].
  * - `data:` — Saves the inline data URI to the Downloads directory via [DataUriDownloadManager]
  * - Other — Returns [DownloadResult.OpenWithSystem] for the ViewModel to handle
  *
@@ -34,10 +36,11 @@ import timber.log.Timber
  * when blob data arrives through the external bus.
  */
 @ViewModelScoped
-class FrontendDownloadManager @Inject constructor(
+class FrontendDownloadManager @Inject internal constructor(
     private val systemDownloadManager: DownloadManager?,
     private val dataUriDownloadManager: DataUriDownloadManager,
     private val sessionManager: ServerSessionManager,
+    private val certificateDownloadManager: ClientCertificateDownloadManager,
     private val externalBusRepository: FrontendExternalBusRepository,
 ) {
 
@@ -57,7 +60,7 @@ class FrontendDownloadManager @Inject constructor(
         val uri = url.toUri()
         return when (uri.scheme?.lowercase()) {
             "blob" -> triggerBlobDownload(url = url, contentDisposition = contentDisposition, mimetype = mimetype)
-            "http", "https" -> downloadViaDownloadManager(
+            "http", "https" -> downloadHttpFile(
                 url = url,
                 contentDisposition = contentDisposition,
                 mimetype = mimetype,
@@ -93,6 +96,35 @@ class FrontendDownloadManager @Inject constructor(
         return DownloadResult.Forwarded
     }
 
+    private suspend fun downloadHttpFile(
+        url: String,
+        contentDisposition: String,
+        mimetype: String,
+        serverId: Int,
+    ): DownloadResult {
+        val target = try {
+            url.toHttpUrlOrNull()
+                ?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() }
+                ?.takeIf { sessionManager.canSafelySendCredentials(serverId, url) }
+                ?.takeIf { certificateDownloadManager.hasClientCertificate() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w("Unable to check download certificate (${e.javaClass.simpleName})")
+            return DownloadResult.Error(commonR.string.downloads_failed)
+        }
+        return if (target == null) {
+            downloadViaDownloadManager(url, contentDisposition, mimetype, serverId)
+        } else {
+            certificateDownloadManager.download(
+                url = target,
+                contentDisposition = contentDisposition,
+                mimetype = mimetype,
+                authorization = getDownloadAuthorization(serverId),
+            )
+        }
+    }
+
     private suspend fun downloadViaDownloadManager(
         url: String,
         contentDisposition: String,
@@ -113,16 +145,8 @@ class FrontendDownloadManager @Inject constructor(
                     URLUtil.guessFileName(url, contentDisposition, mimetype),
                 )
 
-            try {
-                if (sessionManager.canSafelySendCredentials(serverId = serverId, url = url)) {
-                    sessionManager.getAuthorizationHeader(serverId)?.let { authHeader ->
-                        request.addRequestHeader("Authorization", authHeader)
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Timber.e(e, "Unable to prepare request")
+            if (sessionManager.canSafelySendCredentials(serverId = serverId, url = url)) {
+                getDownloadAuthorization(serverId)?.let { request.addRequestHeader("Authorization", it) }
             }
 
             try {
@@ -139,6 +163,16 @@ class FrontendDownloadManager @Inject constructor(
             systemDownloadManager.enqueue(request)
         }
         return DownloadResult.Forwarded
+    }
+
+    private suspend fun getDownloadAuthorization(serverId: Int): String? = try {
+        sessionManager.getAuthorizationHeader(serverId)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // The URL may already be signed or the WebView may have an authentication cookie.
+        Timber.w("Unable to prepare download authorization (${e.javaClass.simpleName})")
+        null
     }
 
     /**
