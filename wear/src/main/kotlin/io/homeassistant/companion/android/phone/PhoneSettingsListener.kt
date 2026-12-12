@@ -114,6 +114,10 @@ class PhoneSettingsListener :
                     WearDataMessages.CONFIG_SERVER_REFRESH_TOKEN,
                     serverManager.getServer()?.session?.refreshToken ?: "",
                 )
+                dataMap.putString(
+                    WearDataMessages.CONFIG_SERVER_SECRET,
+                    serverManager.getServer()?.connection?.secret.orEmpty(),
+                )
             }
             dataMap.putString(
                 WearDataMessages.CONFIG_SUPPORTED_DOMAINS,

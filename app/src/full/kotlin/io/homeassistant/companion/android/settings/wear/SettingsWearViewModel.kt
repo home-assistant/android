@@ -24,6 +24,7 @@ import io.homeassistant.companion.android.HomeAssistantApplication
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.integration.Entity
 import io.homeassistant.companion.android.common.data.integration.IntegrationException
+import io.homeassistant.companion.android.common.data.integration.impl.WebhookSecret
 import io.homeassistant.companion.android.common.data.prefs.impl.entities.TemplateTileConfig
 import io.homeassistant.companion.android.common.util.WearDataMessages
 import io.homeassistant.companion.android.common.util.kotlinJsonMapper
@@ -391,6 +392,8 @@ class SettingsWearViewModel @Inject constructor(
         val wearCloudUrl = data.getString(WearDataMessages.CONFIG_SERVER_CLOUD_URL, "").ifBlank { null }
         val wearCloudhookUrl = data.getString(WearDataMessages.CONFIG_SERVER_CLOUDHOOK_URL, "").ifBlank { null }
         val wearRefreshToken = data.getString(WearDataMessages.CONFIG_SERVER_REFRESH_TOKEN, "")
+        // Older Wear OS apps don't send it, their webhooks aren't encrypted
+        val wearSecret = data.getString(WearDataMessages.CONFIG_SERVER_SECRET, "").ifBlank { null }
 
         try {
             val wearServer = settingsWearRepository.registerRefreshToken(
@@ -400,6 +403,7 @@ class SettingsWearViewModel @Inject constructor(
                     cloudUrl = wearCloudUrl,
                     webhookId = wearWebhookId,
                     cloudhookUrl = wearCloudhookUrl,
+                    secret = wearSecret?.let(::WebhookSecret),
                     accessToken = null,
                 ),
                 wearRefreshToken,

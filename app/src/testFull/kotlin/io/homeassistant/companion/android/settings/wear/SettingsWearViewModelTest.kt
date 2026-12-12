@@ -1,19 +1,38 @@
 package io.homeassistant.companion.android.settings.wear
 
 import android.app.Application
+import android.net.Uri
 import app.cash.turbine.turbineScope
+import com.google.android.gms.wearable.DataEvent
+import com.google.android.gms.wearable.DataEventBuffer
+import com.google.android.gms.wearable.DataItem
+import com.google.android.gms.wearable.DataMap
+import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Node
 import io.homeassistant.companion.android.common.R as commonR
+import io.homeassistant.companion.android.common.data.prefs.impl.entities.TemplateTileConfig
+import io.homeassistant.companion.android.common.util.WearDataMessages
+import io.homeassistant.companion.android.common.util.kotlinJsonMapper
 import io.homeassistant.companion.android.fakes.FakeCapabilityClient
 import io.homeassistant.companion.android.fakes.FakeNodeClient
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.slot
+import io.mockk.unmockkStatic
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 
 private const val CAPABILITY_WEAR_APP = "verify_wear_app"
@@ -128,6 +147,73 @@ class SettingsWearViewModelTest {
 
             val newState = uiState.expectMostRecentItem()
             assertTrue(newState.installedOnDevices)
+        }
+    }
+
+    @Nested
+    inner class ConfigFromWearTest {
+        // The only value of the config that is a valid secret, so the secret can't come from another key
+        private val secret = "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0"
+        private val registeredServer = slot<WearServer>()
+        private val renderedServer = slot<WearServer>()
+
+        @BeforeEach
+        fun setUpWear() {
+            coEvery { settingsWearRepository.registerRefreshToken(capture(registeredServer), "refresh_token") } answers {
+                registeredServer.captured.copy(accessToken = "access_token")
+            }
+            coEvery { settingsWearRepository.getEntities(any()) } returns emptyList()
+            coEvery { settingsWearRepository.renderTemplate(capture(renderedServer), any()) } returns "rendered"
+            mockkStatic(DataMapItem::class)
+        }
+
+        @AfterEach
+        fun tearDownWear() {
+            unmockkStatic(DataMapItem::class)
+        }
+
+        private fun receiveConfig(configure: DataMap.() -> Unit) {
+            val data = DataMap().apply {
+                putBoolean(WearDataMessages.CONFIG_IS_AUTHENTICATED, true)
+                putInt(WearDataMessages.CONFIG_SERVER_ID, 1)
+                putString(WearDataMessages.CONFIG_SERVER_EXTERNAL_URL, "http://homeassistant.local:8123")
+                putString(WearDataMessages.CONFIG_SERVER_WEBHOOK_ID, "webhook_id")
+                putString(WearDataMessages.CONFIG_SERVER_REFRESH_TOKEN, "refresh_token")
+                putString(
+                    WearDataMessages.CONFIG_TEMPLATE_TILES,
+                    kotlinJsonMapper.encodeToString(mapOf(1 to TemplateTileConfig("{{ 1 }}", 0))),
+                )
+                configure()
+            }
+            val item = mockk<DataItem> {
+                every { uri } returns mockk<Uri> { every { path } returns "/config" }
+            }
+            every { DataMapItem.fromDataItem(item) } returns mockk { every { dataMap } returns data }
+            val event = mockk<DataEvent> {
+                every { type } returns DataEvent.TYPE_CHANGED
+                every { dataItem } returns item
+            }
+            viewModel.onDataChanged(
+                mockk<DataEventBuffer>(relaxed = true) { every { iterator() } returns mutableListOf(event).iterator() },
+            )
+        }
+
+        @Test
+        fun `Given a secret in the config of the watch when rendering its templates then the secret is used`() {
+            receiveConfig { putString(WearDataMessages.CONFIG_SERVER_SECRET, secret) }
+
+            coVerify(timeout = 5_000) { settingsWearRepository.renderTemplate(any(), "{{ 1 }}") }
+            assertNotNull(registeredServer.captured.secret)
+            assertSame(registeredServer.captured.secret, renderedServer.captured.secret)
+        }
+
+        @Test
+        fun `Given no secret in the config of an older watch app when rendering its templates then no secret is used`() {
+            receiveConfig {}
+
+            coVerify(timeout = 5_000) { settingsWearRepository.renderTemplate(any(), "{{ 1 }}") }
+            assertNull(registeredServer.captured.secret)
+            assertNull(renderedServer.captured.secret)
         }
     }
 }

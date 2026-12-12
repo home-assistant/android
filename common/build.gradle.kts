@@ -56,6 +56,8 @@ dependencies {
     implementation(platform(libs.okhttp.bom))
     implementation(libs.okhttp.android)
     implementation(libs.okhttp.logging.interceptor)
+    // XSalsa20 and Poly1305 for the encryption of webhooks (libsodium's crypto_secretbox)
+    implementation(libs.bouncycastle.bcprov)
     implementation(libs.android.beacon.library)
 
     implementation(libs.emojiJava) {
