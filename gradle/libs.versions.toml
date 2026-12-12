@@ -26,6 +26,7 @@ apacheCommonsText = "1.15.0"
 appcompat = "1.8.0"
 biometric = "1.4.0"
 blurView = "version-4.0.0"
+bouncycastle = "1.87"
 car-versions = "1.7.0"
 classgraph = "6.0.3"
 cmake = "4.1.2"
@@ -162,6 +163,7 @@ apache-commons-text = { module = "org.apache.commons:commons-text", version.ref 
 appcompat = { module = "androidx.appcompat:appcompat", version.ref = "appcompat" }
 biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
 blurView = { module = "com.github.Dimezis:BlurView", version.ref = "blurView" }
+bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
 car-core = { module = "androidx.car.app:app", version.ref = "car-versions" }
 car-automotive = { module = "androidx.car.app:app-automotive", version.ref = "car-versions" }
 car-projected = { module = "androidx.car.app:app-projected", version.ref = "car-versions" }

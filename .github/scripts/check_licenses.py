@@ -33,6 +33,9 @@ EXCEPTED_LIBRARIES = [
     # libwebrtc is BSD-3-Clause but the POM declares the non-SPDX name
     # "The 3-Clause BSD License" which aboutlibraries cannot map
     "io.github.webrtc-sdk:android-prefixed",
+    # Bouncy Castle is MIT (META-INF/LICENSE.md of the jar) but the POM declares the non-SPDX name
+    # "Bouncy Castle Licence" which aboutlibraries cannot map
+    "org.bouncycastle:bcprov-jdk18on",
 ]
 
 

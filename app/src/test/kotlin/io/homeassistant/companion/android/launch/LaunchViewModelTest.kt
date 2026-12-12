@@ -85,7 +85,7 @@ class LaunchViewModelTest {
         val activeServer = mockk<Server>(relaxed = true)
         val notActiveServer = mockk<Server>(relaxed = true)
 
-        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        every { workManager.enqueueUniqueWork(any<String>(), any(), any<OneTimeWorkRequest>()) } returns mockk()
 
         every { notActiveServer.id } returns 1
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns activeServer
@@ -106,7 +106,7 @@ class LaunchViewModelTest {
 
         // verify resync registration
         verify(exactly = 1) {
-            workManager.enqueue(any<OneTimeWorkRequest>())
+            workManager.enqueueUniqueWork(any<String>(), any(), any<OneTimeWorkRequest>())
         }
     }
 
@@ -146,7 +146,7 @@ class LaunchViewModelTest {
     fun `Given active server connected and registered, when network is CONNECTING then READY, then navigate to frontend and resync registrations`() = runTest {
         val server = mockk<Server>(relaxed = true)
 
-        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        every { workManager.enqueueUniqueWork(any<String>(), any(), any<OneTimeWorkRequest>()) } returns mockk()
 
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
         coEvery { serverManager.isRegistered() } returns true
@@ -170,7 +170,7 @@ class LaunchViewModelTest {
 
         // verify resync registration
         verify(exactly = 1) {
-            workManager.enqueue(any<OneTimeWorkRequest>())
+            workManager.enqueueUniqueWork(any<String>(), any(), any<OneTimeWorkRequest>())
         }
     }
 
@@ -377,7 +377,7 @@ class LaunchViewModelTest {
     fun `Given initial deep link is NavigateTo when creating viewModel, then navigate to frontend with the server id and path`() = runTest {
         val serverId = 42
         val server = mockk<Server>(relaxed = true)
-        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        every { workManager.enqueueUniqueWork(any<String>(), any(), any<OneTimeWorkRequest>()) } returns mockk()
 
         coEvery { serverManager.getServer(serverId) } returns server
         coEvery { serverManager.isRegistered() } returns true
@@ -423,7 +423,7 @@ class LaunchViewModelTest {
     fun `Given isAutomotive is true, when network is READY, then navigate to automotive route`() = runTest {
         val server = mockk<Server>(relaxed = true)
 
-        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        every { workManager.enqueueUniqueWork(any<String>(), any(), any<OneTimeWorkRequest>()) } returns mockk()
 
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
         coEvery { serverManager.isRegistered() } returns true
@@ -444,7 +444,7 @@ class LaunchViewModelTest {
     fun `Given isAutomotive is true but isFullFlavor is false, when network is READY, then navigate to frontend route`() = runTest {
         val server = mockk<Server>(relaxed = true)
 
-        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        every { workManager.enqueueUniqueWork(any<String>(), any(), any<OneTimeWorkRequest>()) } returns mockk()
 
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
         coEvery { serverManager.isRegistered() } returns true
@@ -465,7 +465,7 @@ class LaunchViewModelTest {
     fun `Given network is UNAVAILABLE then READY, when observing network, then navigate to frontend after recovery`() = runTest {
         val server = mockk<Server>(relaxed = true)
 
-        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        every { workManager.enqueueUniqueWork(any<String>(), any(), any<OneTimeWorkRequest>()) } returns mockk()
 
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
         coEvery { serverManager.isRegistered() } returns true
@@ -489,7 +489,7 @@ class LaunchViewModelTest {
         assertEquals(0, networkStateFlow.subscriptionCount.value)
 
         verify(exactly = 1) {
-            workManager.enqueue(any<OneTimeWorkRequest>())
+            workManager.enqueueUniqueWork(any<String>(), any(), any<OneTimeWorkRequest>())
         }
     }
 
@@ -549,7 +549,7 @@ class LaunchViewModelTest {
     fun `Given initial deep link is NavigateTo with null path, when server is connected, then navigate to frontend without path`() = runTest {
         val serverId = 5
         val server = mockk<Server>(relaxed = true)
-        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        every { workManager.enqueueUniqueWork(any<String>(), any(), any<OneTimeWorkRequest>()) } returns mockk()
 
         coEvery { serverManager.getServer(serverId) } returns server
         coEvery { serverManager.isRegistered() } returns true

@@ -2,23 +2,31 @@ package io.homeassistant.companion.android.common.data.integration.impl
 
 import io.homeassistant.companion.android.common.data.HomeAssistantVersion
 import io.homeassistant.companion.android.common.data.LocalStorage
+import io.homeassistant.companion.android.common.data.authentication.AuthenticationRepository
 import io.homeassistant.companion.android.common.data.integration.DeviceRegistration
 import io.homeassistant.companion.android.common.data.integration.Entity
 import io.homeassistant.companion.android.common.data.integration.EntityChange
 import io.homeassistant.companion.android.common.data.integration.EntityFilter
 import io.homeassistant.companion.android.common.data.integration.IntegrationException
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
+import io.homeassistant.companion.android.common.data.integration.SensorRegistration
 import io.homeassistant.companion.android.common.data.integration.impl.IntegrationRepositoryImpl.Companion.PREF_ASK_NOTIFICATION_PERMISSION
 import io.homeassistant.companion.android.common.data.integration.impl.entities.EntityResponse
+import io.homeassistant.companion.android.common.data.integration.impl.entities.RegisterDeviceRequest
+import io.homeassistant.companion.android.common.data.integration.impl.entities.RegisterDeviceResponse
+import io.homeassistant.companion.android.common.data.integration.impl.entities.UpdateSensorResponse
 import io.homeassistant.companion.android.common.data.servers.ServerConnectionStateProvider
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.servers.ServerUpdater
 import io.homeassistant.companion.android.common.data.servers.UrlState
 import io.homeassistant.companion.android.common.data.websocket.WebSocketRepository
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.CompressedEntityState
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.CompressedStateChangedEvent
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.CompressedStateDiff
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.DeviceRegistryResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.StateChangedEvent
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.TriggerEvent
+import io.homeassistant.companion.android.common.util.kotlinJsonMapper
 import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.server.ServerConnectionInfo
 import io.mockk.Runs
@@ -27,6 +35,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.spyk
 import java.io.IOException
 import java.time.LocalDateTime
@@ -38,6 +47,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.fail
@@ -65,6 +75,7 @@ class IntegrationRepositoryImplTest {
     fun setUp() {
         coEvery { serverManager.getServer(serverID) } returns server
         every { server.connection } returns serverConnection
+        every { serverConnection.secret } returns null
         every { server.deviceName } returns "Device name"
         coEvery { serverManager.connectionStateProvider(serverID) } returns connectionStateProvider
 
@@ -72,13 +83,22 @@ class IntegrationRepositoryImplTest {
         coEvery { connectionStateProvider.getApiUrls() } returns listOf(url)
         coEvery { connectionStateProvider.urlFlow(any()) } returns flowOf(UrlState.HasUrl(url.toUrl()))
 
-        repository = IntegrationRepositoryImpl(integrationService, serverManager, serverID, localStorage, "", "", "", "")
+        repository = IntegrationRepositoryImpl(
+            integrationService,
+            serverManager,
+            serverID,
+            localStorage,
+            "",
+            "",
+            "",
+            "",
+        )
     }
 
     @Test
     fun `Given an empty response when invoking renderTemplate then it returns an empty string`() = runTest {
         val expectedResult = ""
-        coEvery { integrationService.getTemplate(any(), any()) } returns JsonObject(mapOf("template" to JsonPrimitive(expectedResult)))
+        coEvery { integrationService.getTemplate(any(), any(), any()) } returns JsonObject(mapOf("template" to JsonPrimitive(expectedResult)))
 
         val result = repository.renderTemplate("whatever", emptyMap())
 
@@ -88,7 +108,7 @@ class IntegrationRepositoryImplTest {
     @Test
     fun `Given a valid response with a number when invoking renderTemplate then it returns a valid string`() = runTest {
         val expectedResult = 42
-        coEvery { integrationService.getTemplate(any(), any()) } returns JsonObject(mapOf("template" to JsonPrimitive(expectedResult)))
+        coEvery { integrationService.getTemplate(any(), any(), any()) } returns JsonObject(mapOf("template" to JsonPrimitive(expectedResult)))
 
         val result = repository.renderTemplate("whatever", emptyMap())
 
@@ -98,7 +118,7 @@ class IntegrationRepositoryImplTest {
     @Test
     fun `Given a valid response with a string when invoking renderTemplate then it returns a valid string`() = runTest {
         val expectedResult = "hello world"
-        coEvery { integrationService.getTemplate(any(), any()) } returns JsonObject(mapOf("template" to JsonPrimitive(expectedResult)))
+        coEvery { integrationService.getTemplate(any(), any(), any()) } returns JsonObject(mapOf("template" to JsonPrimitive(expectedResult)))
 
         val result = repository.renderTemplate("whatever", emptyMap())
 
@@ -108,7 +128,7 @@ class IntegrationRepositoryImplTest {
     @Test
     fun `Given a valid response with a boolean when invoking renderTemplate then it returns a valid string`() = runTest {
         val expectedResult = true
-        coEvery { integrationService.getTemplate(any(), any()) } returns JsonObject(mapOf("template" to JsonPrimitive(expectedResult)))
+        coEvery { integrationService.getTemplate(any(), any(), any()) } returns JsonObject(mapOf("template" to JsonPrimitive(expectedResult)))
 
         val result = repository.renderTemplate("whatever", emptyMap())
 
@@ -118,7 +138,7 @@ class IntegrationRepositoryImplTest {
     @Test
     fun `Given a valid response with a list when invoking renderTemplate then it returns a valid string`() = runTest {
         val expectedResult = listOf(true, false)
-        coEvery { integrationService.getTemplate(any(), any()) } returns JsonObject(mapOf("template" to JsonArray(expectedResult.map { JsonPrimitive(it) })))
+        coEvery { integrationService.getTemplate(any(), any(), any()) } returns JsonObject(mapOf("template" to JsonArray(expectedResult.map { JsonPrimitive(it) })))
 
         val result = repository.renderTemplate("whatever", emptyMap())
 
@@ -200,7 +220,7 @@ class IntegrationRepositoryImplTest {
         @Test
         fun `Given success when updating registration then registration is persisted`() = runTest {
             val body = "content".toResponseBody()
-            coEvery { integrationService.callWebhook(any(), any()) } returns Response.success(body)
+            coEvery { integrationService.callWebhook(any(), any(), any()) } returns Response.success(body)
 
             coEvery { localStorage.getString(any()) } returns null
             coEvery { serverManager.updateServer(any(), any()) } returns Unit
@@ -218,7 +238,7 @@ class IntegrationRepositoryImplTest {
         @Test
         fun `Given success code but empty body when reregistration is allowed then new registration is tried`() = runTest {
             val body = "".toResponseBody()
-            coEvery { integrationService.callWebhook(any(), any()) } returns Response.success(body)
+            coEvery { integrationService.callWebhook(any(), any(), any()) } returns Response.success(body)
 
             coEvery { localStorage.getString(any()) } returns null
 
@@ -239,7 +259,7 @@ class IntegrationRepositoryImplTest {
         @Test
         fun `Given known broken registration response when reregistration is not allowed then throws`() = runTest {
             val body = "".toResponseBody()
-            coEvery { integrationService.callWebhook(any(), any()) } returns Response.success(body)
+            coEvery { integrationService.callWebhook(any(), any(), any()) } returns Response.success(body)
 
             coEvery { localStorage.getString(any()) } returns null
             coEvery { serverManager.updateServer(any(), any()) } returns Unit
@@ -268,7 +288,7 @@ class IntegrationRepositoryImplTest {
         @ValueSource(ints = [404, 410])
         fun `Given known error code when reregistration is allowed then new registration is tried`(code: Int) = runTest {
             val body = "".toResponseBody()
-            coEvery { integrationService.callWebhook(any(), any()) } returns Response.error(code, body)
+            coEvery { integrationService.callWebhook(any(), any(), any()) } returns Response.error(code, body)
 
             coEvery { localStorage.getString(any()) } returns null
 
@@ -297,13 +317,13 @@ class IntegrationRepositoryImplTest {
             coEvery { connectionStateProvider.getApiUrls() } returns listOf(cloudhookUrl, externalUrl)
             coEvery { localStorage.getString(any()) } returns null
             coEvery { serverManager.updateServer(any(), any()) } returns Unit
-            coEvery { integrationService.callWebhook(cloudhookUrl, any()) } returns
+            coEvery { integrationService.callWebhook(cloudhookUrl, any(), any()) } returns
                 Response.error(404, "".toResponseBody())
         }
 
         @Test
         fun `Given broken cloudhook and valid registration on another url when updating then registration is kept`() = runTest {
-            coEvery { integrationService.callWebhook(externalUrl, any()) } returns
+            coEvery { integrationService.callWebhook(externalUrl, any(), any()) } returns
                 Response.success("content".toResponseBody())
             val spyRepository = spyk(repository)
 
@@ -318,7 +338,7 @@ class IntegrationRepositoryImplTest {
 
         @Test
         fun `Given broken cloudhook and missing config entry on another url when updating then new registration is tried`() = runTest {
-            coEvery { integrationService.callWebhook(externalUrl, any()) } returns
+            coEvery { integrationService.callWebhook(externalUrl, any(), any()) } returns
                 Response.error(410, "".toResponseBody())
             val spyRepository = spyk(repository)
             coEvery { spyRepository.registerDevice(any()) } just Runs
@@ -333,7 +353,7 @@ class IntegrationRepositoryImplTest {
 
         @Test
         fun `Given broken cloudhook and no other url answering when updating then new registration is tried`() = runTest {
-            coEvery { integrationService.callWebhook(externalUrl, any()) } throws IOException("Unreachable")
+            coEvery { integrationService.callWebhook(externalUrl, any(), any()) } throws IOException("Unreachable")
             val spyRepository = spyk(repository)
             coEvery { spyRepository.registerDevice(any()) } just Runs
 
@@ -350,7 +370,7 @@ class IntegrationRepositoryImplTest {
         fun `Given broken cloudhook and another url failing with an HTTP error when updating then throws without trying a new registration`(
             code: Int,
         ) = runTest {
-            coEvery { integrationService.callWebhook(externalUrl, any()) } returns
+            coEvery { integrationService.callWebhook(externalUrl, any(), any()) } returns
                 Response.error(code, "".toResponseBody())
             val spyRepository = spyk(repository)
 
@@ -370,8 +390,8 @@ class IntegrationRepositoryImplTest {
 
         @Test
         fun `Given no url answering when updating then throws without trying a new registration`() = runTest {
-            coEvery { integrationService.callWebhook(cloudhookUrl, any()) } throws IOException("Unreachable")
-            coEvery { integrationService.callWebhook(externalUrl, any()) } throws IOException("Unreachable")
+            coEvery { integrationService.callWebhook(cloudhookUrl, any(), any()) } throws IOException("Unreachable")
+            coEvery { integrationService.callWebhook(externalUrl, any(), any()) } throws IOException("Unreachable")
             val spyRepository = spyk(repository)
 
             try {
@@ -621,6 +641,192 @@ class IntegrationRepositoryImplTest {
 
             assertEquals(entity, updates.single())
             coVerify(exactly = 0) { webSocketRepository.getCompressedStateAndChanges() }
+        }
+    }
+
+    @Nested
+    inner class WebhookEncryptionTests {
+        private val secret = "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0"
+
+        @Test
+        fun `When registering then the registration supports encryption`() = runTest {
+            val authenticationRepository = mockk<AuthenticationRepository>()
+            coEvery { authenticationRepository.buildBearerToken() } returns "Bearer token"
+            coEvery { serverManager.authenticationRepository(serverID) } returns authenticationRepository
+            coEvery { localStorage.getString(any()) } returns null
+            val request = slot<RegisterDeviceRequest>()
+            coEvery { integrationService.registerDevice(any(), any(), capture(request)) } returns
+                RegisterDeviceResponse(cloudhookUrl = null, remoteUiUrl = null, secret = secret, webhookId = "id")
+            coEvery { serverManager.updateServer(any(), any()) } returns Unit
+
+            repository.registerDevice(DeviceRegistration(deviceName = "Device name"))
+
+            assertEquals(true, request.captured.supportsEncryption)
+        }
+
+        @Test
+        fun `Given a registration with a secret when calling webhooks then each call carries the secret`() = runTest {
+            every { serverConnection.secret } returns secret
+            val secrets = mutableListOf<WebhookSecret?>()
+            coEvery { integrationService.getTemplate(any(), any(), captureNullable(secrets)) } returns
+                JsonObject(mapOf("template" to JsonPrimitive("ok")))
+            coEvery { integrationService.callWebhook(any(), any(), captureNullable(secrets)) } returns
+                Response.success("".toResponseBody())
+
+            repository.renderTemplate("{{ 1 }}", emptyMap())
+            repository.fireEvent("event", emptyMap())
+
+            assertEquals(2, secrets.size)
+            secrets.forEach { assertArrayEquals(secret.hexToByteArray(), it?.key) }
+        }
+
+        @Test
+        fun `Given a registration without secret when calling webhooks then no secret is given`() = runTest {
+            val secrets = mutableListOf<WebhookSecret?>()
+            coEvery { integrationService.callWebhook(any(), any(), captureNullable(secrets)) } returns
+                Response.success("".toResponseBody())
+
+            repository.fireEvent("event", emptyMap())
+
+            assertNull(secrets.single())
+        }
+
+        @Test
+        fun `Given an empty reply to a sensor update when updating sensors then the next url is used`() = runTest {
+            val cloudhookUrl = "https://hooks.nabu.casa/cloudhook".toHttpUrl()
+            val externalUrl = "http://homeassistant:8123/api/webhook/id".toHttpUrl()
+            coEvery { connectionStateProvider.getApiUrls() } returns listOf(cloudhookUrl, externalUrl)
+            // Home Assistant answers for each sensor, so only the relay could have sent this
+            coEvery { integrationService.updateSensors(cloudhookUrl, any(), any()) } returns emptyMap()
+            coEvery { integrationService.updateSensors(externalUrl, any(), any()) } returns
+                kotlinJsonMapper.decodeFromString<Map<String, UpdateSensorResponse>>("""{"battery_level": {"success": true}}""")
+            val sensor = SensorRegistration<Any>(
+                uniqueId = "battery_level",
+                serverId = serverID,
+                state = 42,
+                type = "sensor",
+                icon = "mdi:battery",
+                attributes = emptyMap(),
+                name = "Battery level",
+                disabled = false,
+            )
+
+            assertTrue(repository.updateSensors(listOf(sensor)))
+            coVerify { integrationService.updateSensors(externalUrl, any(), any()) }
+        }
+    }
+
+    @Nested
+    inner class RegisterAgainToEncryptWebhooksTests {
+        private val secret = "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0"
+        private val connection = ServerConnectionInfo(
+            externalUrl = "http://homeassistant:8123",
+            webhookId = "old",
+            useCloud = false,
+        )
+        private val registerRequest = slot<RegisterDeviceRequest>()
+        private val serverUpdates = mutableListOf<ServerUpdater.() -> Unit>()
+        private val webSocketRepository = mockk<WebSocketRepository>(relaxed = true)
+
+        // Another integration uses a number as its id of a device
+        private fun deviceRegistry(deviceId: String) = kotlinJsonMapper.decodeFromString<List<DeviceRegistryResponse>>(
+            """[{"id": "1", "identifiers": [["hue", 1]]}, {"id": "2", "identifiers": [["mobile_app", "$deviceId"]]}]""",
+        )
+
+        @BeforeEach
+        fun setUpRegistration() {
+            every { server.connection } returns connection
+            every { server.version } returns HomeAssistantVersion(2026, 12, 0)
+            val authenticationRepository = mockk<AuthenticationRepository>()
+            coEvery { authenticationRepository.buildBearerToken() } returns "Bearer token"
+            coEvery { serverManager.authenticationRepository(serverID) } returns authenticationRepository
+            coEvery { localStorage.getString(any()) } returns null
+            coEvery { integrationService.registerDevice(any(), any(), capture(registerRequest)) } returns
+                RegisterDeviceResponse(cloudhookUrl = null, remoteUiUrl = "https://x.ui.nabu.casa", secret = secret, webhookId = "new")
+            coEvery { serverManager.updateServer(serverID, capture(serverUpdates)) } returns Unit
+            coEvery { integrationService.callWebhook(any(), any(), any()) } returns Response.success("content".toResponseBody())
+            coEvery { serverManager.webSocketRepository(serverID) } returns webSocketRepository
+            coEvery { webSocketRepository.getDeviceRegistry() } returns deviceRegistry("android_id")
+        }
+
+        private fun repository() = IntegrationRepositoryImpl(
+            integrationService,
+            serverManager,
+            serverID,
+            localStorage,
+            "",
+            "",
+            "",
+            deviceId = "android_id",
+        )
+
+        @Test
+        fun `Given no secret on Home Assistant 2026_12 when updating registration then the device registers again with encryption`() = runTest {
+            repository().updateRegistration(DeviceRegistration(deviceName = "Device name"))
+
+            assertEquals(true, registerRequest.captured.supportsEncryption)
+            coVerify(exactly = 0) { integrationService.callWebhook(any(), any(), any()) }
+            val updater = ServerUpdater(server).apply { serverUpdates.forEach { it() } }
+            assertEquals("new", updater.connection.webhookId)
+            assertEquals(secret, updater.connection.secret)
+            assertEquals(false, updater.connection.useCloud)
+        }
+
+        @Test
+        fun `Given no secret on Home Assistant 2026_11 when updating registration then the registration is updated as usual`() = runTest {
+            every { server.version } returns HomeAssistantVersion(2026, 11, 3)
+
+            repository().updateRegistration(DeviceRegistration(deviceName = "Device name"))
+
+            coVerify(exactly = 0) { integrationService.registerDevice(any(), any(), any()) }
+            coVerify { integrationService.callWebhook(any(), any(), null) }
+        }
+
+        @Test
+        fun `Given a secret when updating registration then the registration is updated as usual`() = runTest {
+            every { server.connection } returns connection.copy(secret = secret)
+
+            repository().updateRegistration(DeviceRegistration(deviceName = "Device name"))
+
+            coVerify(exactly = 0) { integrationService.registerDevice(any(), any(), any()) }
+            coVerify { integrationService.callWebhook(any(), any(), any()) }
+        }
+
+        @Test
+        fun `Given a registration restored from another device when updating registration then the registration is updated as usual`() = runTest {
+            coEvery { webSocketRepository.getDeviceRegistry() } returns deviceRegistry("other_android_id")
+
+            repository().updateRegistration(DeviceRegistration(deviceName = "Device name"))
+
+            coVerify(exactly = 0) { integrationService.registerDevice(any(), any(), any()) }
+            coVerify { integrationService.callWebhook(any(), any(), null) }
+        }
+
+        @Test
+        fun `Given the device registry is unavailable when updating registration then the registration is updated as usual`() = runTest {
+            coEvery { webSocketRepository.getDeviceRegistry() } returns null
+
+            repository().updateRegistration(DeviceRegistration(deviceName = "Device name"))
+
+            coVerify(exactly = 0) { integrationService.registerDevice(any(), any(), any()) }
+            coVerify { integrationService.callWebhook(any(), any(), null) }
+        }
+
+        @Test
+        fun `Given reregistration not allowed when updating registration then the registration is updated as usual`() = runTest {
+            repository().updateRegistration(DeviceRegistration(deviceName = "Device name"), allowReregistration = false)
+
+            coVerify(exactly = 0) { integrationService.registerDevice(any(), any(), any()) }
+            coVerify { integrationService.callWebhook(any(), any(), null) }
+        }
+
+        @Test
+        fun `Given registering again fails when updating registration then the registration is updated as usual`() = runTest {
+            coEvery { integrationService.registerDevice(any(), any(), any()) } throws IOException("Unreachable")
+
+            repository().updateRegistration(DeviceRegistration(deviceName = "Device name"))
+
+            coVerify { integrationService.callWebhook(any(), any(), null) }
         }
     }
 }
