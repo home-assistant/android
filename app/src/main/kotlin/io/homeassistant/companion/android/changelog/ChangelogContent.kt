@@ -52,6 +52,10 @@ internal val currentChangelog = Changelog(
             platforms = setOf(ChangelogPlatform.APP),
             action = ChangelogAction.OpenSensor(HealthConnectSensorManager.totalActiveCaloriesBurned.id),
         ),
+        ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_calendar_insert_intent,
+            platforms = setOf(ChangelogPlatform.APP),
+        ),
     ),
     improved = listOf(
         ChangelogEntry(

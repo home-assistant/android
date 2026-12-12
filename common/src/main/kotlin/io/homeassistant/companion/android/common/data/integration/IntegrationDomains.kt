@@ -1,6 +1,7 @@
 package io.homeassistant.companion.android.common.data.integration
 
 object IntegrationDomains {
+    const val CALENDAR_DOMAIN = "calendar"
     const val CAMERA_DOMAIN = "camera"
     const val CLIMATE_DOMAIN = "climate"
     const val MEDIA_PLAYER_DOMAIN = "media_player"

@@ -432,6 +432,13 @@ class EntitiesForDisplayManagerTest {
         }
     }
 
+    @Test
+    fun `Given entities with and without friendly name when resolving the name without registry then friendly name or id is used`() {
+        assertEquals("Family", entity("calendar.family", friendlyName = "Family").displayNameWithoutRegistry())
+        assertEquals("calendar.work", entity("calendar.work", friendlyName = " ").displayNameWithoutRegistry())
+        assertEquals("calendar.home", entity("calendar.home").displayNameWithoutRegistry())
+    }
+
     @Nested
     inner class InContext {
 

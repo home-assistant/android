@@ -210,6 +210,7 @@ import io.github.timoptr.mdiicons.generated.WindowOpenVariant
 import io.github.timoptr.mdiicons.generated.WindowShutter
 import io.github.timoptr.mdiicons.generated.WindowShutterOpen
 import io.homeassistant.companion.android.common.data.integration.IntegrationDomains.ALARM_CONTROL_PANEL_DOMAIN
+import io.homeassistant.companion.android.common.data.integration.IntegrationDomains.CALENDAR_DOMAIN
 import io.homeassistant.companion.android.common.data.integration.IntegrationDomains.CAMERA_DOMAIN
 import io.homeassistant.companion.android.common.data.integration.IntegrationDomains.CLIMATE_DOMAIN
 import io.homeassistant.companion.android.common.data.integration.IntegrationDomains.COVER_DOMAIN
@@ -482,6 +483,7 @@ data class CameraControls(val entityPicturePath: String?)
 object EntityExt {
     const val TAG = "EntityExt"
 
+    const val CALENDAR_SUPPORT_CREATE_EVENT = 1
     const val CLIMATE_SUPPORT_TARGET_TEMPERATURE = 1
     const val CLIMATE_SUPPORT_TARGET_TEMPERATURE_RANGE = 2
     const val COVER_SUPPORT_SET_POSITION = 4
@@ -526,7 +528,7 @@ object EntityExt {
         "alert",
         "automation",
         "binary_sensor",
-        "calendar",
+        CALENDAR_DOMAIN,
         CAMERA_DOMAIN,
         CLIMATE_DOMAIN,
         COVER_DOMAIN,
@@ -781,6 +783,10 @@ private fun Entity.floatAttributeOrNull(name: String): Float? = (attributes[name
 internal fun Entity.supportsFeature(feature: Int): Boolean =
     ((attributes["supported_features"] as? Number)?.toInt() ?: 0) and feature != 0
 
+/** Whether the entity is a calendar on which new events can be created with `calendar.create_event`. */
+fun Entity.supportsCalendarCreateEvent(): Boolean =
+    domain == CALENDAR_DOMAIN && supportsFeature(EntityExt.CALENDAR_SUPPORT_CREATE_EVENT)
+
 /** Controls of a climate entity, null when the entity is not a climate one. */
 fun Entity.getClimateControls(): ClimateControls? {
     if (domain != CLIMATE_DOMAIN) return null
@@ -1024,7 +1030,7 @@ private fun Entity.getIcon(compareState: String?): MdiIcon {
                 else -> Mdi.GestureTapButton
             }
 
-            "calendar" -> Mdi.Calendar
+            CALENDAR_DOMAIN -> Mdi.Calendar
             CAMERA_DOMAIN -> if (compareState == "off") {
                 Mdi.VideoOff
             } else {
