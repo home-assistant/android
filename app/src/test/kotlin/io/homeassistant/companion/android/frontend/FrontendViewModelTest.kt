@@ -99,6 +99,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -1300,6 +1301,40 @@ class FrontendViewModelTest {
             advanceUntilIdle()
 
             verify(exactly = 2) { urlManager.serverUrlFlow(any(), any()) }
+        }
+
+        @Test
+        fun `Given automatic retries to the same URL when checks pass then each requests a fresh navigation`() = runTest {
+            val messages = MutableSharedFlow<FrontendHandlerEvent>()
+            every { frontendBusObserver.messageResults() } returns messages
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
+            )
+            every { connectivityCheckRepository.runChecks(any()) } returns flowOf(passingChecks)
+            val viewModel = createViewModel()
+            runCurrent()
+            var previousLoad = assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
+
+            repeat(2) {
+                messages.emit(
+                    FrontendHandlerEvent.AuthError(
+                        FrontendConnectionError.Timeout(errorDetails = null, rawErrorType = "ExternalAuthTimeout"),
+                    ),
+                )
+                runCurrent()
+                val error = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+                val automaticAction = error.actions.single { it.autoTriggerAfter != null }
+
+                viewModel.onErrorAction(automaticAction.intent)
+                runCurrent()
+
+                val retry = assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
+                assertEquals(previousLoad.url, retry.url)
+                assertNotEquals(previousLoad, retry)
+                previousLoad = retry
+            }
+
+            verify(exactly = 3) { urlManager.serverUrlFlow(any(), any()) }
         }
 
         @Test
