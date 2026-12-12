@@ -12,11 +12,16 @@ import io.homeassistant.companion.android.database.wear.CameraTileDao
 import io.homeassistant.companion.android.database.wear.FavoriteCachesDao
 import io.homeassistant.companion.android.database.wear.FavoritesDao
 import io.homeassistant.companion.android.database.wear.ThermostatTileDao
+import io.homeassistant.companion.android.database.wear.TodoListTile
+import io.homeassistant.companion.android.database.wear.TodoListTileDao
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
 import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -42,6 +47,10 @@ class MainViewModelTest {
         every { getAllFlow() } returns flowOf(emptyList())
     }
 
+    private val todoListTileDao: TodoListTileDao = mockk {
+        every { getAllFlow() } returns flowOf(emptyList())
+    }
+
     private fun createViewModel() = MainViewModel(
         entitiesForDisplayManager = entitiesForDisplayManager,
         favoritesDao = favoritesDao,
@@ -49,6 +58,7 @@ class MainViewModelTest {
         sensorRepository = sensorRepository,
         cameraTileDao = cameraTileDao,
         thermostatTileDao = thermostatTileDao,
+        todoListTileDao = todoListTileDao,
         managers = emptySet(),
         application = mockk<Application>(relaxed = true),
     )
@@ -78,5 +88,70 @@ class MainViewModelTest {
         assertEquals(listOf("climate.living"), uiState.climateItems.map { it.entityId })
         assertEquals(setOf("light.kitchen"), uiState.displayItems.keys)
         assertEquals(setOf("light"), uiState.allDisplayItemsByDomain.keys)
+    }
+
+    @Test
+    fun `Given a tile when setting its list then only the list column is changed`() = runTest {
+        stubTodoListTileWrites()
+        val viewModel = createViewModel()
+
+        viewModel.setTodoListTileEntity(7, "todo.shopping")
+        advanceUntilIdle()
+
+        coVerifyOrder {
+            todoListTileDao.addIfAbsent(TodoListTile(id = 7))
+            todoListTileDao.updateEntityId(7, "todo.shopping")
+        }
+        coVerify(exactly = 0) { todoListTileDao.add(any()) }
+    }
+
+    @Test
+    fun `Given a tile when setting its refresh interval then only the refresh interval column is changed`() = runTest {
+        stubTodoListTileWrites()
+        val viewModel = createViewModel()
+
+        viewModel.setTodoListTileRefreshInterval(7, 600L)
+        advanceUntilIdle()
+
+        coVerifyOrder {
+            todoListTileDao.addIfAbsent(TodoListTile(id = 7))
+            todoListTileDao.updateRefreshInterval(7, 600L)
+        }
+        coVerify(exactly = 0) { todoListTileDao.add(any()) }
+    }
+
+    @Test
+    fun `Given a tile when hiding its list name then only the show name column is changed`() = runTest {
+        stubTodoListTileWrites()
+        val viewModel = createViewModel()
+
+        viewModel.setTodoListTileShowName(7, false)
+        advanceUntilIdle()
+
+        coVerifyOrder {
+            todoListTileDao.addIfAbsent(TodoListTile(id = 7))
+            todoListTileDao.updateShowListName(7, false)
+        }
+        coVerify(exactly = 0) { todoListTileDao.add(any()) }
+    }
+
+    @Test
+    fun `Given a tile when saving its list then the tile is told only once the list is stored`() = runTest {
+        val steps = mutableListOf<String>()
+        stubTodoListTileWrites()
+        coEvery { todoListTileDao.updateEntityId(7, "todo.shopping") } coAnswers { steps += "stored" }
+        val viewModel = createViewModel()
+
+        viewModel.setTodoListTileEntity(7, "todo.shopping") { steps += "told" }
+        advanceUntilIdle()
+
+        assertEquals(listOf("stored", "told"), steps)
+    }
+
+    private fun stubTodoListTileWrites() {
+        coEvery { todoListTileDao.addIfAbsent(any()) } returns Unit
+        coEvery { todoListTileDao.updateEntityId(any(), any()) } returns Unit
+        coEvery { todoListTileDao.updateRefreshInterval(any(), any()) } returns Unit
+        coEvery { todoListTileDao.updateShowListName(any(), any()) } returns Unit
     }
 }

@@ -1478,6 +1478,15 @@
     <string name="thermostat_tile_n">Thermostat tile #%d</string>
     <string name="thermostat_tile_log_in">Log in to add a thermostat tile</string>
     <string name="thermostat_tile">Thermostat tile</string>
+    <string name="todo_list_tiles">To-do list tiles</string>
+    <string name="todo_list_tile">To-do list tile</string>
+    <string name="todo_list_tile_n">To-do list tile #%d</string>
+    <string name="todo_list_tile_desc">See the open items of a to-do list.</string>
+    <string name="todo_list_tile_no_tiles_yet">There are no to-do list tiles added yet - add one from the watch face to set it up</string>
+    <string name="todo_list_tile_no_entity_yet">Open the tile settings to select a to-do list</string>
+    <string name="todo_list_tile_log_in">Log in to add a to-do list tile</string>
+    <string name="todo_list_tile_empty">Nothing to do</string>
+    <string name="todo_list_load_failed">Unable to load the list</string>
     <string name="climate_heating">Heating</string>
     <string name="climate_cooling">Cooling</string>
     <string name="launcher">Device home screen</string>
