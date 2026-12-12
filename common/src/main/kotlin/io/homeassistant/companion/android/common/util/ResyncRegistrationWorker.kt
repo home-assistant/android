@@ -3,6 +3,7 @@ package io.homeassistant.companion.android.common.util
 import android.content.Context
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -18,6 +19,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import timber.log.Timber
+
+private const val UNIQUE_WORK_NAME = "resync_registration"
 
 /**
  * A worker that will resync the device registration with all connected servers.
@@ -52,7 +55,9 @@ class ResyncRegistrationWorker(context: Context, params: WorkerParameters) :
                 .setConstraints(constraints)
                 .build()
 
-            enqueue(worker)
+            // One at a time: two resyncs registering again at once would leave the device with the
+            // webhook and secret of the first one, which Home Assistant replaced with the second one
+            enqueueUniqueWork(UNIQUE_WORK_NAME, ExistingWorkPolicy.KEEP, worker)
         }
     }
 
