@@ -25,6 +25,8 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkAll
+import io.mockk.verify
+import java.util.stream.Stream
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -39,6 +41,9 @@ import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertNull
 import org.junit.jupiter.api.fail
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ThreadManagerImplTest {
@@ -558,7 +563,32 @@ class ThreadManagerImplTest {
         }
 
         @Test
-        fun `Given the app owns no credentials when predict then returns LikelyToBecomePreferred`() = runTest {
+        fun `Given the device has no preferred credential when predict then returns NoPreferredNetwork without reading app credentials`() = runTest {
+            mockProspective()
+            every { threadNetworkClient.isPreferredCredentials(prospective) } returns
+                successTask(IsPreferredCredentialsResult.PREFERRED_CREDENTIALS_NOT_FOUND)
+
+            val result = createManager().predictPreferredOutcome(byteArrayOf(1))
+
+            assertInstanceOf(ThreadManager.PreflightOutcome.NoPreferredNetwork::class.java, result)
+            verify(exactly = 0) { threadNetworkClient.allCredentials }
+        }
+
+        @Test
+        fun `Given the device is not on a local network when predict then returns NotOnLocalNetwork`() = runTest {
+            mockProspective()
+            val status = mockk<Status>(relaxed = true) {
+                every { statusCode } returns ThreadNetworkStatusCodes.LOCAL_NETWORK_NOT_CONNECTED
+            }
+            every { threadNetworkClient.isPreferredCredentials(prospective) } returns failureTask(ApiException(status))
+
+            val result = createManager().predictPreferredOutcome(byteArrayOf(1))
+
+            assertInstanceOf(ThreadManager.PreflightOutcome.NotOnLocalNetwork::class.java, result)
+        }
+
+        @Test
+        fun `Given another network is preferred and the app owns no credentials when predict then returns OtherNetworkPreferred`() = runTest {
             mockProspective()
             every { threadNetworkClient.isPreferredCredentials(prospective) } returns
                 successTask(IsPreferredCredentialsResult.PREFERRED_CREDENTIALS_NOT_MATCHED)
@@ -566,11 +596,11 @@ class ThreadManagerImplTest {
 
             val result = createManager().predictPreferredOutcome(byteArrayOf(1))
 
-            assertInstanceOf(ThreadManager.PreflightOutcome.LikelyToBecomePreferred::class.java, result)
+            assertInstanceOf(ThreadManager.PreflightOutcome.OtherNetworkPreferred::class.java, result)
         }
 
         @Test
-        fun `Given the app owns only non-preferred credentials when predict then returns Unknown`() = runTest {
+        fun `Given the app owns only non-preferred credentials when predict then returns OtherNetworkPreferred`() = runTest {
             mockProspective()
             every { threadNetworkClient.isPreferredCredentials(prospective) } returns
                 successTask(IsPreferredCredentialsResult.PREFERRED_CREDENTIALS_NOT_MATCHED)
@@ -581,11 +611,11 @@ class ThreadManagerImplTest {
 
             val result = createManager().predictPreferredOutcome(byteArrayOf(1))
 
-            assertInstanceOf(ThreadManager.PreflightOutcome.Unknown::class.java, result)
+            assertInstanceOf(ThreadManager.PreflightOutcome.OtherNetworkPreferred::class.java, result)
         }
 
         @Test
-        fun `Given the app credentials cannot be read when predict then returns Unknown`() = runTest {
+        fun `Given the app credentials cannot be read when predict then returns OtherNetworkPreferred`() = runTest {
             mockProspective()
             every { threadNetworkClient.isPreferredCredentials(prospective) } returns
                 successTask(IsPreferredCredentialsResult.PREFERRED_CREDENTIALS_NOT_MATCHED)
@@ -593,7 +623,7 @@ class ThreadManagerImplTest {
 
             val result = createManager().predictPreferredOutcome(byteArrayOf(1))
 
-            assertInstanceOf(ThreadManager.PreflightOutcome.Unknown::class.java, result)
+            assertInstanceOf(ThreadManager.PreflightOutcome.OtherNetworkPreferred::class.java, result)
         }
     }
 
@@ -673,6 +703,26 @@ class ThreadManagerImplTest {
                 createManager().addCredentialToDevice(serverId = 1, tlv = byteArrayOf(1), borderAgentId = borderAgentId)
                 fail { "Should have failed" }
             } catch (_: IllegalStateException) {
+            }
+        }
+
+        @ParameterizedTest
+        @MethodSource("io.homeassistant.companion.android.thread.ThreadManagerImplTest#knownAddFailures")
+        fun `Given the device refuses the credential for a known reason when add then throws AddCredentialException`(
+            statusCode: Int,
+            expected: ThreadManager.AddCredentialFailure,
+        ) = runTest {
+            mockkStatic(ThreadNetworkCredentials::class)
+            every { ThreadNetworkCredentials.fromActiveOperationalDataset(any()) } returns credentials
+            mockOrphanCleanup()
+            val status = mockk<Status>(relaxed = true) { every { this@mockk.statusCode } returns statusCode }
+            every { threadNetworkClient.addCredentials(any(), credentials) } returns failureTask(ApiException(status))
+
+            try {
+                createManager().addCredentialToDevice(serverId = 1, tlv = byteArrayOf(1), borderAgentId = borderAgentId)
+                fail { "Should have failed" }
+            } catch (e: ThreadManager.AddCredentialException) {
+                assertEquals(expected, e.failure)
             }
         }
 
@@ -795,5 +845,23 @@ class ThreadManagerImplTest {
             firstArg<OnFailureListener>().onFailure(cause)
             this@mockk
         }
+    }
+
+    companion object {
+        @JvmStatic
+        fun knownAddFailures(): Stream<Arguments> = Stream.of(
+            Arguments.of(
+                ThreadNetworkStatusCodes.LOCAL_NETWORK_NOT_CONNECTED,
+                ThreadManager.AddCredentialFailure.NotOnLocalNetwork,
+            ),
+            Arguments.of(
+                ThreadNetworkStatusCodes.PERMISSION_DENIED,
+                ThreadManager.AddCredentialFailure.OwnedByOtherApp,
+            ),
+            Arguments.of(
+                ThreadNetworkStatusCodes.MAX_STORAGE_SIZE_EXCEEDED,
+                ThreadManager.AddCredentialFailure.StorageFull,
+            ),
+        )
     }
 }
