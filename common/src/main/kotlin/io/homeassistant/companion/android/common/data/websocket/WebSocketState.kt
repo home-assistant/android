@@ -5,22 +5,12 @@ package io.homeassistant.companion.android.common.data.websocket
  */
 sealed interface WebSocketState {
 
-    data object Initial : WebSocketState
-    data class Closed(val reason: Reason) : WebSocketState {
-        enum class Reason {
-            AUTH,
-            CHANGED_URL,
-            OTHER,
-        }
-    }
+    /** No usable connection: not started, connecting, or closed. */
+    data object Inactive : WebSocketState
 
-    data object Authenticating : WebSocketState
+    /** The last connection ended because the server rejected the access token. */
+    data object Unauthorized : WebSocketState
 
+    /** Connected and authenticated. */
     data object Active : WebSocketState
-
-    companion object {
-        val ClosedAuth = Closed(Closed.Reason.AUTH)
-        val ClosedUrlChange = Closed(Closed.Reason.CHANGED_URL)
-        val ClosedOther = Closed(Closed.Reason.OTHER)
-    }
 }
