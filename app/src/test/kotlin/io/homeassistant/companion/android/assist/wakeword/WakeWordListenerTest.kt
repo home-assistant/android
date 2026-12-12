@@ -10,12 +10,14 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -121,6 +123,23 @@ class WakeWordListenerTest {
             runCurrent()
 
             assertEquals(2, factoryCallCount, "Factory should be called again for second start")
+        }
+
+        @Test
+        fun `Given already listening when started again then the previous detection is stopped before the new one is ready`() = runTest {
+            val events = mutableListOf<String>()
+            val listener = createListener(
+                onListenerReady = { events += "ready" },
+                onListenerStopped = { events += "stopped" },
+            )
+            listener.start(backgroundScope, testModelConfig, testScheduler)
+            runCurrent()
+
+            // The new detection starts eagerly, so it would be ready first if the previous one was not awaited
+            val eagerDispatcher = UnconfinedTestDispatcher(testScheduler)
+            listener.start(backgroundScope + eagerDispatcher, testModelConfig, eagerDispatcher)
+
+            assertEquals(listOf("ready", "stopped", "ready"), events)
         }
 
         @Test
@@ -251,6 +270,44 @@ class WakeWordListenerTest {
             runCurrent()
 
             assertTrue(stoppedCalled)
+        }
+
+        @Test
+        fun `Given listening when stop returns then the detection has already completed`() = runTest {
+            var stoppedCalled = false
+            val listener = createListener(
+                onListenerStopped = { stoppedCalled = true },
+            )
+            listener.start(backgroundScope, testModelConfig, testScheduler)
+            runCurrent()
+
+            listener.stop()
+
+            assertTrue(stoppedCalled)
+            verify { microWakeWord.close() }
+        }
+
+        @Test
+        fun `Given a detection ending on its own when stop is called while its stop is reported then stop returns after the report`() = runTest {
+            coEvery { voiceAudioRecorder.audioData } returns flow { throw VoiceRecordingException("No microphone") }
+            val events = mutableListOf<String>()
+            lateinit var listener: WakeWordListener
+            listener = createListener(
+                onListenerStopped = {
+                    // The detection job is already completed at this point, only its report is still running
+                    backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        listener.stop()
+                        events += "stop returned"
+                    }
+                    events += "stop reported"
+                },
+            )
+
+            listener.start(backgroundScope, testModelConfig, testScheduler)
+            advanceTimeBy(RECORDING_RETRY_DELAY)
+            runCurrent()
+
+            assertEquals(listOf("stop reported", "stop returned"), events)
         }
 
         @Test
