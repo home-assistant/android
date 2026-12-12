@@ -1,0 +1,691 @@
+package io.homeassistant.companion.android.settings
+
+import android.content.Context
+import android.os.Build
+import android.os.Bundle
+import android.os.Looper
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MenuItem
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.EditText
+import android.widget.Switch
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.widget.Toolbar
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.unit.dp
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.commit
+import androidx.test.core.app.ApplicationProvider
+import dagger.hilt.android.testing.BindValue
+import dagger.hilt.android.testing.HiltAndroidRule
+import dagger.hilt.android.testing.HiltAndroidTest
+import dagger.hilt.android.testing.HiltTestApplication
+import io.homeassistant.companion.android.R
+import io.homeassistant.companion.android.applock.AppLockStateManager
+import io.homeassistant.companion.android.testing.unit.seedFakeAndroidId
+import io.mockk.clearMocks
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.mockk
+import java.time.Duration
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowBiometricPrompt
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = HiltTestApplication::class)
+@HiltAndroidTest
+class SettingsActivityTest {
+
+    @get:Rule
+    val hiltRule = HiltAndroidRule(this)
+
+    private var appLocked = true
+    private var appLockEnabled = true
+
+    @BindValue
+    @JvmField
+    val appLockStateManager: AppLockStateManager = mockk(relaxUnitFun = true) {
+        coEvery { isAppLocked(any()) } answers { appLocked }
+        coEvery { isAppLockEnabled(any()) } answers { appLockEnabled }
+    }
+
+    /** Activities started by the test, closed after it so their work ends before the test environment does. */
+    private val activities = mutableListOf<ActivityController<*>>()
+
+    @After
+    fun tearDown() {
+        activities.forEach { it.close() }
+    }
+
+    @Before
+    fun setUp() {
+        ApplicationProvider.getApplicationContext<Context>().seedFakeAndroidId()
+    }
+
+    /**
+     * Opens the settings with the window focus, as on a device, and without a settings screen in them: a saved state
+     * opens none, which these tests do not need.
+     */
+    private fun launch(): ActivityController<SettingsActivity> = Robolectric.buildActivity(
+        SettingsActivity::class.java,
+        SettingsActivity.newInstance(ApplicationProvider.getApplicationContext()),
+    ).setup(Bundle()).windowFocusChanged(true).also { activities += it }
+
+    /** @return whether a touch reaches a view over the whole settings */
+    private fun touchReachesSettings(activity: SettingsActivity): Boolean {
+        var touched = false
+        activity.findViewById<ViewGroup>(R.id.content_full_screen).addView(
+            View(activity).apply {
+                setOnTouchListener { _, _ ->
+                    touched = true
+                    true
+                }
+            },
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val now = SystemClock.uptimeMillis()
+        val touch = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, 10f, 300f, 0)
+        activity.dispatchTouchEvent(touch)
+        touch.recycle()
+        return touched
+    }
+
+    /** @return whether a mouse wheel scrolls a view over the whole settings */
+    private fun scrollReachesSettings(activity: SettingsActivity): Boolean {
+        var scrolled = false
+        activity.findViewById<ViewGroup>(R.id.content_full_screen).addView(
+            View(activity).apply {
+                setOnGenericMotionListener { _, _ ->
+                    scrolled = true
+                    true
+                }
+            },
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val now = SystemClock.uptimeMillis()
+        val pointer = MotionEvent.PointerProperties().apply { id = 0 }
+        val coordinates = MotionEvent.PointerCoords().apply {
+            x = 10f
+            y = 300f
+            setAxisValue(MotionEvent.AXIS_VSCROLL, -1f)
+        }
+        val scroll = MotionEvent.obtain(
+            now, now, MotionEvent.ACTION_SCROLL, 1, arrayOf(pointer), arrayOf(coordinates),
+            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0,
+        )
+        activity.dispatchGenericMotionEvent(scroll)
+        scroll.recycle()
+        return scrolled
+    }
+
+    /** @return whether accessibility services, which act without touches, see a view of the settings */
+    private fun accessibilityReachesSettings(activity: SettingsActivity): Boolean {
+        val setting = View(activity).apply { contentDescription = "A setting" }
+        activity.findViewById<ViewGroup>(R.id.content_full_screen).addView(setting)
+        shadowOf(Looper.getMainLooper()).idle()
+        return setting.isImportantForAccessibility
+    }
+
+    @Test
+    fun `Given app lock off when the settings leave and come back then nothing is hidden or blocked`() {
+        appLocked = false
+        appLockEnabled = false
+        val settings = launch()
+        val activity = settings.get()
+        val setting = View(activity).apply { contentDescription = "A setting" }
+        activity.findViewById<ViewGroup>(R.id.content_full_screen).addView(setting)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(setting.isImportantForAccessibility)
+
+        // Also while the setting is being read again: what was read before still holds
+        coEvery { appLockStateManager.isAppLockEnabled(any()) } coAnswers { awaitCancellation() }
+        settings.windowFocusChanged(true)
+        settings.pause()
+        assertTrue(setting.isImportantForAccessibility)
+
+        settings.resume()
+        assertTrue(setting.isImportantForAccessibility)
+        assertTrue(touchReachesSettings(activity))
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.S])
+    fun `Given the app lock setting read or not when the settings open then they are only in Recents once it is read as off`() {
+        val reading = CompletableDeferred<Boolean>()
+        coEvery { appLockStateManager.isAppLockEnabled(any()) } coAnswers { reading.await() }
+        val window = launch().get().window
+        assertEquals(
+            WindowManager.LayoutParams.FLAG_SECURE,
+            window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE,
+        )
+
+        reading.complete(false)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(0, window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    @Test
+    fun `Given app lock off when the settings come back then the lock is not read`() {
+        appLockEnabled = false
+        val settings = launch()
+        clearMocks(appLockStateManager, answers = false)
+
+        settings.pause().resume()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        coVerify(exactly = 0) { appLockStateManager.isAppLocked(any()) }
+        assertTrue(touchReachesSettings(settings.get()))
+    }
+
+    @Test
+    fun `Given app lock on and the app unlocked when the settings leave then accessibility services stop seeing them`() {
+        appLocked = false
+        val settings = launch()
+        val activity = settings.get()
+        val setting = View(activity).apply { contentDescription = "A setting" }
+        activity.findViewById<ViewGroup>(R.id.content_full_screen).addView(setting)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(setting.isImportantForAccessibility)
+
+        settings.pause()
+        assertFalse(setting.isImportantForAccessibility)
+    }
+
+    @Test
+    fun `Given the app locked or not when accessibility services look at the settings then they only see them unlocked`() {
+        appLocked = true
+        val locked = launch().get()
+        assertFalse(accessibilityReachesSettings(locked))
+        assertFalse(locked.findViewById<View>(R.id.blurView).isImportantForAccessibility)
+
+        appLocked = false
+        assertTrue(accessibilityReachesSettings(launch().get()))
+    }
+
+    @Test
+    fun `Given the app locked when touching the settings then the touch does not reach them`() {
+        appLocked = true
+
+        assertFalse(touchReachesSettings(launch().get()))
+    }
+
+    @Test
+    fun `Given the app not locked when touching the settings then the touch reaches them`() {
+        appLocked = false
+
+        assertTrue(touchReachesSettings(launch().get()))
+    }
+
+    @Test
+    fun `Given the lock not read yet when the settings open then a touch does not reach them`() {
+        lockCheckNeverEnds()
+
+        assertFalse(touchReachesSettings(launch().get()))
+    }
+
+    @Test
+    fun `Given unlocked settings left when they come back before the lock is read then a touch does not reach them`() {
+        appLocked = false
+        val settings = launch()
+        lockCheckNeverEnds()
+
+        settings.pause().resume()
+
+        assertFalse(touchReachesSettings(settings.get()))
+    }
+
+    @Test
+    fun `Given unlocked settings that were not left when their window regains focus then they stay in reach while the lock is checked`() {
+        appLocked = false
+        val settings = launch()
+        settings.windowFocusChanged(false)
+        lockCheckNeverEnds()
+        settings.windowFocusChanged(true)
+
+        assertTrue(accessibilityReachesSettings(settings.get()))
+        assertTrue(touchReachesSettings(settings.get()))
+    }
+
+    @Test
+    fun `Given a pause that leaves the window focused when the settings resume unlocked then the app is marked active`() {
+        appLocked = false
+        val settings = launch()
+        shadowOf(Looper.getMainLooper()).idle()
+        clearMocks(appLockStateManager, answers = false)
+
+        settings.pause().resume()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        coVerify(exactly = 1) { appLockStateManager.setAppActive(any(), true) }
+    }
+
+    @Test
+    fun `Given the app unlocked when the settings come back without the window focus then they wait for it`() {
+        appLocked = false
+        val settings = launch()
+        shadowOf(Looper.getMainLooper()).idle()
+        settings.windowFocusChanged(false)
+        clearMocks(appLockStateManager, answers = false)
+
+        settings.pause().resume()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(touchReachesSettings(settings.get()))
+        assertFalse(accessibilityReachesSettings(settings.get()))
+        coVerify(exactly = 0) { appLockStateManager.setAppActive(any(), true) }
+
+        settings.windowFocusChanged(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(touchReachesSettings(settings.get()))
+        coVerify(exactly = 1) { appLockStateManager.setAppActive(any(), true) }
+    }
+
+    @Test
+    fun `Given app lock off when the settings open without the window focus then they are in reach`() {
+        appLockEnabled = false
+        val settings = Robolectric.buildActivity(
+            SettingsActivity::class.java,
+            SettingsActivity.newInstance(ApplicationProvider.getApplicationContext()),
+        ).setup(Bundle()).also { activities += it }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(settings.get().hasWindowFocus())
+        assertTrue(touchReachesSettings(settings.get()))
+        assertTrue(accessibilityReachesSettings(settings.get()))
+    }
+
+    @Test
+    fun `Given app lock on or off when the settings are left then a text field only keeps the focus with it off`() {
+        appLocked = false
+        val lockOn = launch()
+        val lockOnField = EditText(lockOn.get()).apply { isFocusableInTouchMode = true }
+        lockOn.get().findViewById<ViewGroup>(R.id.content_full_screen).addView(lockOnField)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(lockOnField.requestFocus())
+        lockOn.pause()
+        assertFalse(lockOnField.isFocused)
+
+        appLockEnabled = false
+        val lockOff = launch()
+        val lockOffField = EditText(lockOff.get()).apply { isFocusableInTouchMode = true }
+        lockOff.get().findViewById<ViewGroup>(R.id.content_full_screen).addView(lockOffField)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(lockOffField.requestFocus())
+        lockOff.pause().resume()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(lockOffField.isFocused)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.S])
+    fun `Given a check of the app lock setting cancelled by leaving when it answers off then the settings are still hidden`() {
+        appLocked = false
+        val settings = launch()
+        val setting = View(settings.get()).apply { contentDescription = "A setting" }
+        settings.get().findViewById<ViewGroup>(R.id.content_full_screen).addView(setting)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(setting.isImportantForAccessibility)
+        // Like the real one, which takes the cancellation for a failed read
+        coEvery { appLockStateManager.isAppLockEnabled(any()) } coAnswers {
+            try {
+                awaitCancellation()
+            } catch (e: CancellationException) {
+                false
+            }
+        }
+
+        settings.windowFocusChanged(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        settings.pause()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(setting.isImportantForAccessibility)
+        // Nor did the cancelled read take the settings back into the Recents screenshot
+        assertEquals(
+            WindowManager.LayoutParams.FLAG_SECURE,
+            settings.get().window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE,
+        )
+    }
+
+    @Test
+    fun `Given unlocked settings when another screen of the same server opens then the lock is not checked again`() {
+        appLocked = false
+        val settings = launch()
+        clearMocks(appLockStateManager, answers = false)
+
+        settings.get().supportFragmentManager.commit {
+            add(R.id.content, Fragment())
+            addToBackStack(null)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        coVerify(exactly = 0) { appLockStateManager.isAppLockEnabled(any()) }
+        assertTrue(touchReachesSettings(settings.get()))
+    }
+
+    @Test
+    fun `Given settings in reach when a check after a focus change finds the app locked then they are covered`() {
+        appLocked = false
+        val settings = launch()
+        assertTrue(touchReachesSettings(settings.get()))
+
+        // The session ran out while the settings stayed on screen, behind a dialog for example
+        appLocked = true
+        settings.windowFocusChanged(false).windowFocusChanged(true)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(touchReachesSettings(settings.get()))
+        assertFalse(accessibilityReachesSettings(settings.get()))
+    }
+
+    @Test
+    fun `Given a focused Compose text field when the settings are left with app lock on then it loses the focus`() {
+        appLocked = false
+        val settings = launch()
+        val field = FocusRequester()
+        var focused = false
+        val composeView = ComposeView(settings.get()).apply {
+            setContent {
+                BasicTextField(
+                    value = "",
+                    onValueChange = {},
+                    modifier = Modifier.size(48.dp).focusRequester(field).onFocusChanged { focused = it.isFocused },
+                )
+            }
+        }
+        settings.get().findViewById<ViewGroup>(R.id.content_full_screen).addView(composeView)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        field.requestFocus()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        assertTrue(focused)
+
+        settings.pause()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+
+        assertFalse(focused)
+    }
+
+    @Test
+    fun `Given the settings covered or not when a text field asks for the focus then it only gets it uncovered`() {
+        appLocked = false
+        val settings = launch()
+        val textField = EditText(settings.get()).apply { isFocusableInTouchMode = true }
+        settings.get().findViewById<ViewGroup>(R.id.content_full_screen).addView(textField)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        lockCheckNeverEnds()
+        settings.pause().resume()
+        assertFalse(textField.requestFocus())
+        assertFalse(textField.isFocused)
+
+        coEvery { appLockStateManager.isAppLocked(any()) } answers { appLocked }
+        settings.windowFocusChanged(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(textField.requestFocus())
+    }
+
+    @Test
+    fun `Given the unlock prompt on top when authentication succeeds then the settings are in reach before the focus is back`() {
+        val settings = launch()
+        settings.windowFocusChanged(false)
+        clearMocks(appLockStateManager, answers = false)
+
+        ShadowBiometricPrompt.authenticateCurrentSessionSuccessfully()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        coVerify(exactly = 1) { appLockStateManager.setAppActive(any(), true) }
+        assertTrue(touchReachesSettings(settings.get()))
+    }
+
+    @Test
+    fun `Given the app locked or not when scrolling with a mouse wheel then the settings only scroll unlocked`() {
+        appLocked = true
+        assertFalse(scrollReachesSettings(launch().get()))
+
+        appLocked = false
+        assertTrue(scrollReachesSettings(launch().get()))
+    }
+
+    @Test
+    fun `Given settings have paused when authentication succeeds then the session stays inactive`() {
+        val settings = launch()
+        shadowOf(Looper.getMainLooper()).idle()
+        settings.pause()
+        clearMocks(appLockStateManager, answers = false)
+
+        ShadowBiometricPrompt.authenticateCurrentSessionSuccessfully()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        coVerify(exactly = 0) { appLockStateManager.setAppActive(any(), true) }
+        assertFalse(accessibilityReachesSettings(settings.get()))
+
+        settings.stop().restart().resume()
+        shadowOf(Looper.getMainLooper()).idle()
+        coVerify(exactly = 0) { appLockStateManager.setAppActive(any(), true) }
+    }
+
+    @Test
+    fun `Given authentication succeeds during the return when settings resume then the session opens`() {
+        coEvery { appLockStateManager.setAppActive(any(), true) } answers { appLocked = false }
+        val settings = launch()
+        shadowOf(Looper.getMainLooper()).idle()
+        settings.pause().stop().restart()
+        ShadowBiometricPrompt.authenticateCurrentSessionSuccessfully()
+        shadowOf(Looper.getMainLooper()).idle()
+        coVerify(exactly = 0) { appLockStateManager.setAppActive(any(), true) }
+
+        settings.resume()
+        shadowOf(Looper.getMainLooper()).idle()
+        coVerify(atLeast = 1) { appLockStateManager.setAppActive(any(), true) }
+        assertTrue(touchReachesSettings(settings.get()))
+    }
+
+    /** Waits for [answer] like the real manager, which takes a cancellation for a failed read and answers `false`. */
+    private suspend fun awaitLikeTheManager(answer: CompletableDeferred<Boolean>): Boolean = try {
+        answer.await()
+    } catch (e: CancellationException) {
+        false
+    }
+
+    private fun lockCheckNeverEnds() {
+        coEvery { appLockStateManager.isAppLocked(any()) } coAnswers { awaitCancellation() }
+    }
+
+    private fun pressKey(activity: SettingsActivity, keyCode: Int) {
+        activity.window.callback.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+        activity.window.callback.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun addFocusedSetting(activity: SettingsActivity): Switch {
+        val setting = Switch(activity).apply { isFocusableInTouchMode = true }
+        activity.findViewById<ViewGroup>(R.id.content_full_screen).addView(setting)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(setting.requestFocus())
+        return setting
+    }
+
+    @Test
+    fun `Given a focused setting when the settings come back locked then a key reaches it only once unlocked`() {
+        appLocked = false
+        val settings = launch()
+        val setting = addFocusedSetting(settings.get())
+
+        appLocked = true
+        settings.pause().resume()
+        pressKey(settings.get(), KeyEvent.KEYCODE_ENTER)
+        assertFalse(setting.isChecked)
+
+        appLocked = false
+        settings.windowFocusChanged(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(setting.isFocused)
+        pressKey(settings.get(), KeyEvent.KEYCODE_ENTER)
+        assertTrue(setting.isChecked)
+    }
+
+    @Test
+    fun `Given an overflow action when Menu is pressed then the toolbar only opens while unlocked`() {
+        val settings = launch()
+        val activity = settings.get()
+        val toolbar = activity.findViewById<Toolbar>(R.id.toolbar)
+        toolbar.menu.add("Test action").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+
+        pressKey(activity, KeyEvent.KEYCODE_MENU)
+        assertFalse(toolbar.isOverflowMenuShowing)
+
+        appLocked = false
+        settings.windowFocusChanged(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        pressKey(activity, KeyEvent.KEYCODE_MENU)
+        assertTrue(toolbar.isOverflowMenuShowing)
+    }
+
+    @Test
+    fun `Given settings locked when volume or media keys are pressed then Android can handle them`() {
+        val activity = launch().get()
+
+        assertFalse(activity.window.callback.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_UP)))
+        assertFalse(activity.window.callback.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)))
+    }
+
+    @Test
+    fun `Given a keyboard shortcut when its key is pressed then only unlocked settings leave it to Android`() {
+        appLocked = false
+        val settings = launch()
+        val callback = settings.get().window.callback
+        val now = SystemClock.uptimeMillis()
+        val shortcut = KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_K, 0, KeyEvent.META_CTRL_ON)
+        // Android tries a key as a shortcut only when nothing took it as a key
+        assertFalse(callback.dispatchKeyEvent(shortcut))
+
+        appLocked = true
+        settings.pause().resume()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(callback.dispatchKeyEvent(shortcut))
+    }
+
+    @Test
+    fun `Given settings locked when Back is pressed then it still navigates`() {
+        val activity = launch().get()
+        var backPressed = false
+        activity.onBackPressedDispatcher.addCallback(
+            activity,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    backPressed = true
+                }
+            },
+        )
+
+        pressKey(activity, KeyEvent.KEYCODE_BACK)
+
+        assertTrue(backPressed)
+    }
+
+    @Test
+    fun `Given the settings left while the focus check runs when it ends then the app is not marked active`() {
+        appLocked = false
+        val settings = launch()
+        clearMocks(appLockStateManager, answers = false)
+        val lockChecked = CompletableDeferred<Boolean>()
+        coEvery { appLockStateManager.isAppLocked(any()) } coAnswers { awaitLikeTheManager(lockChecked) }
+
+        settings.windowFocusChanged(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        settings.pause()
+        lockChecked.complete(false)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        coVerify(exactly = 0) { appLockStateManager.setAppActive(any(), true) }
+        assertFalse(touchReachesSettings(settings.get()))
+    }
+
+    @Test
+    fun `Given an obsolete locked result when it arrives after an unlocked result then settings stay interactive`() {
+        appLocked = false
+        val settings = launch()
+        lateinit var oldCheck: Continuation<Boolean>
+        coEvery { appLockStateManager.isAppLocked(any()) } coAnswers { suspendCoroutine { oldCheck = it } }
+
+        settings.windowFocusChanged(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        settings.pause()
+        coEvery { appLockStateManager.isAppLocked(any()) } returns false
+        settings.resume()
+        shadowOf(Looper.getMainLooper()).idle()
+        oldCheck.resume(true)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(touchReachesSettings(settings.get()))
+    }
+
+    @Test
+    fun `Given the second Compose setting focused when settings return then it keeps focus`() {
+        appLocked = false
+        val settings = launch()
+        val activity = settings.get()
+        val secondSetting = FocusRequester()
+        var secondFocused = false
+        val composeView = ComposeView(activity).apply {
+            setContent {
+                Column {
+                    Box(Modifier.size(48.dp).focusable())
+                    Box(
+                        Modifier
+                            .size(48.dp)
+                            .focusRequester(secondSetting)
+                            .onFocusChanged { secondFocused = it.isFocused }
+                            .focusable(),
+                    )
+                }
+            }
+        }
+        activity.findViewById<ViewGroup>(R.id.content_full_screen).addView(composeView)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        secondSetting.requestFocus()
+        assertTrue(secondFocused)
+
+        settings.pause().resume()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+
+        assertTrue(secondFocused)
+    }
+}
