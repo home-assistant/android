@@ -1,0 +1,264 @@
+package io.homeassistant.companion.android.home
+
+import io.homeassistant.companion.android.common.data.integration.EntityFilter
+import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
+import io.homeassistant.companion.android.common.data.integration.display.EntitiesForDisplayManager
+import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayState
+import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayWithContext
+import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayWithoutContext
+import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.websocket.WebSocketRepository
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoResponse
+import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@ExtendWith(MainDispatcherJUnit5Extension::class)
+class TodoListViewModelTest {
+
+    private val webSocket: WebSocketRepository = mockk(relaxed = true)
+    private val integration: IntegrationRepository = mockk(relaxed = true)
+    private val serverManager: ServerManager = mockk {
+        coEvery { webSocketRepository() } returns webSocket
+        coEvery { integrationRepository() } returns integration
+    }
+    private val entitiesForDisplayManager: EntitiesForDisplayManager = mockk()
+
+    private val milk = TodoItem(uid = "1", summary = "Milk", status = TodoItem.NEEDS_ACTION_STATUS)
+    private val bread = TodoItem(uid = "2", summary = "Bread", status = TodoItem.NEEDS_ACTION_STATUS)
+    private val eggs = TodoItem(uid = "3", summary = "Eggs", status = TodoItem.COMPLETED_STATUS)
+
+    private fun createViewModel() = TodoListViewModel(serverManager, entitiesForDisplayManager)
+
+    private fun serverItems(list: String, vararg items: TodoItem) = GetTodosResponse(mapOf(list to TodoResponse(items.toList())))
+
+    private fun fakeList(entityId: String, name: String) = EntityDisplayWithContext(EntityDisplayWithoutContext(entityId = entityId, name = name, icon = mockk()))
+
+    private fun givenServerListsStates(vararg states: EntityDisplayState<EntityDisplayWithContext>) {
+        every {
+            entitiesForDisplayManager.observeInContext(ServerManager.SERVER_ID_ACTIVE, any<EntityFilter>())
+        } returnsMany states.map { flowOf(it) }
+    }
+
+    @Test
+    fun `Given items on the server when opening a list then they show`() = runTest {
+        coEvery { webSocket.getTodos("todo.shopping") } returns serverItems("todo.shopping", milk, eggs)
+        val viewModel = createViewModel()
+
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals("todo.shopping", state.entityId)
+        assertEquals(listOf(milk, eggs), state.items)
+        assertFalse(state.isLoading)
+        assertFalse(state.hasLoadError)
+    }
+
+    @Test
+    fun `Given the server does not answer when opening a list then a load error shows`() = runTest {
+        coEvery { webSocket.getTodos("todo.shopping") } returns null
+        val viewModel = createViewModel()
+
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.hasLoadError)
+    }
+
+    @Test
+    fun `Given a list that was loaded when the server fails to answer again then its items stay with an error`() = runTest {
+        coEvery { webSocket.getTodos("todo.shopping") } returnsMany listOf(serverItems("todo.shopping", milk), null)
+        val viewModel = createViewModel()
+
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(listOf(milk), state.items)
+        assertTrue(state.hasLoadError)
+    }
+
+    @Test
+    fun `Given two loads when the older answers last then its answer is ignored`() = runTest {
+        val olderAnswer = CompletableDeferred<GetTodosResponse?>()
+        var calls = 0
+        coEvery { webSocket.getTodos("todo.shopping") } coAnswers {
+            if (calls++ == 0) olderAnswer.await() else serverItems("todo.shopping", bread)
+        }
+        val viewModel = createViewModel()
+
+        viewModel.load("todo.shopping")
+        runCurrent()
+        viewModel.load("todo.shopping")
+        runCurrent()
+        olderAnswer.complete(serverItems("todo.shopping", milk))
+        advanceUntilIdle()
+
+        assertEquals(listOf(bread), viewModel.uiState.value.items)
+    }
+
+    @Test
+    fun `Given another list when opening it then the state is the one of that list`() = runTest {
+        coEvery { webSocket.getTodos(any()) } returns null
+        val viewModel = createViewModel()
+
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+        viewModel.load("todo.chores")
+
+        assertEquals("todo.chores", viewModel.uiState.value.entityId)
+        assertTrue(viewModel.uiState.value.items.isEmpty())
+    }
+
+    @Test
+    fun `Given an item when ticking it then the server completes it and the list is loaded again`() = runTest {
+        coEvery { webSocket.updateTodo(any(), any(), any(), any()) } returns true
+        coEvery { webSocket.getTodos("todo.shopping") } returns serverItems("todo.shopping", milk)
+        val viewModel = createViewModel()
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+
+        viewModel.setCompleted("todo.shopping", milk, completed = true)
+        advanceUntilIdle()
+
+        coVerify { webSocket.updateTodo("todo.shopping", "1", null, TodoItem.COMPLETED_STATUS) }
+        coVerify(exactly = 2) { webSocket.getTodos("todo.shopping") }
+        assertFalse(viewModel.uiState.value.hasActionError)
+    }
+
+    @Test
+    fun `Given an item without uid when ticking it then its summary identifies it`() = runTest {
+        coEvery { webSocket.updateTodo(any(), any(), any(), any()) } returns true
+        val viewModel = createViewModel()
+        viewModel.load("todo.shopping")
+
+        viewModel.setCompleted("todo.shopping", TodoItem(uid = null, summary = "Butter", status = null), true)
+        advanceUntilIdle()
+
+        coVerify { webSocket.updateTodo("todo.shopping", "Butter", null, TodoItem.COMPLETED_STATUS) }
+    }
+
+    @Test
+    fun `Given the server refuses to complete an item when ticking it then an action error shows`() = runTest {
+        coEvery { webSocket.updateTodo(any(), any(), any(), any()) } returns false
+        val viewModel = createViewModel()
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+
+        viewModel.setCompleted("todo.shopping", milk, completed = true)
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.hasActionError)
+    }
+
+    @Test
+    fun `Given a list when adding, removing and clearing then the server is asked to`() = runTest {
+        val viewModel = createViewModel()
+        viewModel.load("todo.shopping")
+
+        viewModel.addItem("todo.shopping", " Butter ")
+        viewModel.removeItem("todo.shopping", bread)
+        viewModel.clearCompleted("todo.shopping")
+        advanceUntilIdle()
+
+        coVerify { integration.callAction("todo", "add_item", mapOf("entity_id" to "todo.shopping", "item" to "Butter")) }
+        coVerify { integration.callAction("todo", "remove_item", mapOf("entity_id" to "todo.shopping", "item" to "2")) }
+        coVerify { integration.callAction("todo", "remove_completed_items", mapOf("entity_id" to "todo.shopping")) }
+    }
+
+    @Test
+    fun `Given the server fails to add the item when adding then an action error shows`() = runTest {
+        coEvery { integration.callAction(any(), any(), any()) } throws IllegalStateException("offline")
+        val viewModel = createViewModel()
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+
+        viewModel.addItem("todo.shopping", "Butter")
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.hasActionError)
+    }
+
+    @Test
+    fun `Given blank text when adding then nothing is sent`() = runTest {
+        val viewModel = createViewModel()
+
+        viewModel.addItem("todo.shopping", "  ")
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { integration.callAction(any(), any(), any()) }
+    }
+
+    @Test
+    fun `Given lists on the server when observing then they show`() = runTest {
+        givenServerListsStates(
+            EntityDisplayState.Loaded(listOf(fakeList("todo.b", "Zoo"), fakeList("todo.a", "Home"))),
+        )
+        val viewModel = createViewModel()
+
+        backgroundScope.launch { viewModel.observeLists() }
+        runCurrent()
+
+        assertEquals(listOf("Zoo", "Home"), viewModel.lists.value.map { it.name })
+        assertEquals(TodoListViewModel.ListsStatus.Loaded, viewModel.listsStatus.value)
+    }
+
+    @Test
+    fun `Given the server cannot be reached when observing the lists then an error is reported`() = runTest {
+        givenServerListsStates(EntityDisplayState.Error)
+        val viewModel = createViewModel()
+
+        backgroundScope.launch { viewModel.observeLists() }
+        runCurrent()
+
+        assertEquals(TodoListViewModel.ListsStatus.Error, viewModel.listsStatus.value)
+    }
+
+    @Test
+    fun `Given lists that were loaded when the server cannot be reached later then they stay and no error shows`() = runTest {
+        givenServerListsStates(EntityDisplayState.Loaded(listOf(fakeList("todo.a", "Home"))), EntityDisplayState.Error)
+        val viewModel = createViewModel()
+
+        backgroundScope.launch { viewModel.observeLists() }
+        runCurrent()
+        viewModel.retryLists()
+        runCurrent()
+
+        assertEquals(listOf("Home"), viewModel.lists.value.map { it.name })
+        assertEquals(TodoListViewModel.ListsStatus.Loaded, viewModel.listsStatus.value)
+    }
+
+    @Test
+    fun `Given the server cannot be reached when retrying the lists then they are loaded`() = runTest {
+        givenServerListsStates(EntityDisplayState.Error, EntityDisplayState.Loaded(listOf(fakeList("todo.a", "Home"))))
+        val viewModel = createViewModel()
+
+        backgroundScope.launch { viewModel.observeLists() }
+        runCurrent()
+        viewModel.retryLists()
+        runCurrent()
+
+        assertEquals(listOf("Home"), viewModel.lists.value.map { it.name })
+        assertEquals(TodoListViewModel.ListsStatus.Loaded, viewModel.listsStatus.value)
+    }
+}
