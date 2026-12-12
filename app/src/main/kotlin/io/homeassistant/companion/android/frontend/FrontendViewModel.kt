@@ -259,10 +259,17 @@ internal class FrontendViewModel @VisibleForTesting constructor(
      */
     private var latestSafeAreaInsets: SafeAreaInsets? = null
 
-    override val urlFlow: StateFlow<String?> =
+    /** URL loaded in the WebView. */
+    private val webViewUrlFlow: StateFlow<String?> =
         _viewState.map { it.url }
             .distinctUntilChanged()
             .stateIn(viewModelScope, SharingStarted.Eagerly, _viewState.value.url)
+
+    /** URL shown on the error screen, see [FrontendViewState.Error.displayUrl]. */
+    override val urlFlow: StateFlow<String?> =
+        _viewState.map { it.shownUrl }
+            .distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.Eagerly, _viewState.value.shownUrl)
 
     override val errorFlow: StateFlow<FrontendConnectionError?> =
         _viewState.map { state -> (state as? FrontendViewState.Error)?.error }
@@ -281,7 +288,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
 
     private val webViewClient = SuspendLazy {
         webViewClientFactory.create(
-            currentUrlFlow = urlFlow,
+            currentUrlFlow = webViewUrlFlow,
             onFrontendError = ::onError,
             onCrash = ::onRetry,
             onPageFinished = ::onPageFinished,
@@ -389,6 +396,12 @@ internal class FrontendViewModel @VisibleForTesting constructor(
      * cleared after it is dispatched in [onPageFinished].
      */
     private var pendingMoreInfoEntityId: String? = null
+
+    /**
+     * Target of the load in progress, opened again when the user retries after an error.
+     * [FrontendTarget.Default] once the content is shown.
+     */
+    private var retryTarget: FrontendTarget = FrontendTarget.Default
 
     /**
      * The [FrontendWebViewSettings] built from the user's preferences, null until they are read.
@@ -557,7 +570,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
             try {
                 val checks = collectConnectivityChecks()
                 val isReachable = checks?.isComplete == true && !checks.hasFailure
-                if (isReachable && _viewState.value == retryingState) startLoad()
+                if (isReachable && _viewState.value == retryingState) startLoad(target = retryTarget)
             } finally {
                 _viewState.update { state -> if (state == retryingState) errorState else state }
             }
@@ -624,7 +637,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
     }
 
     fun onRetry() {
-        startLoad()
+        startLoad(target = retryTarget)
     }
 
     /**
@@ -903,6 +916,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
     }
 
     private fun loadServer(serverId: Int, target: FrontendTarget) {
+        retryTarget = target
         urlFlowJob?.cancel()
         urlFlowJob = viewModelScope.launch {
             permissionManager.checkLocalNetworkPermission()
@@ -1111,13 +1125,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
             }
 
             is UrlLoadResult.ServerNotFound -> {
-                onError(
-                    FrontendConnectionError.Unreachable(
-                        message = commonR.string.error_connection_failed,
-                        errorDetails = "Server not found",
-                        rawErrorType = "ServerNotFound",
-                    ),
-                )
+                onError(unreachableError(errorDetails = "Server not found", rawErrorType = "ServerNotFound"))
             }
 
             is UrlLoadResult.SessionNotConnected -> {
@@ -1145,13 +1153,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
             }
 
             is UrlLoadResult.NoUrlAvailable -> {
-                onError(
-                    FrontendConnectionError.Unreachable(
-                        message = commonR.string.error_connection_failed,
-                        errorDetails = "No URL available",
-                        rawErrorType = "NoUrlAvailable",
-                    ),
-                )
+                onError(unreachableError(errorDetails = "No URL available", rawErrorType = "NoUrlAvailable"))
             }
 
             is UrlLoadResult.ExternalUrl -> {
@@ -1160,8 +1162,22 @@ internal class FrontendViewModel @VisibleForTesting constructor(
                 // Load the server without the rejected target, so no later restart can reopen it
                 startLoad(serverId = result.serverId)
             }
+
+            is UrlLoadResult.PanelsUnavailable -> {
+                onError(
+                    error = unreachableError(errorDetails = "Panels not available", rawErrorType = "PanelsUnavailable"),
+                    url = result.url,
+                    displayUrl = result.targetUrl,
+                )
+            }
         }
     }
+
+    private fun unreachableError(errorDetails: String, rawErrorType: String) = FrontendConnectionError.Unreachable(
+        message = commonR.string.error_connection_failed,
+        errorDetails = errorDetails,
+        rawErrorType = rawErrorType,
+    )
 
     private suspend fun handleDownloadResult(result: DownloadResult) {
         when (result) {
@@ -1202,7 +1218,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
                 true
             }
 
-            uri.hasSameOrigin(urlFlow.value) -> false
+            uri.hasSameOrigin(webViewUrlFlow.value) -> false
 
             else -> {
                 _events.trySend(FrontendEvent.OpenExternalLink(uri))
@@ -1222,6 +1238,10 @@ internal class FrontendViewModel @VisibleForTesting constructor(
             else -> FrontendTarget.Default
         }
 
+    /** The URL shown to the user for this state. */
+    private val FrontendViewState.shownUrl: String
+        get() = (this as? FrontendViewState.Error)?.displayUrl ?: url
+
     /**
      * Short description of a state for logging. Deliberately omits the URL, which carries the
      * server address.
@@ -1232,15 +1252,16 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         else -> this::class.simpleName.orEmpty()
     }
 
-    private fun onError(error: FrontendConnectionError) {
+    private fun onError(error: FrontendConnectionError, url: String? = null, displayUrl: String? = null) {
         Timber.w("Frontend error: ${error::class.simpleName}")
         val actions = errorActions(error)
         _viewState.update { currentState ->
             FrontendViewState.Error(
                 serverId = currentState.serverId,
-                url = currentState.url,
+                url = url ?: currentState.url,
                 error = error,
                 actions = actions,
+                displayUrl = displayUrl,
             )
         }
         // Automatically run connectivity checks when an error occurs
@@ -1369,6 +1390,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
      * No-op on the state when the content is already shown.
      */
     private suspend fun showContent() {
+        retryTarget = FrontendTarget.Default
         val wasAwaitingConnection = _viewState.value.isAwaitingConnection()
         val serverHandleInsets = serverHandlesInsets(_viewState.value.serverId)
         val serverHandleTopInsets = serverHandlesTopInsets(_viewState.value.serverId)

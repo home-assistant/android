@@ -79,4 +79,14 @@ sealed interface UrlLoadResult {
      * @property serverId The server ID the target was requested for
      */
     data class ExternalUrl(val url: String, val serverId: Int) : UrlLoadResult
+
+    /**
+     * The target could not be classified as a frontend page because the panels of the server
+     * could not be retrieved.
+     *
+     * @property url The URL of the server, without the target that could not be classified
+     * @property targetUrl The URL the target resolved to, which must not be loaded in the WebView
+     * @property serverId The server ID whose panels are not available
+     */
+    data class PanelsUnavailable(val url: String, val targetUrl: String, val serverId: Int) : UrlLoadResult
 }

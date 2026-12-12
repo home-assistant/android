@@ -82,13 +82,15 @@ sealed interface FrontendViewState {
     /**
      * Error state when connection to the server fails.
      *
-     * [actions] are the recovery actions offered for [error].
+     * [actions] are the recovery actions offered for [error]. [displayUrl] is the URL shown to
+     * the user when it differs from [url], the one loaded in the WebView.
      */
     data class Error(
         override val serverId: Int,
         override val url: String,
         val error: FrontendConnectionError,
         val actions: List<ErrorAction> = emptyList(),
+        val displayUrl: String? = null,
     ) : FrontendViewState
 
     /**
