@@ -103,6 +103,7 @@ import io.homeassistant.companion.android.onboarding.locationforsecureconnection
 import io.homeassistant.companion.android.util.HAWebViewClient
 import io.homeassistant.companion.android.util.compose.HAPreviews
 import io.homeassistant.companion.android.util.compose.media.player.HAMediaPlayer
+import io.homeassistant.companion.android.util.compose.webview.BLANK_URL
 import io.homeassistant.companion.android.util.compose.webview.HAWebView
 import io.homeassistant.companion.android.util.sensitive
 import kotlinx.coroutines.flow.Flow
@@ -284,6 +285,7 @@ internal fun FrontendScreenContent(
     FrontendScreenEffects(
         webView = webView,
         url = viewState.url,
+        navigationId = viewState.navigationId,
         getWebViewClient = getWebViewClient,
         prepareUrlLoad = prepareUrlLoad,
         frontendJsCallback = frontendJsCallback,
@@ -380,6 +382,7 @@ private fun FrontendScreenHandlers(
 private fun FrontendScreenEffects(
     webView: WebView?,
     url: String,
+    navigationId: Long,
     getWebViewClient: suspend () -> WebViewClient,
     prepareUrlLoad: suspend (String) -> Unit,
     frontendJsCallback: FrontendJsCallback,
@@ -417,6 +420,7 @@ private fun FrontendScreenEffects(
     WebViewEffects(
         webView = webView,
         url = url,
+        navigationId = navigationId,
         getWebViewClient = getWebViewClient,
         prepareUrlLoad = prepareUrlLoad,
         frontendJsCallback = frontendJsCallback,
@@ -740,6 +744,7 @@ private fun WebView.configureForFrontend(
 private fun WebViewEffects(
     webView: WebView?,
     url: String,
+    navigationId: Long,
     getWebViewClient: suspend () -> WebViewClient,
     prepareUrlLoad: suspend (String) -> Unit,
     frontendJsCallback: FrontendJsCallback,
@@ -748,7 +753,7 @@ private fun WebViewEffects(
 ) {
     if (webView != null && webViewSettings != null) {
         val currentWebViewSettings by rememberUpdatedState(webViewSettings)
-        LaunchedEffect(webView, url) {
+        LaunchedEffect(webView, url, navigationId) {
             val webViewClient = getWebViewClient()
             webView.webViewClient = webViewClient
             // Every listener must be registered before loadUrl to avoid a native crash.
@@ -762,6 +767,7 @@ private fun WebViewEffects(
             webView.applyFrontendSettings(currentWebViewSettings)
             Timber.v("Load url ${sensitive(url)}")
             webView.loadUrl(url)
+            frontendJsCallback.onNavigationStarted(if (url == BLANK_URL) null else navigationId)
         }
         DisposableEffect(webView) {
             onDispose {
