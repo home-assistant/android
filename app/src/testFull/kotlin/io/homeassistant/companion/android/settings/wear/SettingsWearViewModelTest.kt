@@ -224,5 +224,30 @@ class SettingsWearViewModelTest {
             assertNull(registeredServer.captured.secret)
             assertNull(renderedServer.captured.secret)
         }
+
+        @Test
+        fun `Given the same registration in a new config of the watch when receiving it then the server is kept`() = runTest {
+            receiveConfig {}
+            advanceUntilIdle()
+            receiveConfig {}
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { settingsWearRepository.registerRefreshToken(any(), any()) }
+        }
+
+        @Test
+        fun `Given the watch registered again to encrypt its webhooks when receiving its config then its new webhook and secret are used`() = runTest {
+            receiveConfig {}
+            advanceUntilIdle()
+            receiveConfig {
+                putString(WearDataMessages.CONFIG_SERVER_WEBHOOK_ID, "new_webhook_id")
+                putString(WearDataMessages.CONFIG_SERVER_SECRET, secret)
+            }
+            advanceUntilIdle()
+
+            coVerify(exactly = 2) { settingsWearRepository.registerRefreshToken(any(), any()) }
+            assertEquals("new_webhook_id", renderedServer.captured.webhookId)
+            assertNotNull(renderedServer.captured.secret)
+        }
     }
 }

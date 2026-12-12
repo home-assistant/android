@@ -381,14 +381,15 @@ class SettingsWearViewModel @Inject constructor(
 
     private suspend fun updateServer(data: DataMap) {
         val wearServerId = data.getInt(WearDataMessages.CONFIG_SERVER_ID, 0)
+        val wearWebhookId = data.getString(WearDataMessages.CONFIG_SERVER_WEBHOOK_ID)?.ifBlank { null } ?: return
 
-        if (wearServerId == this.wearServer?.serverId) {
+        // The watch gets a new webhook when it registers again, like to encrypt its webhooks
+        if (wearServerId == this.wearServer?.serverId && wearWebhookId == this.wearServer?.webhookId) {
             Timber.i("Server already updated")
             return
         }
 
         val wearExternalUrl = data.getString(WearDataMessages.CONFIG_SERVER_EXTERNAL_URL) ?: return
-        val wearWebhookId = data.getString(WearDataMessages.CONFIG_SERVER_WEBHOOK_ID)?.ifBlank { null } ?: return
         val wearCloudUrl = data.getString(WearDataMessages.CONFIG_SERVER_CLOUD_URL, "").ifBlank { null }
         val wearCloudhookUrl = data.getString(WearDataMessages.CONFIG_SERVER_CLOUDHOOK_URL, "").ifBlank { null }
         val wearRefreshToken = data.getString(WearDataMessages.CONFIG_SERVER_REFRESH_TOKEN, "")
