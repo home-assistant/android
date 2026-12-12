@@ -89,34 +89,36 @@ class PhoneSettingsListener :
             val isRegistered = serverManager.isRegistered()
             dataMap.putBoolean(WearDataMessages.CONFIG_IS_AUTHENTICATED, isRegistered)
             if (isRegistered) {
-                dataMap.putInt(WearDataMessages.CONFIG_SERVER_ID, serverManager.getServer()?.id ?: 0)
+                // Read once, so all the values come from the same registration
+                val server = serverManager.getServer()
+                dataMap.putInt(WearDataMessages.CONFIG_SERVER_ID, server?.id ?: 0)
                 dataMap.putString(
                     WearDataMessages.CONFIG_SERVER_EXTERNAL_URL,
-                    serverManager.getServer()?.connection?.externalUrl ?: "",
+                    server?.connection?.externalUrl.orEmpty(),
                 )
                 dataMap.putString(
                     WearDataMessages.CONFIG_SERVER_WEBHOOK_ID,
-                    serverManager.getServer()?.connection?.webhookId ?: "",
+                    server?.connection?.webhookId.orEmpty(),
                 )
                 dataMap.putString(
                     WearDataMessages.CONFIG_SERVER_CLOUD_URL,
-                    serverManager.getServer()?.connection?.cloudUrl ?: "",
+                    server?.connection?.cloudUrl.orEmpty(),
                 )
                 dataMap.putString(
                     WearDataMessages.CONFIG_SERVER_CLOUDHOOK_URL,
-                    serverManager.getServer()?.connection?.cloudhookUrl ?: "",
+                    server?.connection?.cloudhookUrl.orEmpty(),
                 )
                 dataMap.putBoolean(
                     WearDataMessages.CONFIG_SERVER_USE_CLOUD,
-                    serverManager.getServer()?.connection?.useCloud ?: false,
+                    server?.connection?.useCloud ?: false,
                 )
                 dataMap.putString(
                     WearDataMessages.CONFIG_SERVER_REFRESH_TOKEN,
-                    serverManager.getServer()?.session?.refreshToken ?: "",
+                    server?.session?.refreshToken.orEmpty(),
                 )
                 dataMap.putString(
                     WearDataMessages.CONFIG_SERVER_SECRET,
-                    serverManager.getServer()?.connection?.secret.orEmpty(),
+                    server?.connection?.secret.orEmpty(),
                 )
             }
             dataMap.putString(
