@@ -18,7 +18,6 @@ import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.withCreationCallback
 import io.homeassistant.companion.android.BaseActivity
-import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
 import io.homeassistant.companion.android.assist.ui.AssistSheet
 import io.homeassistant.companion.android.common.assist.AssistViewModelBase
 import io.homeassistant.companion.android.common.compose.theme.HATheme
@@ -40,9 +39,6 @@ class AssistActivity : BaseActivity() {
     @Inject
     lateinit var audioStrategyFactory: AssistAudioStrategyFactory
 
-    @Inject
-    lateinit var wakeWordListeningUseCase: WakeWordListeningUseCase
-
     private val wakeWordPhrase: String? by lazy {
         intent.getStringExtra(EXTRA_FROM_WAKE_WORD_PHRASE)
     }
@@ -50,7 +46,7 @@ class AssistActivity : BaseActivity() {
     private val viewModel: AssistViewModel by viewModels(
         extrasProducer = {
             defaultViewModelCreationExtras.withCreationCallback<AssistViewModel.Factory> { factory ->
-                factory.create(audioStrategyFactory.create(applicationContext, wakeWordPhrase))
+                factory.create(audioStrategyFactory.create(applicationContext, wakeWordPhrase)).apply { initialize() }
             }
         },
     )
@@ -100,29 +96,6 @@ class AssistActivity : BaseActivity() {
                     finish()
                 }
             }
-
-            viewModel.onCreate(
-                hasPermission = hasRecordingPermission(),
-                serverId = if (intent.hasExtra(EXTRA_SERVER)) {
-                    intent.getIntExtra(EXTRA_SERVER, ServerManager.SERVER_ID_ACTIVE)
-                } else {
-                    null
-                },
-                pipelineId = if (intent.hasExtra(EXTRA_PIPELINE)) {
-                    intent.getStringExtra(EXTRA_PIPELINE) ?: AssistViewModelBase.PIPELINE_LAST_USED
-                } else {
-                    AssistViewModelBase.PIPELINE_LAST_USED
-                },
-                startListening = if (intent.hasExtra(EXTRA_START_LISTENING)) {
-                    intent.getBooleanExtra(EXTRA_START_LISTENING, true)
-                } else if (intent.action == Intent.ACTION_VOICE_COMMAND) {
-                    // Always start listening if triggered via the voice command (e.g., from a BT headset).
-                    true
-                } else {
-                    null
-                },
-                launchTrigger = getLaunchTrigger(),
-            )
         }
 
         val fromFrontend = intent.getBooleanExtra(EXTRA_FROM_FRONTEND, false)
@@ -182,32 +155,52 @@ class AssistActivity : BaseActivity() {
         viewModel.onPause()
     }
 
+    override fun onStart() {
+        super.onStart()
+        viewModel.onStart()
+    }
+
     override fun onStop() {
         super.onStop()
         // Dismissals that bypass the sheet (Home, app switch, recents, screen lock) only stop the
-        // activity: without finishing it, its own wake word listener and pipeline keep running
-        // invisibly, swallow the next wake word, and the background listener is never resumed.
-        // Keep the activity while the microphone permission is still being requested, since that
-        // dialog also stops it.
-        if (!isChangingConfigurations && !isFinishing && hasRecordingPermission()) {
-            finish()
-        }
+        // activity. The conversation is kept for when the user comes back, but the wake word listener
+        // of this screen must not keep the microphone while hidden. A configuration change starts the
+        // activity again right away, so the listener is kept.
+        if (!isChangingConfigurations) viewModel.onStop()
     }
 
     override fun onDestroy() {
         super.onDestroy()
         viewModel.onDestroy()
-        // This is a safety net: if the listener did not properly start, we still want to
-        // resume.
-        wakeWordListeningUseCase.resumeListening()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        val launchTrigger = intent.launchTrigger()
+        // A shortcut or the frontend asks for its own server, pipeline and input: only the wake word
+        // and the system assistant continue the conversation that was kept. An Assist that could not
+        // be set up has nothing to continue, and gets another chance.
+        if (launchTrigger == AssistTrigger.ScreenUi ||
+            viewModel.inputMode == AssistViewModelBase.AssistInputMode.BLOCKED
+        ) {
+            finish()
+            startActivity(
+                newInstance(
+                    context = this,
+                    serverId = intent.getIntExtra(EXTRA_SERVER, ServerManager.SERVER_ID_ACTIVE),
+                    pipelineId = intent.getStringExtra(EXTRA_PIPELINE),
+                    startListening = intent.getBooleanExtra(EXTRA_START_LISTENING, true),
+                    fromFrontend = intent.getBooleanExtra(EXTRA_FROM_FRONTEND, false),
+                    wakeWordPhrase = intent.getStringExtra(EXTRA_FROM_WAKE_WORD_PHRASE),
+                    fromSystemAssistant = intent.isSystemAssistantLaunch(),
+                ),
+            )
+            return
+        }
         this.intent = intent
 
         val isLocked = getSystemService<KeyguardManager>()?.isKeyguardLocked ?: false
-        viewModel.onNewIntent(intent, contextIsLocked == isLocked, getLaunchTrigger())
+        viewModel.onNewIntent(contextIsLocked == isLocked, launchTrigger)
         updateShowWhenLocked(isLocked)
     }
 
@@ -234,11 +227,37 @@ class AssistActivity : BaseActivity() {
         }
     }
 
-    private fun getLaunchTrigger(): AssistTrigger {
-        val wakeWordPhrase = intent.getStringExtra(EXTRA_FROM_WAKE_WORD_PHRASE)
+    /** Initializes a new ViewModel from the intent that launched Assist. */
+    private fun AssistViewModel.initialize() {
+        onCreate(
+            hasPermission = hasRecordingPermission(),
+            serverId = if (intent.hasExtra(EXTRA_SERVER)) {
+                intent.getIntExtra(EXTRA_SERVER, ServerManager.SERVER_ID_ACTIVE)
+            } else {
+                null
+            },
+            pipelineId = if (intent.hasExtra(EXTRA_PIPELINE)) {
+                intent.getStringExtra(EXTRA_PIPELINE) ?: AssistViewModelBase.PIPELINE_LAST_USED
+            } else {
+                AssistViewModelBase.PIPELINE_LAST_USED
+            },
+            startListening = if (intent.hasExtra(EXTRA_START_LISTENING)) {
+                intent.getBooleanExtra(EXTRA_START_LISTENING, true)
+            } else if (intent.action == Intent.ACTION_VOICE_COMMAND) {
+                // Always start listening if triggered via the voice command (e.g., from a BT headset).
+                true
+            } else {
+                null
+            },
+            launchTrigger = intent.launchTrigger(),
+        )
+    }
+
+    private fun Intent.launchTrigger(): AssistTrigger {
+        val wakeWordPhrase = getStringExtra(EXTRA_FROM_WAKE_WORD_PHRASE)
         return when {
             wakeWordPhrase != null -> AssistTrigger.WakeWord(wakeWordPhrase)
-            intent.isSystemAssistantLaunch() -> AssistTrigger.SystemAssistant
+            isSystemAssistantLaunch() -> AssistTrigger.SystemAssistant
             else -> AssistTrigger.ScreenUi
         }
     }

@@ -413,7 +413,6 @@
     <ID>StringShouldBeRawString:SettingsWearViewModel.kt:SettingsWearViewModel$"[\"input_boolean\", \"light\", \"lock\", \"switch\", \"script\", \"scene\"]"</ID>
     <ID>SuspendFunWithFlowReturnType:SettingsPresenter.kt:SettingsPresenter$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:SettingsPresenterImpl.kt:SettingsPresenterImpl$suspend</ID>
-    <ID>SuspendFunWithFlowReturnType:WakeWordAssistAudioStrategy.kt:WakeWordAssistAudioStrategy$suspend</ID>
     <ID>SwallowedException:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity$e: Exception</ID>
     <ID>SwallowedException:DeveloperSettingsPresenterImpl.kt:DeveloperSettingsPresenterImpl$e: Exception</ID>
     <ID>SwallowedException:HighAccuracyLocationService.kt:HighAccuracyLocationService.Companion$e: java.lang.Exception</ID>
@@ -558,7 +557,6 @@
     <ID>UseOrEmpty:ServerSettingsPresenterImpl.kt:ServerSettingsPresenterImpl$serverManager.connectionStateProvider(it.id).getExternalUrl()?.toString() ?: ""</ID>
     <ID>UseOrEmpty:ServerSettingsPresenterImpl.kt:ServerSettingsPresenterImpl$serverManager.getServer(serverId)?.connection?.internalUrl ?: ""</ID>
     <ID>UseOrEmpty:ServerSettingsPresenterImpl.kt:ServerSettingsPresenterImpl$serverManager.getServer(serverId)?.friendlyName ?: ""</ID>
-    <ID>UseOrEmpty:SetHomeNetworkViewModel.kt:SetHomeNetworkViewModel$currentWifiNetwork.takeIf { it.isNotEmpty() } ?.let { listOf(currentWifiNetwork) } ?: emptyList()</ID>
     <ID>UseOrEmpty:SettingsWearActivity.kt:SettingsWearActivity$it.getQueryParameter("url") ?: ""</ID>
     <ID>UseOrEmpty:SettingsWearHomeView.kt:renderedTemplate ?: ""</ID>
     <ID>UseOrEmpty:TodoWidgetState.kt:TodoItemState.Companion$todoItem.summary ?: ""</ID>

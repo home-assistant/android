@@ -55,7 +55,9 @@ class WakeWordAssistAudioStrategyTest {
                 )
             } returns listener
         }
-        assistConfigManager = mockk()
+        assistConfigManager = mockk {
+            coEvery { isWakeWordEnabled() } returns true
+        }
 
         strategy = WakeWordAssistAudioStrategy(
             voiceAudioRecorder = voiceAudioRecorder,
@@ -145,6 +147,65 @@ class WakeWordAssistAudioStrategyTest {
             onWakeWordDetectedSlot.captured.invoke(availableModels[0])
             val emittedPhrase = awaitItem()
             assertEquals(availableModels[0].wakeWord, emittedPhrase)
+        }
+    }
+
+    @Test
+    fun `Given a cancelled collection When wakeWordDetected collected again Then listener starts again and detections are emitted`() = runTest {
+        coEvery { assistConfigManager.getAvailableModels() } returns availableModels
+        strategy.wakeWordDetected.test {
+            cancelAndConsumeRemainingEvents()
+        }
+
+        strategy.wakeWordDetected.test {
+            onWakeWordDetectedSlot.captured.invoke(availableModels[0])
+
+            assertEquals(availableModels[0].wakeWord, awaitItem())
+        }
+        coVerify(exactly = 2) { listener.start(any(), any(), any()) }
+    }
+
+    @Test
+    fun `Given a wake word detected while nothing collects When wakeWordDetected collected again Then it is not emitted`() = runTest {
+        coEvery { assistConfigManager.getAvailableModels() } returns availableModels
+        strategy.wakeWordDetected.test {
+            cancelAndConsumeRemainingEvents()
+        }
+        onWakeWordDetectedSlot.captured.invoke(availableModels[0])
+
+        strategy.wakeWordDetected.test {
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `Given wake word disabled When wakeWordDetected collected Then listener does not start`() = runTest {
+        coEvery { assistConfigManager.isWakeWordEnabled() } returns false
+
+        strategy.wakeWordDetected.test {
+            expectNoEvents()
+        }
+
+        coVerify(exactly = 0) { listener.start(any(), any(), any()) }
+    }
+
+    @Test
+    fun `Given onListenerStart callback When wakeWordDetected collected Then calls it after the previous stop and before starting the listener`() = runTest {
+        val events = mutableListOf<String>()
+        // Stopping first lets a previous collection report its stop before onListenerStart
+        coEvery { listener.stop() } coAnswers { events += "listener stopped" }
+        coEvery { listener.start(any(), any(), any()) } coAnswers { events += "listener started" }
+        coEvery { assistConfigManager.getAvailableModels() } returns availableModels
+        val strategyUnderTest = WakeWordAssistAudioStrategy(
+            voiceAudioRecorder = voiceAudioRecorder,
+            wakeWordListenerFactory = wakeWordListenerFactory,
+            assistConfigManager = assistConfigManager,
+            wakeWordPhrase = "",
+            onListenerStart = { events += "onListenerStart" },
+        )
+
+        strategyUnderTest.wakeWordDetected.test {
+            assertEquals(listOf("listener stopped", "onListenerStart", "listener started"), events)
         }
     }
 

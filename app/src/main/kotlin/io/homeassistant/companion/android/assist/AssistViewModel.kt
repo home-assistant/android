@@ -1,7 +1,6 @@
 package io.homeassistant.companion.android.assist
 
 import android.app.Application
-import android.content.Intent
 import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -13,6 +12,7 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
+import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
 import io.homeassistant.companion.android.assist.ui.AssistMessage
 import io.homeassistant.companion.android.assist.ui.AssistUiPipeline
 import io.homeassistant.companion.android.common.R as commonR
@@ -55,12 +55,14 @@ sealed interface AssistTrigger {
     data object ContinueConversation : AssistTrigger
 }
 
+@Suppress("LongParameterList")
 @HiltViewModel(assistedFactory = AssistViewModel.Factory::class)
 class AssistViewModel internal constructor(
     serverManager: ServerManager,
     initialAudioStrategy: AssistAudioStrategy,
     audioUrlPlayer: AudioUrlPlayer,
     private val chimeUseCase: AssistChimeUseCase,
+    private val wakeWordListeningUseCase: WakeWordListeningUseCase,
     application: Application,
     audioDispatcher: CoroutineDispatcher,
 ) : AssistViewModelBase(serverManager, initialAudioStrategy, audioUrlPlayer, application, audioDispatcher) {
@@ -71,23 +73,21 @@ class AssistViewModel internal constructor(
         @Assisted initialAudioStrategy: AssistAudioStrategy,
         audioUrlPlayer: AudioUrlPlayer,
         chimeUseCase: AssistChimeUseCase,
+        wakeWordListeningUseCase: WakeWordListeningUseCase,
         application: Application,
-    ) : this(serverManager, initialAudioStrategy, audioUrlPlayer, chimeUseCase, application, Dispatchers.Default)
+    ) : this(
+        serverManager,
+        initialAudioStrategy,
+        audioUrlPlayer,
+        chimeUseCase,
+        wakeWordListeningUseCase,
+        application,
+        Dispatchers.Default,
+    )
 
     @AssistedFactory
     interface Factory {
         fun create(audioStrategy: AssistAudioStrategy): AssistViewModel
-    }
-
-    init {
-        viewModelScope.launch {
-            audioStrategy.wakeWordDetected.collect { detectedPhrase ->
-                if (inputMode != AssistInputMode.VOICE_ACTIVE) {
-                    wakeWordPhrase = detectedPhrase
-                    onMicrophoneInput(trigger = AssistTrigger.WakeWord(detectedPhrase))
-                }
-            }
-        }
     }
 
     private var filteredServerId: Int? = null
@@ -137,6 +137,12 @@ class AssistViewModel internal constructor(
     private var sessionTrigger: AssistTrigger = AssistTrigger.ScreenUi
     private var inactivityTimerJob: Job? = null
 
+    /** Listens for the wake word while the screen is visible. */
+    private var wakeWordJob: Job? = null
+
+    /** Whether the screen is hidden: the conversation is kept, but the microphone must not open on its own. */
+    private var isHidden = false
+
     fun onCreate(
         hasPermission: Boolean,
         serverId: Int?,
@@ -172,9 +178,12 @@ class AssistViewModel internal constructor(
                 serverManager.getServer(selectedServerId) != null &&
                 serverManager.integrationRepository(selectedServerId).getLastUsedPipelineSttSupport()
             ) {
-                // Start microphone recording to prevent missing voice input while doing network checks
-                pendingWakeWordConfirmation = wakeWordPhrase != null
-                onMicrophoneInput(proactive = true, trigger = sessionTrigger)
+                // The checks above suspend, the screen can be hidden by now
+                if (!isHidden) {
+                    // Start microphone recording to prevent missing voice input while doing network checks
+                    pendingWakeWordConfirmation = wakeWordPhrase != null
+                    onMicrophoneInput(proactive = true, trigger = sessionTrigger)
+                }
             }
 
             val supported = checkSupport()
@@ -222,22 +231,25 @@ class AssistViewModel internal constructor(
 
     /**
      * Update the state of the Assist dialog for a new 'assistant triggered' action
-     * @param intent the updated intent
      * @param lockedMatches whether the locked state changed and contents should be cleared
      * @param launchTrigger what triggered the new action, resolved by the activity the same way as
      * the initial launch so a reused session keeps its real trigger (e.g. a wake word)
      */
-    fun onNewIntent(intent: Intent, lockedMatches: Boolean, launchTrigger: AssistTrigger) {
-        val broughtToFront = intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT != 0
-        if (broughtToFront || launchTrigger != AssistTrigger.ScreenUi) {
-            if (!lockedMatches && inputMode != AssistInputMode.BLOCKED) {
-                _conversation.clear()
-                _conversation.add(startMessage)
+    fun onNewIntent(lockedMatches: Boolean, launchTrigger: AssistTrigger) {
+        if (!lockedMatches && inputMode != AssistInputMode.BLOCKED) {
+            _conversation.clear()
+            _conversation.add(startMessage)
+            // The conversation kept by the server must not cross the lock screen either
+            clearPipelineData()
+        }
+        // The wake word and the system assistant ask to listen, even if the keyboard was used last
+        if (inputMode == AssistInputMode.TEXT) inputMode = AssistInputMode.VOICE_INACTIVE
+        if (inputMode == AssistInputMode.VOICE_ACTIVE || inputMode == AssistInputMode.VOICE_INACTIVE) {
+            sessionTrigger = launchTrigger
+            if (launchTrigger is AssistTrigger.WakeWord && inputMode == AssistInputMode.VOICE_INACTIVE) {
+                wakeWordPhrase = launchTrigger.phrase
             }
-            if (inputMode == AssistInputMode.VOICE_ACTIVE || inputMode == AssistInputMode.VOICE_INACTIVE) {
-                sessionTrigger = launchTrigger
-                onMicrophoneInput(trigger = sessionTrigger)
-            }
+            onMicrophoneInput(trigger = sessionTrigger)
         }
     }
 
@@ -256,11 +268,11 @@ class AssistViewModel internal constructor(
      * placeholder (assistant finished processing).
      *
      * Disabled for non wake word sessions to avoid auto-closing the dialog while the user
-     * is interacting with hands.
+     * is interacting with hands, and while the screen is hidden to keep its conversation.
      */
     private fun restartInactivityTimer() {
         inactivityTimerJob?.cancel()
-        if (sessionTrigger !is AssistTrigger.WakeWord) return
+        if (isHidden || sessionTrigger !is AssistTrigger.WakeWord) return
         fun isInactive(): Boolean {
             val shouldRun = when (inputMode) {
                 AssistInputMode.VOICE_INACTIVE -> true
@@ -377,7 +389,13 @@ class AssistViewModel internal constructor(
             if (hasMicrophone && it.sttEngine != null) {
                 if (recorderAutoStart && (hasPermission || requestSilently)) {
                     inputMode = AssistInputMode.VOICE_INACTIVE
-                    onMicrophoneInput(proactive = null, trigger = trigger)
+                    if (isHidden) {
+                        // The pipeline finished loading after the screen was hidden: nothing will
+                        // confirm the wake word, so the screen must not wait for it when shown again
+                        pendingWakeWordConfirmation = false
+                    } else {
+                        onMicrophoneInput(proactive = null, trigger = trigger)
+                    }
                 } else { // already requested permission once and was denied
                     inputMode = AssistInputMode.TEXT
                 }
@@ -529,7 +547,9 @@ class AssistViewModel internal constructor(
                 is AssistEvent.PlaybackFinished,
                 -> restartInactivityTimer()
 
-                is AssistEvent.ContinueConversation -> onMicrophoneInput(trigger = AssistTrigger.ContinueConversation)
+                is AssistEvent.ContinueConversation -> if (!isHidden) {
+                    onMicrophoneInput(trigger = AssistTrigger.ContinueConversation)
+                }
                 is AssistEvent.Dismiss -> shouldFinish = true
             }
             if (!shouldFinish && pendingWakeWordConfirmation) {
@@ -564,6 +584,38 @@ class AssistViewModel internal constructor(
         if (!proactive) requestSilently = false
     }
 
+    /**
+     * Listens for the wake word again, now that the screen is visible.
+     */
+    fun onStart() {
+        isHidden = false
+        restartInactivityTimer()
+        if (wakeWordJob?.isActive == true) return
+        wakeWordJob = viewModelScope.launch {
+            audioStrategy.wakeWordDetected.collect { detectedPhrase ->
+                if (inputMode != AssistInputMode.VOICE_ACTIVE) {
+                    wakeWordPhrase = detectedPhrase
+                    onMicrophoneInput(trigger = AssistTrigger.WakeWord(detectedPhrase))
+                }
+            }
+        }
+    }
+
+    /**
+     * Stops listening while the screen is hidden. The conversation and a running pipeline are kept,
+     * so they are still there when the screen is shown again.
+     */
+    fun onStop() {
+        isHidden = true
+        wakeWordJob?.cancel()
+        // Both can have started again between the screen being paused and stopped
+        inactivityTimerJob?.cancel()
+        if (inputMode == AssistInputMode.VOICE_ACTIVE) stopRecording()
+        // The background listener stops itself when it opens Assist. An Assist that was first
+        // opened without a wake word has no listener of its own to resume it once hidden.
+        wakeWordListeningUseCase.resumeListening()
+    }
+
     fun onPause() {
         requestPermission = null
         inactivityTimerJob?.cancel()
@@ -575,5 +627,7 @@ class AssistViewModel internal constructor(
         inactivityTimerJob?.cancel()
         stopRecording()
         stopPlayback()
+        // This is a safety net: if the listener did not properly start, we still want to resume.
+        wakeWordListeningUseCase.resumeListening()
     }
 }

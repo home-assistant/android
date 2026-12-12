@@ -34,7 +34,9 @@ class AssistAudioStrategyFactoryTest {
     fun setUp() {
         voiceAudioRecorder = mockk(relaxed = true)
         wakeWordListenerFactory = mockk(relaxed = true)
-        assistConfigManager = mockk(relaxed = true)
+        assistConfigManager = mockk(relaxed = true) {
+            coEvery { isWakeWordEnabled() } returns true
+        }
         context = mockk(relaxed = true) {
             every { getSystemService(AudioManager::class.java) } returns mockk<AudioManager>()
         }
@@ -61,6 +63,22 @@ class AssistAudioStrategyFactoryTest {
     }
 
     @Test
+    fun `Given wake word strategy When its listener starts Then stop the background wake word listener`() = runTest {
+        coEvery { assistConfigManager.getAvailableModels() } returns microWakeWordModelConfigs
+        val strategy = factory.create(context = context, wakeWordPhrase = microWakeWordModelConfigs[0].wakeWord)
+
+        turbineScope {
+            val commands = wakeWordListeningUseCase.commands.testIn(this)
+            // Collecting creates and starts the listener
+            val detections = strategy.wakeWordDetected.testIn(this)
+
+            assertEquals(WakeWordCommand.Stop, commands.awaitItem())
+            commands.cancelAndConsumeRemainingEvents()
+            detections.cancelAndConsumeRemainingEvents()
+        }
+    }
+
+    @Test
     fun `Given wake word strategy When its listener stops Then resume the background wake word listener`() = runTest {
         val onListenerStopped = slot<(WakeWordListenerStopReason) -> Unit>()
         every { wakeWordListenerFactory.create(any(), any(), capture(onListenerStopped)) } returns mockk(relaxed = true)
@@ -72,6 +90,7 @@ class AssistAudioStrategyFactoryTest {
             // Collecting creates and starts the listener
             val detections = strategy.wakeWordDetected.testIn(this)
 
+            assertEquals(WakeWordCommand.Stop, commands.awaitItem())
             onListenerStopped.captured(WakeWordListenerStopReason.Stopped)
 
             assertEquals(WakeWordCommand.Resume, commands.awaitItem())

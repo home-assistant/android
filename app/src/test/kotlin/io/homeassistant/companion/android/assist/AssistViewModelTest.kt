@@ -2,6 +2,9 @@ package io.homeassistant.companion.android.assist
 
 import android.app.Application
 import android.content.pm.PackageManager
+import app.cash.turbine.test
+import io.homeassistant.companion.android.assist.service.WakeWordCommand
+import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
 import io.homeassistant.companion.android.common.assist.AssistAudioStrategy
 import io.homeassistant.companion.android.common.assist.AssistChimeUseCase
 import io.homeassistant.companion.android.common.assist.AssistViewModelBase
@@ -27,12 +30,14 @@ import io.homeassistant.companion.android.common.util.AudioUrlPlayer
 import io.homeassistant.companion.android.common.util.PlaybackState
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.unmockkAll
 import io.mockk.verify
 import java.net.URL
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -43,6 +48,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -68,6 +74,7 @@ class AssistViewModelTest {
     private val webSocketRepository: WebSocketRepository = mockk(relaxed = true)
     private val integrationRepository: IntegrationRepository = mockk(relaxed = true)
     private val chimeUseCase: AssistChimeUseCase = mockk(relaxed = true)
+    private val wakeWordListeningUseCase = WakeWordListeningUseCase()
 
     private lateinit var viewModel: AssistViewModel
 
@@ -135,6 +142,7 @@ class AssistViewModelTest {
             serverManager = serverManager,
             audioUrlPlayer = audioUrlPlayer,
             chimeUseCase = chimeUseCase,
+            wakeWordListeningUseCase = wakeWordListeningUseCase,
             application = application,
             initialAudioStrategy = audioStrategy,
             audioDispatcher = audioDispatcher,
@@ -159,12 +167,38 @@ class AssistViewModelTest {
                 else -> AssistTrigger.ScreenUi
             },
         )
+        // The activity starts right after it was created
+        vm.onStart()
         return vm
     }
 
     @AfterEach
     fun tearDown() {
         unmockkAll()
+    }
+
+    @Test
+    fun `Given a screen without its own wake word listener when it is hidden then resume the background listener`() = runTest {
+        viewModel = createAndInitialize()
+        runCurrent()
+
+        wakeWordListeningUseCase.commands.test {
+            viewModel.onStop()
+
+            assertEquals(WakeWordCommand.Resume, awaitItem())
+        }
+    }
+
+    @Test
+    fun `Given Assist when it is destroyed then resume the background listener`() = runTest {
+        viewModel = createAndInitialize()
+        runCurrent()
+
+        wakeWordListeningUseCase.commands.test {
+            viewModel.onDestroy()
+
+            assertEquals(WakeWordCommand.Resume, awaitItem())
+        }
     }
 
     @Nested
@@ -414,6 +448,99 @@ class AssistViewModelTest {
         }
 
         @Test
+        fun `Given a wake word turn running when the screen is hidden then its response is kept until the screen is shown again`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = true, startedWithWakeWord = true)
+            runCurrent()
+
+            viewModel.onPause()
+            viewModel.onStop()
+            runCurrent()
+            emitIntentEnd()
+            runCurrent()
+            advanceTimeBy(CLOSE_INACTIVE + 1.seconds)
+            runCurrent()
+
+            assertEquals("Hello there", viewModel.conversation.last().message)
+            assertFalse(viewModel.shouldFinish)
+
+            viewModel.onStart()
+            advanceTimeBy(CLOSE_INACTIVE)
+            runCurrent()
+
+            assertTrue(viewModel.shouldFinish)
+        }
+
+        @Test
+        fun `Given a response arriving after the screen was paused when it is hidden then it is not closed`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = true, startedWithWakeWord = true)
+            runCurrent()
+
+            viewModel.onPause()
+            runCurrent()
+            emitIntentEnd() // Restarts the inactivity timer, the screen is not hidden yet
+            runCurrent()
+            viewModel.onStop()
+            advanceTimeBy(CLOSE_INACTIVE + 1.seconds)
+            runCurrent()
+
+            assertFalse(viewModel.shouldFinish)
+        }
+
+        @Test
+        fun `Given a hidden session when a wake word shows it again then the wake word is sent with the request`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+            viewModel.onPause()
+            viewModel.onStop()
+            runCurrent()
+
+            viewModel.onStart()
+            viewModel.onNewIntent(lockedMatches = true, launchTrigger = AssistTrigger.WakeWord("Okay Nabu"))
+            runCurrent()
+
+            coVerify {
+                webSocketRepository.runAssistPipelineForVoice(any(), any(), anyNullable(), anyNullable(), "Okay Nabu")
+            }
+        }
+
+        @Test
+        fun `Given a kept conversation when a wake word shows it across the lock screen then it is not continued`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+            emitIntentEnd() // The server gives the conversation its id
+            runCurrent()
+            viewModel.onPause()
+            viewModel.onStop()
+            runCurrent()
+
+            viewModel.onStart()
+            viewModel.onNewIntent(lockedMatches = false, launchTrigger = AssistTrigger.WakeWord("Okay Nabu"))
+            runCurrent()
+
+            coVerify {
+                webSocketRepository.runAssistPipelineForVoice(any(), any(), anyNullable(), null, "Okay Nabu")
+            }
+        }
+
+        @Test
+        fun `Given a kept session in text mode when a wake word shows it again then it listens`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+            viewModel.onChangeInput() // Switches to the keyboard
+            assertEquals(AssistViewModelBase.AssistInputMode.TEXT, viewModel.inputMode)
+
+            viewModel.onNewIntent(lockedMatches = true, launchTrigger = AssistTrigger.WakeWord("Okay Nabu"))
+            runCurrent()
+
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_ACTIVE, viewModel.inputMode)
+        }
+
+        @Test
         fun `Given screen UI session reused with a wake word intent when recording stops and response arrives then timer fires`() = runTest {
             setupVoicePipeline()
 
@@ -422,11 +549,7 @@ class AssistViewModelTest {
             runCurrent()
 
             // A new wake-word intent reaches the running (singleTask) activity, reclassifying the session.
-            viewModel.onNewIntent(
-                intent = mockk(relaxed = true),
-                lockedMatches = true,
-                launchTrigger = AssistTrigger.WakeWord("Okay Nabu"),
-            )
+            viewModel.onNewIntent(lockedMatches = true, launchTrigger = AssistTrigger.WakeWord("Okay Nabu"))
             runCurrent()
 
             // Reusing the active session stops recording and moves to VOICE_INACTIVE, but the last
@@ -746,6 +869,116 @@ class AssistViewModelTest {
         }
 
         @Test
+        fun `Given the screen hidden when the wake word is detected then only listen once the screen is shown again`() = runTest {
+            viewModel = createAndInitialize(hasPermission = true, fromSystemAssistant = false, audioStrategy = audioStrategy)
+            runCurrent()
+            viewModel.onPause() // Stops listening
+            viewModel.onStop()
+            runCurrent()
+            events.clear()
+
+            wakeWordDetected.emit("Okay Nabu")
+            runCurrent()
+            assertTrue(events.isEmpty())
+
+            viewModel.onStart()
+            runCurrent()
+            wakeWordDetected.emit("Okay Nabu")
+            runCurrent()
+
+            assertEquals(listOf(CHIME, CAPTURE), events)
+        }
+
+        @Test
+        fun `Given the screen already shown when it is started again then its wake word listener keeps running`() = runTest {
+            var listenerStarts = 0
+            val countingStrategy = object : AssistAudioStrategy by audioStrategy {
+                override val wakeWordDetected: Flow<String> = flow {
+                    listenerStarts++
+                    awaitCancellation()
+                }
+            }
+            viewModel = createAndInitialize(audioStrategy = countingStrategy)
+            runCurrent()
+
+            viewModel.onStart() // A configuration change starts the screen again without stopping it
+            runCurrent()
+
+            assertEquals(1, listenerStarts)
+        }
+
+        @Test
+        fun `Given the screen hidden while Assist is loading when it is ready then do not capture audio`() = runTest {
+            val loading = CompletableDeferred<Unit>()
+            coEvery { integrationRepository.isHomeAssistantVersionAtLeast(any(), any(), any()) } coAnswers {
+                loading.await()
+                true
+            }
+            viewModel = createAndInitialize(hasPermission = true, audioStrategy = audioStrategy)
+            runCurrent()
+            viewModel.onPause()
+            viewModel.onStop()
+
+            loading.complete(Unit)
+            runCurrent()
+
+            assertTrue(events.isEmpty())
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_INACTIVE, viewModel.inputMode)
+        }
+
+        @Test
+        fun `Given the screen hidden before listening ahead of the pipeline then do not capture audio`() = runTest {
+            val loading = CompletableDeferred<Unit>()
+            coEvery { integrationRepository.getLastUsedPipelineSttSupport() } coAnswers {
+                loading.await()
+                true
+            }
+            viewModel = createViewModel(audioStrategy)
+            viewModel.onCreate(
+                hasPermission = true,
+                serverId = null,
+                pipelineId = AssistViewModelBase.PIPELINE_LAST_USED,
+                startListening = null,
+                launchTrigger = AssistTrigger.ScreenUi,
+            )
+            runCurrent()
+            viewModel.onPause()
+            viewModel.onStop()
+
+            loading.complete(Unit)
+            runCurrent()
+
+            assertTrue(events.isEmpty())
+        }
+
+        @Test
+        fun `Given a wake word launch hidden while Assist is loading when it is ready then the screen does not wait for a confirmation`() = runTest {
+            val loading = CompletableDeferred<Unit>()
+            coEvery { integrationRepository.getLastUsedPipelineSttSupport() } returns true
+            coEvery { integrationRepository.isHomeAssistantVersionAtLeast(any(), any(), any()) } coAnswers {
+                loading.await()
+                true
+            }
+            viewModel = createViewModel(audioStrategy)
+            viewModel.onCreate(
+                hasPermission = true,
+                serverId = null,
+                pipelineId = AssistViewModelBase.PIPELINE_LAST_USED,
+                startListening = null,
+                launchTrigger = AssistTrigger.WakeWord("Okay Nabu"),
+            )
+            runCurrent()
+            assertTrue(viewModel.pendingWakeWordConfirmation)
+            viewModel.onPause()
+            viewModel.onStop()
+
+            loading.complete(Unit)
+            runCurrent()
+
+            assertFalse(viewModel.pendingWakeWordConfirmation)
+        }
+
+        @Test
         fun `Given chime playing when listening stops then do not capture audio`() = runTest {
             coEvery { chimeUseCase.playListeningChimeIfEnabled() } coAnswers {
                 events += CHIME
@@ -791,6 +1024,36 @@ class AssistViewModelTest {
 
         @Test
         fun `Given screen UI session when the conversation continues then play the chime before capturing audio`() = runTest {
+            finishTurnAskingToContinue()
+
+            // The continued turn is hands-free, so it chimes even though the session started from the screen.
+            assertEquals(listOf(CHIME, CAPTURE), events)
+        }
+
+        @Test
+        fun `Given the screen hidden when the conversation continues then do not capture audio`() = runTest {
+            finishTurnAskingToContinue(beforeResponse = {
+                viewModel.onPause()
+                viewModel.onStop()
+            })
+
+            assertTrue(events.isEmpty())
+        }
+
+        @Test
+        fun `Given the conversation continuing after the screen was paused when it is hidden then stop capturing audio`() = runTest {
+            finishTurnAskingToContinue(beforeResponse = { viewModel.onPause() })
+            // Paused is not hidden yet, so the microphone was opened again
+            assertEquals(listOf(CHIME, CAPTURE), events)
+
+            viewModel.onStop()
+            runCurrent()
+
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_INACTIVE, viewModel.inputMode)
+        }
+
+        /** Starts a screen UI voice turn, runs [beforeResponse], then ends the turn asking to continue. */
+        private suspend fun TestScope.finishTurnAskingToContinue(beforeResponse: () -> Unit = {}) {
             val pipelineEvents = MutableSharedFlow<AssistPipelineEvent>()
             coEvery {
                 webSocketRepository.runAssistPipelineForVoice(any(), any(), anyNullable(), anyNullable(), anyNullable())
@@ -808,6 +1071,8 @@ class AssistViewModelTest {
             // Screen UI launch captures audio without a chime.
             assertEquals(listOf(CAPTURE), events)
             events.clear()
+            beforeResponse()
+            runCurrent()
 
             // The turn finishes asking to continue the conversation, which reopens the microphone hands-free.
             pipelineEvents.emit(AssistPipelineEvent(AssistPipelineEventType.STT_END, null))
@@ -839,9 +1104,6 @@ class AssistViewModelTest {
             playbackStates.emit(PlaybackState.PLAYING)
             playbackStates.emit(PlaybackState.STOP_PLAYING)
             runCurrent()
-
-            // The continued turn is hands-free, so it chimes even though the session started from the screen.
-            assertEquals(listOf(CHIME, CAPTURE), events)
         }
     }
 }
