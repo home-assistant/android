@@ -68,6 +68,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import okhttp3.HttpUrl
@@ -82,6 +83,8 @@ private const val RATE_LIMIT_URL = BuildConfig.RATE_LIMIT_URL
 // Registering again updates the registration of the device instead of failing
 // https://github.com/home-assistant/core/pull/190176
 private val MIN_VERSION_REGISTER_AGAIN = HomeAssistantVersion(year = 2026, month = 12, release = 0)
+
+private const val MOBILE_APP_DOMAIN = "mobile_app"
 
 class IntegrationRepositoryImpl @AssistedInject constructor(
     private val integrationService: IntegrationService,
@@ -217,9 +220,8 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
         if (server.connection.secret != null || server.version?.isAtLeast(MIN_VERSION_REGISTER_AGAIN) != true) {
             return false
         }
-        Timber.i("Registering again to encrypt webhooks")
         return try {
-            register(deviceRegistration, keepUseCloud = true)
+            webSocketRepository().canRegisterAgain(deviceId) && register(deviceRegistration, keepUseCloud = true)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -822,4 +824,20 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
             ),
         )
     }
+}
+
+/**
+ * Whether registering again updates the registration of this device, as Home Assistant has a device with
+ * its id. A registration restored from a backup of another device has the id of that device instead, and
+ * registering again would add this device next to it.
+ */
+private suspend fun WebSocketRepository.canRegisterAgain(deviceId: String): Boolean {
+    val identifier = JsonArray(listOf(JsonPrimitive(MOBILE_APP_DOMAIN), JsonPrimitive(deviceId)))
+    val canRegisterAgain = getDeviceRegistry()?.any { identifier in it.identifiers } == true
+    if (canRegisterAgain) {
+        Timber.i("Registering again to encrypt webhooks")
+    } else {
+        Timber.i("Not registering again to encrypt webhooks, this device isn't registered")
+    }
+    return canRegisterAgain
 }

@@ -21,8 +21,10 @@ import io.homeassistant.companion.android.common.data.websocket.WebSocketReposit
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.CompressedEntityState
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.CompressedStateChangedEvent
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.CompressedStateDiff
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.DeviceRegistryResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.StateChangedEvent
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.TriggerEvent
+import io.homeassistant.companion.android.common.util.kotlinJsonMapper
 import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.server.ServerConnectionInfo
 import io.mockk.Runs
@@ -698,6 +700,12 @@ class IntegrationRepositoryImplTest {
         )
         private val registerRequest = slot<RegisterDeviceRequest>()
         private val serverUpdates = mutableListOf<ServerUpdater.() -> Unit>()
+        private val webSocketRepository = mockk<WebSocketRepository>(relaxed = true)
+
+        // Another integration uses a number as its id of a device
+        private fun deviceRegistry(deviceId: String) = kotlinJsonMapper.decodeFromString<List<DeviceRegistryResponse>>(
+            """[{"id": "1", "identifiers": [["hue", 1]]}, {"id": "2", "identifiers": [["mobile_app", "$deviceId"]]}]""",
+        )
 
         @BeforeEach
         fun setUpRegistration() {
@@ -711,6 +719,8 @@ class IntegrationRepositoryImplTest {
                 RegisterDeviceResponse(cloudhookUrl = null, remoteUiUrl = "https://x.ui.nabu.casa", secret = secret, webhookId = "new")
             coEvery { serverManager.updateServer(serverID, capture(serverUpdates)) } returns Unit
             coEvery { integrationService.callWebhook(any(), any(), any()) } returns Response.success("content".toResponseBody())
+            coEvery { serverManager.webSocketRepository(serverID) } returns webSocketRepository
+            coEvery { webSocketRepository.getDeviceRegistry() } returns deviceRegistry("android_id")
         }
 
         private fun repository() = IntegrationRepositoryImpl(
@@ -721,7 +731,7 @@ class IntegrationRepositoryImplTest {
             "",
             "",
             "",
-            "",
+            deviceId = "android_id",
         )
 
         @Test
@@ -754,6 +764,26 @@ class IntegrationRepositoryImplTest {
 
             coVerify(exactly = 0) { integrationService.registerDevice(any(), any(), any()) }
             coVerify { integrationService.callWebhook(any(), any(), any()) }
+        }
+
+        @Test
+        fun `Given a registration restored from another device when updating registration then the registration is updated as usual`() = runTest {
+            coEvery { webSocketRepository.getDeviceRegistry() } returns deviceRegistry("other_android_id")
+
+            repository().updateRegistration(DeviceRegistration(deviceName = "Device name"))
+
+            coVerify(exactly = 0) { integrationService.registerDevice(any(), any(), any()) }
+            coVerify { integrationService.callWebhook(any(), any(), null) }
+        }
+
+        @Test
+        fun `Given the device registry is unavailable when updating registration then the registration is updated as usual`() = runTest {
+            coEvery { webSocketRepository.getDeviceRegistry() } returns null
+
+            repository().updateRegistration(DeviceRegistration(deviceName = "Device name"))
+
+            coVerify(exactly = 0) { integrationService.registerDevice(any(), any(), any()) }
+            coVerify { integrationService.callWebhook(any(), any(), null) }
         }
 
         @Test
