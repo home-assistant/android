@@ -23,6 +23,9 @@ sealed interface DownloadResult {
      */
     data object Forwarded : DownloadResult
 
+    /** The file was saved and the ViewModel should show completion feedback. */
+    data object Completed : DownloadResult
+
     /**
      * The URI scheme is not directly supported. The ViewModel should emit a [io.homeassistant.companion.android.frontend.navigation.FrontendEvent.OpenExternalLink]
      * event to open this URI externally.

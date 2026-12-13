@@ -168,6 +168,8 @@ private class FakeKeyChainRepository(private val toLoad: ClientCertificate? = nu
         return this
     }
 
+    override suspend fun hasSelectedAlias(): Boolean = toLoad != null
+
     override suspend fun select(alias: String): ClientCertificate? = certificate
 
     override suspend fun clear() {

@@ -50,6 +50,7 @@ class ClientCertificateDownloadManagerTest {
     fun setup() {
         mockkStatic(URLUtil::class)
         every { URLUtil.guessFileName(any(), any(), any()) } returns "backup.tar"
+        every { fileManager.showDownloadNotification(any(), any(), any(), any()) } returns true
     }
 
     @Test
@@ -75,6 +76,16 @@ class ClientCertificateDownloadManagerTest {
         assertEquals(listOf("Bearer synthetic", "Bearer synthetic"), requests.map { it.header("Authorization") })
         assertArrayEquals(body, output.toByteArray())
         verify(exactly = 1) { fileManager.showDownloadNotification(any(), "backup.tar", "application/x-tar", file) }
+    }
+
+    @Test
+    fun `Given a saved file when notifications are unavailable then returns completion feedback`() = runTest {
+        val file = mockk<Uri>()
+        serve { response(it, 200) }
+        coEvery { fileManager.writeDownload(any(), any(), any()) } returns file
+        every { fileManager.showDownloadNotification(any(), any(), any(), file) } returns false
+
+        assertEquals(DownloadResult.Completed, manager.download(origin, "", "", null))
     }
 
     @ParameterizedTest

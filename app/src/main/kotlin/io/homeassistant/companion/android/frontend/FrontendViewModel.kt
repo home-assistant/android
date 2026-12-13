@@ -1170,6 +1170,10 @@ internal class FrontendViewModel @VisibleForTesting constructor(
                 // the system DownloadManager or DataUriDownloadManager
             }
 
+            is DownloadResult.Completed -> {
+                _events.send(FrontendEvent.ShowSnackbar(commonR.string.downloads_complete))
+            }
+
             is DownloadResult.OpenWithSystem -> {
                 _events.send(FrontendEvent.OpenExternalLink(result.uri))
             }

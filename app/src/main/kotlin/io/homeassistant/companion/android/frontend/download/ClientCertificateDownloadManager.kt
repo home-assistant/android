@@ -8,7 +8,6 @@ import io.homeassistant.companion.android.common.data.HomeAssistantApis
 import io.homeassistant.companion.android.common.data.keychain.ClientCertificateManager
 import io.homeassistant.companion.android.util.DataUriDownloadManager
 import io.homeassistant.companion.android.util.hasSameOrigin
-import java.io.IOException
 import java.net.HttpURLConnection
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -40,7 +39,8 @@ internal class ClientCertificateDownloadManager @VisibleForTesting constructor(
         fileManager: DataUriDownloadManager,
     ) : this(apis, clientCertificateManager, fileManager, Dispatchers.IO)
 
-    suspend fun hasClientCertificate(): Boolean = clientCertificateManager.getClientCertProvider().certificate != null
+    suspend fun getCertificateStatus(): ClientCertificateManager.Status =
+        clientCertificateManager.getCertificateStatus()
 
     suspend fun download(
         url: HttpUrl,
@@ -55,14 +55,26 @@ internal class ClientCertificateDownloadManager @VisibleForTesting constructor(
                 val request = Request.Builder().url(target).apply {
                     authorization?.let { header("Authorization", it) }
                 }.build()
-                val redirect = downloadOrRedirect(client, request, contentDisposition, mimetype, url.hashCode())
-                    ?: return@withContext DownloadResult.Forwarded
-                if (!url.hasSameOrigin(redirect) || redirect.username.isNotEmpty() || redirect.password.isNotEmpty()) {
-                    throw IOException("Download redirect left the server origin")
+                when (val result = downloadOrRedirect(client, request, contentDisposition, mimetype, url.hashCode())) {
+                    is Attempt.Saved -> {
+                        return@withContext if (result.notified) DownloadResult.Forwarded else DownloadResult.Completed
+                    }
+                    is Attempt.Redirect -> {
+                        val redirect = result.target
+                        if (!url.hasSameOrigin(redirect) ||
+                            redirect.username.isNotEmpty() ||
+                            redirect.password.isNotEmpty()
+                        ) {
+                            throw DownloadRejected("redirect target is outside the allowed origin")
+                        }
+                        target = redirect
+                    }
                 }
-                target = redirect
             }
-            throw IOException("Too many download redirects")
+            throw DownloadRejected("too many redirects")
+        } catch (e: DownloadRejected) {
+            Timber.w("Client certificate download rejected: ${e.message}")
+            DownloadResult.Error(commonR.string.downloads_failed)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -78,7 +90,7 @@ internal class ClientCertificateDownloadManager @VisibleForTesting constructor(
         contentDisposition: String,
         mimetype: String,
         notificationId: Int,
-    ): HttpUrl? = coroutineScope {
+    ): Attempt = coroutineScope {
         val call = client.newCall(request)
         val cancelCall = launch(start = CoroutineStart.UNDISPATCHED) {
             try {
@@ -91,11 +103,11 @@ internal class ClientCertificateDownloadManager @VisibleForTesting constructor(
             call.execute().use { response ->
                 if (response.isRedirect) {
                     val location = response.header("Location")?.let(request.url::resolve)
-                        ?: throw IOException("Missing or invalid download redirect")
-                    return@coroutineScope location
+                        ?: throw DownloadRejected("missing or invalid redirect target")
+                    return@coroutineScope Attempt.Redirect(location)
                 }
                 if (!response.isSuccessful || response.code == HttpURLConnection.HTTP_PARTIAL) {
-                    throw IOException("Download HTTP status ${response.code}")
+                    throw DownloadRejected("HTTP status ${response.code}")
                 }
                 val mime = mimetype.ifBlank { response.body.contentType()?.toString() ?: DEFAULT_MIME_TYPE }
                 val disposition = contentDisposition.ifBlank { response.header("Content-Disposition") }
@@ -104,13 +116,20 @@ internal class ClientCertificateDownloadManager @VisibleForTesting constructor(
                     response.body.byteStream().copyTo(output)
                     ensureActive()
                 }
-                fileManager.showDownloadNotification(notificationId, filename, mime, file)
-                null
+                Attempt.Saved(fileManager.showDownloadNotification(notificationId, filename, mime, file))
             }
         } finally {
             cancelCall.cancel()
         }
     }
+
+    private sealed interface Attempt {
+        data class Saved(val notified: Boolean) : Attempt
+        data class Redirect(val target: HttpUrl) : Attempt
+    }
+
+    // Rejection messages are controlled here and safe to log without the request URL.
+    private class DownloadRejected(reason: String) : Exception(reason)
 
     private companion object {
         const val MAX_REQUESTS = 6

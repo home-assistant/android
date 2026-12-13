@@ -4,6 +4,7 @@ import android.app.DownloadManager
 import android.net.Uri
 import android.webkit.URLUtil
 import io.homeassistant.companion.android.common.R as commonR
+import io.homeassistant.companion.android.common.data.keychain.ClientCertificateManager.Status
 import io.homeassistant.companion.android.database.server.ServerConnectionInfo
 import io.homeassistant.companion.android.frontend.EvaluateJavascriptUsage
 import io.homeassistant.companion.android.frontend.externalbus.FrontendExternalBusRepository
@@ -56,6 +57,7 @@ class FrontendDownloadManagerTest {
         every { anyConstructed<DownloadManager.Request>().addRequestHeader(any(), any()) } answers { self as DownloadManager.Request }
 
         coEvery { externalBusRepository.evaluateScript(any()) } returns null
+        coEvery { certificateDownloadManager.getCertificateStatus() } returns Status.Unconfigured
 
         manager = FrontendDownloadManager(
             systemDownloadManager = systemDownloadManager,
@@ -125,7 +127,7 @@ class FrontendDownloadManagerTest {
             val url = "https://example.com/backup.tar"
             coEvery { sessionManager.canSafelySendCredentials(2, url) } returns true
             coEvery { sessionManager.getAuthorizationHeader(2) } returns "Bearer token2"
-            coEvery { certificateDownloadManager.hasClientCertificate() } returns true
+            coEvery { certificateDownloadManager.getCertificateStatus() } returns Status.Available
             coEvery { certificateDownloadManager.download(url.toHttpUrl(), "", "application/x-tar", "Bearer token2") } returns
                 DownloadResult.Forwarded
 
@@ -146,7 +148,7 @@ class FrontendDownloadManagerTest {
                 servers.getValue(firstArg<Int>()).isKnownUrl(secondArg())
             }
             coEvery { sessionManager.getAuthorizationHeader(2) } returns "Bearer second"
-            coEvery { certificateDownloadManager.hasClientCertificate() } returns true
+            coEvery { certificateDownloadManager.getCertificateStatus() } returns Status.Available
             coEvery { certificateDownloadManager.download(url.toHttpUrl(), "", "", "Bearer second") } returns DownloadResult.Forwarded
 
             assertEquals(DownloadResult.Forwarded, manager.downloadFile(url, "", "", 1))
@@ -162,7 +164,20 @@ class FrontendDownloadManagerTest {
         fun `Given a failed certificate lookup when downloading then fails without forwarding credentials`() = runTest {
             val url = "https://ha.example/file"
             coEvery { sessionManager.canSafelySendCredentials(1, url) } returns true
-            coEvery { certificateDownloadManager.hasClientCertificate() } throws KeyStoreException()
+            coEvery { certificateDownloadManager.getCertificateStatus() } throws KeyStoreException()
+
+            assertEquals(DownloadResult.Error(commonR.string.downloads_failed), manager.downloadFile(url, "", "", 1))
+
+            coVerify(exactly = 0) { sessionManager.getAuthorizationHeader(any()) }
+            coVerify(exactly = 0) { systemDownloadManager.enqueue(any()) }
+            coVerify(exactly = 0) { certificateDownloadManager.download(any(), any(), any(), any()) }
+        }
+
+        @Test
+        fun `Given an unavailable selected identity when downloading then fails without dispatching the request`() = runTest {
+            val url = "https://ha.example/file"
+            coEvery { sessionManager.canSafelySendCredentials(1, url) } returns true
+            coEvery { certificateDownloadManager.getCertificateStatus() } returns Status.Unavailable
 
             assertEquals(DownloadResult.Error(commonR.string.downloads_failed), manager.downloadFile(url, "", "", 1))
 
@@ -175,11 +190,12 @@ class FrontendDownloadManagerTest {
         fun `Given a certificate when using plain HTTP then preserves the system download`() = runTest {
             val url = "http://example.com/backup.tar"
             coEvery { sessionManager.canSafelySendCredentials(2, url) } returns true
-            coEvery { certificateDownloadManager.hasClientCertificate() } returns true
+            coEvery { certificateDownloadManager.getCertificateStatus() } returns Status.Available
 
             assertEquals(DownloadResult.Forwarded, manager.downloadFile(url, "", "application/x-tar", 2))
 
             coVerify(exactly = 1) { systemDownloadManager.enqueue(any()) }
+            coVerify(exactly = 0) { certificateDownloadManager.getCertificateStatus() }
             coVerify(exactly = 0) { certificateDownloadManager.download(any(), any(), any(), any()) }
         }
 

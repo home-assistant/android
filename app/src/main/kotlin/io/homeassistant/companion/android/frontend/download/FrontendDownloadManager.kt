@@ -7,6 +7,7 @@ import android.webkit.URLUtil
 import androidx.core.net.toUri
 import dagger.hilt.android.scopes.ViewModelScoped
 import io.homeassistant.companion.android.common.R as commonR
+import io.homeassistant.companion.android.common.data.keychain.ClientCertificateManager.Status
 import io.homeassistant.companion.android.frontend.EvaluateJavascriptUsage
 import io.homeassistant.companion.android.frontend.externalbus.FrontendExternalBusRepository
 import io.homeassistant.companion.android.frontend.js.FrontendJsBridge.Companion.externalBusCallback
@@ -56,7 +57,6 @@ class FrontendDownloadManager @Inject internal constructor(
      * @return The result of the download operation for the ViewModel to act on
      */
     suspend fun downloadFile(url: String, contentDisposition: String, mimetype: String, serverId: Int): DownloadResult {
-        Timber.d("WebView requested download of ${sensitive(url)}")
         val uri = url.toUri()
         return when (uri.scheme?.lowercase()) {
             "blob" -> triggerBlobDownload(url = url, contentDisposition = contentDisposition, mimetype = mimetype)
@@ -102,21 +102,30 @@ class FrontendDownloadManager @Inject internal constructor(
         mimetype: String,
         serverId: Int,
     ): DownloadResult {
-        val target = try {
-            url.toHttpUrlOrNull()
-                ?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() }
-                ?.takeIf { sessionManager.canSafelySendCredentials(serverId, url) }
-                ?.takeIf { certificateDownloadManager.hasClientCertificate() }
+        val target = url.toHttpUrlOrNull()
+            ?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() }
+            ?: return downloadViaDownloadManager(url, contentDisposition, mimetype, serverId)
+
+        val status = try {
+            if (sessionManager.canSafelySendCredentials(serverId, url)) {
+                certificateDownloadManager.getCertificateStatus()
+            } else {
+                Status.Unconfigured
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Timber.w("Unable to check download certificate (${e.javaClass.simpleName})")
             return DownloadResult.Error(commonR.string.downloads_failed)
         }
-        return if (target == null) {
-            downloadViaDownloadManager(url, contentDisposition, mimetype, serverId)
-        } else {
-            certificateDownloadManager.download(
+        return when (status) {
+            Status.Unconfigured -> downloadViaDownloadManager(url, contentDisposition, mimetype, serverId)
+            Status.Unavailable -> {
+                Timber.w("Selected download client certificate is unavailable")
+                DownloadResult.Error(commonR.string.downloads_failed)
+            }
+
+            Status.Available -> certificateDownloadManager.download(
                 url = target,
                 contentDisposition = contentDisposition,
                 mimetype = mimetype,
@@ -157,7 +166,7 @@ class FrontendDownloadManager @Inject internal constructor(
                 throw e
             } catch (e: Exception) {
                 // Cannot get cookies, probably not relevant
-                Timber.w(e, "Cookie header not set for download request")
+                Timber.w("Cookie header not set for download request (${e.javaClass.simpleName})")
             }
 
             systemDownloadManager.enqueue(request)

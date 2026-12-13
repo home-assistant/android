@@ -60,8 +60,16 @@ class DataUriDownloadManager @Inject constructor(@param:ApplicationContext priva
         showDownloadNotification(url.hashCode(), filename, mime, result)
     }
 
-    internal fun showDownloadNotification(notificationId: Int, filename: String?, mime: String, result: Uri?) {
-        createNotificationChannel()
+    internal fun showDownloadNotification(notificationId: Int, filename: String?, mime: String, result: Uri?): Boolean {
+        val notifications = NotificationManagerCompat.from(context)
+        if (!notifications.areNotificationsEnabled()) return false
+        createNotificationChannel(notifications)
+        if (SdkVersion.isAtLeast(Build.VERSION_CODES.O) &&
+            notifications.getNotificationChannel(CHANNEL_DOWNLOADS)?.importance == NotificationManager.IMPORTANCE_NONE
+        ) {
+            return false
+        }
+
         val notification = NotificationCompat.Builder(context, CHANNEL_DOWNLOADS)
             .setContentTitle(filename ?: context.getString(commonR.string.downloads_unnamed_file))
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
@@ -85,8 +93,13 @@ class DataUriDownloadManager @Inject constructor(@param:ApplicationContext priva
             notification.setContentText(context.getString(commonR.string.downloads_failed))
         }
 
-        NotificationManagerCompat.from(context)
-            .notify(notificationId, notification.build())
+        return try {
+            notifications.notify(notificationId, notification.build())
+            true
+        } catch (e: SecurityException) {
+            Timber.w("Unable to show download notification (${e.javaClass.simpleName})")
+            false
+        }
     }
 
     private suspend fun writeDataUriToFile(url: String, mimetype: String, filename: String?): Uri? =
@@ -197,9 +210,8 @@ class DataUriDownloadManager @Inject constructor(@param:ApplicationContext priva
         }
     }
 
-    private fun createNotificationChannel() {
+    private fun createNotificationChannel(notificationManager: NotificationManagerCompat) {
         if (SdkVersion.isAtLeast(Build.VERSION_CODES.O)) {
-            val notificationManager = NotificationManagerCompat.from(context)
             val channel = NotificationChannel(
                 CHANNEL_DOWNLOADS,
                 context.getString(commonR.string.downloads),

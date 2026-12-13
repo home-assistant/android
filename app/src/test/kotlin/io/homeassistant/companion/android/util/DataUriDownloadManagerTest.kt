@@ -20,10 +20,13 @@ import io.mockk.every
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -263,6 +266,62 @@ class DataUriDownloadManagerTest {
 
     // endregion
 
+    @Test
+    fun `Given a MediaStore write failure when streaming then removes the pending download`() = runTest {
+        val failure = IOException("Interrupted download")
+        val result = runCatching {
+            manager.writeDownload("broken.txt", "text/plain") { output ->
+                output.write("partial".toByteArray())
+                throw failure
+            }
+        }
+
+        assertEquals(failure.message, (result.exceptionOrNull() as? IOException)?.message)
+        assertEquals(0, downloadCount())
+    }
+
+    @Test
+    fun `Given cancellation when streaming to MediaStore then removes the pending download`() = runTest {
+        val cancellation = CancellationException("Cancelled download")
+        val result = runCatching {
+            manager.writeDownload("cancelled.txt", "text/plain") { output ->
+                output.write("partial".toByteArray())
+                throw cancellation
+            }
+        }
+
+        assertEquals(cancellation.message, (result.exceptionOrNull() as? CancellationException)?.message)
+        assertEquals(0, downloadCount())
+    }
+
+    @Config(sdk = [Build.VERSION_CODES.P])
+    @Test
+    fun `Given an existing legacy download when a write fails then preserves the existing file and removes the partial`() = runTest {
+        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        assertTrue(downloads.mkdirs() || downloads.isDirectory)
+        val existing = File(downloads, "existing.txt").apply { writeText("original") }
+        val failure = IOException("Interrupted download")
+
+        val result = runCatching {
+            manager.writeDownload(existing.name, "text/plain") { output ->
+                output.write("partial".toByteArray())
+                throw failure
+            }
+        }
+
+        assertEquals(failure.message, (result.exceptionOrNull() as? IOException)?.message)
+        assertEquals(listOf(existing.name), downloads.list()?.toList())
+        assertEquals("original", existing.readText())
+    }
+
+    private fun downloadCount(): Int? = contentResolver.query(
+        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+        arrayOf(MediaStore.Downloads._ID),
+        null,
+        null,
+        null,
+    )?.use { it.count }
+
     // region Error handling
 
     @Test
@@ -281,6 +340,16 @@ class DataUriDownloadManagerTest {
     }
 
     // endregion
+
+    @Test
+    fun `Given app notifications are blocked when showing completion then reports that no notification was posted`() = runTest {
+        shadowOf(notificationManager).setNotificationsEnabled(false)
+        val file = manager.writeDownload("blocked.txt", "text/plain") { it.write("saved".toByteArray()) }
+
+        assertFalse(manager.showDownloadNotification(123, "blocked.txt", "text/plain", file))
+        assertTrue(shadowOf(notificationManager).allNotifications.isEmpty())
+        assertEquals("saved", contentResolver.openInputStream(file)?.bufferedReader()?.use { it.readText() })
+    }
 
     // region Notification channel
 

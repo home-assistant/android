@@ -14,6 +14,19 @@ class ClientCertificateManager @Inject constructor(
     private val keyStoreRepository: KeyStoreRepository,
 ) {
 
+    /** Checks whether a client identity is usable, including the app KeyStore fallback. */
+    suspend fun getCertificateStatus(): Status = when {
+        getClientCertProvider().certificate != null -> Status.Available
+        keyChainRepository.hasSelectedAlias() -> Status.Unavailable
+        else -> Status.Unconfigured
+    }
+
+    sealed interface Status {
+        data object Available : Status
+        data object Unavailable : Status
+        data object Unconfigured : Status
+    }
+
     suspend fun getClientCertProvider(): ClientCertProvider = CombinedClientCertProvider(
         primary = keyChainRepository.getClientCertProvider(),
         fallback = keyStoreRepository.getClientCertProvider(),
