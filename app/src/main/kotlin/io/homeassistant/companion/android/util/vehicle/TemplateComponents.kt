@@ -139,7 +139,7 @@ fun getDomainList(
         val icon = Entity(
             "$domain.ha_android_placeholder",
             "",
-            mapOf<String, Any>(),
+            emptyMap<String, Any>(),
             LocalDateTime.now(),
             LocalDateTime.now(),
         ).getIcon()

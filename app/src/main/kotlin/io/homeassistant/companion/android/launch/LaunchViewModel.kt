@@ -76,7 +76,7 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     private val workManager: WorkManager,
     private val serverManager: ServerManager,
     private val networkStatusMonitor: NetworkStatusMonitor,
-    private val prefsRepository: PrefsRepository,
+    prefsRepository: PrefsRepository,
     private val appLockStateManager: AppLockStateManager,
     private val hasLocationTrackingSupport: Boolean,
     isAutomotive: Boolean,

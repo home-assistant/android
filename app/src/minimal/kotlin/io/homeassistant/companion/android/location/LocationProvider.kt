@@ -15,7 +15,6 @@ import io.homeassistant.companion.android.sensors.GeocodeSensorManager.Companion
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlin.time.Clock
-import kotlin.time.ExperimentalTime
 import timber.log.Timber
 
 private val provider: String = if (SdkVersion.isAtLeast(Build.VERSION_CODES.S)) {
@@ -24,7 +23,6 @@ private val provider: String = if (SdkVersion.isAtLeast(Build.VERSION_CODES.S)) 
     LocationManager.GPS_PROVIDER
 }
 
-@OptIn(ExperimentalTime::class)
 @RequiresPermission(allOf = [Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION])
 suspend fun getLastLocation(context: Context): Location? {
     val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager

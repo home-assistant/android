@@ -14,7 +14,6 @@
     <ID>CyclomaticComplexMethod:MessagingManager.kt:MessagingManager$fun handleMessage</ID>
     <ID>CyclomaticComplexMethod:SensorUi.kt:@Composable fun SensorUi</ID>
     <ID>CyclomaticComplexMethod:ThermostatTile.kt:ThermostatTile$override fun onTileRequest: ListenableFuture&lt;Tile&gt;</ID>
-    <ID>CyclomaticComplexMethod:ThermostatTile.kt:ThermostatTile$private fun timeline: Timeline</ID>
     <ID>CyclomaticComplexMethod:WearToggleChip.kt:WearToggleChip$@Composable fun entityToggleChipBackgroundColors: ToggleChipColors</ID>
     <ID>CyclomaticComplexMethod:WearToggleChip.kt:WearToggleChipColors$override fun equals: Boolean</ID>
     <ID>ForbiddenComment:MainViewModel.kt:MainViewModel$// TODO: This is bad, do this instead: https://stackoverflow.com/questions/46283981/android-viewmodel-additional-arguments</ID>
@@ -52,7 +51,6 @@
     <ID>LongMethod:SetThermostatTileView.kt:@Composable fun SetThermostatTileView</ID>
     <ID>LongMethod:SettingsView.kt:@Composable fun SettingsView</ID>
     <ID>LongMethod:ThermostatTile.kt:ThermostatTile$override fun onTileRequest: ListenableFuture&lt;Tile&gt;</ID>
-    <ID>LongMethod:ThermostatTile.kt:ThermostatTile$private fun timeline: Timeline</ID>
     <ID>LongMethod:WearToggleChip.kt:WearToggleChip$@Composable fun entityToggleChipBackgroundColors: ToggleChipColors</ID>
     <ID>LongMethod:WearToggleChip.kt:WearToggleChip$@Composable private fun defaultChipColors: WearToggleChipColors</ID>
     <ID>LongParameterList:DetailsPanelView.kt:private fun onSliderChangedFeedback</ID>
@@ -87,11 +85,6 @@
     <ID>MagicNumber:ShortcutsTile.kt:ShortcutsTile$7</ID>
     <ID>MagicNumber:TemplateTile.kt:TemplateTile$10</ID>
     <ID>MagicNumber:TemplateTile.kt:TemplateTile$1_000</ID>
-    <ID>MagicNumber:ThermostatTile.kt:ThermostatTile$10f</ID>
-    <ID>MagicNumber:ThermostatTile.kt:ThermostatTile$180f</ID>
-    <ID>MagicNumber:ThermostatTile.kt:ThermostatTile$20f</ID>
-    <ID>MagicNumber:ThermostatTile.kt:ThermostatTile$30f</ID>
-    <ID>MagicNumber:ThermostatTile.kt:ThermostatTile$360f</ID>
     <ID>MagicNumber:TileViews.kt:180f</ID>
     <ID>MagicNumber:TileViews.kt:200</ID>
     <ID>MagicNumber:TileViews.kt:24f</ID>
@@ -112,6 +105,10 @@
     <ID>ReturnCount:EntityStateDataSourceService.kt:EntityStateDataSourceService$override suspend fun onComplicationRequest: ComplicationData?</ID>
     <ID>SpreadOperator:WearToggleChip.kt:WearToggleChip$(*checkedColorStops)</ID>
     <ID>SpreadOperator:WearToggleChip.kt:WearToggleChip$(*disabledCheckedColorStops)</ID>
+    <ID>StringShouldBeRawString:MessagingManager.kt:MessagingManager$"Remove group notification with tag \"$previousGroup\" and id \"$previousGroupId\""</ID>
+    <ID>StringShouldBeRawString:MessagingManager.kt:MessagingManager$"Show group notification with tag \"$group\" and id \"$groupId\""</ID>
+    <ID>StringShouldBeRawString:MessagingManager.kt:MessagingManager$"Show notification with tag \"$tag\" and id \"$messageId\""</ID>
+    <ID>StringShouldBeRawString:TemplateTile.kt:TemplateTile$"(\r\n|\r|\n)|(\\\\r\\\\n|\\\\r|\\\\n)"</ID>
     <ID>SwallowedException:MobileAppIntegrationPresenterImpl.kt:MobileAppIntegrationPresenterImpl$e: Exception</ID>
     <ID>ThrowsCount:WearDns.kt:WearDns$private suspend fun attemptLookupViaMobile: List&lt;InetAddress&gt;</ID>
     <ID>TooManyFunctions:ConversationViewModel.kt:ConversationViewModel : AssistViewModelBase</ID>

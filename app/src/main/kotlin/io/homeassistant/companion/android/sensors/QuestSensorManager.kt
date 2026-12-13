@@ -83,7 +83,7 @@ class QuestSensorManager @Inject constructor(
             headsetMounted,
             state,
             headsetMounted.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
     }
 }

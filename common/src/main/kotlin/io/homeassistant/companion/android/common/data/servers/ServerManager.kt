@@ -63,11 +63,16 @@ interface ServerManager {
     suspend fun activateServer(id: Int)
 
     /**
-     * Updates a server's configuration in the database.
+     * Atomically updates a server: [update] runs on a [ServerUpdater] holding the current values and
+     * what it changes is stored. Concurrent updates are applied one after the other, so none of them
+     * can overwrite another with stale data.
      *
-     * @param server the server with updated values; matched by [Server.id]
+     * Does nothing if there is no server for the ID.
+     *
+     * @param id the server ID, or [SERVER_ID_ACTIVE] for the currently active server
+     * @param update changes the fields to update
      */
-    suspend fun updateServer(server: Server)
+    suspend fun updateServer(id: Int, update: ServerUpdater.() -> Unit)
 
     /**
      * Removes the server for the provided ID from the database and cleans up all related resources

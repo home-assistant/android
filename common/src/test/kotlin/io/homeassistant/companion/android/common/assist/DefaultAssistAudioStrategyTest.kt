@@ -30,7 +30,7 @@ class DefaultAssistAudioStrategyTest {
     @BeforeEach
     fun setUp() {
         voiceAudioRecorder = mockk {
-            coEvery { audioData() } returns audioDataFlow
+            coEvery { audioData } returns audioDataFlow
         }
         audioManager = mockk(relaxed = true)
 
@@ -48,14 +48,14 @@ class DefaultAssistAudioStrategyTest {
 
     @Test
     fun `Given strategy When audioData accessed Then returns flow from VoiceAudioRecorder`() = runTest {
-        assertNotNull(strategy.audioData())
+        assertNotNull(strategy.audioData)
     }
 
     @Test
     fun `Given strategy When audioData collected Then emits samples from VoiceAudioRecorder`() = runTest {
         val samples = shortArrayOf(1, 2, 3)
 
-        strategy.audioData().test {
+        strategy.audioData.test {
             audioDataFlow.emit(samples)
             assertEquals(samples, awaitItem())
         }

@@ -6,7 +6,6 @@ import org.gradle.kotlin.dsl.apply
 import org.gradle.kotlin.dsl.dependencies
 import org.gradle.kotlin.dsl.exclude
 import org.gradle.kotlin.dsl.getByType
-import org.gradle.kotlin.dsl.project
 
 /**
  * This convention plugin has been created to avoid duplicating dependencies

@@ -9,6 +9,9 @@ sealed interface LinkNavigationEvent {
     /** Close without navigating anywhere. */
     data object Finish : LinkNavigationEvent
 
+    /** Open the app as the launcher would. */
+    data object OpenApp : LinkNavigationEvent
+
     /** Start the server onboarding flow for [serverUrl]. */
     data class OpenInvitation(val serverUrl: String) : LinkNavigationEvent
 

@@ -27,7 +27,7 @@ class SettingsWearMainView : AppCompatActivity() {
     )
 
     companion object {
-        private var currentNodes = setOf<Node>()
+        private var currentNodes = emptySet<Node>()
         private var registerUrl: String? = null
         const val LANDING = "Landing"
         const val FAVORITES = "Favorites"

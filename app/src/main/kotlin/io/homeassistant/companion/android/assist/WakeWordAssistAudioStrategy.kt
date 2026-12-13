@@ -20,7 +20,7 @@ import timber.log.Timber
  * and wake word detection.
  *
  * The same [voiceAudioRecorder] instance is shared with the [WakeWordListener][io.homeassistant.companion.android.assist.wakeword.WakeWordListener]
- * (via the [WakeWordListenerFactory]). [VoiceAudioRecorder.audioData] returns a shared flow
+ * (via the [WakeWordListenerFactory]). [VoiceAudioRecorder.audioData] is a shared flow
  * backed by a single [android.media.AudioRecord], so both the wake word listener and the
  * pipeline can collect concurrently without creating multiple recorder instances.
  *
@@ -39,7 +39,7 @@ import timber.log.Timber
  *   this to resume other audio operations (e.g. a background wake word service).
  */
 class WakeWordAssistAudioStrategy(
-    private val voiceAudioRecorder: VoiceAudioRecorder,
+    voiceAudioRecorder: VoiceAudioRecorder,
     wakeWordListenerFactory: WakeWordListenerFactory,
     private val assistConfigManager: AssistConfigManager,
     private val wakeWordPhrase: String,
@@ -59,7 +59,7 @@ class WakeWordAssistAudioStrategy(
         )
     }
 
-    override suspend fun audioData(): Flow<ShortArray> = voiceAudioRecorder.audioData()
+    override val audioData: Flow<ShortArray> = voiceAudioRecorder.audioData
 
     /**
      * Cold flow that starts the wake word listener when collected.

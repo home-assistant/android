@@ -70,6 +70,7 @@ class TodoWidgetConfigureScreenTest {
                     .performScrollTo()
                     .assertIsNotEnabled()
                 onNodeWithText(activity.getString(commonR.string.widget_todo_show_completed)).assertDoesNotExist()
+                onNodeWithText(activity.getString(commonR.string.widget_todo_show_due_date)).assertDoesNotExist()
                 onNodeWithText(activity.getString(commonR.string.widget_background_type_label))
                     .assertDoesNotExist()
             }
@@ -81,6 +82,9 @@ class TodoWidgetConfigureScreenTest {
         composeTestRule.apply {
             testScreen(configuredState) {
                 onNodeWithText(activity.getString(commonR.string.widget_todo_show_completed))
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                onNodeWithText(activity.getString(commonR.string.widget_todo_show_due_date))
                     .performScrollTo()
                     .assertIsDisplayed()
                 onNodeWithText(activity.getString(commonR.string.widget_background_type_label))
@@ -113,10 +117,23 @@ class TodoWidgetConfigureScreenTest {
         }
     }
 
+    @Test
+    fun `Given show due dates enabled when the row is clicked then onShowDueDateChanged is triggered with false`() {
+        composeTestRule.apply {
+            testScreen(configuredState.copy(showDueDate = true)) {
+                onNodeWithText(activity.getString(commonR.string.widget_todo_show_due_date))
+                    .performScrollTo()
+                    .performClick()
+                assertEquals(false, showDueDate)
+            }
+        }
+    }
+
     private class TestHelper {
         var serverSelected: Int? = null
         var entitySelected: String? = null
         var showCompleted: Boolean? = null
+        var showDueDate: Boolean? = null
         var backgroundType: WidgetBackgroundType? = null
         var textColor: String? = null
         var actionClicked = false
@@ -139,6 +156,7 @@ class TodoWidgetConfigureScreenTest {
                         onServerSelected = { serverSelected = it },
                         onEntitySelected = { entitySelected = it },
                         onShowCompletedChanged = { showCompleted = it },
+                        onShowDueDateChanged = { showDueDate = it },
                         onBackgroundTypeSelected = { backgroundType = it },
                         onTextColorSelected = { textColor = it },
                         onActionClick = { actionClicked = true },

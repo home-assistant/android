@@ -1,5 +1,3 @@
-@file:OptIn(ExperimentalTime::class)
-
 package io.homeassistant.companion.android.data
 
 import android.content.Context
@@ -14,7 +12,6 @@ import io.mockk.mockk
 import java.net.InetAddress
 import java.net.UnknownHostException
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.fail

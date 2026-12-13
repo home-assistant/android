@@ -16,6 +16,7 @@ class TodoWidgetEntityTest {
         backgroundType = WidgetBackgroundType.TRANSPARENT,
         textColor = "Red",
         showCompleted = false,
+        showDueDate = false,
         latestUpdateData = TodoWidgetEntity.LastUpdateData("HA", emptyList()),
     )
 
@@ -63,6 +64,11 @@ class TodoWidgetEntityTest {
                 referenceEntity.copy(showCompleted = true),
             ),
         )
+        assertFalse(
+            referenceEntity.isSameConfiguration(
+                referenceEntity.copy(showDueDate = true),
+            ),
+        )
     }
 
     @Test
@@ -86,11 +92,14 @@ class TodoWidgetEntityTest {
 
     @Test
     fun `Given LastUpdateData when serializing to JSON then it properly serialize it`() {
-        val data = """{"entity_name":"hello_world","todos":[{"uid":"ha","summary":null,"status":null}]}""".trimIndent()
+        val data =
+            """{"entity_name":"hello_world","todos":[{"uid":"ha","summary":null,"status":null,"due":"2026-09-17"}]}""".trimIndent()
 
         assertEquals(
             data,
-            kotlinJsonMapper.encodeToString(LastUpdateData("hello_world", listOf(TodoItem(uid = "ha", null, null)))),
+            kotlinJsonMapper.encodeToString(
+                LastUpdateData("hello_world", listOf(TodoItem(uid = "ha", null, null, "2026-09-17"))),
+            ),
         )
     }
 }

@@ -5,6 +5,7 @@ import io.homeassistant.companion.android.common.data.authentication.Authenticat
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.servers.ServerConnectionStateProvider
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.servers.ServerUpdater
 import io.homeassistant.companion.android.common.data.websocket.WebSocketRepository
 import io.homeassistant.companion.android.common.sensors.BatterySensorManager
 import io.homeassistant.companion.android.common.sensors.SensorRepository
@@ -65,7 +66,7 @@ private object PreviewServerManager : ServerManager {
     override suspend fun getServer(id: Int): Server? = error("preview-only")
     override suspend fun getServer(webhookId: String): Server? = error("preview-only")
     override suspend fun activateServer(id: Int) = error("preview-only")
-    override suspend fun updateServer(server: Server) = error("preview-only")
+    override suspend fun updateServer(id: Int, update: ServerUpdater.() -> Unit) = error("preview-only")
     override suspend fun removeServer(id: Int) = error("preview-only")
     override suspend fun authenticationRepository(serverId: Int): AuthenticationRepository = error("preview-only")
     override suspend fun integrationRepository(serverId: Int): IntegrationRepository = error("preview-only")

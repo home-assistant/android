@@ -467,7 +467,7 @@ class LocationSensorManager @Inject constructor(
             highAccuracyUpdateInterval,
             intervalInSeconds,
             highAccuracyUpdateInterval.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
         SensorReceiver.updateAllSensors(applicationContext)
         HighAccuracyLocationService.restartService(applicationContext, intervalInSeconds)
@@ -478,13 +478,13 @@ class LocationSensorManager @Inject constructor(
             highAccuracyMode,
             true,
             highAccuracyMode.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
         onSensorUpdated(
             highAccuracyUpdateInterval,
             intervalInSeconds,
             highAccuracyUpdateInterval.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
         SensorReceiver.updateAllSensors(applicationContext)
         HighAccuracyLocationService.startService(applicationContext, intervalInSeconds)
@@ -495,7 +495,7 @@ class LocationSensorManager @Inject constructor(
             highAccuracyMode,
             false,
             highAccuracyMode.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
         SensorReceiver.updateAllSensors(applicationContext)
         HighAccuracyLocationService.stopService(applicationContext)

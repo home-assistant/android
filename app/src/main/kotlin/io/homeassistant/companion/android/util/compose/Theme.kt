@@ -14,10 +14,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceTheme
+import androidx.glance.color.ColorProvider as DayNightColorProvider
 import androidx.glance.color.ColorProviders
 import androidx.glance.material.ColorProviders
 import androidx.glance.text.FontWeight
 import androidx.glance.text.TextStyle
+import androidx.glance.unit.ColorProvider
 import io.homeassistant.companion.android.common.compose.theme.DarkHAColorScheme
 import io.homeassistant.companion.android.common.compose.theme.LightHAColorScheme
 import io.homeassistant.companion.android.common.compose.theme.LocalHAColorScheme
@@ -123,6 +125,13 @@ object HomeAssistantGlanceTypography {
             fontWeight = FontWeight.Normal,
             color = HomeAssistantGlanceTheme.colors.onSurface,
         )
+    val labelSmall: TextStyle
+        @Composable
+        get() = TextStyle(
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Normal,
+            color = HomeAssistantGlanceTheme.colors.onSurface,
+        )
 }
 
 object HomeAssistantGlanceDimensions {
@@ -149,6 +158,11 @@ val glanceHaDarkColors = darkColors(
     onPrimary = Color.White,
     onSecondary = Color.White,
     onSurface = Color.White,
+)
+
+internal val glanceHaWarningColor: ColorProvider = DayNightColorProvider(
+    day = LightHAColorScheme.colorOnWarningNormal,
+    night = DarkHAColorScheme.colorOnWarningNormal,
 )
 
 internal val LocalGlanceColors: ProvidableCompositionLocal<ColorProviders> = staticCompositionLocalOf {

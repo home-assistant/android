@@ -47,34 +47,18 @@ class ExternalUrlViewModel @Inject constructor(
     fun toggleCloud(use: Boolean) {
         viewModelScope.launch {
             useCloud = use && canUseCloud
-            serverManager.getServer(serverId)?.let {
-                serverManager.updateServer(
-                    it.copy(
-                        connection = it.connection.copy(
-                            useCloud = useCloud,
-                        ),
-                    ),
-                )
-            }
+            serverManager.updateServer(serverId) { connection { useCloud = this@ExternalUrlViewModel.useCloud } }
         }
     }
 
     fun updateExternalUrl(url: String) {
         viewModelScope.launch {
-            serverManager.getServer(serverId)?.let {
-                try {
-                    val formatted = UrlUtil.extractBaseUrl(url)
-                    serverManager.updateServer(
-                        it.copy(
-                            connection = it.connection.copy(
-                                externalUrl = formatted,
-                            ),
-                        ),
-                    )
-                    externalUrl = formatted
-                } catch (e: MalformedHttpUrlException) {
-                    Timber.e(e, "Invalid external URL, ignoring")
-                }
+            try {
+                val formatted = UrlUtil.extractBaseUrl(url)
+                serverManager.updateServer(serverId) { connection { externalUrl = formatted } }
+                externalUrl = formatted
+            } catch (e: MalformedHttpUrlException) {
+                Timber.e(e, "Invalid external URL, ignoring")
             }
         }
     }

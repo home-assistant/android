@@ -75,7 +75,7 @@ class WetModeSensorManager @Inject constructor(
             wetModeSensor,
             wetModeEnabled,
             if (wetModeEnabled) Mdi.Water else wetModeSensor.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
     }
 }

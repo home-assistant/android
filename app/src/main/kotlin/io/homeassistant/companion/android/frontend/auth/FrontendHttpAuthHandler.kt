@@ -11,7 +11,6 @@ import io.homeassistant.companion.android.frontend.dialog.HttpAuthOutcome
 import javax.inject.Inject
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
 /** Time window within which a repeated auth request indicates rejected credentials. */
@@ -50,7 +49,6 @@ internal sealed interface HttpAuthResult {
  *
  * Uses [Clock] for timing to support deterministic testing.
  */
-@OptIn(ExperimentalTime::class)
 @ViewModelScoped
 internal class FrontendHttpAuthHandler @Inject constructor(
     private val authenticationDao: AuthenticationDao,

@@ -101,6 +101,7 @@ internal class TodoWidgetStateUpdater @Inject constructor(
                 uid = it.uid,
                 summary = it.summary,
                 status = it.status,
+                due = it.due,
             )
         }
     }

@@ -21,6 +21,8 @@ data class TodoWidgetEntity(
     override val textColor: String? = null,
     @ColumnInfo(name = "show_completed", defaultValue = "true")
     val showCompleted: Boolean = true,
+    @ColumnInfo(name = "show_due_date", defaultValue = "false")
+    val showDueDate: Boolean = false,
     @ColumnInfo(name = "latest_update_data") val latestUpdateData: LastUpdateData? = null,
 ) : WidgetEntity<TodoWidgetEntity>,
     ThemeableWidgetEntity {
@@ -35,8 +37,12 @@ data class TodoWidgetEntity(
     ) : java.io.Serializable
 
     @Serializable
-    data class TodoItem(val uid: String? = null, val summary: String? = null, val status: String? = null) :
-        java.io.Serializable
+    data class TodoItem(
+        val uid: String? = null,
+        val summary: String? = null,
+        val status: String? = null,
+        val due: String? = null,
+    ) : java.io.Serializable
 
     fun isSameConfiguration(other: TodoWidgetEntity): Boolean {
         /**

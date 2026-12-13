@@ -1,18 +1,22 @@
 package io.homeassistant.companion.android.widgets.todo
 
 import android.content.Context
+import android.graphics.Color
+import android.text.format.DateFormat
 import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.dp
+import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.LocalContext
+import androidx.glance.action.clickable
 import androidx.glance.appwidget.CheckBox
 import androidx.glance.appwidget.CircularProgressIndicator
 import androidx.glance.appwidget.GlanceAppWidget
@@ -33,22 +37,39 @@ import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.preview.ExperimentalGlancePreviewApi
 import androidx.glance.preview.Preview
+import androidx.glance.semantics.contentDescription
 import androidx.glance.semantics.semantics
 import androidx.glance.semantics.testTag
 import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
 import androidx.glance.text.TextDecoration
+import androidx.glance.unit.ColorProvider
 import dagger.hilt.EntryPoint
 import dagger.hilt.EntryPoints
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import io.github.timoptr.mdiicons.Mdi
+import io.github.timoptr.mdiicons.generated.Clock as MdiClock
+import io.github.timoptr.mdiicons.toBitmap
 import io.homeassistant.companion.android.R
 import io.homeassistant.companion.android.common.R as commonR
+import io.homeassistant.companion.android.common.compose.theme.HASize
 import io.homeassistant.companion.android.database.widget.WidgetBackgroundType
 import io.homeassistant.companion.android.util.compose.HomeAssistantGlanceTheme
 import io.homeassistant.companion.android.util.compose.HomeAssistantGlanceTypography
 import io.homeassistant.companion.android.util.compose.glanceStringResource
 import io.homeassistant.companion.android.widgets.todo.TodoState.Companion.getColors
+import io.homeassistant.companion.android.widgets.todo.TodoState.Companion.getSecondaryTextColor
+import io.homeassistant.companion.android.widgets.todo.TodoState.Companion.getWarningColor
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Locale
+import kotlin.time.Clock
+import kotlin.time.Instant
+
+private val DUE_DATE_ICON_SIZE = HASize.M
+
+private data class DueDateColors(val secondary: ColorProvider, val warning: ColorProvider)
 
 /**
  * Glance widget for managing and displaying a Todo List.
@@ -71,6 +92,7 @@ class TodoGlanceAppWidget : GlanceAppWidget() {
     @InstallIn(SingletonComponent::class)
     internal interface TodoGlanceWidgetEntryPoint {
         fun stateUpdater(): TodoWidgetStateUpdater
+        fun clock(): Clock
     }
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
@@ -80,13 +102,14 @@ class TodoGlanceAppWidget : GlanceAppWidget() {
         provideContent {
             val entryPoints = remember { EntryPoints.get(context, TodoGlanceWidgetEntryPoint::class.java) }
             val flow = remember { entryPoints.stateUpdater().stateFlow(widgetId) }
+            val clock = remember { entryPoints.clock() }
 
             val state by flow.collectAsState(LoadingTodoState)
 
             HomeAssistantGlanceTheme(
                 colors = state.getColors(),
             ) {
-                ScreenForState(state)
+                ScreenForState(state = state, clock = clock)
             }
         }
     }
@@ -97,7 +120,7 @@ class TodoGlanceAppWidget : GlanceAppWidget() {
             HomeAssistantGlanceTheme(
                 colors = state.getColors(),
             ) {
-                ScreenForState(state)
+                ScreenForState(state = state, clock = Clock.System)
             }
         }
     }
@@ -107,20 +130,34 @@ class TodoGlanceAppWidget : GlanceAppWidget() {
  * Sample state shown in the widget picker preview and in IDE previews.
  */
 @VisibleForTesting
-internal fun previewTodoState(context: Context): TodoStateWithData = TodoStateWithData(
-    backgroundType = WidgetBackgroundType.DYNAMICCOLOR,
-    textColor = null,
-    serverId = 1,
-    listEntityId = "",
-    listName = context.getString(commonR.string.widget_todo_preview_list_name),
-    todoItems = listOf(
-        TodoItemState(null, context.getString(commonR.string.widget_todo_preview_item_first), true),
-        TodoItemState(null, context.getString(commonR.string.widget_todo_preview_item_second), false),
-        TodoItemState(null, context.getString(commonR.string.widget_todo_preview_item_third), false),
-    ),
-    outOfSync = false,
-    showComplete = true,
-)
+internal fun previewTodoState(context: Context): TodoStateWithData {
+    val today = LocalDate.now(ZoneId.systemDefault())
+    return TodoStateWithData(
+        backgroundType = WidgetBackgroundType.DYNAMICCOLOR,
+        textColor = null,
+        serverId = 1,
+        listEntityId = "",
+        listName = context.getString(commonR.string.widget_todo_preview_list_name),
+        todoItems = listOf(
+            TodoItemState(null, context.getString(commonR.string.widget_todo_preview_item_first), true),
+            TodoItemState(
+                null,
+                context.getString(commonR.string.widget_todo_preview_item_second),
+                false,
+                due = today.minusDays(1).toString(),
+            ),
+            TodoItemState(
+                null,
+                context.getString(commonR.string.widget_todo_preview_item_third),
+                false,
+                due = today.toString(),
+            ),
+        ),
+        outOfSync = false,
+        showComplete = true,
+        showDueDate = true,
+    )
+}
 
 @Composable
 private fun GlanceModifier.todoWidgetBackground(): GlanceModifier {
@@ -132,11 +169,11 @@ private fun GlanceModifier.todoWidgetBackground(): GlanceModifier {
 
 @Composable
 @VisibleForTesting
-internal fun ScreenForState(state: TodoState) {
+internal fun ScreenForState(state: TodoState, clock: Clock) {
     when (state) {
         LoadingTodoState -> LoadingScreen()
         EmptyTodoState -> EmptyScreen()
-        is TodoStateWithData -> Screen(state)
+        is TodoStateWithData -> Screen(state = state, clock = clock)
     }
 }
 
@@ -175,7 +212,7 @@ private fun EmptyScreen() {
 }
 
 @Composable
-private fun Screen(state: TodoStateWithData) {
+private fun Screen(state: TodoStateWithData, clock: Clock) {
     Scaffold(
         titleBar = {
             TitleBar(
@@ -191,7 +228,16 @@ private fun Screen(state: TodoStateWithData) {
         modifier = GlanceModifier.todoWidgetBackground().semantics { testTag = "Screen" },
     ) {
         if (state.hasDisplayableItems()) {
-            ListContent(state.todoItems, state.showComplete)
+            ListContent(
+                todoItems = state.todoItems,
+                displayComplete = state.showComplete,
+                showDueDate = state.showDueDate,
+                now = clock.now(),
+                dueDateColors = DueDateColors(
+                    secondary = state.getSecondaryTextColor(),
+                    warning = state.getWarningColor(LocalContext.current),
+                ),
+            )
         } else {
             EmptyContent()
         }
@@ -208,16 +254,51 @@ private fun EmptyContent() {
 }
 
 @Composable
-private fun ListContent(todoItems: List<TodoItemState>, displayComplete: Boolean) {
+private fun ListContent(
+    todoItems: List<TodoItemState>,
+    displayComplete: Boolean,
+    showDueDate: Boolean,
+    now: Instant,
+    dueDateColors: DueDateColors,
+) {
+    val context = LocalContext.current
+    val locale = context.resources.configuration.locales[0]
+    val is24Hour = DateFormat.is24HourFormat(context)
+    val clockIconProvider = if (showDueDate) {
+        remember(context) {
+            ImageProvider(Mdi.MdiClock.toBitmap(context, DUE_DATE_ICON_SIZE.value.toInt(), Color.WHITE))
+        }
+    } else {
+        null
+    }
+
     LazyColumn {
         if (todoItems.any { !it.done }) {
-            todoItems.filter { !it.done }.forEach {
-                item { TodoItem(it) }
+            todoItems.filter { !it.done }.forEach { todoItem ->
+                item {
+                    TodoItem(
+                        todoItem = todoItem,
+                        now = now,
+                        locale = locale,
+                        is24Hour = is24Hour,
+                        clockIconProvider = clockIconProvider,
+                        dueDateColors = dueDateColors,
+                    )
+                }
             }
         }
         if (displayComplete && todoItems.any { it.done }) {
-            todoItems.filter { it.done }.forEach {
-                item { TodoItem(it) }
+            todoItems.filter { it.done }.forEach { todoItem ->
+                item {
+                    TodoItem(
+                        todoItem = todoItem,
+                        now = now,
+                        locale = locale,
+                        is24Hour = is24Hour,
+                        clockIconProvider = clockIconProvider,
+                        dueDateColors = dueDateColors,
+                    )
+                }
             }
         }
     }
@@ -263,18 +344,99 @@ private fun TitleBar(listName: String?, serverId: Int, listEntityId: String, out
 }
 
 @Composable
-private fun TodoItem(todoItem: TodoItemState) {
+private fun TodoItem(
+    todoItem: TodoItemState,
+    now: Instant,
+    locale: Locale,
+    is24Hour: Boolean,
+    clockIconProvider: ImageProvider?,
+    dueDateColors: DueDateColors,
+) {
+    val dueDate = if (clockIconProvider != null) {
+        TodoDueDateFormatter.format(
+            due = todoItem.due,
+            isCompleted = todoItem.done,
+            now = now,
+            locale = locale,
+            is24Hour = is24Hour,
+        )
+    } else {
+        null
+    }
     var textStyle = HomeAssistantGlanceTypography.bodySmall
     if (todoItem.done) textStyle = textStyle.copy(textDecoration = TextDecoration.LineThrough)
-    CheckBox(
-        checked = todoItem.done,
-        onCheckedChange = actionToggleTodo(todoItem),
-        text = todoItem.name,
-        style = textStyle,
+    val toggleAction = actionToggleTodo(todoItem)
+    val checkboxDescription = if (dueDate != null) "${todoItem.name}, ${dueDate.text}" else todoItem.name
+
+    Row(
+        verticalAlignment = Alignment.Vertical.CenterVertically,
         // The checkbox comes with an embedded padding that we cannot modify of 6.5.dp we add 9.5.dp to align with the rest of the screen at 16dp.
         // 4.dp at the end is to avoid that the scrollbar go over the text
-        modifier = GlanceModifier.padding(vertical = 8.dp).padding(start = 9.5.dp, end = 4.dp),
-    )
+        modifier = GlanceModifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp)
+            .padding(start = 9.5.dp, end = 4.dp),
+    ) {
+        CheckBox(
+            checked = todoItem.done,
+            onCheckedChange = toggleAction,
+            text = "",
+            modifier = GlanceModifier.semantics { contentDescription = checkboxDescription },
+        )
+        Column(
+            modifier = GlanceModifier
+                .defaultWeight()
+                .clickable(toggleAction)
+                .padding(start = 4.dp),
+        ) {
+            Text(
+                text = todoItem.name,
+                style = textStyle,
+            )
+            if (dueDate != null && clockIconProvider != null) {
+                DueDateRow(
+                    dueDate = dueDate,
+                    done = todoItem.done,
+                    clockIconProvider = clockIconProvider,
+                    dueDateColors = dueDateColors,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DueDateRow(
+    dueDate: FormattedDueDate,
+    done: Boolean,
+    clockIconProvider: ImageProvider,
+    dueDateColors: DueDateColors,
+) {
+    val color = if (dueDate.isOverdue) {
+        dueDateColors.warning
+    } else {
+        dueDateColors.secondary
+    }
+    var textStyle = HomeAssistantGlanceTypography.labelSmall.copy(color = color)
+    if (done) textStyle = textStyle.copy(textDecoration = TextDecoration.LineThrough)
+
+    Row(
+        verticalAlignment = Alignment.Vertical.CenterVertically,
+        modifier = GlanceModifier.padding(top = 4.dp),
+    ) {
+        Image(
+            provider = clockIconProvider,
+            contentDescription = null,
+            colorFilter = ColorFilter.tint(color),
+            modifier = GlanceModifier.size(DUE_DATE_ICON_SIZE),
+        )
+        Text(
+            text = dueDate.text,
+            style = textStyle,
+            maxLines = 1,
+            modifier = GlanceModifier.padding(start = 4.dp),
+        )
+    }
 }
 
 @OptIn(ExperimentalGlancePreviewApi::class)
@@ -282,7 +444,7 @@ private fun TodoItem(todoItem: TodoItemState) {
 @Composable
 private fun ScreenPreview() {
     HomeAssistantGlanceTheme {
-        ScreenForState(previewTodoState(LocalContext.current))
+        ScreenForState(previewTodoState(LocalContext.current), clock = Clock.System)
     }
 }
 
@@ -292,7 +454,7 @@ private fun ScreenPreview() {
 private fun ScreenPreviewEmptyItems() {
     HomeAssistantGlanceTheme {
         ScreenForState(
-            TodoStateWithData(
+            state = TodoStateWithData(
                 backgroundType = WidgetBackgroundType.DYNAMICCOLOR,
                 textColor = null,
                 serverId = 1,
@@ -301,7 +463,9 @@ private fun ScreenPreviewEmptyItems() {
                 todoItems = emptyList(),
                 outOfSync = false,
                 showComplete = true,
+                showDueDate = true,
             ),
+            clock = Clock.System,
         )
     }
 }
@@ -312,7 +476,7 @@ private fun ScreenPreviewEmptyItems() {
 private fun ScreenPreviewOutOfSync() {
     HomeAssistantGlanceTheme {
         ScreenForState(
-            TodoStateWithData(
+            state = TodoStateWithData(
                 backgroundType = WidgetBackgroundType.DYNAMICCOLOR,
                 textColor = null,
                 serverId = 1,
@@ -321,7 +485,9 @@ private fun ScreenPreviewOutOfSync() {
                 todoItems = emptyList(),
                 outOfSync = true,
                 showComplete = true,
+                showDueDate = true,
             ),
+            clock = Clock.System,
         )
     }
 }
@@ -331,7 +497,7 @@ private fun ScreenPreviewOutOfSync() {
 @Composable
 private fun ScreenPreviewEmpty() {
     HomeAssistantGlanceTheme {
-        ScreenForState(EmptyTodoState)
+        ScreenForState(state = EmptyTodoState, clock = Clock.System)
     }
 }
 
@@ -340,6 +506,6 @@ private fun ScreenPreviewEmpty() {
 @Composable
 private fun ScreenPreviewLoading() {
     HomeAssistantGlanceTheme {
-        ScreenForState(LoadingTodoState)
+        ScreenForState(state = LoadingTodoState, clock = Clock.System)
     }
 }

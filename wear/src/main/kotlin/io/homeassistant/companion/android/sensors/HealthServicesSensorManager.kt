@@ -451,7 +451,7 @@ class HealthServicesSensorManager @Inject constructor(
                     basicSensor,
                     dataPoints[lastIndex].value,
                     basicSensor.statelessIcon,
-                    mapOf(),
+                    emptyMap(),
                 )
             }
         }

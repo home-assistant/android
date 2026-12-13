@@ -221,7 +221,7 @@ class NetworkSensorManager @Inject constructor(
     override fun requiredPermissions(sensorId: String): Array<String> {
         return when {
             sensorId == hotspotState.id || sensorId == publicIp.id || sensorId == networkType.id -> {
-                arrayOf()
+                emptyArray()
             }
 
             SdkVersion.isAtLeast(Build.VERSION_CODES.Q) -> {
@@ -282,7 +282,7 @@ class NetworkSensorManager @Inject constructor(
             hotspotState,
             enabled,
             icon,
-            mapOf(),
+            emptyMap(),
         )
     }
     private suspend fun updateWifiConnectionSensor() {
@@ -364,7 +364,7 @@ class NetworkSensorManager @Inject constructor(
             bssidState,
             bssid,
             icon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -400,7 +400,7 @@ class NetworkSensorManager @Inject constructor(
             wifiIp,
             deviceIp,
             wifiIp.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -473,7 +473,7 @@ class NetworkSensorManager @Inject constructor(
             wifiLinkSpeed,
             linkSpeed,
             icon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -496,7 +496,7 @@ class NetworkSensorManager @Inject constructor(
             wifiState,
             wifiEnabled,
             icon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -521,7 +521,7 @@ class NetworkSensorManager @Inject constructor(
             wifiFrequency,
             frequency,
             wifiFrequency.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -557,7 +557,7 @@ class NetworkSensorManager @Inject constructor(
             wifiSignalStrength,
             rssi,
             icon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -605,7 +605,7 @@ class NetworkSensorManager @Inject constructor(
             publicIp,
             ip,
             publicIp.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
     }
 

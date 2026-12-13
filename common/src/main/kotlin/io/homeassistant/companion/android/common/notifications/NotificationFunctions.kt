@@ -199,6 +199,7 @@ fun handleSmallIcon(context: Context, builder: NotificationCompat.Builder, data:
             context.resources.displayMetrics,
         ).toInt()
         builder.setSmallIcon(IconCompat.createWithBitmap(icon.toBitmap(sizePx, Color.WHITE)))
+        builder.extras.putBoolean(NotificationCompat.EXTRA_PREFER_SMALL_ICON, true)
     } else {
         builder.setSmallIcon(R.drawable.ic_stat_ic_notification)
     }
@@ -240,6 +241,9 @@ fun handleColor(context: Context, builder: NotificationCompat.Builder, data: Map
     val colorString = data[NotificationData.NOTIFICATION_ICON_COLOR] ?: data[NotificationData.COLOR]
     val color = parseColor(context, colorString, R.color.colorPrimary)
     builder.color = color
+    if (colorString != null) {
+        builder.extras.putBoolean(NotificationCompat.EXTRA_PREFER_SMALL_ICON, true)
+    }
 }
 
 suspend fun handleText(builder: NotificationCompat.Builder, data: Map<String, String>) {

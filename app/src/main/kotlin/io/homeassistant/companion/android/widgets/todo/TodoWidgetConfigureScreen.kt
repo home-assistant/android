@@ -63,6 +63,7 @@ internal fun TodoWidgetConfigureScreen(
             onServerSelected = viewModel::onServerSelected,
             onEntitySelected = viewModel::onEntitySelected,
             onShowCompletedChanged = viewModel::onShowCompletedChanged,
+            onShowDueDateChanged = viewModel::onShowDueDateChanged,
             onBackgroundTypeSelected = viewModel::onBackgroundTypeSelected,
             onTextColorSelected = viewModel::onTextColorSelected,
             onActionClick = onActionClick,
@@ -80,6 +81,7 @@ internal fun TodoWidgetConfigureContent(
     onServerSelected: (Int) -> Unit,
     onEntitySelected: (String?) -> Unit,
     onShowCompletedChanged: (Boolean) -> Unit,
+    onShowDueDateChanged: (Boolean) -> Unit,
     onBackgroundTypeSelected: (WidgetBackgroundType) -> Unit,
     onTextColorSelected: (colorHex: String) -> Unit,
     onActionClick: () -> Unit,
@@ -103,6 +105,7 @@ internal fun TodoWidgetConfigureContent(
         ConfigurationSections(
             state = state,
             onShowCompletedChanged = onShowCompletedChanged,
+            onShowDueDateChanged = onShowDueDateChanged,
             onBackgroundTypeSelected = onBackgroundTypeSelected,
             onTextColorSelected = onTextColorSelected,
         )
@@ -116,6 +119,7 @@ internal fun TodoWidgetConfigureContent(
 private fun ColumnScope.ConfigurationSections(
     state: TodoWidgetConfigureState,
     onShowCompletedChanged: (Boolean) -> Unit,
+    onShowDueDateChanged: (Boolean) -> Unit,
     onBackgroundTypeSelected: (WidgetBackgroundType) -> Unit,
     onTextColorSelected: (colorHex: String) -> Unit,
 ) {
@@ -125,9 +129,15 @@ private fun ColumnScope.ConfigurationSections(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(HADimens.SPACE4),
         ) {
-            ShowCompletedRow(
+            SwitchRow(
+                label = stringResource(commonR.string.widget_todo_show_completed),
                 checked = state.showCompleted,
                 onCheckedChange = onShowCompletedChanged,
+            )
+            SwitchRow(
+                label = stringResource(commonR.string.widget_todo_show_due_date),
+                checked = state.showDueDate,
+                onCheckedChange = onShowDueDateChanged,
             )
             WidgetAppearanceSection(
                 selectedBackgroundType = state.selectedBackgroundType,
@@ -141,7 +151,7 @@ private fun ColumnScope.ConfigurationSections(
 }
 
 @Composable
-private fun ShowCompletedRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+private fun SwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     // Shared with the switch so presses anywhere on the row drive its press animation.
     val interactionSource = remember { MutableInteractionSource() }
     Row(
@@ -158,7 +168,7 @@ private fun ShowCompletedRow(checked: Boolean, onCheckedChange: (Boolean) -> Uni
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(
-            text = stringResource(commonR.string.widget_todo_show_completed),
+            text = label,
             style = HATextStyle.Body,
             color = LocalHAColorScheme.current.colorTextPrimary,
             textAlign = TextAlign.Start,
@@ -184,6 +194,7 @@ private fun TodoWidgetConfigureContentPreview() {
             onServerSelected = {},
             onEntitySelected = {},
             onShowCompletedChanged = {},
+            onShowDueDateChanged = {},
             onBackgroundTypeSelected = {},
             onTextColorSelected = {},
             onActionClick = {},

@@ -42,7 +42,7 @@ class WakeWordAssistAudioStrategyTest {
     fun setUp() {
         audioFlow = MutableSharedFlow()
         voiceAudioRecorder = mockk {
-            coEvery { audioData() } returns audioFlow
+            coEvery { audioData } returns audioFlow
         }
         listener = mockk(relaxed = true)
         wakeWordListenerFactory = mockk {
@@ -70,7 +70,7 @@ class WakeWordAssistAudioStrategyTest {
 
         val collected = mutableListOf<ShortArray>()
         val job = launch(UnconfinedTestDispatcher(testScheduler)) {
-            strategy.audioData().toList(collected)
+            strategy.audioData.toList(collected)
         }
 
         audioFlow.emit(expected)
