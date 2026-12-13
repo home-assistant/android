@@ -18,8 +18,10 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import retrofit2.Response
 import timber.log.Timber
 
 class AuthenticationRepositoryImpl internal constructor(
@@ -136,33 +138,37 @@ class AuthenticationRepositoryImpl internal constructor(
 
     @GuardedBy("sessionMutex")
     private suspend fun refreshSessionWithToken(baseUrl: HttpUrl, refreshToken: String) {
-        return authenticationService.refreshToken(
-            baseUrl.newBuilder().addPathSegments(SEGMENT_AUTH_TOKEN).build(),
-            AuthenticationService.GRANT_TYPE_REFRESH,
-            refreshToken,
-            AuthenticationService.CLIENT_ID,
-        ).let {
-            if (it.isSuccessful) {
-                val refreshedToken = it.body() ?: throw AuthorizationException()
-                val expiration = System.currentTimeMillis() / 1000 + refreshedToken.expiresIn
-                serverManager.updateServer(serverId) {
-                    session {
-                        accessToken = refreshedToken.accessToken
-                        // The server may omit the refresh token, the current one then stays valid.
-                        this.refreshToken = refreshedToken.refreshToken ?: refreshToken
-                        tokenExpiration = expiration
-                        tokenType = refreshedToken.tokenType
-                        installId = this@AuthenticationRepositoryImpl.installId
-                    }
-                }
-                return@let
-            } else if (it.code() == 400 &&
-                it.errorBody()?.string()?.contains("invalid_grant") == true
-            ) {
-                revokeCurrentSession()
-            }
-            throw AuthorizationException("Failed to refresh token", it.code(), it.errorBody())
+        val response = try {
+            authenticationService.refreshToken(
+                baseUrl.newBuilder().addPathSegments(SEGMENT_AUTH_TOKEN).build(),
+                AuthenticationService.GRANT_TYPE_REFRESH,
+                refreshToken,
+                AuthenticationService.CLIENT_ID,
+            )
+        } catch (e: SerializationException) {
+            throw AuthorizationException("Unexpected non-JSON response while refreshing token", e)
         }
+        if (!response.isSuccessful) failTokenRefresh(response)
+        val refreshedToken = response.body() ?: throw AuthorizationException()
+        val expiration = System.currentTimeMillis() / 1000 + refreshedToken.expiresIn
+        serverManager.updateServer(serverId) {
+            session {
+                accessToken = refreshedToken.accessToken
+                // The server may omit the refresh token, the current one then stays valid.
+                this.refreshToken = refreshedToken.refreshToken ?: refreshToken
+                tokenExpiration = expiration
+                tokenType = refreshedToken.tokenType
+                installId = this@AuthenticationRepositoryImpl.installId
+            }
+        }
+    }
+
+    @GuardedBy("sessionMutex")
+    private suspend fun failTokenRefresh(response: Response<*>): Nothing {
+        if (response.code() == 400 && response.errorBody()?.string()?.contains("invalid_grant") == true) {
+            revokeCurrentSession()
+        }
+        throw AuthorizationException("Failed to refresh token", response.code(), response.errorBody())
     }
 
     override suspend fun setLockEnabled(enabled: Boolean) =

@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
+import kotlinx.serialization.SerializationException
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -235,6 +236,19 @@ class AuthenticationRepositoryImplTest {
             assertTrue(result.exceptionOrNull() is AuthorizationException)
             assertNull(serverManager.getServer(SERVER_ID)?.session?.refreshToken)
             assertEquals(SessionState.ANONYMOUS, repository.getSessionState())
+        }
+
+        @Test
+        fun `Given a non-JSON refresh response when refreshing then throws AuthorizationException with cause`() = runTest {
+            val serializationException = SerializationException("Expected JSON")
+            coEvery {
+                authenticationService.refreshToken(any(), any(), CURRENT_REFRESH_TOKEN, any())
+            } throws serializationException
+
+            val exception = runCatching { repository.retrieveAccessToken() }.exceptionOrNull()
+
+            assertTrue(exception is AuthorizationException)
+            assertEquals(serializationException, exception?.cause)
         }
 
         /** Makes the token endpoint answer with a new session once [response] completes. */

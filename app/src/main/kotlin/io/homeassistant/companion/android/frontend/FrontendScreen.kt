@@ -273,13 +273,14 @@ internal fun FrontendScreenContent(
 ) {
     var webView by remember { mutableStateOf<WebView?>(null) }
     val content = (viewState as? FrontendViewState.Content)
+    val canGoBack = content?.canGoBack == true || (viewState as? FrontendViewState.Authenticating)?.canGoBack == true
 
     // Until the frontend theme is read, fall back to the loading surface color (shown behind the
     // transparent system bars) so their icons stay legible, mirroring the launch screen.
     val loadingSurfaceColor = LocalHAColorScheme.current.colorSurfaceDefault
 
-    // Consume back only while the dashboard (Content) is shown and the WebView has history to pop.
-    BackHandler(enabled = content?.canGoBack == true) { webView?.goBack() }
+    // Consume back when shown or authenticating and the WebView has history to pop.
+    BackHandler(enabled = canGoBack) { webView?.goBack() }
 
     FrontendScreenEffects(
         webView = webView,
@@ -487,8 +488,10 @@ private fun StateOverlay(
             // Loading overlay rendered below so it can fade out when leaving these states
         }
 
-        is FrontendViewState.Content -> {
-            // No overlay for content state to show the underlying WebView
+        is FrontendViewState.Content,
+        is FrontendViewState.Authenticating,
+        -> {
+            // No overlay for content or authenticating state to show the underlying WebView
         }
 
         is FrontendViewState.SecurityLevelRequired -> SecurityLevelOverlay(

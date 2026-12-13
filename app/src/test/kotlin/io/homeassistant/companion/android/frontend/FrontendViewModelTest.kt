@@ -14,6 +14,7 @@ import app.cash.turbine.test
 import com.google.zxing.BarcodeFormat
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.HomeAssistantVersion
+import io.homeassistant.companion.android.common.data.authentication.ProbeProxyAuthRedirectUseCase
 import io.homeassistant.companion.android.common.data.connectivity.ConnectivityCheckRepository
 import io.homeassistant.companion.android.common.data.connectivity.ConnectivityCheckResult
 import io.homeassistant.companion.android.common.data.connectivity.ConnectivityCheckState
@@ -68,6 +69,8 @@ import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Exten
 import io.homeassistant.companion.android.themes.NightModeManager
 import io.homeassistant.companion.android.util.HAWebViewClientFactory
 import io.homeassistant.companion.android.util.LifecycleHandler
+import io.homeassistant.companion.android.util.WebViewCookieFlusher
+import io.homeassistant.companion.android.util.WebViewNavigationRequest
 import io.homeassistant.companion.android.util.hasSameOrigin
 import io.homeassistant.companion.android.util.mockServer
 import io.mockk.clearMocks
@@ -184,6 +187,8 @@ class FrontendViewModelTest {
             dialogManager = dialogManager,
         ),
         improvHandler: FrontendImprovHandler = this.improvHandler,
+        probeProxyAuthRedirectUseCase: ProbeProxyAuthRedirectUseCase? = null,
+        webViewCookieFlusher: WebViewCookieFlusher = WebViewCookieFlusher(),
     ): FrontendViewModel {
         return FrontendViewModel(
             initialServerId = serverId,
@@ -209,6 +214,8 @@ class FrontendViewModelTest {
             webRtcHandler = webRtcHandler,
             keyChainRepository = keyChainRepository,
             nightModeManager = nightModeManager,
+            probeProxyAuthRedirectUseCase = probeProxyAuthRedirectUseCase,
+            webViewCookieFlusher = webViewCookieFlusher,
         )
     }
 
@@ -223,14 +230,17 @@ class FrontendViewModelTest {
          * `android.net.Uri` (unavailable on the plain JVM these tests run on); tests covering that branch
          * mock [hasSameOrigin] directly. The origin parsing itself is covered by `UrlUtilTest`.
          */
-        private suspend fun createViewModelWithUrlInterceptCapture(): Pair<FrontendViewModel, (Uri) -> Boolean> {
-            var capturedCallback: ((Uri, Boolean) -> Boolean)? = null
+        private suspend fun createViewModelWithUrlInterceptCapture(
+            viewModel: FrontendViewModel = createViewModel(),
+        ): Pair<FrontendViewModel, (WebViewNavigationRequest) -> Boolean> {
+            var capturedCallback: ((WebViewNavigationRequest) -> Boolean)? = null
             coEvery {
                 webViewClientFactory.create(
                     currentUrlFlow = any(),
                     onFrontendError = any(),
                     onCrash = any(),
                     onUrlIntercepted = any(),
+                    isTrackedAuthUrl = any(),
                     onPageFinished = any(),
                     onPageStarted = any(),
                     onReceivedHttpAuthRequest = any(),
@@ -243,12 +253,11 @@ class FrontendViewModelTest {
                 mockk(relaxed = true)
             }
 
-            val viewModel = createViewModel()
             viewModel.getWebViewClient()
-            return viewModel to { uri ->
+            return viewModel to { request ->
                 val callback = capturedCallback
                 assertNotNull(callback)
-                callback.invoke(uri, false)
+                callback.invoke(request)
             }
         }
 
@@ -256,12 +265,27 @@ class FrontendViewModelTest {
             every { this@mockk.toString() } returns value
         }
 
+        private fun navigation(
+            uri: Uri,
+            isRedirect: Boolean = false,
+            isForMainFrame: Boolean = true,
+            hasGesture: Boolean = true,
+        ) = WebViewNavigationRequest(
+            uri = uri,
+            isTLSClientAuthNeeded = false,
+            isForMainFrame = isForMainFrame,
+            isRedirect = isRedirect,
+            hasGesture = hasGesture,
+        )
+
+        private fun navigation(value: String, isRedirect: Boolean = false) = navigation(uri(value), isRedirect = isRedirect)
+
         @Test
         fun `Given app scheme url when intercepted then sends LaunchApp event and intercepts`() = runTest {
             val (viewModel, intercept) = createViewModelWithUrlInterceptCapture()
 
             viewModel.events.test {
-                val handled = intercept(uri("app://com.example.app"))
+                val handled = intercept(navigation("app://com.example.app"))
 
                 assertTrue(handled)
                 assertEquals(FrontendEvent.LaunchApp("com.example.app"), awaitItem())
@@ -275,7 +299,7 @@ class FrontendViewModelTest {
             val (viewModel, intercept) = createViewModelWithUrlInterceptCapture()
 
             viewModel.events.test {
-                val handled = intercept(uri(intentUri))
+                val handled = intercept(navigation(intentUri))
 
                 assertTrue(handled)
                 assertEquals(FrontendEvent.LaunchIntent(intentUri), awaitItem())
@@ -292,7 +316,7 @@ class FrontendViewModelTest {
                 val (viewModel, intercept) = createViewModelWithUrlInterceptCapture()
 
                 viewModel.events.test {
-                    val handled = intercept(externalUri)
+                    val handled = intercept(navigation(externalUri))
 
                     assertTrue(handled)
                     assertEquals(FrontendEvent.OpenExternalLink(externalUri), awaitItem())
@@ -311,7 +335,7 @@ class FrontendViewModelTest {
                 val (viewModel, intercept) = createViewModelWithUrlInterceptCapture()
 
                 viewModel.events.test {
-                    val handled = intercept(uri("https://example.com/lovelace/0"))
+                    val handled = intercept(navigation("https://example.com/lovelace/0"))
 
                     assertFalse(handled)
                     expectNoEvents()
@@ -319,6 +343,111 @@ class FrontendViewModelTest {
                 }
             } finally {
                 unmockkStatic("io.homeassistant.companion.android.util.UrlUtilKt")
+            }
+        }
+
+        @Test
+        fun `Given auth portal redirect when navigating then allows the portal and reauth pauses the load timeout`() = runTest {
+            mockkStatic("io.homeassistant.companion.android.util.UrlUtilKt")
+            try {
+                every { any<Uri>().hasSameOrigin(any<String>()) } answers {
+                    firstArg<Uri>().toString().startsWith("https://example.com")
+                }
+                every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                    UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
+                )
+                val cookieFlusher = mockk<WebViewCookieFlusher>(relaxed = true)
+                val viewModel = createViewModel(webViewCookieFlusher = cookieFlusher)
+                runCurrent()
+                val (_, intercept) = createViewModelWithUrlInterceptCapture(viewModel)
+
+                assertFalse(intercept(navigation("https://auth.example.com/login", isRedirect = true)))
+                assertInstanceOf(FrontendViewState.Authenticating::class.java, viewModel.viewState.value)
+
+                viewModel.onScreenStartedChanged(false)
+                advanceTimeBy(CONNECTION_TIMEOUT * 2)
+                viewModel.onScreenStartedChanged(true)
+                assertInstanceOf(FrontendViewState.Authenticating::class.java, viewModel.viewState.value)
+                verify(exactly = 1) { urlManager.serverUrlFlow(any(), any()) }
+
+                val externalUri = uri("https://docs.authelia.com/")
+                viewModel.events.test {
+                    assertTrue(intercept(navigation(externalUri)))
+                    assertEquals(FrontendEvent.OpenExternalLink(externalUri), awaitItem())
+                    cancelAndIgnoreRemainingEvents()
+                }
+
+                assertFalse(intercept(navigation(testUrlWithAuth)))
+                runCurrent()
+                assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
+                coVerify { cookieFlusher.flush() }
+            } finally {
+                unmockkStatic("io.homeassistant.companion.android.util.UrlUtilKt")
+            }
+        }
+    }
+
+    @Nested
+    inner class ProxyAuthCheck {
+
+        @Test
+        fun `Given proxy auth check while loading when probe finds redirect then loads portal in WebView`() = runTest {
+            val redirectUrl = "https://auth.example.com/login"
+            val probe = mockk<ProbeProxyAuthRedirectUseCase>()
+            coEvery { probe.invoke(testUrlWithAuth) } returns redirectUrl
+            val messageFlow = MutableSharedFlow<FrontendHandlerEvent>()
+            every { frontendBusObserver.messageResults() } returns messageFlow
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
+            )
+            val viewModel = createViewModel(probeProxyAuthRedirectUseCase = probe)
+            runCurrent()
+
+            viewModel.webViewActions.test {
+                messageFlow.emit(FrontendHandlerEvent.ProxyAuthCheckRequired)
+                advanceUntilIdle()
+
+                assertEquals(WebViewAction.LoadUrl(redirectUrl), awaitItem())
+                assertInstanceOf(FrontendViewState.Authenticating::class.java, viewModel.viewState.value)
+                coVerify { probe.invoke(testUrlWithAuth) }
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+        @Test
+        fun `Given session revoked by logout when handler event received then removes server and sends Relaunch`() = runTest {
+            val messageFlow = MutableSharedFlow<FrontendHandlerEvent>()
+            every { frontendBusObserver.messageResults() } returns messageFlow
+            val viewModel = createViewModel()
+            runCurrent()
+
+            viewModel.events.test {
+                messageFlow.emit(FrontendHandlerEvent.SessionRevoked(serverId))
+                advanceUntilIdle()
+
+                assertEquals(FrontendEvent.Relaunch, awaitItem())
+                cancelAndIgnoreRemainingEvents()
+            }
+            coVerify { serverManager.removeServer(serverId) }
+        }
+
+        @Test
+        fun `Given external bus timeout when probe finds redirect then loads portal instead of showing error`() = runTest {
+            val redirectUrl = "https://auth.example.com/login"
+            val probe = mockk<ProbeProxyAuthRedirectUseCase>()
+            coEvery { probe.invoke(testUrlWithAuth) } returns redirectUrl
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
+            )
+            val viewModel = createViewModel(probeProxyAuthRedirectUseCase = probe)
+
+            viewModel.webViewActions.test {
+                advanceTimeBy(CONNECTION_TIMEOUT + 1.seconds)
+
+                assertEquals(WebViewAction.LoadUrl(redirectUrl), awaitItem())
+                assertInstanceOf(FrontendViewState.Authenticating::class.java, viewModel.viewState.value)
+                coVerify { probe.invoke(testUrlWithAuth) }
+                cancelAndIgnoreRemainingEvents()
             }
         }
     }
@@ -1478,6 +1607,7 @@ class FrontendViewModelTest {
                     onFrontendError = any(),
                     onCrash = any(),
                     onUrlIntercepted = any(),
+                    isTrackedAuthUrl = any(),
                     onPageFinished = any(),
                     onPageStarted = any(),
                     onReceivedHttpAuthRequest = any(),
@@ -1485,8 +1615,8 @@ class FrontendViewModelTest {
                     onSubresourceSslError = any(),
                 )
             } answers {
-                // onPageFinished is at parameter index 4 in HAWebViewClientFactory.create
-                capturedPageFinished = arg(4)
+                // isTrackedAuthUrl was added before onPageFinished in HAWebViewClientFactory.create.
+                capturedPageFinished = arg(5)
                 mockk(relaxed = true)
             }
 
@@ -1617,6 +1747,7 @@ class FrontendViewModelTest {
                     onFrontendError = any(),
                     onCrash = any(),
                     onUrlIntercepted = any(),
+                    isTrackedAuthUrl = any(),
                     onPageFinished = any(),
                     onPageStarted = any(),
                     onReceivedHttpAuthRequest = any(),
@@ -1624,7 +1755,7 @@ class FrontendViewModelTest {
                     onSubresourceSslError = any(),
                 )
             } answers {
-                capturedCallback = arg(5)
+                capturedCallback = arg(6)
                 mockk(relaxed = true)
             }
 
@@ -1722,6 +1853,7 @@ class FrontendViewModelTest {
                     onFrontendError = any(),
                     onCrash = any(),
                     onUrlIntercepted = any(),
+                    isTrackedAuthUrl = any(),
                     onPageFinished = any(),
                     onPageStarted = any(),
                     onReceivedHttpAuthRequest = any(),
@@ -1729,8 +1861,8 @@ class FrontendViewModelTest {
                     onSubresourceSslError = any(),
                 )
             } answers {
-                // onSubresourceSslError is at parameter index 7 in HAWebViewClientFactory.create
-                capturedCallback = arg(7)
+                // isTrackedAuthUrl was added before onPageFinished in HAWebViewClientFactory.create.
+                capturedCallback = arg(8)
                 mockk(relaxed = true)
             }
 
@@ -1785,6 +1917,7 @@ class FrontendViewModelTest {
                     onFrontendError = any(),
                     onCrash = any(),
                     onUrlIntercepted = any(),
+                    isTrackedAuthUrl = any(),
                     onPageFinished = any(),
                     onPageStarted = any(),
                     onReceivedHttpAuthRequest = any(),
@@ -1792,8 +1925,8 @@ class FrontendViewModelTest {
                     onSubresourceSslError = any(),
                 )
             } answers {
-                // onCanGoBackChanged is at parameter index 6 in HAWebViewClientFactory.create
-                capturedCanGoBackChanged = arg(6)
+                // isTrackedAuthUrl was added before onPageFinished in HAWebViewClientFactory.create.
+                capturedCanGoBackChanged = arg(7)
                 mockk(relaxed = true)
             }
 
@@ -3446,6 +3579,7 @@ class FrontendViewModelTest {
                     onFrontendError = any(),
                     onCrash = any(),
                     onUrlIntercepted = any(),
+                    isTrackedAuthUrl = any(),
                     onPageFinished = any(),
                     onPageStarted = any(),
                     onReceivedHttpAuthRequest = any(),
@@ -3453,8 +3587,8 @@ class FrontendViewModelTest {
                     onSubresourceSslError = any(),
                 )
             } answers {
-                // onPageStarted is at parameter index 8 in HAWebViewClientFactory.create
-                capturedPageStarted = arg(8)
+                // isTrackedAuthUrl was added before onPageFinished in HAWebViewClientFactory.create.
+                capturedPageStarted = arg(9)
                 mockk(relaxed = true)
             }
             every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(

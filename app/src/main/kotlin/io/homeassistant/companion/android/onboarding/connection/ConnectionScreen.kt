@@ -1,6 +1,7 @@
 package io.homeassistant.companion.android.onboarding.connection
 
 import android.annotation.SuppressLint
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -110,6 +111,10 @@ internal fun ConnectionScreen(
                         .windowInsetsPadding(WindowInsets.safeDrawing),
                     configure = {
                         this.webChromeClient = webChromeClient
+                        CookieManager.getInstance()?.apply {
+                            setAcceptCookie(true)
+                            setAcceptThirdPartyCookies(this@HAWebView, true)
+                        }
                         webView = this
                     },
                     onBackPressed = onBackClick,

@@ -8,6 +8,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient.ERROR_HOST_LOOKUP
 import app.cash.turbine.ReceiveTurbine
+import app.cash.turbine.test
 import app.cash.turbine.turbineScope
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.authentication.impl.AuthenticationService
@@ -25,6 +26,7 @@ import io.homeassistant.companion.android.frontend.permissions.PermissionRequest
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
 import io.homeassistant.companion.android.util.HAWebViewClient
 import io.homeassistant.companion.android.util.HAWebViewClientFactory
+import io.homeassistant.companion.android.util.WebViewCookieFlusher
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -45,6 +47,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -75,6 +78,7 @@ class ConnectionViewModelTest {
                 onFrontendError = any(),
                 onCrash = any(),
                 onUrlIntercepted = any(),
+                isTrackedAuthUrl = any(),
                 onPageFinished = any(),
             )
         } coAnswers {
@@ -85,8 +89,9 @@ class ConnectionViewModelTest {
                 onFrontendError = secondArg(),
                 onCrash = thirdArg(),
                 onUrlIntercepted = arg(3),
-                onPageFinished = arg(4),
-                onReceivedHttpAuthRequest = arg(5),
+                isTrackedAuthUrl = arg(4),
+                onPageFinished = arg(5),
+                onReceivedHttpAuthRequest = arg(6),
             )
         }
     }
@@ -241,6 +246,95 @@ class ConnectionViewModelTest {
             assertEquals("http://homeassistant.local:8123", event.url)
             assertEquals(requireMTLS, event.requiredMTLS)
             errorFlow.expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `Given an HTTPS server redirect to an auth portal when navigating then keeps the portal in the WebView`() = runTest {
+        val viewModel = ConnectionViewModel(
+            "https://ha.example.com:8123",
+            webViewClientFactory,
+            connectivityCheckRepository,
+            fileChooserHandler,
+            permissionManager,
+            prefsRepository,
+        )
+        val client = viewModel.getWebViewClient()
+        val authRedirect = mockAuthCodeRequest(
+            scheme = "https",
+            host = "auth.example.com",
+            authCode = null,
+            isRedirect = true,
+        )
+        val authFormNavigation = mockAuthCodeRequest(
+            scheme = "https",
+            host = "auth.example.com",
+            authCode = null,
+        )
+        val unrelatedLink = mockAuthCodeRequest(
+            scheme = "https",
+            host = "docs.authelia.com",
+            authCode = null,
+        )
+
+        assertFalse(client.shouldOverrideUrlLoading(null, authRedirect))
+        assertFalse(client.shouldOverrideUrlLoading(null, authFormNavigation))
+
+        viewModel.navigationEventsFlow.test {
+            assertTrue(client.shouldOverrideUrlLoading(null, unrelatedLink))
+            val event = assertInstanceOf(ConnectionNavigationEvent.OpenExternalLink::class.java, awaitItem())
+            assertEquals(unrelatedLink.url, event.url)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `Given HTTPS server redirect to HTTP auth portal when navigating then blocks the redirect`() = runTest {
+        val viewModel = ConnectionViewModel(
+            "https://ha.example.com:8123",
+            webViewClientFactory,
+            connectivityCheckRepository,
+            fileChooserHandler,
+            permissionManager,
+            prefsRepository,
+        )
+        val httpRedirect = mockAuthCodeRequest(
+            scheme = "http",
+            host = "auth.example.com",
+            authCode = null,
+            isRedirect = true,
+        )
+
+        viewModel.navigationEventsFlow.test {
+            assertTrue(viewModel.getWebViewClient().shouldOverrideUrlLoading(null, httpRedirect))
+            expectNoEvents()
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `Given auth callback with code when navigating then flushes cookies before authentication event`() = runTest {
+        var cookiesFlushed = false
+        val cookieFlusher = mockk<WebViewCookieFlusher> {
+            coEvery { flush() } coAnswers { cookiesFlushed = true }
+        }
+        val viewModel = ConnectionViewModel(
+            rawUrl = "https://ha.example.com:8123",
+            webViewClientFactory = webViewClientFactory,
+            connectivityCheckRepository = connectivityCheckRepository,
+            fileChooserHandler = fileChooserHandler,
+            permissionManager = permissionManager,
+            prefsRepository = prefsRepository,
+            webViewCookieFlusher = cookieFlusher,
+        )
+        val request = mockAuthCodeRequest("homeassistant", "auth-callback", "auth-code")
+
+        viewModel.navigationEventsFlow.test {
+            assertTrue(viewModel.getWebViewClient().shouldOverrideUrlLoading(null, request))
+            val event = assertInstanceOf(ConnectionNavigationEvent.Authenticated::class.java, awaitItem())
+            assertEquals("auth-code", event.authCode)
+            assertTrue(cookiesFlushed)
+            cancelAndIgnoreRemainingEvents()
         }
     }
 
@@ -578,6 +672,9 @@ class ConnectionViewModelTest {
         host: String,
         authCode: String?,
         isOpaque: Boolean = false,
+        isForMainFrame: Boolean = true,
+        isRedirect: Boolean = false,
+        hasGesture: Boolean = true,
     ): WebResourceRequest {
         val uriString = "$scheme://$host${authCode?.let { "?code=$authCode" } ?: ""}"
         val uri = mockk<Uri> {
@@ -589,6 +686,9 @@ class ConnectionViewModelTest {
         }
         return mockk<WebResourceRequest> {
             every { url } returns uri
+            every { this@mockk.isForMainFrame } returns isForMainFrame
+            every { this@mockk.isRedirect } returns isRedirect
+            every { this@mockk.hasGesture() } returns hasGesture
         }
     }
 
@@ -634,6 +734,7 @@ class ConnectionViewModelTest {
             every { url } returns mockk<Uri> {
                 every { this@mockk.toString() } returns authUrl
             }
+            every { isForMainFrame } returns true
         }
 
         // When

@@ -91,6 +91,13 @@ sealed interface WebViewAction {
         }
     }
 
+    /** Load the specified [url] in the WebView. */
+    data class LoadUrl(val url: String) : WebViewAction {
+        override fun run(webView: WebView) {
+            webView.loadUrl(url)
+        }
+    }
+
     /** Reload the current page. */
     class Reload : AwaitableAction<Unit>() {
         override fun run(webView: WebView) {

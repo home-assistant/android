@@ -74,6 +74,18 @@ sealed interface FrontendHandlerEvent {
     data class AuthError(val error: FrontendConnectionError) : FrontendHandlerEvent
 
     /**
+     * Authentication failed due to a reverse proxy requiring authentication (401/403 or non-JSON HTML response).
+     */
+    data object ProxyAuthCheckRequired : FrontendHandlerEvent
+
+    /**
+     * The user logged out from the frontend and the session of the server was revoked.
+     *
+     * @property serverId The server whose session was revoked
+     */
+    data class SessionRevoked(val serverId: Int) : FrontendHandlerEvent
+
+    /**
      * A blob download completed (via the JS bridge [handleBlob] callback).
      *
      * The ViewModel should process the [result] to emit appropriate UI feedback.

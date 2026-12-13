@@ -43,6 +43,17 @@ private val HISTORY_CHANGED_SCRIPT = """
 """.trimIndent()
 
 /**
+ * Data passed to [onUrlIntercepted] containing details of a WebView navigation request.
+ */
+data class WebViewNavigationRequest(
+    val uri: Uri,
+    val isTLSClientAuthNeeded: Boolean,
+    val isForMainFrame: Boolean,
+    val isRedirect: Boolean,
+    val hasGesture: Boolean,
+)
+
+/**
  * Factory for creating [HAWebViewClient] instances dedicated to loading Home Assistant frontend.
  *
  * The created clients handle Home Assistant-specific concerns such as TLS client authentication,
@@ -53,12 +64,12 @@ class HAWebViewClientFactory @Inject constructor(private val keyChainRepository:
      * Creates a new [HAWebViewClient] with the specified configuration.
      *
      * @param currentUrlFlow StateFlow providing the current URL being loaded.
-     *        Used to filter errors - only errors for this URL trigger [onFrontendError].
+     *        Used to filter errors; URLs identified by [isTrackedAuthUrl] are also reported.
      * @param onFrontendError Callback when a WebView error is mapped to a [FrontendConnectionError].
      * @param onCrash Optional callback invoked after WebView crash recovery.
      * @param onUrlIntercepted Optional callback to intercept URL navigation.
-     *        Receives the URI and whether TLS client auth was required.
-     *        Return `true` to prevent WebView from loading the URL.
+     *        Receives details of the navigation request. Return `true` to prevent WebView from loading the URL.
+     * @param isTrackedAuthUrl Optional callback to identify if a URL is part of an active proxy auth flow.
      * @param onPageFinished Optional callback when a page finishes loading, with the final URL
      *        (after any redirects have resolved).
      * @param onReceivedHttpAuthRequest Optional callback when the server requests HTTP Basic Auth.
@@ -76,7 +87,8 @@ class HAWebViewClientFactory @Inject constructor(private val keyChainRepository:
         currentUrlFlow: StateFlow<String?>,
         onFrontendError: (FrontendConnectionError) -> Unit,
         onCrash: (() -> Unit)? = null,
-        onUrlIntercepted: ((uri: Uri, isTLSClientAuthNeeded: Boolean) -> Boolean)? = null,
+        onUrlIntercepted: ((request: WebViewNavigationRequest) -> Boolean)? = null,
+        isTrackedAuthUrl: ((url: String?) -> Boolean)? = null,
         onPageFinished: ((url: String?) -> Unit)? = null,
         onReceivedHttpAuthRequest: (
             (
@@ -97,6 +109,7 @@ class HAWebViewClientFactory @Inject constructor(private val keyChainRepository:
             onFrontendError = onFrontendError,
             onCrash = onCrash,
             onUrlIntercepted = onUrlIntercepted,
+            isTrackedAuthUrl = isTrackedAuthUrl,
             onPageFinished = onPageFinished,
             onPageStarted = onPageStarted,
             onReceivedHttpAuthRequest = onReceivedHttpAuthRequest,
@@ -118,7 +131,8 @@ class HAWebViewClient internal constructor(
     private val currentUrlFlow: StateFlow<String?>,
     private val onFrontendError: (FrontendConnectionError) -> Unit,
     private val onCrash: (() -> Unit)?,
-    private val onUrlIntercepted: ((uri: Uri, isTLSClientAuthNeeded: Boolean) -> Boolean)?,
+    private val onUrlIntercepted: ((request: WebViewNavigationRequest) -> Boolean)?,
+    private val isTrackedAuthUrl: ((url: String?) -> Boolean)? = null,
     private val onPageFinished: ((url: String?) -> Unit)?,
     private val onPageStarted: ((url: String?) -> Unit)? = null,
     private val onReceivedHttpAuthRequest: (
@@ -171,8 +185,11 @@ class HAWebViewClient internal constructor(
     override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
         super.onReceivedError(view, request, error)
 
-        // Only handle errors for the main URL being loaded
-        if (request?.url?.toString() != currentUrlFlow.value) return
+        val requestUrlString = request?.url?.toString()
+        val isMainFrame = request?.isForMainFrame ?: true
+        val isMatchingUrl =
+            requestUrlString == currentUrlFlow.value || isTrackedAuthUrl?.invoke(requestUrlString) == true
+        if (!isMainFrame || !isMatchingUrl) return
 
         val errorDetails = formatErrorDetails(
             view?.context,
@@ -238,8 +255,11 @@ class HAWebViewClient internal constructor(
     ) {
         super.onReceivedHttpError(view, request, errorResponse)
 
-        // Only handle errors for the main URL being loaded
-        if (request?.url?.toString() != currentUrlFlow.value) return
+        val requestUrlString = request?.url?.toString()
+        val isMainFrame = request?.isForMainFrame ?: true
+        val isMatchingUrl =
+            requestUrlString == currentUrlFlow.value || isTrackedAuthUrl?.invoke(requestUrlString) == true
+        if (!isMainFrame || !isMatchingUrl) return
 
         val errorDetails = formatErrorDetails(
             view?.context,
@@ -270,11 +290,9 @@ class HAWebViewClient internal constructor(
     override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
         super.onReceivedSslError(view, handler, error)
 
-        // Only fail the connection for the main URL being loaded. An SSL error on any other resource
-        // the page pulls in (a third party script, an image, ...) must not block a working frontend.
-        // The call to super already cancelled the handshake, so the resource simply won't load.
         val resourceUrl: String? = error?.url
-        if (error != null && resourceUrl != currentUrlFlow.value) {
+        val isMatchingUrl = resourceUrl == currentUrlFlow.value || isTrackedAuthUrl?.invoke(resourceUrl) == true
+        if (error != null && !isMatchingUrl) {
             Timber.w("Ignoring SSL error on subresource ${sensitive(resourceUrl.orEmpty())}: $error")
             onSubresourceSslError?.invoke(resourceUrl)
             return
@@ -307,7 +325,15 @@ class HAWebViewClient internal constructor(
     }
 
     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-        return request?.url?.let { onUrlIntercepted?.invoke(it, isTLSClientAuthNeeded) } ?: false
+        if (request == null) return false
+        val navRequest = WebViewNavigationRequest(
+            uri = request.url,
+            isTLSClientAuthNeeded = isTLSClientAuthNeeded,
+            isForMainFrame = request.isForMainFrame,
+            isRedirect = request.isRedirect,
+            hasGesture = request.hasGesture(),
+        )
+        return onUrlIntercepted?.invoke(navRequest) ?: false
     }
 
     private fun formatErrorDetails(context: Context?, code: Int?, description: String?): String {

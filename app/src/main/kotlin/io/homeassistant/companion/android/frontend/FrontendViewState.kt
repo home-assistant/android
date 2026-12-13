@@ -80,6 +80,17 @@ sealed interface FrontendViewState {
     ) : FrontendViewState
 
     /**
+     * Re-authenticating with an external authentication portal (e.g. Authelia) before the
+     * Home Assistant frontend can finish loading.
+     */
+    data class Authenticating(
+        override val serverId: Int,
+        override val url: String,
+        val target: FrontendTarget = FrontendTarget.Default,
+        val canGoBack: Boolean = false,
+    ) : FrontendViewState
+
+    /**
      * Error state when connection to the server fails.
      *
      * [actions] are the recovery actions offered for [error].

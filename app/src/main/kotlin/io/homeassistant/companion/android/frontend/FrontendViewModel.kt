@@ -1,6 +1,5 @@
 package io.homeassistant.companion.android.frontend
 
-import android.net.Uri
 import android.view.View
 import androidx.activity.result.ActivityResult
 import androidx.annotation.VisibleForTesting
@@ -12,6 +11,7 @@ import androidx.navigation.toRoute
 import com.google.zxing.BarcodeFormat
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.homeassistant.companion.android.common.R as commonR
+import io.homeassistant.companion.android.common.data.authentication.ProbeProxyAuthRedirectUseCase
 import io.homeassistant.companion.android.common.data.connectivity.ConnectivityCheckRepository
 import io.homeassistant.companion.android.common.data.connectivity.ConnectivityCheckState
 import io.homeassistant.companion.android.common.data.keychain.KeyChainRepository
@@ -60,6 +60,9 @@ import io.homeassistant.companion.android.util.HAWebChromeClient
 import io.homeassistant.companion.android.util.HAWebViewClient
 import io.homeassistant.companion.android.util.HAWebViewClientFactory
 import io.homeassistant.companion.android.util.LifecycleHandler
+import io.homeassistant.companion.android.util.SsoAuthFlowTracker
+import io.homeassistant.companion.android.util.WebViewCookieFlusher
+import io.homeassistant.companion.android.util.WebViewNavigationRequest
 import io.homeassistant.companion.android.util.hasSameOrigin
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
@@ -120,6 +123,7 @@ private val FIRST_VIEW_EXCLUDED_URL_REGEX =
  *
  * This ViewModel acts as an orchestrator that delegates to specialized managers.
  */
+@Suppress("LongParameterList")
 @HiltViewModel
 internal class FrontendViewModel @VisibleForTesting constructor(
     initialServerId: Int,
@@ -145,6 +149,8 @@ internal class FrontendViewModel @VisibleForTesting constructor(
     private val webRtcHandler: FrontendWebRtcHandler,
     private val keyChainRepository: KeyChainRepository,
     nightModeManager: NightModeManager,
+    private val probeProxyAuthRedirectUseCase: ProbeProxyAuthRedirectUseCase? = null,
+    private val webViewCookieFlusher: WebViewCookieFlusher = WebViewCookieFlusher(),
 ) : ViewModel(),
     FrontendConnectionErrorStateProvider {
 
@@ -172,6 +178,8 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         webRtcHandler: FrontendWebRtcHandler,
         keyChainRepository: KeyChainRepository,
         nightModeManager: NightModeManager,
+        probeProxyAuthRedirectUseCase: ProbeProxyAuthRedirectUseCase,
+        webViewCookieFlusher: WebViewCookieFlusher,
     ) : this(
         initialServerId = savedStateHandle.toRoute<FrontendRoute>().serverId,
         initialTarget = savedStateHandle.toRoute<FrontendRoute>().target,
@@ -196,6 +204,8 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         webRtcHandler = webRtcHandler,
         keyChainRepository = keyChainRepository,
         nightModeManager = nightModeManager,
+        probeProxyAuthRedirectUseCase = probeProxyAuthRedirectUseCase,
+        webViewCookieFlusher = webViewCookieFlusher,
     )
 
     /**
@@ -279,14 +289,17 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         stateProvider = { BridgeState(serverId = viewState.value.serverId, url = viewState.value.url) },
     )
 
+    private val ssoAuthFlowTracker = SsoAuthFlowTracker()
+
     private val webViewClient = SuspendLazy {
         webViewClientFactory.create(
             currentUrlFlow = urlFlow,
             onFrontendError = ::onError,
             onCrash = ::onRetry,
             onPageFinished = ::onPageFinished,
-            onPageStarted = { onPageStarted() },
-            onUrlIntercepted = { uri, _ -> onUrlIntercepted(uri) },
+            onPageStarted = { url -> onPageStarted(url) },
+            onUrlIntercepted = ::onUrlIntercepted,
+            isTrackedAuthUrl = ssoAuthFlowTracker::isTrackedAuthUrl,
             onReceivedHttpAuthRequest = { handler, host, resource, realm ->
                 viewModelScope.launch {
                     if (httpAuthHandler.handleAuthRequest(handler, host = host, resource = resource, realm = realm) ==
@@ -297,10 +310,12 @@ internal class FrontendViewModel @VisibleForTesting constructor(
                 }
             },
             onCanGoBackChanged = { canGoBack ->
-                // Only meaningful while the dashboard is shown; in any other state the WebView is hidden
-                // behind an overlay, so the flag is dropped with the state.
                 _viewState.update { state ->
-                    if (state is FrontendViewState.Content) state.copy(canGoBack = canGoBack) else state
+                    when (state) {
+                        is FrontendViewState.Content -> state.copy(canGoBack = canGoBack)
+                        is FrontendViewState.Authenticating -> state.copy(canGoBack = canGoBack)
+                        else -> state
+                    }
                 }
             },
             onSubresourceSslError = { url ->
@@ -880,6 +895,34 @@ internal class FrontendViewModel @VisibleForTesting constructor(
     }
 
     /**
+     * Probes the server URL of [state] for a reverse proxy authentication redirect and, when found,
+     * switches to [FrontendViewState.Authenticating] and loads the authentication portal.
+     *
+     * @return `true` when a proxy authentication redirect was found and is being handled
+     */
+    private suspend fun probeAndStartProxyAuth(state: FrontendViewState): Boolean {
+        val isEligibleState = state is FrontendViewState.Loading ||
+            state is FrontendViewState.Content ||
+            (state is FrontendViewState.Error && state.error is FrontendConnectionError.ExternalBusTimeout)
+        val redirectUrl = probeProxyAuthRedirectUseCase
+            ?.takeIf { isEligibleState }
+            ?.invoke(state.url)
+            ?: return false
+
+        Timber.d("Probe detected proxy auth redirect")
+        ssoAuthFlowTracker.registerTrackedOrigin(redirectUrl)
+        _viewState.update {
+            FrontendViewState.Authenticating(
+                serverId = state.serverId,
+                url = state.url,
+                target = state.pendingTarget,
+            )
+        }
+        _webViewActions.emit(WebViewAction.LoadUrl(redirectUrl))
+        return true
+    }
+
+    /**
      * Awaits the [CONNECTION_TIMEOUT] and emits a [FrontendConnectionError.ExternalBusTimeout] if the
      * frontend has not completed its external-bus handshake (left [FrontendViewState.Loading]) by then.
      * When the handshake is done ([FrontendViewState.Loading.connected]) but the frontend never reports
@@ -894,7 +937,10 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         if (state.connected) {
             showContent()
         } else {
-            onError(FrontendConnectionError.ExternalBusTimeout)
+            val handledByProxy = probeAndStartProxyAuth(state)
+            if (!handledByProxy) {
+                onError(FrontendConnectionError.ExternalBusTimeout)
+            }
         }
     }
 
@@ -993,6 +1039,15 @@ internal class FrontendViewModel @VisibleForTesting constructor(
 
             is FrontendHandlerEvent.AuthError -> {
                 onError(result.error)
+            }
+
+            is FrontendHandlerEvent.ProxyAuthCheckRequired -> {
+                probeAndStartProxyAuth(_viewState.value)
+            }
+
+            is FrontendHandlerEvent.SessionRevoked -> {
+                serverManager.removeServer(result.serverId)
+                _events.send(FrontendEvent.Relaunch)
             }
 
             is FrontendHandlerEvent.DownloadCompleted -> {
@@ -1183,13 +1238,14 @@ internal class FrontendViewModel @VisibleForTesting constructor(
     /**
      * Handles a URL the WebView is about to load.
      *
-     * Custom schemes (`app://`, `intent:`) and URLs that do not match the current server origin are
-     * routed to the host through [FrontendEvent]s, while same-origin URLs are left for the WebView.
-     * The origin comparison uses scheme, host and port (see [hasSameOrigin]).
+     * Custom schemes (`app://`, `intent:`) and untracked external URLs are routed to the host through
+     * [FrontendEvent]s. Same-origin URLs and redirects within a tracked authentication flow are left
+     * for the WebView. The origin comparison uses scheme, host and port (see [hasSameOrigin]).
      *
      * @return `true` when the URL was intercepted (the host will handle it), `false` to let the WebView load it.
      */
-    private fun onUrlIntercepted(uri: Uri): Boolean {
+    private fun onUrlIntercepted(request: WebViewNavigationRequest): Boolean {
+        val uri = request.uri
         val rawUrl = uri.toString()
         return when {
             rawUrl.startsWith(APP_PREFIX) -> {
@@ -1202,11 +1258,73 @@ internal class FrontendViewModel @VisibleForTesting constructor(
                 true
             }
 
-            uri.hasSameOrigin(urlFlow.value) -> false
+            else -> interceptWebNavigation(request)
+        }
+    }
 
-            else -> {
-                _events.trySend(FrontendEvent.OpenExternalLink(uri))
-                true
+    /**
+     * Decides whether an http(s) navigation stays in the WebView. Same-origin navigations and those
+     * within a tracked authentication flow are loaded by the WebView, https to http redirects are
+     * blocked and everything else is opened externally.
+     *
+     * @return `true` when the URL was intercepted, `false` to let the WebView load it.
+     */
+    private fun interceptWebNavigation(request: WebViewNavigationRequest): Boolean {
+        val uri = request.uri
+        val rawUrl = uri.toString()
+        val serverUrl = urlFlow.value
+        val serverOrigin = serverUrl?.toHttpUrlOrNull()
+        val isServerOriginMatch = uri.hasSameOrigin(serverUrl)
+        val isHttpsDowngrade = serverOrigin != null &&
+            request.isForMainFrame &&
+            request.isRedirect &&
+            ssoAuthFlowTracker.isHttpsDowngrade(rawUrl, serverOrigin)
+        val allowInWebView = when {
+            isHttpsDowngrade -> false
+            serverOrigin == null -> isServerOriginMatch
+            else -> ssoAuthFlowTracker.shouldAllowNavigation(
+                uriString = rawUrl,
+                isForMainFrame = request.isForMainFrame,
+                isRedirect = request.isRedirect,
+                serverOrigin = serverOrigin,
+                isServerOriginMatch = isServerOriginMatch,
+            )
+        }
+
+        when {
+            isHttpsDowngrade -> Timber.w("Blocking an https to http frontend redirect")
+            !allowInWebView -> _events.trySend(FrontendEvent.OpenExternalLink(uri))
+            serverOrigin != null -> updateStateForAllowedNavigation(isServerOriginMatch)
+        }
+        return !allowInWebView
+    }
+
+    /**
+     * Enters [FrontendViewState.Authenticating] when navigating to an authentication portal, and
+     * returns to [FrontendViewState.Loading] once the authentication flow is back on the server.
+     */
+    private fun updateStateForAllowedNavigation(isServerOriginMatch: Boolean) {
+        val currentState = _viewState.value
+        if (isServerOriginMatch) {
+            if (currentState is FrontendViewState.Authenticating) {
+                viewModelScope.launch {
+                    webViewCookieFlusher.flush()
+                    _viewState.update { state ->
+                        FrontendViewState.Loading(
+                            serverId = state.serverId,
+                            url = state.url,
+                            target = state.pendingTarget,
+                        )
+                    }
+                }
+            }
+        } else if (currentState is FrontendViewState.Loading || currentState is FrontendViewState.Content) {
+            _viewState.update { state ->
+                FrontendViewState.Authenticating(
+                    serverId = state.serverId,
+                    url = state.url,
+                    target = state.pendingTarget,
+                )
             }
         }
     }
@@ -1219,6 +1337,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         get() = when (this) {
             is FrontendViewState.LoadServer -> target
             is FrontendViewState.Loading -> target
+            is FrontendViewState.Authenticating -> target
             else -> FrontendTarget.Default
         }
 
@@ -1282,8 +1401,22 @@ internal class FrontendViewModel @VisibleForTesting constructor(
      * Stops all active WebRTC sessions as the page that owns any mic session is being replaced and the
      * new one has no session id to stop it.
      */
-    private fun onPageStarted() {
+    private fun onPageStarted(url: String? = null) {
         viewModelScope.launch { webRtcHandler.stopAll() }
+        val currentState = _viewState.value
+        if (currentState is FrontendViewState.Authenticating && url?.toUri()?.hasSameOrigin(urlFlow.value) == true) {
+            viewModelScope.launch {
+                webViewCookieFlusher.flush()
+                ssoAuthFlowTracker.reset()
+                _viewState.update { state ->
+                    FrontendViewState.Loading(
+                        serverId = state.serverId,
+                        url = state.url,
+                        target = state.pendingTarget,
+                    )
+                }
+            }
+        }
     }
 
     /**
@@ -1336,6 +1469,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
      * under the error overlay and a late handshake should dismiss it.
      */
     private fun FrontendViewState.isAwaitingConnection(): Boolean = this is FrontendViewState.Loading ||
+        this is FrontendViewState.Authenticating ||
         (this is FrontendViewState.Error && error is FrontendConnectionError.ExternalBusTimeout)
 
     /**

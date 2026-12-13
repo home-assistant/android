@@ -689,6 +689,24 @@ class FrontendMessageHandlerTest {
     }
 
     @Test
+    fun `Given proxy authentication required when getExternalAuth then evaluates callback and requests a proxy check`() = runTest {
+        val authPayload = AuthPayload(callback = "externalAuthSetToken", force = false)
+        coEvery { sessionManager.getExternalAuth(1, authPayload) } returns
+            ExternalAuthResult.ProxyAuthRequired(callbackScript = "externalAuthSetToken(false)")
+        coEvery { externalBusRepository.evaluateScript("externalAuthSetToken(false)") } returns null
+        every { externalBusRepository.incomingMessages() } returns emptyFlow()
+
+        handler.messageResults().test {
+            handler.getExternalAuth(authPayload, serverId = 1)
+
+            assertEquals(FrontendHandlerEvent.ProxyAuthCheckRequired, awaitItem())
+            expectNoEvents()
+        }
+
+        coVerify { externalBusRepository.evaluateScript("externalAuthSetToken(false)") }
+    }
+
+    @Test
     fun `Given two failed auths before collecting when collecting messageResults then both AuthErrors are delivered`() = runTest {
         val authPayload = AuthPayload(callback = "externalAuthSetToken", force = false)
         val error = FrontendConnectionError.AuthRevoked(
@@ -775,8 +793,14 @@ class FrontendMessageHandlerTest {
 
         coEvery { sessionManager.revokeExternalAuth(1, authPayload) } returns revokeResult
         coEvery { externalBusRepository.evaluateScript("externalAuthRevokeToken(true)") } returns null
+        every { externalBusRepository.incomingMessages() } returns emptyFlow()
 
-        handler.revokeExternalAuth(authPayload, serverId = 1)
+        handler.messageResults().test {
+            handler.revokeExternalAuth(authPayload, serverId = 1)
+
+            assertEquals(FrontendHandlerEvent.SessionRevoked(serverId = 1), awaitItem())
+            expectNoEvents()
+        }
 
         coVerify { externalBusRepository.evaluateScript("externalAuthRevokeToken(true)") }
     }
@@ -788,8 +812,13 @@ class FrontendMessageHandlerTest {
 
         coEvery { sessionManager.revokeExternalAuth(1, authPayload) } returns revokeResult
         coEvery { externalBusRepository.evaluateScript("externalAuthRevokeToken(false)") } returns null
+        every { externalBusRepository.incomingMessages() } returns emptyFlow()
 
-        handler.revokeExternalAuth(authPayload, serverId = 1)
+        handler.messageResults().test {
+            handler.revokeExternalAuth(authPayload, serverId = 1)
+
+            expectNoEvents()
+        }
 
         coVerify { externalBusRepository.evaluateScript("externalAuthRevokeToken(false)") }
     }

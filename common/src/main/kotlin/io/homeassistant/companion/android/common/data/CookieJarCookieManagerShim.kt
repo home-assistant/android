@@ -4,6 +4,7 @@ import android.webkit.CookieManager
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
+import timber.log.Timber
 
 // Use cookies collected by webkit in the okhttp client.
 //
@@ -18,17 +19,27 @@ import okhttp3.HttpUrl
 class CookieJarCookieManagerShim : CookieJar {
 
     override fun loadForRequest(url: HttpUrl): List<Cookie> {
-        val cookies: String = CookieManager.getInstance()
-            ?.getCookie(url.toString()) ?: return emptyList()
+        val cookies: String = getCookieManager()?.getCookie(url.toString()) ?: return emptyList()
         return cookies.split("; ").mapNotNull {
             Cookie.parse(url, it)
         }
     }
 
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-        val manager: CookieManager = CookieManager.getInstance() ?: return
+        if (cookies.isEmpty()) return
+        val manager: CookieManager = getCookieManager() ?: return
         for (cookie in cookies) {
             manager.setCookie(url.toString(), cookie.toString(), null)
+        }
+        manager.flush()
+    }
+
+    private fun getCookieManager(): CookieManager? {
+        return try {
+            CookieManager.getInstance()
+        } catch (e: RuntimeException) {
+            Timber.w(e, "Unable to access WebView CookieManager")
+            null
         }
     }
 }

@@ -390,6 +390,102 @@ class HAWebViewClientTest {
         assertEquals(null, capturedError)
     }
 
+    @Test
+    fun `Given an error on a tracked auth portal when onReceivedError then emits an error`() {
+        val client = createTrackedAuthClient()
+        val webView = mockWebView()
+        val request = mockRequest("https://auth.example.com/login")
+        val error = mockk<WebResourceError> {
+            every { errorCode } returns ERROR_HOST_LOOKUP
+            every { description } returns "Host lookup failed"
+        }
+
+        client.onReceivedError(webView, request, error)
+
+        assertTrue(capturedError is FrontendConnectionError.Unreachable)
+    }
+
+    @Test
+    fun `Given an HTTP error on a tracked auth portal when onReceivedHttpError then emits an error`() {
+        val client = createTrackedAuthClient()
+        val webView = mockWebView()
+        val request = mockRequest("https://auth.example.com/login")
+        val response = mockk<WebResourceResponse> {
+            every { statusCode } returns 403
+            every { reasonPhrase } returns "Forbidden"
+        }
+
+        client.onReceivedHttpError(webView, request, response)
+
+        assertTrue(capturedError is FrontendConnectionError.Unknown)
+    }
+
+    @Test
+    fun `Given an SSL error on a tracked auth portal when onReceivedSslError then emits an error`() {
+        val client = createTrackedAuthClient()
+        val error = mockk<SslError> {
+            every { url } returns "https://auth.example.com/login"
+            every { primaryError } returns SslError.SSL_UNTRUSTED
+        }
+
+        client.onReceivedSslError(null, mockk(relaxed = true), error)
+
+        assertTrue(capturedError is FrontendConnectionError.SslError)
+        assertTrue(subresourceSslErrorUrls.isEmpty())
+    }
+
+    @Test
+    fun `Given navigation request when overriding then forwards its metadata`() {
+        var interceptedRequest: WebViewNavigationRequest? = null
+        val client = HAWebViewClient(
+            keyChainRepository = keyChainRepository,
+            clientCertProvider = clientCertProvider,
+            currentUrlFlow = currentUrlFlow,
+            onFrontendError = { capturedError = it },
+            onCrash = null,
+            onUrlIntercepted = {
+                interceptedRequest = it
+                false
+            },
+            onPageFinished = null,
+            onReceivedHttpAuthRequest = null,
+        )
+        client.isTLSClientAuthNeeded = true
+        val requestUri = mockk<Uri> {
+            every { this@mockk.toString() } returns "https://auth.example.com/login"
+        }
+        val request = mockk<android.webkit.WebResourceRequest> {
+            every { this@mockk.url } returns requestUri
+            every { this@mockk.isForMainFrame } returns true
+            every { this@mockk.isRedirect } returns true
+            every { this@mockk.hasGesture() } returns false
+        }
+
+        assertEquals(false, client.shouldOverrideUrlLoading(mockk(), request))
+        assertEquals(
+            WebViewNavigationRequest(
+                uri = request.url,
+                isTLSClientAuthNeeded = true,
+                isForMainFrame = true,
+                isRedirect = true,
+                hasGesture = false,
+            ),
+            interceptedRequest,
+        )
+    }
+
+    private fun createTrackedAuthClient() = HAWebViewClient(
+        keyChainRepository = keyChainRepository,
+        clientCertProvider = clientCertProvider,
+        currentUrlFlow = currentUrlFlow,
+        onFrontendError = { capturedError = it },
+        onCrash = null,
+        onUrlIntercepted = null,
+        isTrackedAuthUrl = { it?.startsWith("https://auth.example.com") == true },
+        onPageFinished = null,
+        onReceivedHttpAuthRequest = null,
+    )
+
     private fun testReceivedError(
         errorCode: Int,
         @StringRes expectedMessageRes: Int,
@@ -601,9 +697,17 @@ class HAWebViewClientTest {
         }
     }
 
-    private fun mockRequest(url: String) = mockk<android.webkit.WebResourceRequest> {
+    private fun mockRequest(
+        url: String,
+        isForMainFrame: Boolean = true,
+        isRedirect: Boolean = false,
+        hasGesture: Boolean = false,
+    ) = mockk<android.webkit.WebResourceRequest> {
         every { this@mockk.url } returns mockk {
             every { this@mockk.toString() } returns url
         }
+        every { this@mockk.isForMainFrame } returns isForMainFrame
+        every { this@mockk.isRedirect } returns isRedirect
+        every { this@mockk.hasGesture() } returns hasGesture
     }
 }

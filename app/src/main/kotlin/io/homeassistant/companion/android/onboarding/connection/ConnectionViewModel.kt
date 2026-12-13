@@ -23,6 +23,9 @@ import io.homeassistant.companion.android.onboarding.connection.navigation.Conne
 import io.homeassistant.companion.android.util.HAWebChromeClient
 import io.homeassistant.companion.android.util.HAWebViewClient
 import io.homeassistant.companion.android.util.HAWebViewClientFactory
+import io.homeassistant.companion.android.util.SsoAuthFlowTracker
+import io.homeassistant.companion.android.util.WebViewCookieFlusher
+import io.homeassistant.companion.android.util.WebViewNavigationRequest
 import io.homeassistant.companion.android.util.sensitive
 import javax.inject.Inject
 import kotlinx.coroutines.Job
@@ -57,12 +60,10 @@ internal sealed interface ConnectionNavigationEvent {
         ConnectionNavigationEvent
 
     /**
-     * Emitted when a link is not from the server that we are connecting to,
-     * allowing it to be opened in an external browser.
+     * Emitted when an unrelated link is opened in an external browser.
      *
-     * We don't want to open the URL within the application if it's not for the same host.
-     * Otherwise the user might be able to leave the onboarding and not being able to come back.
-     * A good exemple is clicking on the `help` or `forget password` button on the login page.
+     * Auth portal redirects are kept in the WebView; user-selected links to unrelated hosts
+     * (for example help links) are opened externally so onboarding remains available.
      *
      * @property url The [Uri] of the link to open.
      */
@@ -82,6 +83,7 @@ internal class ConnectionViewModel @VisibleForTesting constructor(
     fileChooserHandler: FrontendFileChooserHandler,
     permissionManager: PermissionManager,
     prefsRepository: PrefsRepository,
+    private val webViewCookieFlusher: WebViewCookieFlusher = WebViewCookieFlusher(),
 ) : ViewModel(),
     FrontendConnectionErrorStateProvider {
 
@@ -93,6 +95,7 @@ internal class ConnectionViewModel @VisibleForTesting constructor(
         fileChooserHandler: FrontendFileChooserHandler,
         permissionManager: PermissionManager,
         prefsRepository: PrefsRepository,
+        webViewCookieFlusher: WebViewCookieFlusher,
     ) : this(
         savedStateHandle.toRoute<ConnectionRoute>().url,
         webViewClientFactory,
@@ -100,6 +103,7 @@ internal class ConnectionViewModel @VisibleForTesting constructor(
         fileChooserHandler,
         permissionManager,
         prefsRepository,
+        webViewCookieFlusher,
     )
 
     /** Whether the WebView is debuggable per the developer setting, null until the pref is read. */
@@ -156,11 +160,14 @@ internal class ConnectionViewModel @VisibleForTesting constructor(
         }
     }
 
+    private val ssoAuthFlowTracker = SsoAuthFlowTracker()
+
     private val webViewClient = SuspendLazy {
         webViewClientFactory.create(
             currentUrlFlow = urlFlow,
             onFrontendError = ::onError,
             onUrlIntercepted = ::interceptRedirectIfRequired,
+            isTrackedAuthUrl = ssoAuthFlowTracker::isTrackedAuthUrl,
             onPageFinished = { url ->
                 _isLoadingFlow.update { false }
                 updateEffectiveBaseUrl(url)
@@ -255,35 +262,59 @@ internal class ConnectionViewModel @VisibleForTesting constructor(
         }
     }
 
-    private fun interceptRedirectIfRequired(url: Uri, isTLSClientAuthNeeded: Boolean): Boolean {
-        return if (url.isOpaque) {
-            false // Not intercepted: opaque is not handled by app
-        } else if (url.scheme == AUTH_CALLBACK_SCHEME && url.host == AUTH_CALLBACK_HOST) {
-            val code = url.getQueryParameter("code")
-            if (!code.isNullOrBlank()) {
-                viewModelScope.launch {
-                    _navigationEventsFlow.send(
-                        ConnectionNavigationEvent.Authenticated(
-                            url = effectiveUrl.value,
-                            authCode = code,
-                            requiredMTLS = isTLSClientAuthNeeded,
-                        ),
-                    )
-                }
-                true // Intercepted: Authentication successful
-            } else {
-                Timber.w("Auth code is missing from the auth callback")
-                false // Not intercepted: Auth code missing
-            }
-        } else if (url.host != rawHttpUrl?.host) {
-            Timber.d("${sensitive(url.toString())} URL is not from the server, opening it in an external browser")
-            viewModelScope.launch {
-                _navigationEventsFlow.send(ConnectionNavigationEvent.OpenExternalLink(url))
-            }
-            true // Intercepted: External link
-        } else {
-            false // Default: Not intercepted
+    private fun interceptRedirectIfRequired(request: WebViewNavigationRequest): Boolean {
+        val url = request.uri
+        return when {
+            url.isOpaque -> false // Not intercepted: opaque is not handled by app
+            url.scheme == AUTH_CALLBACK_SCHEME && url.host == AUTH_CALLBACK_HOST -> interceptAuthCallback(request)
+            else -> interceptWebNavigation(request)
         }
+    }
+
+    private fun interceptAuthCallback(request: WebViewNavigationRequest): Boolean {
+        val code = request.uri.getQueryParameter("code")
+        if (code.isNullOrBlank()) {
+            Timber.w("Auth code is missing from the auth callback")
+            return false // Not intercepted: Auth code missing
+        }
+        viewModelScope.launch {
+            webViewCookieFlusher.flush()
+            _navigationEventsFlow.send(
+                ConnectionNavigationEvent.Authenticated(
+                    url = effectiveUrl.value,
+                    authCode = code,
+                    requiredMTLS = request.isTLSClientAuthNeeded,
+                ),
+            )
+        }
+        return true // Intercepted: Authentication successful
+    }
+
+    private fun interceptWebNavigation(request: WebViewNavigationRequest): Boolean {
+        val url = request.uri
+        val serverOrigin = rawHttpUrl ?: return false
+        val isHttpsDowngrade = request.isForMainFrame &&
+            request.isRedirect &&
+            ssoAuthFlowTracker.isHttpsDowngrade(url.toString(), serverOrigin)
+        val allowInWebView = !isHttpsDowngrade &&
+            ssoAuthFlowTracker.shouldAllowNavigation(
+                uriString = url.toString(),
+                isForMainFrame = request.isForMainFrame,
+                isRedirect = request.isRedirect,
+                serverOrigin = serverOrigin,
+                isServerOriginMatch = url.host == serverOrigin.host,
+            )
+
+        when {
+            isHttpsDowngrade -> Timber.w("Blocking an https to http redirect during onboarding")
+            !allowInWebView -> {
+                Timber.d("${sensitive(url.toString())} URL is external or unallowed, opening in external browser")
+                viewModelScope.launch {
+                    _navigationEventsFlow.send(ConnectionNavigationEvent.OpenExternalLink(url))
+                }
+            }
+        }
+        return !allowInWebView
     }
 
     /**

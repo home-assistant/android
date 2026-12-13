@@ -113,6 +113,11 @@ class FrontendMessageHandler @Inject constructor(
                 externalBusRepository.evaluateScript(result.callbackScript)
                 result.error?.let { jsCallbackEvents.send(FrontendHandlerEvent.AuthError(it)) }
             }
+
+            is ExternalAuthResult.ProxyAuthRequired -> {
+                externalBusRepository.evaluateScript(result.callbackScript)
+                jsCallbackEvents.send(FrontendHandlerEvent.ProxyAuthCheckRequired)
+            }
         }
     }
 
@@ -129,6 +134,7 @@ class FrontendMessageHandler @Inject constructor(
         when (val result = sessionManager.revokeExternalAuth(serverId, authPayload)) {
             is RevokeAuthResult.Success -> {
                 externalBusRepository.evaluateScript(result.callbackScript)
+                jsCallbackEvents.send(FrontendHandlerEvent.SessionRevoked(serverId))
             }
 
             is RevokeAuthResult.Failed -> {

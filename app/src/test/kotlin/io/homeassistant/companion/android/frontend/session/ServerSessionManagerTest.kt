@@ -1,6 +1,7 @@
 package io.homeassistant.companion.android.frontend.session
 
 import io.homeassistant.companion.android.common.data.authentication.AuthenticationRepository
+import io.homeassistant.companion.android.common.data.authentication.AuthorizationException
 import io.homeassistant.companion.android.common.data.authentication.SessionState
 import io.homeassistant.companion.android.common.data.servers.ServerConnectionStateProvider
 import io.homeassistant.companion.android.common.data.servers.ServerManager
@@ -13,6 +14,8 @@ import java.net.SocketTimeoutException
 import javax.net.ssl.SSLHandshakeException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.SerializationException
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -20,6 +23,8 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertNull
 import org.junit.jupiter.api.extension.ExtendWith
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 
 @ExtendWith(MainDispatcherJUnit5Extension::class)
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -151,6 +156,67 @@ class ServerSessionManagerTest {
         val failed = result as ExternalAuthResult.Failed
         assertEquals("externalAuthCallback(false)", failed.callbackScript)
         assertNull(failed.error)
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = [401, 403])
+    fun `Given a proxy auth response with connected session when getExternalAuth then requires proxy authentication`(
+        httpCode: Int,
+    ) = runTest {
+        val payload = AuthPayload(callback = "externalAuthCallback", force = false)
+        coEvery { authRepository.retrieveExternalAuthentication(false) } throws
+            AuthorizationException("Unauthorized", httpCode, "login required".toResponseBody())
+        coEvery { authRepository.getSessionState() } returns SessionState.CONNECTED
+
+        val result = manager.getExternalAuth(serverId = 1, payload = payload)
+
+        assertEquals(
+            ExternalAuthResult.ProxyAuthRequired("externalAuthCallback(false)"),
+            result,
+        )
+    }
+
+    @Test
+    fun `Given an authorization exception without proxy status when session is connected then returns unknown failure`() = runTest {
+        val payload = AuthPayload(callback = "externalAuthCallback", force = false)
+        coEvery { authRepository.retrieveExternalAuthentication(false) } throws AuthorizationException()
+        coEvery { authRepository.getSessionState() } returns SessionState.CONNECTED
+
+        val result = manager.getExternalAuth(serverId = 1, payload = payload)
+
+        assertTrue(result is ExternalAuthResult.Failed)
+        assertNull((result as ExternalAuthResult.Failed).error)
+    }
+
+    @Test
+    fun `Given a non-JSON proxy response with connected session when getExternalAuth then requires proxy authentication`() = runTest {
+        val payload = AuthPayload(callback = "externalAuthCallback", force = false)
+        coEvery { authRepository.retrieveExternalAuthentication(false) } throws
+            AuthorizationException(
+                "Unexpected non-JSON response while refreshing token",
+                SerializationException("Expected JSON"),
+            )
+        coEvery { authRepository.getSessionState() } returns SessionState.CONNECTED
+
+        val result = manager.getExternalAuth(serverId = 1, payload = payload)
+
+        assertEquals(
+            ExternalAuthResult.ProxyAuthRequired("externalAuthCallback(false)"),
+            result,
+        )
+    }
+
+    @Test
+    fun `Given a proxy response with anonymous session when getExternalAuth then returns auth revoked`() = runTest {
+        val payload = AuthPayload(callback = "externalAuthCallback", force = false)
+        coEvery { authRepository.retrieveExternalAuthentication(false) } throws
+            AuthorizationException("Forbidden", 403, "login required".toResponseBody())
+        coEvery { authRepository.getSessionState() } returns SessionState.ANONYMOUS
+
+        val result = manager.getExternalAuth(serverId = 1, payload = payload)
+
+        assertTrue(result is ExternalAuthResult.Failed)
+        assertTrue((result as ExternalAuthResult.Failed).error is FrontendConnectionError.AuthRevoked)
     }
 
     @Test

@@ -20,4 +20,11 @@ sealed interface ExternalAuthResult {
      * @property error Non-null if anonymous session - otherwise it is an unknown error
      */
     data class Failed(val callbackScript: String, val error: FrontendConnectionError?) : ExternalAuthResult
+
+    /**
+     * Auth retrieval failed due to reverse proxy authorization requirement (401/403 or non-JSON login response).
+     *
+     * @property callbackScript JavaScript callback to execute with failure status if re-auth cannot proceed
+     */
+    data class ProxyAuthRequired(val callbackScript: String) : ExternalAuthResult
 }
