@@ -62,13 +62,7 @@ class DataUriDownloadManager @Inject constructor(@param:ApplicationContext priva
 
     internal fun showDownloadNotification(notificationId: Int, filename: String?, mime: String, result: Uri?): Boolean {
         val notifications = NotificationManagerCompat.from(context)
-        if (!notifications.areNotificationsEnabled()) return false
-        createNotificationChannel(notifications)
-        if (SdkVersion.isAtLeast(Build.VERSION_CODES.O) &&
-            notifications.getNotificationChannel(CHANNEL_DOWNLOADS)?.importance == NotificationManager.IMPORTANCE_NONE
-        ) {
-            return false
-        }
+        if (!notifications.areNotificationsEnabled() || !prepareNotificationChannel(notifications)) return false
 
         val notification = NotificationCompat.Builder(context, CHANNEL_DOWNLOADS)
             .setContentTitle(filename ?: context.getString(commonR.string.downloads_unnamed_file))
@@ -210,15 +204,17 @@ class DataUriDownloadManager @Inject constructor(@param:ApplicationContext priva
         }
     }
 
-    private fun createNotificationChannel(notificationManager: NotificationManagerCompat) {
-        if (SdkVersion.isAtLeast(Build.VERSION_CODES.O)) {
-            val channel = NotificationChannel(
-                CHANNEL_DOWNLOADS,
-                context.getString(commonR.string.downloads),
-                NotificationManager.IMPORTANCE_DEFAULT,
-            )
-            notificationManager.createNotificationChannel(channel)
-        }
+    private fun prepareNotificationChannel(notificationManager: NotificationManagerCompat): Boolean {
+        if (!SdkVersion.isAtLeast(Build.VERSION_CODES.O)) return true
+
+        val channel = NotificationChannel(
+            CHANNEL_DOWNLOADS,
+            context.getString(commonR.string.downloads),
+            NotificationManager.IMPORTANCE_DEFAULT,
+        )
+        notificationManager.createNotificationChannel(channel)
+        return notificationManager.getNotificationChannel(CHANNEL_DOWNLOADS)?.importance !=
+            NotificationManager.IMPORTANCE_NONE
     }
     private companion object {
         const val MIN_TEMP_PREFIX_LENGTH = 3

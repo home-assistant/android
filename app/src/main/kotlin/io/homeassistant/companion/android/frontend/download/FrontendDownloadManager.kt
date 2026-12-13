@@ -116,9 +116,10 @@ class FrontendDownloadManager @Inject internal constructor(
             throw e
         } catch (e: Exception) {
             Timber.w("Unable to check download certificate (${e.javaClass.simpleName})")
-            return DownloadResult.Error(commonR.string.downloads_failed)
+            null
         }
         return when (status) {
+            null -> DownloadResult.Error(commonR.string.downloads_failed)
             Status.Unconfigured -> downloadViaDownloadManager(url, contentDisposition, mimetype, serverId)
             Status.Unavailable -> {
                 Timber.w("Selected download client certificate is unavailable")
