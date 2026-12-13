@@ -1,5 +1,6 @@
 package io.homeassistant.companion.android.util
 
+import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -133,6 +134,8 @@ class DataUriDownloadManager @Inject constructor(@param:ApplicationContext priva
             }
         }
 
+    // Automotive starts at API 29, but the phone app also compiles this helper for earlier versions.
+    @SuppressLint("ObsoleteSdkInt")
     @RequiresApi(Build.VERSION_CODES.Q)
     private suspend fun writeToMediaStore(name: String, mime: String, write: (OutputStream) -> Unit): Uri =
         with(context.contentResolver) {
