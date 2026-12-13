@@ -6,6 +6,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.ContentResolver
 import android.content.ContentUris
+import android.content.Intent
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -224,6 +225,29 @@ class DataUriDownloadManagerTest {
         val notification = getLatestNotification(url)
         assertNotNull("Expected a notification to be posted", notification)
         assertNotNull("Expected notification to have a content intent", notification!!.contentIntent)
+    }
+
+    @Test
+    fun `Given successful save when notification is posted then content intent grants read access to the file`() = runTest {
+        val data = Base64.encodeToString("readable".toByteArray(), Base64.DEFAULT)
+        val url = "data:text/plain;base64,$data"
+
+        manager.saveDataUri(url = url, mimetype = "text/plain", filename = "readable.txt")
+
+        val notification = getLatestNotification(url)
+        assertNotNull("Expected a notification to be posted", notification)
+        val intent = shadowOf(notification!!.contentIntent).savedIntent
+        assertEquals(Intent.ACTION_VIEW, intent.action)
+        assertEquals("text/plain", intent.type)
+        assertEquals(ContentResolver.SCHEME_CONTENT, intent.data?.scheme)
+        assertTrue(
+            "Expected FLAG_GRANT_READ_URI_PERMISSION so the viewer can open the file",
+            (intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0,
+        )
+        assertTrue(
+            "Expected FLAG_ACTIVITY_NEW_TASK since the intent starts from a notification",
+            (intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0,
+        )
     }
 
     // endregion
