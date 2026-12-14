@@ -185,6 +185,8 @@ private fun AssistSettingsEvent.message(resources: Resources): String = when (th
         resources.getString(commonR.string.assist_wake_word_import_success, wakeWord)
     is AssistSettingsEvent.CustomWakeWordDeleted ->
         resources.getString(commonR.string.assist_wake_word_delete_success, wakeWord)
+    is AssistSettingsEvent.CustomWakeWordDeleteFailed ->
+        resources.getString(commonR.string.assist_wake_word_delete_error, wakeWord)
     is AssistSettingsEvent.CustomWakeWordImportFailed -> resources.getString(
         when (reason) {
             CustomWakeWordImportResult.MissingFiles -> commonR.string.assist_wake_word_import_error_files
@@ -419,8 +421,10 @@ private fun WakeWordModelSelector(
     onSelectModel: (MicroWakeWordModelConfig) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // The wake word is unique (imports with an existing name are rejected) and is also what the
+    // selection is stored as, while model file names of custom models can clash.
     val modelsByKey = remember(availableModels) {
-        availableModels.associateBy { it.model }
+        availableModels.associateBy { it.wakeWord }
     }
     val items = remember(modelsByKey) {
         modelsByKey.map { (key, config) ->
@@ -430,7 +434,7 @@ private fun WakeWordModelSelector(
 
     HADropdownMenu(
         items = items,
-        selectedKey = selectedModel?.model,
+        selectedKey = selectedModel?.wakeWord,
         onItemSelected = { key -> modelsByKey[key]?.let(onSelectModel) },
         modifier = modifier,
         label = stringResource(commonR.string.assist_wake_word_model),

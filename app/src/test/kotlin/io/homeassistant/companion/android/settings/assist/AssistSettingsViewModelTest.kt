@@ -405,6 +405,7 @@ class AssistSettingsViewModelTest {
             viewModel = createViewModel()
             runCurrent()
             coEvery { assistConfigManager.getSelectedWakeWordModel() } returns microWakeWordModelConfigs[0]
+            coEvery { assistConfigManager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig) } returns true
 
             viewModel.events.test {
                 viewModel.onDeleteCustomWakeWord(customMicroWakeWordModelConfig)
@@ -414,6 +415,22 @@ class AssistSettingsViewModelTest {
             }
             coVerify { assistConfigManager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig) }
             assertEquals(microWakeWordModelConfigs[0], viewModel.uiState.value.selectedWakeWordModel)
+        }
+
+        @Test
+        fun `Given deleting fails when onDeleteCustomWakeWord then keep the selection and notify the failure`() = runTest {
+            coEvery { assistConfigManager.getSelectedWakeWordModel() } returns customMicroWakeWordModelConfig
+            coEvery { assistConfigManager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig) } returns false
+            viewModel = createViewModel()
+            runCurrent()
+
+            viewModel.events.test {
+                viewModel.onDeleteCustomWakeWord(customMicroWakeWordModelConfig)
+                runCurrent()
+
+                assertEquals(AssistSettingsEvent.CustomWakeWordDeleteFailed("Hey Custom"), awaitItem())
+            }
+            assertEquals(customMicroWakeWordModelConfig, viewModel.uiState.value.selectedWakeWordModel)
         }
 
         @Test

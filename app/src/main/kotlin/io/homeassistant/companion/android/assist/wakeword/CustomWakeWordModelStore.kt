@@ -51,8 +51,11 @@ internal const val MAX_CONFIG_BYTES = 64 * 1024L
 @VisibleForTesting
 internal const val MAX_MODEL_BYTES = 1024 * 1024L
 
-/** Samples fed to a model once to make sure the engine can run it: 10ms at 16kHz. */
-private const val VALIDATION_SAMPLES = 160
+/**
+ * Silence fed to a model once to make sure the engine can run it: 3 seconds at 16kHz. This is enough
+ * feature frames for several inferences with any supported feature step size and model stride.
+ */
+private const val VALIDATION_SAMPLES = 3 * 16_000
 
 /** The two files of a model selected by the user. */
 private data class SelectedModelFiles(val configUri: Uri, val modelUri: Uri)
@@ -310,13 +313,13 @@ internal fun parseConfig(json: String): MicroWakeWordModelConfig? {
 
 private fun MicroWakeWordModelConfig.isValid(): Boolean = wakeWord.isNotBlank() &&
     micro.probabilityCutoff in 0f..1f &&
-    micro.featureStepSize > 0 &&
-    micro.slidingWindowSize > 0
+    micro.featureStepSize in 1..MicroWakeWord.MAX_FEATURE_STEP_SIZE_MS &&
+    micro.slidingWindowSize in 1..MicroWakeWord.MAX_SLIDING_WINDOW_SIZE
 
 /**
- * Creates the native engine with the model and feeds it a few samples, the same way
- * [WakeWordListener] does, to make sure the model is a microWakeWord model the engine supports.
- * Called on the IO dispatcher of [CustomWakeWordModelStore].
+ * Creates the native engine with the model and feeds it a few seconds of silence, the same way
+ * [WakeWordListener] does, to make sure the model is a microWakeWord model the engine supports and
+ * that inference actually runs. Called on the IO dispatcher of [CustomWakeWordModelStore].
  */
 private fun canLoadWithEngine(modelFile: File, config: MicroWakeWordModelConfig): Boolean = try {
     MicroWakeWord(
@@ -324,8 +327,12 @@ private fun canLoadWithEngine(modelFile: File, config: MicroWakeWordModelConfig)
         featureStepSizeMs = config.micro.featureStepSize,
         probabilityCutoff = config.micro.probabilityCutoff,
         slidingWindowSize = config.micro.slidingWindowSize,
-    ).use { engine -> engine.processAudio(ShortArray(VALIDATION_SAMPLES)) }
-    true
+    ).use { engine ->
+        engine.processAudio(ShortArray(VALIDATION_SAMPLES))
+        val inferences = engine.successfulInferenceCount
+        if (inferences == 0L) Timber.w("Wake word model did not run any inference")
+        inferences > 0
+    }
 } catch (e: IllegalStateException) {
     Timber.w(e, "Wake word engine cannot load the model")
     false

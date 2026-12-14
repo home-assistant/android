@@ -58,6 +58,12 @@ static jboolean nativeProcessAudio(
     return detected ? JNI_TRUE : JNI_FALSE;
 }
 
+static jlong nativeSuccessfulInferenceCount(JNIEnv* /*env*/, jclass /*clazz*/, jlong handle) {
+    if (handle == 0) return 0;
+    auto* engine = reinterpret_cast<MicroWakeWordEngine*>(handle);
+    return static_cast<jlong>(engine->successfulInferenceCount());
+}
+
 static void nativeReset(JNIEnv* /*env*/, jclass /*clazz*/, jlong handle) {
     if (handle == 0) return;
     auto* engine = reinterpret_cast<MicroWakeWordEngine*>(handle);
@@ -73,6 +79,7 @@ static void nativeDestroy(JNIEnv* /*env*/, jclass /*clazz*/, jlong handle) {
 static const JNINativeMethod methods[] = {
     {"nativeCreate", "(Ljava/nio/ByteBuffer;IIFI)J", reinterpret_cast<void*>(nativeCreate)},
     {"nativeProcessAudio", "(J[S)Z", reinterpret_cast<void*>(nativeProcessAudio)},
+    {"nativeSuccessfulInferenceCount", "(J)J", reinterpret_cast<void*>(nativeSuccessfulInferenceCount)},
     {"nativeReset", "(J)V", reinterpret_cast<void*>(nativeReset)},
     {"nativeDestroy", "(J)V", reinterpret_cast<void*>(nativeDestroy)},
 };

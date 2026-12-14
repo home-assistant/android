@@ -140,8 +140,9 @@ class AssistConfigManagerTest {
             coEvery { prefsRepository.getSelectedWakeWord() } returns "Hey Custom"
             coEvery { prefsRepository.isWakeWordEnabled() } returns true
 
-            manager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig)
+            val deleted = manager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig)
 
+            assertTrue(deleted)
             coVerify { customWakeWordModelStore.delete(customMicroWakeWordModelConfig) }
             coVerify { prefsRepository.setSelectedWakeWord("Okay Nabu") }
             coVerify { wakeWordListeningUseCase.startListening() }
@@ -172,8 +173,9 @@ class AssistConfigManagerTest {
 
         @Test
         fun `Given a bundled model when deleteCustomWakeWordModel then nothing is deleted`() = runTest {
-            manager.deleteCustomWakeWordModel(microWakeWordModelConfigs[0])
+            val deleted = manager.deleteCustomWakeWordModel(microWakeWordModelConfigs[0])
 
+            assertFalse(deleted)
             coVerify(exactly = 0) { customWakeWordModelStore.delete(any()) }
             coVerify(exactly = 0) { prefsRepository.setSelectedWakeWord(any()) }
         }
@@ -183,8 +185,9 @@ class AssistConfigManagerTest {
             coEvery { customWakeWordModelStore.delete(any()) } returns false
             coEvery { prefsRepository.getSelectedWakeWord() } returns "Hey Custom"
 
-            manager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig)
+            val deleted = manager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig)
 
+            assertFalse(deleted)
             coVerify(exactly = 0) { prefsRepository.setSelectedWakeWord(any()) }
             coVerify(exactly = 0) { wakeWordListeningUseCase.startListening() }
         }

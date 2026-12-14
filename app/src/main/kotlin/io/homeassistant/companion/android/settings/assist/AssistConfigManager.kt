@@ -67,9 +67,11 @@ interface AssistConfigManager {
      *
      * If it was the selected model, the default model is selected instead and, when wake word
      * detection is enabled, the listener is restarted with it.
+     *
+     * @return `true` if the model was deleted, `false` if it is not a custom model or deleting it failed
      */
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
-    suspend fun deleteCustomWakeWordModel(model: MicroWakeWordModelConfig)
+    suspend fun deleteCustomWakeWordModel(model: MicroWakeWordModelConfig): Boolean
 
     /**
      * Returns whether a chime plays when Assist starts listening without the user tapping the screen.
@@ -133,8 +135,8 @@ class AssistConfigManagerImpl @Inject constructor(
     }
 
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
-    override suspend fun deleteCustomWakeWordModel(model: MicroWakeWordModelConfig) {
-        if (!model.isCustom || !customWakeWordModelStore.delete(model)) return
+    override suspend fun deleteCustomWakeWordModel(model: MicroWakeWordModelConfig): Boolean {
+        if (!model.isCustom || !customWakeWordModelStore.delete(model)) return false
 
         if (prefsRepository.getSelectedWakeWord() == model.wakeWord) {
             selectDefaultModel()
@@ -142,6 +144,7 @@ class AssistConfigManagerImpl @Inject constructor(
                 wakeWordListeningUseCase.startListening()
             }
         }
+        return true
     }
 
     /**

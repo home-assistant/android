@@ -51,6 +51,30 @@ class MicroWakeWordInstrumentedTest {
     }
 
     @Test
+    fun createWithTooLargeSlidingWindowSizeThrows() {
+        assertThrows(IllegalArgumentException::class.java) {
+            MicroWakeWord(
+                modelBuffer = ByteBuffer.allocateDirect(64),
+                featureStepSizeMs = 10,
+                probabilityCutoff = 0.5f,
+                slidingWindowSize = MicroWakeWord.MAX_SLIDING_WINDOW_SIZE + 1,
+            )
+        }
+    }
+
+    @Test
+    fun createWithTooLargeFeatureStepSizeThrows() {
+        assertThrows(IllegalArgumentException::class.java) {
+            MicroWakeWord(
+                modelBuffer = ByteBuffer.allocateDirect(64),
+                featureStepSizeMs = MicroWakeWord.MAX_FEATURE_STEP_SIZE_MS + 1,
+                probabilityCutoff = 0.5f,
+                slidingWindowSize = 20,
+            )
+        }
+    }
+
+    @Test
     fun createWithNegativeFeatureStepSizeThrows() {
         assertThrows(IllegalArgumentException::class.java) {
             MicroWakeWord(

@@ -50,6 +50,9 @@ sealed interface AssistSettingsEvent {
 
     /** A custom wake word was removed. */
     data class CustomWakeWordDeleted(val wakeWord: String) : AssistSettingsEvent
+
+    /** A custom wake word could not be removed. */
+    data class CustomWakeWordDeleteFailed(val wakeWord: String) : AssistSettingsEvent
 }
 
 @VisibleForTesting
@@ -204,7 +207,7 @@ class AssistSettingsViewModel @Inject internal constructor(
     fun onDeleteCustomWakeWord(model: MicroWakeWordModelConfig) {
         if (!model.isCustom) return
         viewModelScope.launch {
-            assistConfigManager.deleteCustomWakeWordModel(model)
+            val deleted = assistConfigManager.deleteCustomWakeWordModel(model)
             val models = assistConfigManager.getAvailableModels()
             val selectedModel = assistConfigManager.getSelectedWakeWordModel() ?: models.firstOrNull()
             _uiState.update {
@@ -215,7 +218,13 @@ class AssistSettingsViewModel @Inject internal constructor(
                     wakeWordDetected = false,
                 )
             }
-            _events.send(AssistSettingsEvent.CustomWakeWordDeleted(model.wakeWord))
+            _events.send(
+                if (deleted) {
+                    AssistSettingsEvent.CustomWakeWordDeleted(model.wakeWord)
+                } else {
+                    AssistSettingsEvent.CustomWakeWordDeleteFailed(model.wakeWord)
+                },
+            )
         }
     }
 

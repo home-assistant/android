@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import dagger.hilt.android.testing.HiltTestApplication
+import io.homeassistant.companion.android.microwakeword.MicroWakeWord
 import java.io.File
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -98,6 +99,9 @@ class CustomWakeWordModelStoreTest {
             VALID_CONFIG.replace("0.75", "1.5"),
             VALID_CONFIG.replace("\"Hey Test\"", "\" \""),
             VALID_CONFIG.replace("\"sliding_window_size\": 5", "\"sliding_window_size\": 0"),
+            VALID_CONFIG.replace("\"sliding_window_size\": 5", "\"sliding_window_size\": 2147483647"),
+            VALID_CONFIG.replace("\"feature_step_size\": 10", "\"feature_step_size\": 0"),
+            VALID_CONFIG.replace("\"feature_step_size\": 10", "\"feature_step_size\": 1000"),
         )
 
         for (config in invalidConfigs) {
@@ -181,6 +185,18 @@ class CustomWakeWordModelStoreTest {
         File(imported.customModelFilePath!!).delete()
 
         assertEquals(emptyList<MicroWakeWordModelConfig>(), store.getModels())
+    }
+
+    @Test
+    fun `Given the largest supported values when parseConfig then the configuration is accepted`() {
+        val config = parseConfig(
+            VALID_CONFIG
+                .replace("\"sliding_window_size\": 5", "\"sliding_window_size\": ${MicroWakeWord.MAX_SLIDING_WINDOW_SIZE}")
+                .replace("\"feature_step_size\": 10", "\"feature_step_size\": ${MicroWakeWord.MAX_FEATURE_STEP_SIZE_MS}"),
+        )
+
+        assertEquals(MicroWakeWord.MAX_SLIDING_WINDOW_SIZE, config?.micro?.slidingWindowSize)
+        assertEquals(MicroWakeWord.MAX_FEATURE_STEP_SIZE_MS, config?.micro?.featureStepSize)
     }
 
     @Test

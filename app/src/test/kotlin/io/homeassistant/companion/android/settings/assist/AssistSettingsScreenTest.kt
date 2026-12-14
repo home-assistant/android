@@ -242,6 +242,27 @@ class AssistSettingsScreenTest {
     }
 
     @Test
+    fun `Given a custom model with the same file name as a bundled one when chosen then onSelectWakeWord is invoked with it`() {
+        var selected: MicroWakeWordModelConfig? = null
+        val sameFileName = customMicroWakeWordModelConfig.copy(model = microWakeWordModelConfigs[0].model)
+        setContent(
+            AssistSettingsUiState(
+                isLoading = false,
+                isDefaultAssistant = true,
+                isWakeWordEnabled = true,
+                selectedWakeWordModel = microWakeWordModelConfigs[0],
+                availableModels = microWakeWordModelConfigs + sameFileName,
+            ),
+            onSelectWakeWord = { selected = it },
+        )
+
+        composeTestRule.onNodeWithText(microWakeWordModelConfigs[0].wakeWord).performScrollTo().performClick()
+        composeTestRule.onNodeWithText(sameFileName.wakeWord).performClick()
+
+        assertEquals(sameFileName, selected)
+    }
+
+    @Test
     fun `Given wake word enabled when add custom wake word is clicked then onImportCustomWakeWord is invoked`() {
         var importClicked = false
         setContent(

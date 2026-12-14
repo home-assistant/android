@@ -62,6 +62,11 @@ public:
      */
     void reset();
 
+    /**
+     * Number of model inferences that completed successfully since the engine was created.
+     */
+    [[nodiscard]] uint64_t successfulInferenceCount() const { return successfulInferenceCount_; }
+
 private:
     // Tensor arena size for the model interpreter
     static constexpr size_t TENSOR_ARENA_SIZE = 64 * 1024;
@@ -106,6 +111,7 @@ private:
     std::vector<uint8_t> recentProbabilities_;
     int lastNIndex_ = 0;
     int ignoreWindows_ = 0;
+    uint64_t successfulInferenceCount_ = 0;
 
     bool initialized_ = false;
 };

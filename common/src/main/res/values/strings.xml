@@ -1320,6 +1320,7 @@
     <string name="assist_wake_word_import_error_storage">The selected files could not be read</string>
     <string name="assist_wake_word_delete">Remove</string>
     <string name="assist_wake_word_delete_success">"%s" was removed</string>
+    <string name="assist_wake_word_delete_error">"%s" could not be removed</string>
     <string name="assist_wake_word_battery_warning">Wake word detection runs entirely on your device, no network connection required. It continuously listens for your wake word, which will increase battery usage.</string>
     <string name="assist_permission_microphone_required">Requires \'Microphone\' permission</string>
     <string name="not_registered">Please open the Home Assistant app and log in to start using Assist</string>
