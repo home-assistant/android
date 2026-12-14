@@ -186,9 +186,18 @@ private fun TodoListPages(
         HorizontalPager(state = pagerState) { page ->
             if (page == OPEN_PAGE) {
                 ThemeLazyColumn(state = listState) {
-                    statusItems(state, onRetry)
-                    items(open, key = { "open.${it.itemKey()}" }) { item -> row(item) }
-                    item { AddItemButton(onAddItem = onAddItem) }
+                    if (state.isLoading && state.items.isEmpty()) {
+                        item {
+                            Text(
+                                text = stringResource(commonR.string.loading),
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    } else {
+                        statusItems(state, onRetry)
+                        items(open, key = { "open.${it.itemKey()}" }) { item -> row(item) }
+                        item { AddItemButton(onAddItem = onAddItem) }
+                    }
                 }
             } else {
                 ThemeLazyColumn {

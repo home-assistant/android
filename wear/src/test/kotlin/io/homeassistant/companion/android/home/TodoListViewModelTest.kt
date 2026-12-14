@@ -308,4 +308,139 @@ class TodoListViewModelTest {
         assertEquals(listOf("Home"), viewModel.lists.value.map { it.name })
         assertEquals(TodoListViewModel.ListsStatus.Loaded, viewModel.listsStatus.value)
     }
+
+    @Test
+    fun `Given a list when opening it then it is loading until the server answers`() = runTest {
+        val answer = CompletableDeferred<GetTodosResponse?>()
+        coEvery { webSocket.getTodos("todo.shopping") } coAnswers { answer.await() }
+        val viewModel = createViewModel()
+
+        viewModel.load("todo.shopping")
+        runCurrent()
+
+        assertTrue(viewModel.uiState.value.isLoading)
+        assertFalse(viewModel.uiState.value.hasLoadError)
+
+        answer.complete(serverItems("todo.shopping", milk))
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.isLoading)
+        assertEquals(listOf(milk), viewModel.uiState.value.items)
+    }
+
+    @Test
+    fun `Given an empty list that failed to load when retrying then it shows loading again`() = runTest {
+        val retryAnswer = CompletableDeferred<GetTodosResponse?>()
+        var calls = 0
+        coEvery { webSocket.getTodos("todo.shopping") } coAnswers {
+            if (calls++ == 0) null else retryAnswer.await()
+        }
+        val viewModel = createViewModel()
+
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.hasLoadError)
+
+        viewModel.load("todo.shopping")
+        runCurrent()
+
+        assertTrue(viewModel.uiState.value.isLoading)
+        assertFalse(viewModel.uiState.value.hasLoadError)
+
+        retryAnswer.complete(serverItems("todo.shopping", milk))
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.isLoading)
+        assertEquals(listOf(milk), viewModel.uiState.value.items)
+    }
+
+    @Test
+    fun `Given two items ticked rapidly when the first reload finishes before the second update then the second item stays completed`() = runTest {
+        val milkCompleted = milk.copy(status = TodoItem.COMPLETED_STATUS)
+        val breadCompleted = bread.copy(status = TodoItem.COMPLETED_STATUS)
+        val secondUpdate = CompletableDeferred<Boolean>()
+        coEvery { webSocket.updateTodo("todo.shopping", "1", null, TodoItem.COMPLETED_STATUS) } returns true
+        coEvery {
+            webSocket.updateTodo("todo.shopping", "2", null, TodoItem.COMPLETED_STATUS)
+        } coAnswers { secondUpdate.await() }
+        coEvery { webSocket.getTodos("todo.shopping") } returnsMany listOf(
+            serverItems("todo.shopping", milk, bread),
+            serverItems("todo.shopping", milkCompleted, bread),
+            serverItems("todo.shopping", milkCompleted, breadCompleted),
+        )
+        val viewModel = createViewModel()
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+
+        viewModel.setCompleted("todo.shopping", milk, completed = true)
+        viewModel.setCompleted("todo.shopping", bread, completed = true)
+        runCurrent()
+
+        assertEquals(listOf(milkCompleted, breadCompleted), viewModel.uiState.value.items)
+
+        secondUpdate.complete(true)
+        advanceUntilIdle()
+
+        assertEquals(listOf(milkCompleted, breadCompleted), viewModel.uiState.value.items)
+        assertFalse(viewModel.uiState.value.hasActionError)
+    }
+
+    @Test
+    fun `Given an item ticked and unticked before the first update finishes then updates run in order and it stays open`() = runTest {
+        val sentStatuses = mutableListOf<String?>()
+        val firstUpdate = CompletableDeferred<Boolean>()
+        coEvery { webSocket.updateTodo("todo.shopping", "1", null, any()) } coAnswers {
+            val status = arg<String?>(3)
+            sentStatuses.add(status)
+            if (sentStatuses.size == 1) firstUpdate.await() else true
+        }
+        coEvery { webSocket.getTodos("todo.shopping") } returns serverItems("todo.shopping", milk)
+        val viewModel = createViewModel()
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+
+        viewModel.setCompleted("todo.shopping", milk, completed = true)
+        viewModel.setCompleted("todo.shopping", milk, completed = false)
+        runCurrent()
+
+        assertEquals(listOf(TodoItem.COMPLETED_STATUS), sentStatuses)
+        assertEquals(listOf(milk), viewModel.uiState.value.items)
+
+        firstUpdate.complete(true)
+        advanceUntilIdle()
+
+        assertEquals(listOf(TodoItem.COMPLETED_STATUS, TodoItem.NEEDS_ACTION_STATUS), sentStatuses)
+        assertEquals(listOf(milk), viewModel.uiState.value.items)
+    }
+
+    @Test
+    fun `Given two items ticked rapidly when the first update is refused then only the first item reverts while the second stays completed`() = runTest {
+        val breadCompleted = bread.copy(status = TodoItem.COMPLETED_STATUS)
+        val secondUpdate = CompletableDeferred<Boolean>()
+        coEvery { webSocket.updateTodo("todo.shopping", "1", null, TodoItem.COMPLETED_STATUS) } returns false
+        coEvery {
+            webSocket.updateTodo("todo.shopping", "2", null, TodoItem.COMPLETED_STATUS)
+        } coAnswers { secondUpdate.await() }
+        coEvery { webSocket.getTodos("todo.shopping") } returnsMany listOf(
+            serverItems("todo.shopping", milk, bread),
+            serverItems("todo.shopping", milk, bread),
+            serverItems("todo.shopping", milk, breadCompleted),
+        )
+        val viewModel = createViewModel()
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+
+        viewModel.setCompleted("todo.shopping", milk, completed = true)
+        viewModel.setCompleted("todo.shopping", bread, completed = true)
+        runCurrent()
+
+        assertTrue(viewModel.uiState.value.hasActionError)
+        assertEquals(listOf(milk, breadCompleted), viewModel.uiState.value.items)
+
+        secondUpdate.complete(true)
+        advanceUntilIdle()
+
+        assertEquals(listOf(milk, breadCompleted), viewModel.uiState.value.items)
+        assertFalse(viewModel.uiState.value.hasActionError)
+    }
 }

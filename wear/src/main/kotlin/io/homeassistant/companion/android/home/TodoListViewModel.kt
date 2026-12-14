@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
 
 private const val ADD_ITEM_ACTION = "add_item"
@@ -28,6 +30,18 @@ private const val KEY_ITEM = "item"
 
 /** What Home Assistant identifies an item by: its uid, or its summary when it has none. */
 private fun TodoItem.key(): String? = uid ?: summary
+
+private data class PendingItem(val entityId: String, val itemKey: String)
+
+private data class PendingStatus(val sequence: Long, val status: String)
+
+private fun List<TodoItem>.withPendingStatuses(
+    entityId: String,
+    pendingStatuses: Map<PendingItem, PendingStatus>,
+): List<TodoItem> = map { item ->
+    val pending = item.key()?.let { pendingStatuses[PendingItem(entityId, it)] }
+    if (pending != null) item.copy(status = pending.status) else item
+}
 
 /**
  * The to-do lists for their screens. The lists and their items are read from the server and changed on it, as the
@@ -91,6 +105,14 @@ class TodoListViewModel @Inject constructor(
     // where the view model scope runs
     private var loadSequence = 0L
 
+    // Serializes changes sent to the server so a quick tick and untick of the same item reach it in order
+    private val mutationMutex = Mutex()
+
+    // Optimistic statuses for items whose updates have not settled yet, applied over server loads until each
+    // change finishes. Only used on the main thread, where the view model scope runs.
+    private val pendingStatuses = mutableMapOf<PendingItem, PendingStatus>()
+    private var changeSequence = 0L
+
     /** Keeps the lists up to date with the ones of the server until cancelled, see [retryLists]. */
     suspend fun observeLists() {
         listsRetry.collectLatest { _ ->
@@ -118,7 +140,8 @@ class TodoListViewModel @Inject constructor(
 
     /** Opens the list and loads its items from the server. */
     fun load(entityId: String) {
-        if (_uiState.value.entityId != entityId) {
+        val current = _uiState.value
+        if (current.entityId != entityId || (current.items.isEmpty() && current.hasLoadError)) {
             _uiState.value = UiState(entityId = entityId, isLoading = true)
         }
         viewModelScope.launch { reload(entityId, actionFailed = false) }
@@ -131,14 +154,26 @@ class TodoListViewModel @Inject constructor(
     fun setCompleted(entityId: String, item: TodoItem, completed: Boolean) {
         val key = item.key() ?: return
         val status = if (completed) TodoItem.COMPLETED_STATUS else TodoItem.NEEDS_ACTION_STATUS
+        val pendingKey = PendingItem(entityId, key)
+        val token = ++changeSequence
+        pendingStatuses[pendingKey] = PendingStatus(token, status)
         _uiState.update { state ->
             if (state.entityId != entityId) {
                 state
             } else {
-                state.copy(items = state.items.map { if (it.key() == key) it.copy(status = status) else it })
+                state.copy(items = state.items.withPendingStatuses(entityId, pendingStatuses))
             }
         }
-        change(entityId) { serverManager.webSocketRepository().updateTodo(entityId, key, null, status) }
+        change(
+            entityId = entityId,
+            onSettled = {
+                if (pendingStatuses[pendingKey]?.sequence == token) {
+                    pendingStatuses.remove(pendingKey)
+                }
+            },
+        ) {
+            serverManager.webSocketRepository().updateTodo(entityId, key, null, status)
+        }
     }
 
     /** Adds an item with the given text to the list. */
@@ -160,15 +195,21 @@ class TodoListViewModel @Inject constructor(
     }
 
     /** Makes the change on the server and loads the list again, which shows what the server has now. */
-    private fun change(entityId: String, send: suspend () -> Boolean) {
+    private fun change(entityId: String, onSettled: () -> Unit = {}, send: suspend () -> Boolean) {
         viewModelScope.launch {
             val done = try {
-                send()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Timber.w(e, "Unable to change to-do list $entityId")
-                false
+                mutationMutex.withLock {
+                    try {
+                        send()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Timber.w(e, "Unable to change to-do list $entityId")
+                        false
+                    }
+                }
+            } finally {
+                onSettled()
             }
             reload(entityId, actionFailed = !done)
         }
@@ -187,7 +228,7 @@ class TodoListViewModel @Inject constructor(
         _uiState.update {
             UiState(
                 entityId = entityId,
-                items = items ?: it.items,
+                items = items?.withPendingStatuses(entityId, pendingStatuses) ?: it.items,
                 hasLoadError = items == null,
                 hasActionError = actionFailed,
             )
