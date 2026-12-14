@@ -114,8 +114,8 @@ class HighAccuracyLocationService : Service() {
                     )
             } catch (e: java.lang.Exception) {
                 (
-                    "" + String.format(Locale.getDefault(), "%8.5f", latitude) + "  " +
-                        String.format(Locale.getDefault(), "%8.5f", longitude)
+                    "" + String.format(Locale.ROOT, "%8.5f", latitude) + "  " +
+                        String.format(Locale.ROOT, "%8.5f", longitude)
                     )
             }
         }
