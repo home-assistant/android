@@ -349,7 +349,7 @@
         errorLine2="    ^">
         <location
             file="src/main/kotlin/io/homeassistant/companion/android/frontend/FrontendScreen.kt"
-            line="178"
+            line="179"
             column="5"/>
     </issue>
 
@@ -1055,7 +1055,7 @@
         errorLine2="                    ~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/io/homeassistant/companion/android/widgets/button/ButtonWidget.kt"
-            line="300"
+            line="299"
             column="21"/>
     </issue>
 
@@ -1144,39 +1144,6 @@
         <location
             file="src/main/kotlin/io/homeassistant/companion/android/settings/shortcuts/legacy/views/ManageShortcutsView.kt"
             line="92"
-            column="1"/>
-    </issue>
-
-    <issue
-        id="ComposePreviewPublic"
-        message="Composables annotated with @Preview that are used only for previewing the UI should not be public.&#xA;&#xA;See https://slackhq.github.io/compose-lints/rules/#preview-composables-should-not-be-public for more information."
-        errorLine1="@Preview"
-        errorLine2="^">
-        <location
-            file="src/main/kotlin/io/homeassistant/companion/android/settings/url/views/ExternalUrlView.kt"
-            line="89"
-            column="1"/>
-    </issue>
-
-    <issue
-        id="ComposePreviewPublic"
-        message="Composables annotated with @Preview that are used only for previewing the UI should not be public.&#xA;&#xA;See https://slackhq.github.io/compose-lints/rules/#preview-composables-should-not-be-public for more information."
-        errorLine1="@Preview"
-        errorLine2="^">
-        <location
-            file="src/main/kotlin/io/homeassistant/companion/android/settings/url/views/ExternalUrlView.kt"
-            line="101"
-            column="1"/>
-    </issue>
-
-    <issue
-        id="ComposePreviewPublic"
-        message="Composables annotated with @Preview that are used only for previewing the UI should not be public.&#xA;&#xA;See https://slackhq.github.io/compose-lints/rules/#preview-composables-should-not-be-public for more information."
-        errorLine1="@Preview"
-        errorLine2="^">
-        <location
-            file="src/main/kotlin/io/homeassistant/companion/android/settings/url/views/ExternalUrlView.kt"
-            line="113"
             column="1"/>
     </issue>
 
@@ -1275,7 +1242,7 @@
         errorLine2="             ~~~~~~~~~">
         <location
             file="src/main/res/layout/widget_media_controls.xml"
-            line="55"
+            line="57"
             column="14"/>
     </issue>
 
