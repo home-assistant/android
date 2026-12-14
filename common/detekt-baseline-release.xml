@@ -44,7 +44,6 @@
     <ID>CyclomaticComplexMethod:WearPrefsRepositoryImpl.kt:WearLocalStorageWithMigration$private suspend fun checkMigration</ID>
     <ID>CyclomaticComplexMethod:WebSocketCoreImpl.kt:WebSocketCoreImpl$private fun handleEvent</ID>
     <ID>ForbiddenComment:WebSocketRepositoryImpl.kt:WebSocketRepositoryImpl$// TODO: Send default locale of device with request.</ID>
-    <ID>ImplicitDefaultLocale:StorageSensorManager.kt:StorageSensorManager$String.format("%,d", sizeLong)</ID>
     <ID>InjectDispatcher:BluetoothSensorManager.kt:BluetoothSensorManager$IO</ID>
     <ID>InjectDispatcher:ContextExt.kt:IO</ID>
     <ID>InjectDispatcher:DataModule.kt:DataModule.Companion$IO</ID>
@@ -194,8 +193,6 @@
     <ID>StringShouldBeRawString:NotificationFunctions.kt:"(\r\n|\r|\n)|(\\\\r\\\\n|\\\\r|\\\\n)"</ID>
     <ID>StringShouldBeRawString:NotificationManagerExtensions.kt:"Cancel group notification with tag \"$group\" and id \"$groupId\""</ID>
     <ID>StringShouldBeRawString:NotificationManagerExtensions.kt:"Cancel notification with tag \"$tag\" and id \"$id\""</ID>
-    <ID>SuspendFunWithFlowReturnType:AssistAudioStrategy.kt:AssistAudioStrategy$suspend</ID>
-    <ID>SuspendFunWithFlowReturnType:AssistAudioStrategy.kt:DefaultAssistAudioStrategy$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:AssistViewModelBase.kt:AssistViewModelBase$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:EntitiesForDisplayManager.kt:EntitiesForDisplayManager$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:IntegrationRepository.kt:IntegrationRepository$suspend</ID>
@@ -204,7 +201,6 @@
     <ID>SuspendFunWithFlowReturnType:LocalStorageImpl.kt:LocalStorageImpl$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:PrefsRepository.kt:PrefsRepository$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:PrefsRepositoryImpl.kt:PrefsRepositoryImpl$suspend</ID>
-    <ID>SuspendFunWithFlowReturnType:VoiceAudioRecorder.kt:VoiceAudioRecorder$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:WebSocketRepository.kt:WebSocketRepository$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:WebSocketRepositoryImpl.kt:WebSocketRepositoryImpl$suspend</ID>
     <ID>SwallowedException:HomeAssistantApis.kt:HomeAssistantApis$e: Exception</ID>
@@ -252,8 +248,6 @@
     <ID>UnsafeCallOnNullableType:AppSensorManagerBase.kt:AppSensorManagerBase$applicationContext.getSystemService&lt;UsageStatsManager&gt;()!!</ID>
     <ID>UnsafeCallOnNullableType:AssistAudioFocus.kt:AssistAudioFocusImpl$focusRequest!!</ID>
     <ID>UnsafeCallOnNullableType:AudioSensorManager.kt:AudioSensorManager$applicationContext.getSystemService&lt;AudioManager&gt;()!!</ID>
-    <ID>UnsafeCallOnNullableType:AuthenticationRepositoryImpl.kt:AuthenticationRepositoryImpl$server().session.accessToken!!</ID>
-    <ID>UnsafeCallOnNullableType:AuthenticationRepositoryImpl.kt:AuthenticationRepositoryImpl$server.session.refreshToken!!</ID>
     <ID>UnsafeCallOnNullableType:BluetoothUtils.kt:BluetoothUtils$context.applicationContext.getSystemService&lt;BluetoothManager&gt;()!!</ID>
     <ID>UnsafeCallOnNullableType:DeviceCommands.kt:data[DeviceCommandData.BLE_MEASURED_POWER]?.toInt()!!</ID>
     <ID>UnsafeCallOnNullableType:KeyguardSensorManager.kt:KeyguardSensorManager$applicationContext.getSystemService&lt;KeyguardManager&gt;()!!</ID>
