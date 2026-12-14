@@ -21,12 +21,12 @@ class WakeWordListenerFactory @Inject constructor(
      *
      * @param onWakeWordDetected Called when a wake word is detected, with the detected model config
      * @param onListenerReady Called when initialization completes and listening begins
-     * @param onListenerStopped Called when the listener stops (normally or due to error)
+     * @param onListenerStopped Called when the listener stops, with the reason why
      */
     fun create(
         onWakeWordDetected: (MicroWakeWordModelConfig) -> Unit,
         onListenerReady: (MicroWakeWordModelConfig) -> Unit = {},
-        onListenerStopped: () -> Unit = {},
+        onListenerStopped: (WakeWordListenerStopReason) -> Unit = {},
     ): WakeWordListener {
         return WakeWordListener(
             context = context,

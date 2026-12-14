@@ -55,7 +55,7 @@ class WakeWordAssistAudioStrategy(
             onWakeWordDetected = { modelConfig ->
                 wakeWordChannel.trySend(modelConfig.wakeWord)
             },
-            onListenerStopped = onListenerStopped,
+            onListenerStopped = { onListenerStopped() },
         )
     }
 

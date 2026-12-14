@@ -1294,6 +1294,10 @@
     <string name="assist_stop_listening">Stop listening</string>
     <string name="assist_listening_title">Listening for wake word</string>
     <string name="assist_listening_wakeword">Say \"%s\" to activate Assist</string>
+    <string name="assist_wake_word_failed_title">Wake word detection stopped</string>
+    <string name="assist_wake_word_failed_message">Oops, something stopped the wake word detection.</string>
+    <string name="assist_wake_word_restart">Restart</string>
+    <string name="assist_wake_word_disable">Disable wake word</string>
     <string name="assist_listening_channel">Assist wake word</string>
     <string name="assist_listening_channel_description">Shows when the app is listening for sounds to activate Assist</string>
     <string name="assist_default_assistant_title">Default assistant</string>
