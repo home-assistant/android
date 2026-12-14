@@ -165,6 +165,9 @@ fun MainView(
                         }
                     }
                     MainViewModel.LoadingState.ERROR -> {
+                        if (favoriteEntityIds.isEmpty()) {
+                            item { Spacer(modifier = Modifier.fillMaxWidth()) }
+                        }
                         item {
                             Column(
                                 modifier = Modifier.fillMaxSize(),
