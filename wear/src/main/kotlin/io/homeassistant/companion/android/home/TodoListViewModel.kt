@@ -7,6 +7,7 @@ import io.homeassistant.companion.android.common.data.integration.EntityFilter
 import io.homeassistant.companion.android.common.data.integration.IntegrationDomains.TODO_DOMAIN
 import io.homeassistant.companion.android.common.data.integration.display.EntitiesForDisplayManager
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayState
+import io.homeassistant.companion.android.common.data.prefs.WearPrefsRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
 import javax.inject.Inject
@@ -36,6 +37,7 @@ private fun TodoItem.key(): String? = uid ?: summary
 class TodoListViewModel @Inject constructor(
     private val serverManager: ServerManager,
     private val entitiesForDisplayManager: EntitiesForDisplayManager,
+    private val wearPrefsRepository: WearPrefsRepository,
 ) : ViewModel() {
 
     /** A to-do list of the server. */
@@ -76,6 +78,15 @@ class TodoListViewModel @Inject constructor(
     /** The items of the open list. */
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
+    private val _isHapticEnabled = MutableStateFlow(false)
+
+    /** Whether the watch should tick when an item is ticked off, the haptic feedback setting of the app. */
+    val isHapticEnabled: StateFlow<Boolean> = _isHapticEnabled.asStateFlow()
+
+    init {
+        viewModelScope.launch { _isHapticEnabled.value = wearPrefsRepository.getWearHapticFeedback() }
+    }
+
     // The newest load of the open list, the answer of an older one may come after it. Only used on the main thread,
     // where the view model scope runs
     private var loadSequence = 0L
@@ -113,10 +124,20 @@ class TodoListViewModel @Inject constructor(
         viewModelScope.launch { reload(entityId, actionFailed = false) }
     }
 
-    /** Ticks or unticks the item of the list. */
+    /**
+     * Ticks or unticks the item of the list. It shows ticked or unticked at once, without waiting for the server; the
+     * list loaded after the change puts it back if the server refused it.
+     */
     fun setCompleted(entityId: String, item: TodoItem, completed: Boolean) {
         val key = item.key() ?: return
         val status = if (completed) TodoItem.COMPLETED_STATUS else TodoItem.NEEDS_ACTION_STATUS
+        _uiState.update { state ->
+            if (state.entityId != entityId) {
+                state
+            } else {
+                state.copy(items = state.items.map { if (it.key() == key) it.copy(status = status) else it })
+            }
+        }
         change(entityId) { serverManager.webSocketRepository().updateTodo(entityId, key, null, status) }
     }
 

@@ -87,6 +87,7 @@ class TodoListActivity : ComponentActivity() {
 /** The items of one list, loaded each time the screen resumes: they can change on the phone or elsewhere. */
 @Composable
 private fun TodoListDestination(entityId: String, state: TodoListViewModel.UiState, viewModel: TodoListViewModel) {
+    val isHapticEnabled by viewModel.isHapticEnabled.collectAsStateWithLifecycle()
     LifecycleResumeEffect(entityId) {
         viewModel.load(entityId)
         onPauseOrDispose {}
@@ -104,5 +105,6 @@ private fun TodoListDestination(entityId: String, state: TodoListViewModel.UiSta
         onRemoveItem = { viewModel.removeItem(entityId, it) },
         onClearCompleted = { viewModel.clearCompleted(entityId) },
         onRetry = { viewModel.load(entityId) },
+        hapticFeedback = isHapticEnabled,
     )
 }

@@ -6,6 +6,7 @@ import io.homeassistant.companion.android.common.data.integration.display.Entiti
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayState
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayWithContext
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayWithoutContext
+import io.homeassistant.companion.android.common.data.prefs.WearPrefsRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.websocket.WebSocketRepository
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse
@@ -45,7 +46,11 @@ class TodoListViewModelTest {
     private val bread = TodoItem(uid = "2", summary = "Bread", status = TodoItem.NEEDS_ACTION_STATUS)
     private val eggs = TodoItem(uid = "3", summary = "Eggs", status = TodoItem.COMPLETED_STATUS)
 
-    private fun createViewModel() = TodoListViewModel(serverManager, entitiesForDisplayManager)
+    private val wearPrefsRepository: WearPrefsRepository = mockk {
+        coEvery { getWearHapticFeedback() } returns true
+    }
+
+    private fun createViewModel() = TodoListViewModel(serverManager, entitiesForDisplayManager, wearPrefsRepository)
 
     private fun serverItems(list: String, vararg items: TodoItem) = GetTodosResponse(mapOf(list to TodoResponse(items.toList())))
 
@@ -169,6 +174,48 @@ class TodoListViewModelTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.uiState.value.hasActionError)
+    }
+
+    @Test
+    fun `Given a slow server when ticking an item then it shows completed before the server answers`() = runTest {
+        val answer = CompletableDeferred<Boolean>()
+        coEvery { webSocket.updateTodo(any(), any(), any(), any()) } coAnswers { answer.await() }
+        coEvery { webSocket.getTodos("todo.shopping") } returns serverItems("todo.shopping", milk, bread)
+        val viewModel = createViewModel()
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+
+        viewModel.setCompleted("todo.shopping", milk, completed = true)
+        runCurrent()
+
+        assertEquals(
+            listOf(milk.copy(status = TodoItem.COMPLETED_STATUS), bread),
+            viewModel.uiState.value.items,
+        )
+        answer.complete(true)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `Given the server refuses to complete an item when ticking it then it shows open again`() = runTest {
+        coEvery { webSocket.updateTodo(any(), any(), any(), any()) } returns false
+        coEvery { webSocket.getTodos("todo.shopping") } returns serverItems("todo.shopping", milk)
+        val viewModel = createViewModel()
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+
+        viewModel.setCompleted("todo.shopping", milk, completed = true)
+        advanceUntilIdle()
+
+        assertEquals(listOf(milk), viewModel.uiState.value.items)
+    }
+
+    @Test
+    fun `Given haptic feedback is on in the settings when created then it is enabled`() = runTest {
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.isHapticEnabled.value)
     }
 
     @Test
