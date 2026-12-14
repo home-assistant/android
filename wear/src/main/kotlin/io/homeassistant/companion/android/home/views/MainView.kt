@@ -166,6 +166,7 @@ fun MainView(
                     }
                     MainViewModel.LoadingState.ERROR -> {
                         if (favoriteEntityIds.isEmpty()) {
+                            // Add a Spacer to prevent text being cut off by screen edges
                             item { Spacer(modifier = Modifier.fillMaxWidth()) }
                         }
                         item {
