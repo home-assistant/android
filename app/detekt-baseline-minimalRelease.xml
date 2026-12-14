@@ -228,7 +228,6 @@
     <ID>MagicNumber:IconDialogFragment.kt:IconDialogFragment$0.9</ID>
     <ID>MagicNumber:IconDialogFragment.kt:IconDialogFragment$480f</ID>
     <ID>MagicNumber:IconDialogFragment.kt:IconDialogFragment$500f</ID>
-    <ID>MagicNumber:LoginScreen.kt:LoginScreen$1000</ID>
     <ID>MagicNumber:MainVehicleScreen.kt:MainVehicleScreen$1000</ID>
     <ID>MagicNumber:ManageControlsView.kt:0.5f</ID>
     <ID>MagicNumber:ManageShortcutsView.kt:5</ID>
@@ -296,7 +295,6 @@
     <ID>MatchingDeclarationName:WelcomeInvitationNavigation.kt:WelcomeInvitationRoute</ID>
     <ID>MatchingDeclarationName:WelcomeNavigation.kt:WelcomeRoute</ID>
     <ID>MayBeConstant:PreviewData.kt:val wearDeviceName = "Device Name"</ID>
-    <ID>MayBeConstant:WIPFeature.kt:WIPFeature$/** * Enables the new shortcuts v2 implementation. * * When true, the settings entry navigates to [io.homeassistant.companion.android.settings.shortcuts.ManageShortcutsSettingsFragment]. * When false, the settings entry navigates to [io.homeassistant.companion.android.settings.shortcuts.legacy.ManageShortcutsSettingsFragment]. * * This flag is currently not enabled by default as the feature is on hold (no active contributor). */ val USE_SHORTCUTS_V2: Boolean = false</ID>
     <ID>NestedBlockDepth:ButtonWidget.kt:ButtonWidget$private suspend fun callConfiguredAction</ID>
     <ID>NestedBlockDepth:CameraWidget.kt:CameraWidget$private suspend fun getWidgetRemoteViews: RemoteViews</ID>
     <ID>NestedBlockDepth:CarSensorManager.kt:CarSensorManager$override suspend fun requestSensorUpdate</ID>
@@ -352,7 +350,6 @@
     <ID>StringShouldBeRawString:SettingsFragment.kt:SettingsFragment$it.summary = "\n${getString( commonR.string.successful, )}: ${rateLimits.successful} ${getString( commonR.string.errors, )}: ${rateLimits.errors}" + "\n\n${getString( commonR.string.remaining, )}/${getString(commonR.string.maximum)}: ${rateLimits.remaining}/${rateLimits.maximum}" + "\n\n${getString(commonR.string.resets_at)}: $formattedDate"</ID>
     <ID>SuspendFunWithFlowReturnType:SettingsPresenter.kt:SettingsPresenter$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:SettingsPresenterImpl.kt:SettingsPresenterImpl$suspend</ID>
-    <ID>SuspendFunWithFlowReturnType:WakeWordAssistAudioStrategy.kt:WakeWordAssistAudioStrategy$suspend</ID>
     <ID>SwallowedException:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity$e: Exception</ID>
     <ID>SwallowedException:DeveloperSettingsPresenterImpl.kt:DeveloperSettingsPresenterImpl$e: Exception</ID>
     <ID>SwallowedException:MediaPlayerControlsWidget.kt:MediaPlayerControlsWidget$e: Exception</ID>
@@ -490,7 +487,6 @@
     <ID>UseOrEmpty:ServerSettingsPresenterImpl.kt:ServerSettingsPresenterImpl$serverManager.connectionStateProvider(it.id).getExternalUrl()?.toString() ?: ""</ID>
     <ID>UseOrEmpty:ServerSettingsPresenterImpl.kt:ServerSettingsPresenterImpl$serverManager.getServer(serverId)?.connection?.internalUrl ?: ""</ID>
     <ID>UseOrEmpty:ServerSettingsPresenterImpl.kt:ServerSettingsPresenterImpl$serverManager.getServer(serverId)?.friendlyName ?: ""</ID>
-    <ID>UseOrEmpty:SetHomeNetworkViewModel.kt:SetHomeNetworkViewModel$currentWifiNetwork.takeIf { it.isNotEmpty() } ?.let { listOf(currentWifiNetwork) } ?: emptyList()</ID>
     <ID>UseOrEmpty:TodoWidgetState.kt:TodoItemState.Companion$todoItem.summary ?: ""</ID>
     <ID>UseOrEmpty:TodoWidgetState.kt:TodoStateWithData.Companion$todoEntity.latestUpdateData?.todos?.map(TodoItemState::from) ?: emptyList()</ID>
     <ID>VarCouldBeVal:ButtonWidget.kt:ButtonWidget.Companion$private var widgetScope: CoroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob())</ID>
