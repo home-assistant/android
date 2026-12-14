@@ -633,7 +633,7 @@ class LaunchViewModelTest {
         coEvery { appLockStateManager.isAppLocked() } returns false
         createViewModel()
         advanceUntilIdle()
-        assertEquals(AppLockUiState.Checking, viewModel.appLockState.value)
+        assertEquals(AppLockUiState.Unknown, viewModel.appLockState.value)
 
         viewModel.refreshAppLockState()
         advanceUntilIdle()
@@ -656,8 +656,23 @@ class LaunchViewModelTest {
         // The check runs on viewModelScope, so with a StandardTestDispatcher it has not returned yet.
         viewModel.refreshAppLockState()
 
-        val expected = if (lockEnabled) AppLockUiState.Checking else AppLockUiState.Unlocked
+        val expected = if (lockEnabled) AppLockUiState.Unknown else AppLockUiState.Unlocked
         assertEquals(expected, viewModel.appLockState.value)
+    }
+
+    @Test
+    fun `Given locked content when refreshAppLockState starts then it stays locked before the check returns`() = runTest {
+        appLockEnabledFlow.value = true
+        coEvery { appLockStateManager.isAppLocked() } returns true
+        createViewModel()
+        viewModel.refreshAppLockState()
+        advanceUntilIdle()
+        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+
+        // The check runs on viewModelScope, so with a StandardTestDispatcher it has not returned yet.
+        viewModel.refreshAppLockState()
+
+        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
     }
 
     @Test

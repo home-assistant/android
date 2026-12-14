@@ -77,8 +77,8 @@ internal sealed interface AppLockUiState {
     /** The content is visible and interactive. */
     data object Unlocked : AppLockUiState
 
-    /** The lock state is not known yet, at launch or when coming back: cover the content, but do not prompt. */
-    data object Checking : AppLockUiState
+    /** The lock state is not known, at launch or when coming back unlocked: cover the content, but do not prompt. */
+    data object Unknown : AppLockUiState
 
     /** The content is locked: cover it and ask the user to authenticate. */
     data object Locked : AppLockUiState
@@ -160,7 +160,7 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     /** The running lock check, replaced by each refresh so the late result of an older one is never applied. */
     private var lockCheck: Job? = null
 
-    private val _appLockState = MutableStateFlow<AppLockUiState>(AppLockUiState.Checking)
+    private val _appLockState = MutableStateFlow<AppLockUiState>(AppLockUiState.Unknown)
     val appLockState: StateFlow<AppLockUiState> = _appLockState.asStateFlow()
 
     /**
@@ -198,8 +198,9 @@ internal class LaunchViewModel @VisibleForTesting constructor(
      * Refresh the [appLockState], called when the app becomes visible.
      */
     fun refreshAppLockState() {
+        // Locked stays known until the user authenticates, leaving it would prompt again.
         if (isAppLockEnabled.value && _appLockState.value is AppLockUiState.Unlocked) {
-            _appLockState.value = AppLockUiState.Checking
+            _appLockState.value = AppLockUiState.Unknown
         }
         lockCheck?.cancel()
         lockCheck = viewModelScope.launch {
