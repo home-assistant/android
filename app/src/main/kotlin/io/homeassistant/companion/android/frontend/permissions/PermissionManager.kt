@@ -300,13 +300,14 @@ internal class PermissionManager @Inject constructor(
      */
     private suspend fun onNotificationPermissionResult(serverId: Int, granted: Boolean) {
         if (!fcmSupport) {
-            settingsDao.insert(
-                Setting(
+            val websocketSetting = if (granted) WebsocketSetting.ALWAYS else WebsocketSetting.NEVER
+            val setting = settingsDao.get(serverId)?.copy(websocketSetting = websocketSetting)
+                ?: Setting(
                     id = serverId,
-                    websocketSetting = if (granted) WebsocketSetting.ALWAYS else WebsocketSetting.NEVER,
+                    websocketSetting = websocketSetting,
                     sensorUpdateFrequency = SensorUpdateFrequencySetting.NORMAL,
-                ),
-            )
+                )
+            settingsDao.insert(setting)
         }
         serverManager.integrationRepository(serverId).setAskNotificationPermission(false)
     }

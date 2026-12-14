@@ -161,6 +161,7 @@ class PermissionManagerTest {
             expectedSetting: WebsocketSetting,
         ) = runTest {
             mockShouldAsk()
+            coEvery { settingsDao.get(serverId) } returns null
             val manager = createManager(hasFcmPushSupport = false, sdkInt = Build.VERSION_CODES.TIRAMISU)
 
             val job = launch { manager.checkNotificationPermission(serverId) }
@@ -178,6 +179,26 @@ class PermissionManagerTest {
                     ),
                 )
             }
+        }
+
+        @Test
+        fun `Given an existing setting when doesn't have FcmPushSupport then keeps the sensor update frequency`() = runTest {
+            mockShouldAsk()
+            val existing = Setting(
+                id = serverId,
+                websocketSetting = WebsocketSetting.SCREEN_ON,
+                sensorUpdateFrequency = SensorUpdateFrequencySetting.FAST_ALWAYS,
+            )
+            coEvery { settingsDao.get(serverId) } returns existing
+            val manager = createManager(hasFcmPushSupport = false, sdkInt = Build.VERSION_CODES.TIRAMISU)
+
+            val job = launch { manager.checkNotificationPermission(serverId) }
+            advanceUntilIdle()
+            (manager.pendingPermissionRequest.value as PermissionRequest.Notification).onResult(false)
+            advanceUntilIdle()
+            job.join()
+
+            coVerify { settingsDao.insert(existing.copy(websocketSetting = WebsocketSetting.NEVER)) }
         }
 
         @ParameterizedTest(name = "granted={0} -> no websocket insert")
