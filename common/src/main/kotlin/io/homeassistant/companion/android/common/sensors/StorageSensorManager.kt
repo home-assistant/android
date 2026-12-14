@@ -149,7 +149,7 @@ class StorageSensorManager @Inject constructor(
             }
         }
 
-        val sizeWithThousandsSeparator = String.format(Locale.getDefault(), "%,d", sizeLong)
+        val sizeWithThousandsSeparator = String.format(Locale.ROOT, "%,d", sizeLong)
         return "$sizeWithThousandsSeparator$suffix"
     }
 
