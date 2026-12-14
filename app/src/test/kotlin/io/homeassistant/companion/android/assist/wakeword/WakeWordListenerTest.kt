@@ -258,29 +258,14 @@ class WakeWordListenerTest {
     inner class StopTests {
 
         @Test
-        fun `Given stop called then invokes onListenerStopped callback`() = runTest {
+        fun `Given listening when stop returns then onListenerStopped was invoked and the detector is closed`() = runTest {
             var stoppedCalled = false
             val listener = createListener(
                 onListenerStopped = { stoppedCalled = true },
             )
 
-            listener.start(backgroundScope, testModelConfig, UnconfinedTestDispatcher(testScheduler))
-            runCurrent()
-            listener.stop()
-            runCurrent()
-
-            assertTrue(stoppedCalled)
-        }
-
-        @Test
-        fun `Given listening when stop returns then the detection has already completed`() = runTest {
-            var stoppedCalled = false
-            val listener = createListener(
-                onListenerStopped = { stoppedCalled = true },
-            )
             listener.start(backgroundScope, testModelConfig, testScheduler)
             runCurrent()
-
             listener.stop()
 
             assertTrue(stoppedCalled)
@@ -308,18 +293,6 @@ class WakeWordListenerTest {
             runCurrent()
 
             assertEquals(listOf("stop reported", "stop returned"), events)
-        }
-
-        @Test
-        fun `Given stop called then closes detector`() = runTest {
-            val listener = createListener()
-
-            listener.start(backgroundScope, testModelConfig, UnconfinedTestDispatcher(testScheduler))
-            runCurrent()
-            listener.stop()
-            runCurrent()
-
-            verify { microWakeWord.close() }
         }
 
         @Test
