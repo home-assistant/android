@@ -8,9 +8,6 @@ import androidx.annotation.VisibleForTesting
 import io.homeassistant.companion.android.common.util.VoiceAudioRecorder
 import io.homeassistant.companion.android.common.util.VoiceRecordingException
 import io.homeassistant.companion.android.microwakeword.MicroWakeWord
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.nio.channels.FileChannel
 import java.util.Random
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
@@ -62,7 +59,7 @@ private const val WARM_UP_SEED = 42L
  *
  * **Thread Safety:** This class is thread-safe. [start] and [stop] can be called from any thread.
  *
- * @param context Android context for loading assets
+ * @param context Android context for loading bundled models from assets
  * @param voiceAudioRecorder Provides the audio stream for wake word detection
  * @param onListenerReady Callback invoked when initialization completes and listening begins.
  *        Called on the background dispatcher passed to [start] (defaults to [Dispatchers.Default]).
@@ -182,12 +179,12 @@ class WakeWordListener(
 }
 
 /**
- * Create a [MicroWakeWord] instance from a model config by loading the model from assets.
+ * Create a [MicroWakeWord] instance from a model config by loading its model (from assets or storage).
  */
 private suspend fun createMicroWakeWord(context: Context, modelConfig: MicroWakeWordModelConfig): MicroWakeWord =
     withContext(Dispatchers.IO) {
-        Timber.d("Loading wake word model: ${modelConfig.wakeWord} (${modelConfig.modelAssetPath})")
-        val modelBuffer = loadModelFile(context, modelConfig.modelAssetPath)
+        Timber.d("Loading wake word model: ${modelConfig.wakeWord} (custom: ${modelConfig.isCustom})")
+        val modelBuffer = loadModelBuffer(context, modelConfig)
         MicroWakeWord(
             modelBuffer = modelBuffer,
             featureStepSizeMs = modelConfig.micro.featureStepSize,
@@ -225,20 +222,4 @@ private suspend fun warmUp(microWakeWord: MicroWakeWord) {
         }
         microWakeWord.processAudio(chunk)
     }
-}
-
-/**
- * Load a model file from assets into a direct ByteBuffer suitable for JNI.
- */
-private fun loadModelFile(context: Context, assetPath: String): ByteBuffer {
-    val assetFileDescriptor = context.assets.openFd(assetPath)
-    val mappedBuffer = assetFileDescriptor.use { fd ->
-        fd.createInputStream().use { inputStream ->
-            val fileChannel = inputStream.channel
-            fileChannel.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength)
-        }
-    }
-    // Ensure native byte order for direct buffer passed to JNI
-    mappedBuffer.order(ByteOrder.nativeOrder())
-    return mappedBuffer
 }

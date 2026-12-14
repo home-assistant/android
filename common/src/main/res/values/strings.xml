@@ -1309,6 +1309,17 @@
     <string name="assist_wake_word_stop_test">Stop testing</string>
     <string name="assist_wake_word_test_hint">Say \"%s\" to test</string>
     <string name="assist_wake_word_detected">Wake word detected!</string>
+    <string name="assist_wake_word_import">Add custom wake word</string>
+    <string name="assist_wake_word_import_hint">Select both files of a microWakeWord model together: its .json configuration and its .tflite model.</string>
+    <string name="assist_wake_word_import_success">"%s" was added and selected</string>
+    <string name="assist_wake_word_import_error_files">Select exactly one .json file and one .tflite file</string>
+    <string name="assist_wake_word_import_error_config">The .json file is not a supported microWakeWord model configuration</string>
+    <string name="assist_wake_word_import_error_size">The selected files are too large for a wake word model</string>
+    <string name="assist_wake_word_import_error_duplicate">A wake word with this name already exists</string>
+    <string name="assist_wake_word_import_error_model">This wake word model cannot be used on this device</string>
+    <string name="assist_wake_word_import_error_storage">The selected files could not be read</string>
+    <string name="assist_wake_word_delete">Remove</string>
+    <string name="assist_wake_word_delete_success">"%s" was removed</string>
     <string name="assist_wake_word_battery_warning">Wake word detection runs entirely on your device, no network connection required. It continuously listens for your wake word, which will increase battery usage.</string>
     <string name="assist_permission_microphone_required">Requires \'Microphone\' permission</string>
     <string name="not_registered">Please open the Home Assistant app and log in to start using Assist</string>
