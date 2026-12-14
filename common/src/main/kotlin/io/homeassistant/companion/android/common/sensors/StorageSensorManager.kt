@@ -10,6 +10,7 @@ import io.github.timoptr.mdiicons.generated.MicroSd
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import java.io.File
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.roundToInt
@@ -148,7 +149,7 @@ class StorageSensorManager @Inject constructor(
             }
         }
 
-        val sizeWithThousandsSeparator = String.format("%,d", sizeLong)
+        val sizeWithThousandsSeparator = String.format(Locale.getDefault(), "%,d", sizeLong)
         return "$sizeWithThousandsSeparator$suffix"
     }
 

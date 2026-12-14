@@ -41,7 +41,7 @@
         errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/full/kotlin/io/homeassistant/companion/android/location/HighAccuracyLocationService.kt"
-            line="129"
+            line="130"
             column="17"/>
     </issue>
 
@@ -65,28 +65,6 @@
             file="src/full/AndroidManifest.xml"
             line="93"
             column="27"/>
-    </issue>
-
-    <issue
-        id="DefaultLocale"
-        message="Implicitly using the default locale is a common source of bugs: Use `String.format(Locale, ...)` instead"
-        errorLine1="                    &quot;&quot; + String.format(&quot;%8.5f&quot;, latitude) + &quot;  &quot; +"
-        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/full/kotlin/io/homeassistant/companion/android/location/HighAccuracyLocationService.kt"
-            line="116"
-            column="26"/>
-    </issue>
-
-    <issue
-        id="DefaultLocale"
-        message="Implicitly using the default locale is a common source of bugs: Use `String.format(Locale, ...)` instead"
-        errorLine1="                        String.format(&quot;%8.5f&quot;, longitude)"
-        errorLine2="                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/full/kotlin/io/homeassistant/companion/android/location/HighAccuracyLocationService.kt"
-            line="117"
-            column="25"/>
     </issue>
 
     <issue
@@ -349,7 +327,7 @@
         errorLine2="    ^">
         <location
             file="src/main/kotlin/io/homeassistant/companion/android/frontend/FrontendScreen.kt"
-            line="178"
+            line="179"
             column="5"/>
     </issue>
 
@@ -580,7 +558,7 @@
         errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/full/kotlin/io/homeassistant/companion/android/location/HighAccuracyLocationService.kt"
-            line="54"
+            line="55"
             column="9"/>
     </issue>
 
@@ -591,7 +569,7 @@
         errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/full/kotlin/io/homeassistant/companion/android/location/HighAccuracyLocationService.kt"
-            line="56"
+            line="57"
             column="9"/>
     </issue>
 
@@ -1055,7 +1033,7 @@
         errorLine2="                    ~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/io/homeassistant/companion/android/widgets/button/ButtonWidget.kt"
-            line="300"
+            line="299"
             column="21"/>
     </issue>
 
@@ -1275,7 +1253,7 @@
         errorLine2="             ~~~~~~~~~">
         <location
             file="src/main/res/layout/widget_media_controls.xml"
-            line="55"
+            line="57"
             column="14"/>
     </issue>
 
