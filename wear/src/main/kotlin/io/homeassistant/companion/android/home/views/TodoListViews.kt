@@ -124,9 +124,7 @@ fun TodoListView(
     val moves = rememberItemMoves()
     val dotsScale = rememberPulse(moves.moved)
     val (open, completed) = state.items.partition { !moves.isOnCompletedPage(it) }
-    val pagerState = rememberPagerState(initialPage = initialPage) { if (completed.isEmpty()) 1 else 2 }
     var itemToRemove by remember { mutableStateOf<TodoItem?>(null) }
-    val askToRemove: (TodoItem) -> Unit = { itemToRemove = it }
     val haptic = LocalHapticFeedback.current
     val setCompleted: (TodoItem, Boolean) -> Unit = { item, completed ->
         if (hapticFeedback) {
@@ -135,44 +133,30 @@ fun TodoListView(
         moves.ticked(item)
         onSetCompleted(item, completed)
     }
-    val row: @Composable (TodoItem) -> Unit = { item ->
-        LeavingItem(leaving = moves.isLeaving(item)) {
-            TodoItemRow(
-                item = item,
-                checked = item.isCompleted(),
-                onSetCompleted = setCompleted,
-                onLongClick = askToRemove,
-                modifier = rowModifier,
-            )
-        }
-    }
 
     WearAppTheme {
-        Box(modifier = Modifier.fillMaxSize()) {
-            HorizontalPager(state = pagerState) { page ->
-                if (page == OPEN_PAGE) {
-                    ThemeLazyColumn(state = listState) {
-                        statusItems(state, onRetry)
-                        items(open, key = { "open.${it.itemKey()}" }) { item -> row(item) }
-                        item { AddItemButton(onAddItem = onAddItem) }
-                    }
-                } else {
-                    ThemeLazyColumn {
-                        items(completed, key = { "done.${it.itemKey()}" }) { item -> row(item) }
-                        item { ClearCompletedButton(onClearCompleted) }
-                    }
+        TodoListPages(
+            state = state,
+            open = open,
+            completed = completed,
+            initialPage = initialPage,
+            listState = listState,
+            dotsScale = { dotsScale.value },
+            row = { item ->
+                LeavingItem(leaving = moves.isLeaving(item)) {
+                    TodoItemRow(
+                        item = item,
+                        checked = item.isCompleted(),
+                        onSetCompleted = setCompleted,
+                        onLongClick = { itemToRemove = it },
+                        modifier = rowModifier,
+                    )
                 }
-            }
-            if (pagerState.pageCount > 1) {
-                HorizontalPageIndicator(
-                    pagerState = pagerState,
-                    modifier = Modifier.align(Alignment.BottomCenter).graphicsLayer {
-                        scaleX = dotsScale.value
-                        scaleY = dotsScale.value
-                    },
-                )
-            }
-        }
+            },
+            onAddItem = onAddItem,
+            onClearCompleted = onClearCompleted,
+            onRetry = onRetry,
+        )
         RemoveItemDialog(
             item = itemToRemove,
             onConfirm = {
@@ -181,6 +165,48 @@ fun TodoListView(
             },
             onDismiss = { itemToRemove = null },
         )
+    }
+}
+
+@Composable
+private fun TodoListPages(
+    state: TodoListViewModel.UiState,
+    open: List<TodoItem>,
+    completed: List<TodoItem>,
+    initialPage: Int,
+    listState: ScalingLazyListState,
+    dotsScale: () -> Float,
+    row: @Composable (TodoItem) -> Unit,
+    onAddItem: (String) -> Unit,
+    onClearCompleted: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    val pagerState = rememberPagerState(initialPage = initialPage) { if (completed.isEmpty()) 1 else 2 }
+    Box(modifier = Modifier.fillMaxSize()) {
+        HorizontalPager(state = pagerState) { page ->
+            if (page == OPEN_PAGE) {
+                ThemeLazyColumn(state = listState) {
+                    statusItems(state, onRetry)
+                    items(open, key = { "open.${it.itemKey()}" }) { item -> row(item) }
+                    item { AddItemButton(onAddItem = onAddItem) }
+                }
+            } else {
+                ThemeLazyColumn {
+                    items(completed, key = { "done.${it.itemKey()}" }) { item -> row(item) }
+                    item { ClearCompletedButton(onClearCompleted) }
+                }
+            }
+        }
+        if (pagerState.pageCount > 1) {
+            HorizontalPageIndicator(
+                pagerState = pagerState,
+                modifier = Modifier.align(Alignment.BottomCenter).graphicsLayer {
+                    val scale = dotsScale()
+                    scaleX = scale
+                    scaleY = scale
+                },
+            )
+        }
     }
 }
 
