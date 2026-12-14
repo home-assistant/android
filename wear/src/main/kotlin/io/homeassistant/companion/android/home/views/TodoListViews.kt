@@ -5,28 +5,13 @@ import android.app.RemoteInput
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,7 +20,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
 import androidx.wear.compose.foundation.lazy.ScalingLazyListState
@@ -48,13 +32,10 @@ import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.HorizontalPageIndicator
 import androidx.wear.compose.material3.Icon
-import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import androidx.wear.input.RemoteInputIntentHelper
 import androidx.wear.tooling.preview.devices.WearDevices
 import io.github.timoptr.mdiicons.Mdi
-import io.github.timoptr.mdiicons.generated.CheckboxBlankCircleOutline
-import io.github.timoptr.mdiicons.generated.CheckboxMarkedCircle
 import io.github.timoptr.mdiicons.generated.DeleteSweep
 import io.github.timoptr.mdiicons.generated.Plus
 import io.github.timoptr.mdiicons.rememberImageVector
@@ -64,10 +45,6 @@ import io.homeassistant.companion.android.home.TodoListViewModel
 import io.homeassistant.companion.android.theme.WearAppTheme
 import io.homeassistant.companion.android.theme.getFilledTonalButtonColors
 import io.homeassistant.companion.android.views.ThemeLazyColumn
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 private const val REMOTE_INPUT_KEY = "todo_item"
 
@@ -78,18 +55,6 @@ const val COMPLETED_PAGE = 1
 // Items and actions share one width, a little narrower than the screen so they stay clear of its round edge
 private const val ROW_WIDTH_FRACTION = 0.9f
 private val rowModifier = Modifier.fillMaxWidth(ROW_WIDTH_FRACTION)
-
-// A ticked item: the checkbox bounces from this size, the strike fades in this long, then the item stays a moment
-// longer and slides out to the other page
-private const val CHECK_START_SCALE = 0.6f
-private const val STRIKE_MILLIS = 250
-private const val TICK_SHOWN_MILLIS = 600L
-private const val LEAVE_MILLIS = 300
-private const val COMPLETED_ALPHA = 0.7f
-
-// The dots grow this much and back when an item went to the other page
-private const val PULSE_SCALE = 1.4f
-private const val PULSE_MILLIS = 150
 
 /** The to-do lists (entities of the `todo` domain) of the server, to pick one to open. */
 @Composable
@@ -167,12 +132,18 @@ fun TodoListView(
         if (hapticFeedback) {
             haptic.performHapticFeedback(if (completed) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
         }
-        moves.ticked(item, completed)
+        moves.ticked(item)
         onSetCompleted(item, completed)
     }
     val row: @Composable (TodoItem) -> Unit = { item ->
         LeavingItem(leaving = moves.isLeaving(item)) {
-            TodoItemRow(item, checked = item.isCompleted(), setCompleted, onLongClick = askToRemove)
+            TodoItemRow(
+                item = item,
+                checked = item.isCompleted(),
+                onSetCompleted = setCompleted,
+                onLongClick = askToRemove,
+                modifier = rowModifier,
+            )
         }
     }
 
@@ -211,80 +182,6 @@ fun TodoListView(
             onDismiss = { itemToRemove = null },
         )
     }
-}
-
-private fun TodoItem.itemKey(): String = uid ?: summary.orEmpty()
-
-private fun TodoItem.isCompleted(): Boolean = status == TodoItem.COMPLETED_STATUS
-
-/**
- * Keeps an item that was just ticked or unticked on the page it was on for a moment, so the tick can be seen, then
- * lets it slide out to the other page. [moved] counts the items that went to the other page.
- */
-@Stable
-private class ItemMoves(private val scope: CoroutineScope) {
-    // The items on their way to the other page, with whether they are still on the completed page
-    private val staying = mutableStateMapOf<String, Boolean>()
-    private val leaving = mutableStateMapOf<String, Unit>()
-    private val jobs = mutableMapOf<String, Job>()
-
-    var moved by mutableIntStateOf(0)
-        private set
-
-    fun isOnCompletedPage(item: TodoItem): Boolean = staying[item.itemKey()] ?: item.isCompleted()
-
-    fun isLeaving(item: TodoItem): Boolean = item.itemKey() in leaving
-
-    fun ticked(item: TodoItem, completed: Boolean) {
-        val key = item.itemKey()
-        jobs.remove(key)?.cancel()
-        leaving.remove(key)
-        // Ticked back before it left: it is already on the right page
-        if (staying.remove(key) != null) return
-        staying[key] = item.isCompleted()
-        jobs[key] = scope.launch {
-            delay(TICK_SHOWN_MILLIS)
-            leaving[key] = Unit
-            delay(LEAVE_MILLIS.toLong())
-            staying.remove(key)
-            leaving.remove(key)
-            jobs.remove(key)
-            moved++
-        }
-    }
-}
-
-@Composable
-private fun rememberItemMoves(): ItemMoves {
-    val scope = rememberCoroutineScope()
-    return remember(scope) { ItemMoves(scope) }
-}
-
-/** Shrinks and fades [content] away while it is [leaving], so the items below it close the gap. */
-@Composable
-private fun LeavingItem(leaving: Boolean, content: @Composable () -> Unit) {
-    AnimatedVisibility(
-        visible = !leaving,
-        enter = EnterTransition.None,
-        exit = fadeOut(tween(LEAVE_MILLIS)) + shrinkVertically(tween(LEAVE_MILLIS)),
-    ) {
-        content()
-    }
-}
-
-/** A scale that grows and shrinks back once each time [key] changes, but not when it first shows. */
-@Composable
-private fun rememberPulse(key: Int): Animatable<Float, *> {
-    val scale = remember { Animatable(1f) }
-    var lastKey by remember { mutableIntStateOf(key) }
-    LaunchedEffect(key) {
-        if (key != lastKey) {
-            lastKey = key
-            scale.animateTo(PULSE_SCALE, tween(PULSE_MILLIS))
-            scale.animateTo(1f, tween(PULSE_MILLIS))
-        }
-    }
-    return scale
 }
 
 /** Asks whether to remove [item], it shows while there is one. */
@@ -362,69 +259,6 @@ private fun ClearCompletedButton(onClearCompleted: () -> Unit) {
         icon = { Icon(imageVector = Mdi.DeleteSweep.rememberImageVector(), contentDescription = null) },
         label = { Text(stringResource(commonR.string.todo_list_clear_completed)) },
         onClick = onClearCompleted,
-    )
-}
-
-/**
- * An item as a chip with a round checkbox in front of it, as on the to-do list tile: empty while it is open, ticked
- * and struck through once it is completed. A tap completes or reopens it, a long press calls [onLongClick]. A change
- * of [checked] shows: the checkbox fills or empties with a little bounce, and the strike and the dimmed text fade in
- * or out. A fade rather than a line drawn across, which only looks right on a single line.
- */
-@Composable
-private fun TodoItemRow(
-    item: TodoItem,
-    checked: Boolean,
-    onSetCompleted: (TodoItem, Boolean) -> Unit,
-    onLongClick: (TodoItem) -> Unit,
-) {
-    val checkScale = remember { Animatable(1f) }
-    var lastChecked by remember { mutableStateOf(checked) }
-    LaunchedEffect(checked) {
-        if (checked != lastChecked) {
-            lastChecked = checked
-            checkScale.snapTo(CHECK_START_SCALE)
-            checkScale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
-        }
-    }
-    val labelAlpha by animateFloatAsState(if (checked) COMPLETED_ALPHA else 1f, tween(STRIKE_MILLIS))
-
-    Button(
-        modifier = rowModifier,
-        onClick = { onSetCompleted(item, !checked) },
-        onLongClick = { onLongClick(item) },
-        onLongClickLabel = stringResource(commonR.string.todo_list_remove_item),
-        colors = getFilledTonalButtonColors(),
-        icon = {
-            Crossfade(
-                targetState = checked,
-                animationSpec = tween(STRIKE_MILLIS),
-                modifier = Modifier.graphicsLayer {
-                    scaleX = checkScale.value
-                    scaleY = checkScale.value
-                },
-            ) { ticked ->
-                Icon(
-                    imageVector = (if (ticked) Mdi.CheckboxMarkedCircle else Mdi.CheckboxBlankCircleOutline)
-                        .rememberImageVector(),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-            }
-        },
-        label = {
-            Crossfade(
-                targetState = checked,
-                animationSpec = tween(STRIKE_MILLIS),
-                modifier = Modifier.graphicsLayer { alpha = labelAlpha },
-            ) { struck ->
-                Text(
-                    text = item.summary.orEmpty(),
-                    maxLines = 3,
-                    textDecoration = if (struck) TextDecoration.LineThrough else null,
-                )
-            }
-        },
     )
 }
 
