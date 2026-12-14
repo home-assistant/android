@@ -293,15 +293,17 @@ internal class PermissionManager @Inject constructor(
     /**
      * Persists the notification permission result.
      *
-     * When granted on the minimal flavor (no FCM), enables websocket-based notifications.
+     * On the minimal flavor (no FCM), the persistent connection is the only way to receive
+     * notifications and is on by default, so the answer is stored explicitly: granted enables it,
+     * denied disables it.
      * Always marks the prompt as answered so it is not shown again for this server.
      */
     private suspend fun onNotificationPermissionResult(serverId: Int, granted: Boolean) {
-        if (granted && !fcmSupport) {
+        if (!fcmSupport) {
             settingsDao.insert(
                 Setting(
                     id = serverId,
-                    websocketSetting = WebsocketSetting.ALWAYS,
+                    websocketSetting = if (granted) WebsocketSetting.ALWAYS else WebsocketSetting.NEVER,
                     sensorUpdateFrequency = SensorUpdateFrequencySetting.NORMAL,
                 ),
             )

@@ -151,14 +151,21 @@ class PermissionManagerTest {
             coEvery { integrationRepository.shouldAskNotificationPermission() } returns true
         }
 
-        @Test
-        fun `Given permission granted when doesn't have FcmPushSupport then inserts websocket settings`() = runTest {
+        @ParameterizedTest(name = "granted={0} -> websocket setting {1}")
+        @CsvSource(
+            "true,  ALWAYS",
+            "false, NEVER",
+        )
+        fun `Given an explicit answer when doesn't have FcmPushSupport then inserts websocket settings`(
+            granted: Boolean,
+            expectedSetting: WebsocketSetting,
+        ) = runTest {
             mockShouldAsk()
             val manager = createManager(hasFcmPushSupport = false, sdkInt = Build.VERSION_CODES.TIRAMISU)
 
             val job = launch { manager.checkNotificationPermission(serverId) }
             advanceUntilIdle()
-            (manager.pendingPermissionRequest.value as PermissionRequest.Notification).onResult(true)
+            (manager.pendingPermissionRequest.value as PermissionRequest.Notification).onResult(granted)
             advanceUntilIdle()
             job.join()
 
@@ -166,26 +173,18 @@ class PermissionManagerTest {
                 settingsDao.insert(
                     Setting(
                         id = serverId,
-                        websocketSetting = WebsocketSetting.ALWAYS,
+                        websocketSetting = expectedSetting,
                         sensorUpdateFrequency = SensorUpdateFrequencySetting.NORMAL,
                     ),
                 )
             }
         }
 
-        // Websocket settings should NOT be inserted when FCM is available or permission denied
-        @ParameterizedTest(name = "hasFcm={0}, granted={1} -> no websocket insert")
-        @CsvSource(
-            "true,  true",
-            "true,  false",
-            "false, false",
-        )
-        fun `Given inputs where websocket should not be configured then does not insert settings`(
-            hasFcm: Boolean,
-            granted: Boolean,
-        ) = runTest {
+        @ParameterizedTest(name = "granted={0} -> no websocket insert")
+        @ValueSource(booleans = [true, false])
+        fun `Given an explicit answer when has FcmPushSupport then does not insert settings`(granted: Boolean) = runTest {
             mockShouldAsk()
-            val manager = createManager(hasFcmPushSupport = hasFcm, sdkInt = Build.VERSION_CODES.TIRAMISU)
+            val manager = createManager(hasFcmPushSupport = true, sdkInt = Build.VERSION_CODES.TIRAMISU)
 
             val job = launch { manager.checkNotificationPermission(serverId) }
             advanceUntilIdle()
