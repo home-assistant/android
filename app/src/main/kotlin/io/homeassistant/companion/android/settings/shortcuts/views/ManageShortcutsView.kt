@@ -1,4 +1,4 @@
-package io.homeassistant.companion.android.settings.shortcuts.legacy.views
+package io.homeassistant.companion.android.settings.shortcuts.views
 
 import android.os.Build
 import android.widget.Toast
@@ -46,8 +46,8 @@ import io.homeassistant.companion.android.common.data.integration.display.Entity
 import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.frontend.navigation.FrontendTarget.Companion.toRawPath
 import io.homeassistant.companion.android.launch.link.isValidFrontendRawPath
-import io.homeassistant.companion.android.settings.shortcuts.legacy.ManageShortcutsSettingsFragment
-import io.homeassistant.companion.android.settings.shortcuts.legacy.ManageShortcutsViewModel
+import io.homeassistant.companion.android.settings.shortcuts.ManageShortcutsSettingsFragment
+import io.homeassistant.companion.android.settings.shortcuts.ManageShortcutsViewModel
 import io.homeassistant.companion.android.util.compose.ServerExposedDropdownMenu
 import io.homeassistant.companion.android.util.compose.entity.EntityPicker
 import io.homeassistant.companion.android.util.plus
