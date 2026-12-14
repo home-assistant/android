@@ -80,10 +80,10 @@ internal const val RESOURCE_CHECKBOX = "checkbox"
 private const val CLICK_COMPLETE_PREFIX = "complete:"
 private const val CLICK_ID_SEPARATOR = ':'
 
-// A tap id is the rendering, the list and the item uid, in this order
+// A tap id is the rendering, the list and the item key (uid, or summary when it has none), in this order
 private const val TAP_ID_PARTS = 3
 private const val TAP_ID_LIST_INDEX = 1
-private const val TAP_ID_UID_INDEX = 2
+private const val TAP_ID_KEY_INDEX = 2
 
 // The last tap each tile acted on. The tile can be asked again with the same last tap, for example when it refreshes
 // on its own, and a tap must not be done twice. Kept for the process, not per service, as the system recreates it.
@@ -219,8 +219,9 @@ class TodoListTile : TileService() {
 
     /**
      * Completes the item that was tapped on the previous request, if there is one. The id of a tap is made of the
-     * prefix, the id of the rendering, the list the item was rendered for and its uid. A tap on a rendering of another
-     * list, the tile was set to another one since, completes nothing, and neither does one that is asked again.
+     * prefix, the id of the rendering, the list the item was rendered for and its key (uid, or summary when it has
+     * none). A tap on a rendering of another list, the tile was set to another one since, completes nothing, and
+     * neither does one that is asked again.
      */
     private suspend fun completeTappedItem(
         webSocket: WebSocketRepository,
@@ -231,7 +232,7 @@ class TodoListTile : TileService() {
         if (!lastId.startsWith(CLICK_COMPLETE_PREFIX) || handledTaps[tileId] == lastId) return
         val parts = lastId.removePrefix(CLICK_COMPLETE_PREFIX).split(CLICK_ID_SEPARATOR, limit = TAP_ID_PARTS)
         if (parts.size == TAP_ID_PARTS && parts[TAP_ID_LIST_INDEX] == entityId) {
-            val done = webSocket.updateTodo(entityId, parts[TAP_ID_UID_INDEX], null, TodoItem.COMPLETED_STATUS)
+            val done = webSocket.updateTodo(entityId, parts[TAP_ID_KEY_INDEX], null, TodoItem.COMPLETED_STATUS)
             if (!done) {
                 Timber.w("Unable to complete an item of to-do list $entityId")
                 return
@@ -323,7 +324,7 @@ class TodoListTile : TileService() {
  * [ITEM_ROW_HEIGHT_DP] high, the tap target size Wear OS allows for small screens.
  */
 private fun itemRow(context: Context, item: TodoItem, entityId: String, renderId: Long): LayoutElementBuilders.Box {
-    val uid = item.uid
+    val itemKey = item.uid?.takeIf { it.isNotEmpty() } ?: item.summary?.takeIf { it.isNotEmpty() }
     val modifiers = ModifiersBuilders.Modifiers.Builder()
         .setBackground(
             ModifiersBuilders.Background.Builder()
@@ -339,10 +340,10 @@ private fun itemRow(context: Context, item: TodoItem, entityId: String, renderId
                 .setEnd(DimensionBuilders.dp(ITEM_PADDING_END_DP))
                 .build(),
         )
-    if (uid != null) {
+    if (itemKey != null) {
         modifiers.setClickable(
             Clickable.Builder()
-                .setId("$CLICK_COMPLETE_PREFIX$renderId$CLICK_ID_SEPARATOR$entityId$CLICK_ID_SEPARATOR$uid")
+                .setId("$CLICK_COMPLETE_PREFIX$renderId$CLICK_ID_SEPARATOR$entityId$CLICK_ID_SEPARATOR$itemKey")
                 .setOnClick(ActionBuilders.LoadAction.Builder().build())
                 .build(),
         )
