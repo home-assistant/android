@@ -66,7 +66,7 @@ fun TodoListsView(
     listState: ScalingLazyListState = rememberScalingLazyListState(),
 ) {
     WearAppTheme {
-        ThemeLazyColumn(state = listState, curvedTitle = stringResource(commonR.string.todo_lists)) {
+        ThemeLazyColumn(state = listState) {
             if (lists.isEmpty()) {
                 item {
                     when (status) {
