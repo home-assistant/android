@@ -12,6 +12,9 @@ interface KeyChainRepository {
      */
     suspend fun getClientCertProvider(): ClientCertProvider
 
+    /** Whether an alias is selected, even when its identity cannot be loaded. */
+    suspend fun hasSelectedAlias(): Boolean
+
     /**
      * Persists [alias] as the user's selection and loads its certificate, replacing any previously
      * loaded one.

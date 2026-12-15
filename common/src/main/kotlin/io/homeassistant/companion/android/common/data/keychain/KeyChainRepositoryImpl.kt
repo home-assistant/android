@@ -52,6 +52,10 @@ internal class KeyChainRepositoryImpl @Inject constructor(
         return provider
     }
 
+    override suspend fun hasSelectedAlias(): Boolean = mutex.withLock {
+        !(alias ?: prefsRepository.getKeyAlias()).isNullOrEmpty()
+    }
+
     override suspend fun select(alias: String): ClientCertificate? = mutex.withLock {
         prefsRepository.saveKeyAlias(alias)
         this.alias = alias

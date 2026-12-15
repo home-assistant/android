@@ -1,5 +1,6 @@
 package io.homeassistant.companion.android.util
 
+import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -13,6 +14,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.MimeTypeMap
+import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -20,16 +22,19 @@ import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.util.CHANNEL_DOWNLOADS
 import io.homeassistant.companion.android.common.util.SdkVersion
 import java.io.File
-import java.io.FileOutputStream
+import java.io.IOException
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
@@ -52,7 +57,13 @@ class DataUriDownloadManager @Inject constructor(@param:ApplicationContext priva
         }
         val result = writeDataUriToFile(url, mime, filename)
 
-        createNotificationChannel()
+        showDownloadNotification(url.hashCode(), filename, mime, result)
+    }
+
+    internal fun showDownloadNotification(notificationId: Int, filename: String?, mime: String, result: Uri?): Boolean {
+        val notifications = NotificationManagerCompat.from(context)
+        if (!notifications.areNotificationsEnabled() || !prepareNotificationChannel(notifications)) return false
+
         val notification = NotificationCompat.Builder(context, CHANNEL_DOWNLOADS)
             .setContentTitle(filename ?: context.getString(commonR.string.downloads_unnamed_file))
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
@@ -61,7 +72,7 @@ class DataUriDownloadManager @Inject constructor(@param:ApplicationContext priva
             notification.setContentText(context.getString(commonR.string.downloads_complete))
 
             val sendIntent = Intent(Intent.ACTION_VIEW).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
                 setDataAndType(result, mime)
             }
             notification.setContentIntent(
@@ -76,8 +87,13 @@ class DataUriDownloadManager @Inject constructor(@param:ApplicationContext priva
             notification.setContentText(context.getString(commonR.string.downloads_failed))
         }
 
-        NotificationManagerCompat.from(context)
-            .notify(url.hashCode(), notification.build())
+        return try {
+            notifications.notify(notificationId, notification.build())
+            true
+        } catch (e: SecurityException) {
+            Timber.w("Unable to show download notification (${e.javaClass.simpleName})")
+            false
+        }
     }
 
     private suspend fun writeDataUriToFile(url: String, mimetype: String, filename: String?): Uri? =
@@ -104,41 +120,7 @@ class DataUriDownloadManager @Inject constructor(@param:ApplicationContext priva
                     generated
                 }
 
-                if (SdkVersion.isAtLeast(Build.VERSION_CODES.Q)) {
-                    val contentValues = ContentValues().apply {
-                        put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-                        put(MediaStore.Downloads.MIME_TYPE, mimetype)
-                        put(MediaStore.Downloads.IS_PENDING, true)
-                    }
-                    val dataFile = context.contentResolver.insert(
-                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                        contentValues,
-                    )
-                    dataFile?.let {
-                        context.contentResolver.openOutputStream(it)?.use { output ->
-                            output.write(decodedBytes)
-                        }?.also {
-                            contentValues.put(MediaStore.Downloads.IS_PENDING, false)
-                            context.contentResolver.update(dataFile, contentValues, null, null)
-                        }
-                    }
-                    return@withContext dataFile
-                } else {
-                    val downloads =
-                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                            ?: return@withContext null
-                    val dataFile = File("${downloads.absolutePath}/$fileName")
-                    if (!dataFile.exists()) {
-                        dataFile.parentFile?.mkdirs()
-                        dataFile.createNewFile()
-                    }
-
-                    FileOutputStream(dataFile).use { output ->
-                        output.write(decodedBytes)
-                    }
-
-                    return@withContext scanAndGetDownload(dataFile.absolutePath, mimetype)
-                }
+                writeDownload(fileName, mimetype) { output -> output.write(decodedBytes) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -146,6 +128,70 @@ class DataUriDownloadManager @Inject constructor(@param:ApplicationContext priva
                 return@withContext null
             }
         }
+
+    /** Writes a file on the IO dispatcher and makes it visible only after the writer succeeds. */
+    internal suspend fun writeDownload(filename: String, mimetype: String, write: (OutputStream) -> Unit): Uri =
+        withContext(Dispatchers.IO) {
+            val name = filename.substringAfterLast('/').substringAfterLast('\\')
+            require(name.isNotBlank() && name != "." && name != "..")
+            if (SdkVersion.isAtLeast(Build.VERSION_CODES.Q)) {
+                writeToMediaStore(name, mimetype, write)
+            } else {
+                writeToLegacyDownloads(name, mimetype, write)
+            }
+        }
+
+    // Automotive starts at API 29, but the phone app also compiles this helper for earlier versions.
+    @SuppressLint("ObsoleteSdkInt")
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private suspend fun writeToMediaStore(name: String, mime: String, write: (OutputStream) -> Unit): Uri =
+        with(context.contentResolver) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
+                put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(MediaStore.Downloads.IS_PENDING, true)
+            }
+            val uri = insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IOException("Unable to create download")
+            var published = false
+            try {
+                val output = openOutputStream(uri) ?: throw IOException("Unable to open download")
+                output.use(write)
+                coroutineContext.ensureActive()
+                val ready = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, false) }
+                if (update(uri, ready, null, null) != 1) throw IOException("Unable to publish download")
+                published = true
+                uri
+            } finally {
+                if (!published) delete(uri, null, null)
+            }
+        }
+
+    private suspend fun writeToLegacyDownloads(name: String, mime: String, write: (OutputStream) -> Unit): Uri {
+        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        downloads.mkdirs()
+        val partial = File.createTempFile(".download-", ".part", downloads)
+        try {
+            partial.outputStream().use(write)
+            coroutineContext.ensureActive()
+            val file = reserveDownloadFile(downloads, name)
+            if (!partial.renameTo(file)) {
+                file.delete()
+                throw IOException("Unable to publish download")
+            }
+            return scanAndGetDownload(file.absolutePath, mime) ?: throw IOException("Unable to index download")
+        } finally {
+            partial.delete()
+        }
+    }
+
+    private fun reserveDownloadFile(directory: File, name: String): File {
+        val file = File(directory, name)
+        if (file.createNewFile()) return file
+        val base = name.substringBeforeLast('.').takeIf { it.isNotEmpty() } ?: name
+        val extension = name.removePrefix(base)
+        return File.createTempFile("${base.padEnd(MIN_TEMP_PREFIX_LENGTH, '_')}-", extension, directory)
+    }
 
     private suspend fun scanAndGetDownload(path: String, mimetype: String) = suspendCoroutine<Uri?> { cont ->
         MediaScannerConnection.scanFile(
@@ -158,15 +204,19 @@ class DataUriDownloadManager @Inject constructor(@param:ApplicationContext priva
         }
     }
 
-    private fun createNotificationChannel() {
-        if (SdkVersion.isAtLeast(Build.VERSION_CODES.O)) {
-            val notificationManager = NotificationManagerCompat.from(context)
-            val channel = NotificationChannel(
-                CHANNEL_DOWNLOADS,
-                context.getString(commonR.string.downloads),
-                NotificationManager.IMPORTANCE_DEFAULT,
-            )
-            notificationManager.createNotificationChannel(channel)
-        }
+    private fun prepareNotificationChannel(notificationManager: NotificationManagerCompat): Boolean {
+        if (!SdkVersion.isAtLeast(Build.VERSION_CODES.O)) return true
+
+        val channel = NotificationChannel(
+            CHANNEL_DOWNLOADS,
+            context.getString(commonR.string.downloads),
+            NotificationManager.IMPORTANCE_DEFAULT,
+        )
+        notificationManager.createNotificationChannel(channel)
+        return notificationManager.getNotificationChannel(CHANNEL_DOWNLOADS)?.importance !=
+            NotificationManager.IMPORTANCE_NONE
+    }
+    private companion object {
+        const val MIN_TEMP_PREFIX_LENGTH = 3
     }
 }
