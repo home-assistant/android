@@ -12,6 +12,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import androidx.lifecycle.lifecycleScope
@@ -42,6 +45,8 @@ class AssistActivity : BaseActivity() {
     private val viewModel: AssistViewModel by viewModels()
 
     private var contextIsLocked = true
+
+    private var fromFrontend by mutableStateOf(false)
 
     companion object {
         fun newInstance(
@@ -84,7 +89,7 @@ class AssistActivity : BaseActivity() {
             viewModel.initializeFromIntent()
         }
 
-        val fromFrontend = intent.getBooleanExtra(EXTRA_FROM_FRONTEND, false)
+        fromFrontend = intent.getBooleanExtra(EXTRA_FROM_FRONTEND, false)
 
         setContent {
             if (viewModel.shouldFinish) {
@@ -161,9 +166,16 @@ class AssistActivity : BaseActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         this.intent = intent
+        fromFrontend = intent.getBooleanExtra(EXTRA_FROM_FRONTEND, false)
 
         val isLocked = getSystemService<KeyguardManager>()?.isKeyguardLocked ?: false
-        viewModel.onNewIntent(intent, contextIsLocked == isLocked, intent.launchTrigger())
+        viewModel.onNewIntent(
+            clearConversation = contextIsLocked != isLocked,
+            serverId = intent.serverId(),
+            pipelineId = intent.pipelineId(),
+            startListening = intent.startListening(),
+            launchTrigger = intent.launchTrigger(),
+        )
         updateShowWhenLocked(isLocked)
     }
 
