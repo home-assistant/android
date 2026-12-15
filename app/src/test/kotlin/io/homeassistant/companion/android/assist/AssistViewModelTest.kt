@@ -2,6 +2,9 @@ package io.homeassistant.companion.android.assist
 
 import android.app.Application
 import android.content.pm.PackageManager
+import app.cash.turbine.test
+import io.homeassistant.companion.android.assist.service.WakeWordCommand
+import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
 import io.homeassistant.companion.android.common.assist.AssistAudioStrategy
 import io.homeassistant.companion.android.common.assist.AssistChimeUseCase
 import io.homeassistant.companion.android.common.assist.AssistViewModelBase
@@ -73,6 +76,7 @@ class AssistViewModelTest {
     private val webSocketRepository: WebSocketRepository = mockk(relaxed = true)
     private val integrationRepository: IntegrationRepository = mockk(relaxed = true)
     private val chimeUseCase: AssistChimeUseCase = mockk(relaxed = true)
+    private val wakeWordListeningUseCase = WakeWordListeningUseCase()
 
     private lateinit var viewModel: AssistViewModel
 
@@ -140,6 +144,7 @@ class AssistViewModelTest {
             serverManager = serverManager,
             audioUrlPlayer = audioUrlPlayer,
             chimeUseCase = chimeUseCase,
+            wakeWordListeningUseCase = wakeWordListeningUseCase,
             application = application,
             initialAudioStrategy = audioStrategy,
             audioDispatcher = audioDispatcher,
@@ -170,6 +175,18 @@ class AssistViewModelTest {
     @AfterEach
     fun tearDown() {
         unmockkAll()
+    }
+
+    @Test
+    fun `Given Assist when it is destroyed then resume the background listener`() = runTest {
+        viewModel = createAndInitialize()
+        runCurrent()
+
+        wakeWordListeningUseCase.commands.test {
+            viewModel.onDestroy()
+
+            assertEquals(WakeWordCommand.Resume, awaitItem())
+        }
     }
 
     @Nested
@@ -797,6 +814,20 @@ class AssistViewModelTest {
             runCurrent()
 
             assertEquals(listOf(CHIME, CAPTURE), events)
+        }
+
+        @Test
+        fun `Given a text only pipeline when the wake word is detected then do not capture audio`() = runTest {
+            val pipeline = checkNotNull(webSocketRepository.getAssistPipeline(null))
+            coEvery { webSocketRepository.getAssistPipeline(anyNullable()) } returns pipeline.copy(sttEngine = null)
+            viewModel = createAndInitialize(hasPermission = true, audioStrategy = audioStrategy)
+            runCurrent()
+
+            wakeWordDetected.emit("Okay Nabu")
+            runCurrent()
+
+            assertTrue(events.isEmpty())
+            assertEquals(AssistViewModelBase.AssistInputMode.TEXT_ONLY, viewModel.inputMode)
         }
 
         @Test
