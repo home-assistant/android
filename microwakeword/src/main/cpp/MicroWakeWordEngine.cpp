@@ -106,7 +106,8 @@ bool MicroWakeWordEngine::loadModel() {
     if (interpreter == nullptr) {
         tensorArena_.clear();
         tensorArena_.shrink_to_fit();
-        LOGE(LOG_TAG, "Failed to allocate tensors (model needs more than %zu bytes)", TENSOR_ARENA_SIZES.back());
+        LOGE(LOG_TAG, "Failed to create the interpreter with any tensor arena size up to %zu bytes",
+             TENSOR_ARENA_SIZES.back());
         return false;
     }
 
