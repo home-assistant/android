@@ -64,6 +64,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import timber.log.Timber
 
 /** The `repeat` value Home Assistant uses for no repeat; the others come from [EntityExt]. */
@@ -486,13 +487,16 @@ class HaMediaSession @AssistedInject constructor(
         }
         ?: ArtworkCache()
 
+    /** Returns the absolute artwork URL, or null when there is none or it is not an HTTP(S) URL. */
     private suspend fun resolveArtworkUrl(state: EntityDisplayWithoutContext): String? {
         val entityPicturePath = state.mediaPlayback?.entityPicturePath
         return when {
             entityPicturePath == null -> null
             entityPicturePath.startsWith(HTTP_SCHEME_PREFIX) -> entityPicturePath
             else -> serverManager.baseUrlOrNull(config.serverId)
-                ?.let { baseUrl -> URL(baseUrl, entityPicturePath).toString() }
+                ?.toHttpUrlOrNull()
+                ?.resolve(entityPicturePath)
+                ?.toString()
         }
     }
 

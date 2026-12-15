@@ -27,7 +27,7 @@ appcompat = "1.8.0"
 biometric = "1.4.0"
 blurView = "version-4.0.0"
 car-versions = "1.7.0"
-classgraph = "6.0.2"
+classgraph = "6.0.3"
 cmake = "4.1.2"
 compose-bom = "2026.12.00"
 composeLintChecks = "1.6.1"
@@ -161,6 +161,7 @@ androidx-test-runner = { group = "androidx.test", name = "runner", version.ref =
 apache-commons-text = { module = "org.apache.commons:commons-text", version.ref = "apacheCommonsText" }
 appcompat = { module = "androidx.appcompat:appcompat", version.ref = "appcompat" }
 biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
+biometric-compose = { module = "androidx.biometric:biometric-compose", version.ref = "biometric" }
 blurView = { module = "com.github.Dimezis:BlurView", version.ref = "blurView" }
 car-core = { module = "androidx.car.app:app", version.ref = "car-versions" }
 car-automotive = { module = "androidx.car.app:app-automotive", version.ref = "car-versions" }

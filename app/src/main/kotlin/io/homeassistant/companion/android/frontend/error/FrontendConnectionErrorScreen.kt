@@ -16,15 +16,21 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -37,6 +43,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.timoptr.mdiicons.Mdi
 import io.github.timoptr.mdiicons.generated.ForumOutline
 import io.github.timoptr.mdiicons.generated.NewspaperVariantOutline
@@ -57,6 +66,8 @@ import io.homeassistant.companion.android.common.data.connectivity.ConnectivityC
 import io.homeassistant.companion.android.onboarding.connection.ConnectivityChecksSection
 import io.homeassistant.companion.android.util.compose.HAPreviews
 import io.homeassistant.companion.android.util.compose.webview.BLANK_URL
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val MaxContentWidth = MaxButtonWidth
@@ -168,7 +179,7 @@ fun FrontendConnectionErrorScreen(
 ) {
     Scaffold(
         modifier = modifier,
-        contentWindowInsets = WindowInsets.safeDrawing,
+        contentWindowInsets = WindowInsets(),
     ) { contentPadding ->
         FrontendErrorContent(
             onOpenExternalLink = onOpenExternalLink,
@@ -206,7 +217,9 @@ private fun FrontendErrorContent(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = HADimens.SPACE4),
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(horizontal = HADimens.SPACE4)
+            .padding(bottom = HADimens.SPACE6),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(HADimens.SPACE6),
     ) {
@@ -229,10 +242,10 @@ private fun FrontendErrorContent(
             onRetryConnectivityCheck = onRetryConnectivityCheck,
         )
 
-        GetMoreHelp(onOpenExternalLink = onOpenExternalLink)
+        actions()
 
         Spacer(modifier = Modifier.weight(1f))
-        actions()
+        GetMoreHelp(onOpenExternalLink = onOpenExternalLink)
     }
 }
 
@@ -375,20 +388,20 @@ private fun ColumnScope.GetMoreHelp(onOpenExternalLink: suspend (Uri) -> Unit) {
             },
         )
         HAIconButton(
-            icon = ImageVector.vectorResource(R.drawable.github),
-            contentDescription = stringResource(commonR.string.connection_error_github_content_description),
-            onClick = {
-                coroutineScope.launch {
-                    onOpenExternalLink(URL_GITHUB_ISSUES.toUri())
-                }
-            },
-        )
-        HAIconButton(
             icon = ImageVector.vectorResource(R.drawable.discord),
             contentDescription = stringResource(commonR.string.connection_error_discord_content_description),
             onClick = {
                 coroutineScope.launch {
                     onOpenExternalLink(URL_DISCORD.toUri())
+                }
+            },
+        )
+        HAIconButton(
+            icon = ImageVector.vectorResource(R.drawable.github),
+            contentDescription = stringResource(commonR.string.connection_error_github_content_description),
+            onClick = {
+                coroutineScope.launch {
+                    onOpenExternalLink(URL_GITHUB_ISSUES.toUri())
                 }
             },
         )
@@ -410,7 +423,7 @@ internal fun ErrorActions(
         verticalArrangement = Arrangement.spacedBy(HADimens.SPACE4),
     ) {
         actions.forEach { action ->
-            val label = stringResource(action.labelRes)
+            val label = actionLabel(action, onTrigger = { onAction(action.intent) })
             val buttonModifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = MaxContentWidth)
@@ -419,16 +432,44 @@ internal fun ErrorActions(
                     text = label,
                     onClick = { onAction(action.intent) },
                     modifier = buttonModifier,
+                    enabled = action.enabled,
                 )
 
                 ErrorAction.Style.Secondary -> HAPlainButton(
                     text = label,
                     onClick = { onAction(action.intent) },
                     modifier = buttonModifier,
+                    enabled = action.enabled,
                 )
             }
         }
     }
+}
+
+/**
+ * Resolves the label of [action]. When the action triggers on its own, counts down while the
+ * screen is resumed, shows the remaining seconds in the label and calls [onTrigger] at zero.
+ */
+@Composable
+private fun actionLabel(action: ErrorAction, onTrigger: () -> Unit): String {
+    val label = stringResource(action.labelRes)
+    val autoTriggerAfter = action.autoTriggerAfter ?: return label
+
+    val totalSeconds = autoTriggerAfter.inWholeSeconds.toInt()
+    var remainingSeconds by remember(action) { mutableIntStateOf(totalSeconds) }
+    val currentOnTrigger by rememberUpdatedState(onTrigger)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(action, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            remainingSeconds = totalSeconds
+            while (remainingSeconds > 0) {
+                delay(1.seconds)
+                remainingSeconds--
+            }
+            currentOnTrigger()
+        }
+    }
+    return stringResource(commonR.string.error_action_auto_trigger, label, remainingSeconds)
 }
 
 @HAPreviews

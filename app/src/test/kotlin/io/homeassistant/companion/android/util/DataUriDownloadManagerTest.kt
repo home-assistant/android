@@ -6,6 +6,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.ContentResolver
 import android.content.ContentUris
+import android.content.Intent
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -22,12 +23,12 @@ import io.mockk.unmockkStatic
 import java.io.File
 import kotlinx.coroutines.test.runTest
 import org.junit.After
-import org.junit.Assert.assertArrayEquals
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.assertNotNull
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -104,8 +105,8 @@ class DataUriDownloadManagerTest {
         manager.saveDataUri(url = url, mimetype = "text/plain", filename = "hello.txt")
 
         val writtenBytes = readWrittenContentQ()
-        assertNotNull("Expected content to be written via ContentResolver", writtenBytes)
-        assertEquals(originalContent, String(writtenBytes!!))
+        assertNotNull(writtenBytes, "Expected content to be written via ContentResolver")
+        assertEquals(originalContent, String(writtenBytes))
     }
 
     @Test
@@ -115,8 +116,8 @@ class DataUriDownloadManagerTest {
         manager.saveDataUri(url = url, mimetype = "text/plain", filename = "plain.txt")
 
         val writtenBytes = readWrittenContentQ()
-        assertNotNull("Expected content to be written via ContentResolver", writtenBytes)
-        assertEquals("Hello World", String(writtenBytes!!))
+        assertNotNull(writtenBytes, "Expected content to be written via ContentResolver")
+        assertEquals("Hello World", String(writtenBytes))
     }
 
     @Config(sdk = [Build.VERSION_CODES.P])
@@ -142,7 +143,7 @@ class DataUriDownloadManagerTest {
 
             val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
             val file = File(downloads, filename)
-            assertTrue("Expected file to exist at ${file.absolutePath}", file.exists())
+            assertTrue(file.exists(), "Expected file to exist at ${file.absolutePath}")
             assertArrayEquals(binaryContent, file.readBytes())
         } finally {
             unmockkStatic(MediaScannerConnection::class)
@@ -162,7 +163,7 @@ class DataUriDownloadManagerTest {
         manager.saveDataUri(url = url, mimetype = "text/plain", filename = filename)
 
         val notification = getLatestNotification(url)
-        assertNotNull("Expected a notification to be posted", notification)
+        assertNotNull(notification, "Expected a notification to be posted")
         val title = shadowOf(notification).contentTitle.toString()
         assertEquals(filename, title)
     }
@@ -175,7 +176,7 @@ class DataUriDownloadManagerTest {
         manager.saveDataUri(url = url, mimetype = "text/plain", filename = null)
 
         val notification = getLatestNotification(url)
-        assertNotNull("Expected a notification to be posted", notification)
+        assertNotNull(notification, "Expected a notification to be posted")
         val title = shadowOf(notification).contentTitle.toString()
         assertEquals(app.getString(commonR.string.downloads_unnamed_file), title)
     }
@@ -188,7 +189,7 @@ class DataUriDownloadManagerTest {
         manager.saveDataUri(url = url, mimetype = "text/plain", filename = "")
 
         val notification = getLatestNotification(url)
-        assertNotNull("Expected a notification to be posted", notification)
+        assertNotNull(notification, "Expected a notification to be posted")
         // Blank filename is non-null, so it is used as-is for the notification title
         val title = shadowOf(notification).contentTitle.toString()
         assertEquals("", title)
@@ -206,7 +207,7 @@ class DataUriDownloadManagerTest {
         manager.saveDataUri(url = url, mimetype = "text/plain", filename = "success.txt")
 
         val notification = getLatestNotification(url)
-        assertNotNull("Expected a notification to be posted", notification)
+        assertNotNull(notification, "Expected a notification to be posted")
         val contentText = shadowOf(notification).contentText.toString()
         assertEquals(
             app.getString(commonR.string.downloads_complete),
@@ -222,8 +223,31 @@ class DataUriDownloadManagerTest {
         manager.saveDataUri(url = url, mimetype = "text/plain", filename = "viewable.txt")
 
         val notification = getLatestNotification(url)
-        assertNotNull("Expected a notification to be posted", notification)
-        assertNotNull("Expected notification to have a content intent", notification!!.contentIntent)
+        assertNotNull(notification, "Expected a notification to be posted")
+        assertNotNull(notification.contentIntent, "Expected notification to have a content intent")
+    }
+
+    @Test
+    fun `Given successful save when notification is posted then content intent grants read access to the file`() = runTest {
+        val data = Base64.encodeToString("readable".toByteArray(), Base64.DEFAULT)
+        val url = "data:text/plain;base64,$data"
+
+        manager.saveDataUri(url = url, mimetype = "text/plain", filename = "readable.txt")
+
+        val notification = getLatestNotification(url)
+        assertNotNull(notification, "Expected a notification to be posted")
+        val intent = shadowOf(notification.contentIntent).savedIntent
+        assertEquals(Intent.ACTION_VIEW, intent.action)
+        assertEquals("text/plain", intent.type)
+        assertEquals(ContentResolver.SCHEME_CONTENT, intent.data?.scheme)
+        assertTrue(
+            (intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0,
+            "Expected FLAG_GRANT_READ_URI_PERMISSION so the viewer can open the file",
+        )
+        assertTrue(
+            (intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0,
+            "Expected FLAG_ACTIVITY_NEW_TASK since the intent starts from a notification",
+        )
     }
 
     // endregion
@@ -254,7 +278,7 @@ class DataUriDownloadManagerTest {
 
             val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
             val file = File(downloads, filename)
-            assertTrue("Expected file to exist at ${file.absolutePath}", file.exists())
+            assertTrue(file.exists(), "Expected file to exist at ${file.absolutePath}")
             assertEquals(content, file.readText())
         } finally {
             unmockkStatic(MediaScannerConnection::class)
@@ -275,7 +299,7 @@ class DataUriDownloadManagerTest {
         manager.saveDataUri(url = url, mimetype = "application/octet-stream", filename = "bad.bin")
 
         val notification = getLatestNotification(url)
-        assertNotNull("Expected a notification to be posted", notification)
+        assertNotNull(notification, "Expected a notification to be posted")
         val contentText = shadowOf(notification).contentText.toString()
         assertEquals(app.getString(commonR.string.downloads_failed), contentText)
     }
@@ -292,7 +316,7 @@ class DataUriDownloadManagerTest {
         manager.saveDataUri(url = url, mimetype = "text/plain", filename = "channel.txt")
 
         val channel = notificationManager.getNotificationChannel(CHANNEL_DOWNLOADS)
-        assertNotNull("Expected downloads notification channel to be created", channel)
+        assertNotNull(channel, "Expected downloads notification channel to be created")
         assertEquals(app.getString(commonR.string.downloads), channel.name.toString())
     }
 
@@ -313,8 +337,8 @@ class DataUriDownloadManagerTest {
      */
     private fun getContentIntentMimeType(url: String): String? {
         val notification = getLatestNotification(url)
-        assertNotNull("Expected a notification to be posted", notification)
-        val intent = shadowOf(notification!!.contentIntent).savedIntent
+        assertNotNull(notification, "Expected a notification to be posted")
+        val intent = shadowOf(notification.contentIntent).savedIntent
         return intent.type
     }
 

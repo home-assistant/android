@@ -1,6 +1,10 @@
 package io.homeassistant.companion.android.settings
 
+import android.app.Activity
+import android.app.KeyguardManager
 import android.content.Context
+import android.content.Intent
+import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
@@ -21,6 +25,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -51,6 +56,7 @@ import kotlinx.coroutines.awaitCancellation
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -400,6 +406,21 @@ class SettingsActivityTest {
     }
 
     @Test
+    fun `Given app lock was just enabled when checking the session then settings are already covered`() {
+        appLockEnabled = false
+        val settings = launch()
+        assertTrue(touchReachesSettings(settings.get()))
+
+        settings.windowFocusChanged(false)
+        appLockEnabled = true
+        lockCheckNeverEnds()
+        settings.windowFocusChanged(true)
+
+        assertFalse(touchReachesSettings(settings.get()))
+        assertFalse(accessibilityReachesSettings(settings.get()))
+    }
+
+    @Test
     fun `Given settings in reach when a check after a focus change finds the app locked then they are covered`() {
         appLocked = false
         val settings = launch()
@@ -423,8 +444,7 @@ class SettingsActivityTest {
         val composeView = ComposeView(settings.get()).apply {
             setContent {
                 BasicTextField(
-                    value = "",
-                    onValueChange = {},
+                    state = rememberTextFieldState(),
                     modifier = Modifier.size(48.dp).focusRequester(field).onFocusChanged { focused = it.isFocused },
                 )
             }
@@ -501,12 +521,44 @@ class SettingsActivityTest {
     }
 
     @Test
-    fun `Given authentication succeeds during the return when settings resume then the session opens`() {
+    fun `Given a prompt error without leaving settings then they stay covered without prompting again`() {
+        val settings = launch()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        ShadowBiometricPrompt.authenticateCurrentSessionWithError(BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE, "Unavailable")
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull(ShadowBiometricPrompt.getCurrentPrompt())
+        assertFalse(touchReachesSettings(settings.get()))
+        coVerify(exactly = 0) { appLockStateManager.setAppActive(any(), true) }
+    }
+
+    @Test
+    fun `Given a stopped biometric prompt when locked settings return then the user can authenticate again`() {
+        val settings = launch()
+        shadowOf(Looper.getMainLooper()).idle()
+        settings.pause().stop().restart().resume().windowFocusChanged(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(touchReachesSettings(settings.get()))
+
+        ShadowBiometricPrompt.authenticateCurrentSessionSuccessfully()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(touchReachesSettings(settings.get()))
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.P])
+    fun `Given device credentials confirmed during the return when settings resume then the session opens`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        shadowOf(context.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
         coEvery { appLockStateManager.setAppActive(any(), true) } answers { appLocked = false }
         val settings = launch()
         shadowOf(Looper.getMainLooper()).idle()
+        val activity = shadowOf(settings.get())
+        val credential = activity.nextStartedActivityForResult.intent
         settings.pause().stop().restart()
-        ShadowBiometricPrompt.authenticateCurrentSessionSuccessfully()
+        activity.receiveResult(credential, Activity.RESULT_OK, Intent())
         shadowOf(Looper.getMainLooper()).idle()
         coVerify(exactly = 0) { appLockStateManager.setAppActive(any(), true) }
 

@@ -27,7 +27,6 @@
     <ID>CyclomaticComplexMethod:ButtonWidget.kt:ButtonWidget$private suspend fun getWidgetRemoteViews: RemoteViews</ID>
     <ID>CyclomaticComplexMethod:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity$public override fun onCreate</ID>
     <ID>CyclomaticComplexMethod:CameraWidget.kt:CameraWidget$private suspend fun getWidgetRemoteViews: RemoteViews</ID>
-    <ID>CyclomaticComplexMethod:CameraWidgetConfigureActivity.kt:CameraWidgetConfigureActivity$public override fun onCreate</ID>
     <ID>CyclomaticComplexMethod:CarSensorManager.kt:CarSensorManager$@androidx.annotation.OptIn(androidx.car.app.annotations.ExperimentalCarApi::class) private fun setListener</ID>
     <ID>CyclomaticComplexMethod:DeveloperSettingsPresenterImpl.kt:DeveloperSettingsPresenterImpl$override fun runThreadDebug</ID>
     <ID>CyclomaticComplexMethod:EntityGridVehicleScreen.kt:EntityGridVehicleScreen$private fun createEntityGrid: ItemList.Builder</ID>
@@ -64,7 +63,6 @@
     <ID>DoubleMutabilityForCollection:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity$private var actions = mutableMapOf&lt;Int, HashMap&lt;String, Action&gt;&gt;()</ID>
     <ID>DoubleMutabilityForCollection:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity$private var dynamicFields = ArrayList&lt;ActionFieldBinder&gt;()</ID>
     <ID>DoubleMutabilityForCollection:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity$private var entities = mutableMapOf&lt;Int, HashMap&lt;String, Entity&gt;&gt;()</ID>
-    <ID>DoubleMutabilityForCollection:CameraWidgetConfigureActivity.kt:CameraWidgetConfigureActivity$private var entities = mutableMapOf&lt;Int, List&lt;Entity&gt;&gt;()</ID>
     <ID>DoubleMutabilityForCollection:LocationSensorManager.kt:LocationSensorManager.Companion$private var geofenceRegistered = mutableSetOf&lt;Int&gt;()</ID>
     <ID>DoubleMutabilityForCollection:LocationSensorManager.kt:LocationSensorManager.Companion$private var lastEnteredGeoZones: MutableList&lt;String&gt; = ArrayList()</ID>
     <ID>DoubleMutabilityForCollection:LocationSensorManager.kt:LocationSensorManager.Companion$private var lastExitedGeoZones: MutableList&lt;String&gt; = ArrayList()</ID>
@@ -81,8 +79,6 @@
     <ID>EmptyFunctionBlock:FrontendJsBridge.kt:FrontendJsBridge.Companion.&lt;no name provided&gt;${}</ID>
     <ID>EmptyFunctionBlock:LogFragment.kt:LogFragment.&lt;no name provided&gt;${}</ID>
     <ID>FunctionOnlyReturningConstant:ApplicationModule.kt:ApplicationModule$@Provides @Singleton @PushWebsocketSupport fun providesPushWebsocketSupport: Boolean</ID>
-    <ID>ImplicitDefaultLocale:HighAccuracyLocationService.kt:HighAccuracyLocationService.Companion$String.format("%8.5f", latitude)</ID>
-    <ID>ImplicitDefaultLocale:HighAccuracyLocationService.kt:HighAccuracyLocationService.Companion$String.format("%8.5f", longitude)</ID>
     <ID>ImplicitDefaultLocale:SettingsWearHomeView.kt:SettingsWearMainView.TEMPLATE_TILE.format(tileId)</ID>
     <ID>InjectDispatcher:ActivitySensorManager.kt:ActivitySensorManager$IO</ID>
     <ID>InjectDispatcher:AndroidAutoFavoritesView.kt:IO</ID>
@@ -139,7 +135,6 @@
     <ID>LongMethod:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity$public override fun onCreate</ID>
     <ID>LongMethod:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity.&lt;no name provided&gt;$@SuppressLint("NotifyDataSetChanged") override fun afterTextChanged</ID>
     <ID>LongMethod:CameraWidget.kt:CameraWidget$private suspend fun getWidgetRemoteViews: RemoteViews</ID>
-    <ID>LongMethod:CameraWidgetConfigureActivity.kt:CameraWidgetConfigureActivity$public override fun onCreate</ID>
     <ID>LongMethod:ConnectivityChecksSection.kt:@Composable private fun CheckResultRow</ID>
     <ID>LongMethod:DeveloperSettingsFragment.kt:DeveloperSettingsFragment$override fun onCreatePreferences</ID>
     <ID>LongMethod:EntityGridVehicleScreen.kt:EntityGridVehicleScreen$private fun createEntityGrid: ItemList.Builder</ID>
@@ -270,7 +265,6 @@
     <ID>MagicNumber:LocationSensorManager.kt:LocationSensorManager$5000</ID>
     <ID>MagicNumber:LocationSensorManager.kt:LocationSensorManager$6</ID>
     <ID>MagicNumber:LocationSensorManager.kt:LocationSensorManager$900000</ID>
-    <ID>MagicNumber:LoginScreen.kt:LoginScreen$1000</ID>
     <ID>MagicNumber:MainVehicleScreen.kt:MainVehicleScreen$1000</ID>
     <ID>MagicNumber:ManageControlsView.kt:0.5f</ID>
     <ID>MagicNumber:ManageShortcutsView.kt:5</ID>
@@ -345,7 +339,6 @@
     <ID>MatchingDeclarationName:WelcomeInvitationNavigation.kt:WelcomeInvitationRoute</ID>
     <ID>MatchingDeclarationName:WelcomeNavigation.kt:WelcomeRoute</ID>
     <ID>MayBeConstant:PreviewData.kt:val wearDeviceName = "Device Name"</ID>
-    <ID>MayBeConstant:WIPFeature.kt:WIPFeature$/** * Enables the new shortcuts v2 implementation. * * When true, the settings entry navigates to [io.homeassistant.companion.android.settings.shortcuts.ManageShortcutsSettingsFragment]. * When false, the settings entry navigates to [io.homeassistant.companion.android.settings.shortcuts.legacy.ManageShortcutsSettingsFragment]. * * This flag is currently not enabled by default as the feature is on hold (no active contributor). */ val USE_SHORTCUTS_V2: Boolean = false</ID>
     <ID>NestedBlockDepth:ButtonWidget.kt:ButtonWidget$private suspend fun callConfiguredAction</ID>
     <ID>NestedBlockDepth:CameraWidget.kt:CameraWidget$private suspend fun getWidgetRemoteViews: RemoteViews</ID>
     <ID>NestedBlockDepth:CarSensorManager.kt:CarSensorManager$override suspend fun requestSensorUpdate</ID>
@@ -413,7 +406,6 @@
     <ID>StringShouldBeRawString:SettingsWearViewModel.kt:SettingsWearViewModel$"[\"input_boolean\", \"light\", \"lock\", \"switch\", \"script\", \"scene\"]"</ID>
     <ID>SuspendFunWithFlowReturnType:SettingsPresenter.kt:SettingsPresenter$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:SettingsPresenterImpl.kt:SettingsPresenterImpl$suspend</ID>
-    <ID>SuspendFunWithFlowReturnType:WakeWordAssistAudioStrategy.kt:WakeWordAssistAudioStrategy$suspend</ID>
     <ID>SwallowedException:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity$e: Exception</ID>
     <ID>SwallowedException:DeveloperSettingsPresenterImpl.kt:DeveloperSettingsPresenterImpl$e: Exception</ID>
     <ID>SwallowedException:HighAccuracyLocationService.kt:HighAccuracyLocationService.Companion$e: java.lang.Exception</ID>
@@ -532,7 +524,6 @@
     <ID>UseOrEmpty:AssistViewModel.kt:AssistViewModel$serverPipelines?.pipelines ?: emptyList()</ID>
     <ID>UseOrEmpty:ButtonWidget.kt:ButtonWidget$widget?.label ?: ""</ID>
     <ID>UseOrEmpty:CameraWidget.kt:CameraWidget$urlState.url?.toString()?.removeSuffix("/") ?: ""</ID>
-    <ID>UseOrEmpty:CameraWidgetConfigureActivity.kt:CameraWidgetConfigureActivity$it?.entityId ?: ""</ID>
     <ID>UseOrEmpty:CarSensorManager.kt:CarSensorManager$carSensorsList.firstOrNull { it.sensor.id == sensorId }?.let { if (isAutomotive) { it.automotivePermissions.toTypedArray() } else { it.autoPermissions.toTypedArray() } } ?: emptyArray()</ID>
     <ID>UseOrEmpty:ClimateControl.kt:ClimateControl$controls?.temperatureUnit ?: ""</ID>
     <ID>UseOrEmpty:ClimateControl.kt:ClimateControl$temperatureControlModes.entries.find { it.value == action.newMode }?.key ?: ""</ID>
@@ -558,7 +549,6 @@
     <ID>UseOrEmpty:ServerSettingsPresenterImpl.kt:ServerSettingsPresenterImpl$serverManager.connectionStateProvider(it.id).getExternalUrl()?.toString() ?: ""</ID>
     <ID>UseOrEmpty:ServerSettingsPresenterImpl.kt:ServerSettingsPresenterImpl$serverManager.getServer(serverId)?.connection?.internalUrl ?: ""</ID>
     <ID>UseOrEmpty:ServerSettingsPresenterImpl.kt:ServerSettingsPresenterImpl$serverManager.getServer(serverId)?.friendlyName ?: ""</ID>
-    <ID>UseOrEmpty:SetHomeNetworkViewModel.kt:SetHomeNetworkViewModel$currentWifiNetwork.takeIf { it.isNotEmpty() } ?.let { listOf(currentWifiNetwork) } ?: emptyList()</ID>
     <ID>UseOrEmpty:SettingsWearActivity.kt:SettingsWearActivity$it.getQueryParameter("url") ?: ""</ID>
     <ID>UseOrEmpty:SettingsWearHomeView.kt:renderedTemplate ?: ""</ID>
     <ID>UseOrEmpty:TodoWidgetState.kt:TodoItemState.Companion$todoItem.summary ?: ""</ID>
@@ -568,7 +558,6 @@
     <ID>VarCouldBeVal:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity$private var dynamicFields = ArrayList&lt;ActionFieldBinder&gt;()</ID>
     <ID>VarCouldBeVal:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity$private var entities = mutableMapOf&lt;Int, HashMap&lt;String, Entity&gt;&gt;()</ID>
     <ID>VarCouldBeVal:CameraWidget.kt:CameraWidget.Companion$private var widgetScope: CoroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob())</ID>
-    <ID>VarCouldBeVal:CameraWidgetConfigureActivity.kt:CameraWidgetConfigureActivity$private var entities = mutableMapOf&lt;Int, List&lt;Entity&gt;&gt;()</ID>
     <ID>VarCouldBeVal:LocationSensorManager.kt:LocationSensorManager.Companion$private var geofenceRegistered = mutableSetOf&lt;Int&gt;()</ID>
     <ID>VarCouldBeVal:LocationSensorManager.kt:LocationSensorManager.Companion$private var lastEnteredGeoZones: MutableList&lt;String&gt; = ArrayList()</ID>
     <ID>VarCouldBeVal:LocationSensorManager.kt:LocationSensorManager.Companion$private var lastExitedGeoZones: MutableList&lt;String&gt; = ArrayList()</ID>

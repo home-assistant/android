@@ -246,7 +246,7 @@ class MainViewModel @Inject constructor(
 
                 // Finished initial load, update state
                 val webSocketState = homePresenter.getWebSocketState()
-                if (webSocketState == WebSocketState.ClosedAuth) {
+                if (webSocketState == WebSocketState.Unauthorized) {
                     homePresenter.onInvalidAuthorization()
                     return@launch
                 }

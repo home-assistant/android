@@ -10,6 +10,7 @@ import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.homeassistant.companion.android.BuildConfig
 import io.homeassistant.companion.android.applock.AppLockStateManager
+import io.homeassistant.companion.android.applock.AppLockUiState
 import io.homeassistant.companion.android.automotive.navigation.AutomotiveRoute
 import io.homeassistant.companion.android.common.data.authentication.SessionState
 import io.homeassistant.companion.android.common.data.network.NetworkState
@@ -24,6 +25,8 @@ import io.homeassistant.companion.android.frontend.navigation.FrontendRoute
 import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.onboarding.OnboardingRoute
 import io.homeassistant.companion.android.onboarding.WearOnboardingRoute
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -132,8 +135,11 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     ) { preference, requested -> preference || requested }
         .stateIn(viewModelScope, SharingStarted.Eagerly, initialValue = false)
 
-    private val _isAppLocked = MutableStateFlow(false)
-    val isAppLocked: StateFlow<Boolean> = _isAppLocked.asStateFlow()
+    /** The running lock check, replaced by each refresh so the late result of an older one is never applied. */
+    private var lockCheck: Job? = null
+
+    private val _appLockState = MutableStateFlow<AppLockUiState>(AppLockUiState.Unknown)
+    val appLockState: StateFlow<AppLockUiState> = _appLockState.asStateFlow()
 
     /**
      * Emits whether app lock is turned on for the active server, so the app content must stay out of
@@ -167,11 +173,18 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     fun shouldShowSplashScreen(): Boolean = _uiState.value is LaunchUiState.Loading
 
     /**
-     * Refresh the [isAppLocked] state.
+     * Refresh the [appLockState], called when the app becomes visible.
      */
     fun refreshAppLockState() {
-        viewModelScope.launch {
-            _isAppLocked.value = appLockStateManager.isAppLocked()
+        // Locked stays known until the user authenticates, leaving it would prompt again.
+        if (isAppLockEnabled.value && _appLockState.value is AppLockUiState.Unlocked) {
+            _appLockState.value = AppLockUiState.Unknown
+        }
+        lockCheck?.cancel()
+        lockCheck = viewModelScope.launch {
+            val locked = appLockStateManager.isAppLocked()
+            ensureActive()
+            _appLockState.value = if (locked) AppLockUiState.Locked else AppLockUiState.Unlocked
         }
     }
 
@@ -191,7 +204,7 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     fun onAuthenticated() {
         viewModelScope.launch {
             appLockStateManager.setAppActive(active = true)
-            _isAppLocked.value = false
+            _appLockState.value = AppLockUiState.Unlocked
         }
     }
 

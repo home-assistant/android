@@ -1,7 +1,10 @@
 package io.homeassistant.companion.android.settings
 
 import androidx.lifecycle.viewModelScope
+import app.cash.turbine.test
 import io.homeassistant.companion.android.applock.AppLockStateManager
+import io.homeassistant.companion.android.applock.AppLockUiState
+import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
 import io.mockk.coEvery
 import io.mockk.coJustRun
@@ -27,6 +30,52 @@ class SettingsViewModelTest {
 
     private val appLockStateManager: AppLockStateManager = mockk()
     private lateinit var viewModel: SettingsViewModel
+
+    @Test
+    fun `Given app lock off when opening a locked server then settings are covered before its check`() = runTest {
+        coEvery { appLockStateManager.isAppLockEnabled(ServerManager.SERVER_ID_ACTIVE) } returns false
+        coEvery { appLockStateManager.isAppLockEnabled(1) } returns true
+        coEvery { appLockStateManager.isAppLocked(1) } returns true
+        coJustRun { appLockStateManager.setAppActive(any(), any()) }
+        viewModel = SettingsViewModel(appLockStateManager)
+
+        viewModel.appLockState.test {
+            assertEquals(AppLockUiState.Unknown, awaitItem())
+            viewModel.refreshAppLockState { true }
+            assertEquals(AppLockUiState.Unlocked, awaitItem())
+            assertFalse(viewModel.isAppLockEnabled.value)
+
+            assertTrue(viewModel.updateVisibleServer(1))
+            assertEquals(AppLockUiState.Unknown, awaitItem())
+            assertTrue(viewModel.isAppLockEnabled.value)
+            viewModel.refreshAppLockState { true }
+            assertEquals(AppLockUiState.Locked, awaitItem())
+
+            viewModel.onAuthenticated()
+            assertEquals(AppLockUiState.Unlocked, awaitItem())
+            viewModel.onAppPaused()
+            assertEquals(AppLockUiState.Unknown, awaitItem())
+        }
+        advanceUntilIdle()
+        coVerify { appLockStateManager.setAppActive(1, true) }
+        coVerify { appLockStateManager.setAppActive(1, false) }
+    }
+
+    @Test
+    fun `Given an unlocked server on screen when the active server is locked then settings stay covered`() = runTest {
+        coEvery { appLockStateManager.isAppLockEnabled(1) } returns false
+        coEvery { appLockStateManager.isAppLockEnabled(ServerManager.SERVER_ID_ACTIVE) } returns true
+        coEvery { appLockStateManager.isAppLocked(1) } returns false
+        coEvery { appLockStateManager.isAppLocked(ServerManager.SERVER_ID_ACTIVE) } returns true
+        viewModel = SettingsViewModel(appLockStateManager)
+        viewModel.updateVisibleServer(1)
+
+        viewModel.refreshAppLockState { true }
+
+        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+        assertTrue(viewModel.isAppLockEnabled.value)
+        coVerify(exactly = 0) { appLockStateManager.setAppActive(any(), true) }
+    }
 
     @Test
     fun `Given a delayed foreground write when settings pause then the next check observes the pause`() = runTest {
