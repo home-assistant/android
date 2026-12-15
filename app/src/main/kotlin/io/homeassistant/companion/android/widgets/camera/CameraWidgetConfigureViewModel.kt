@@ -35,15 +35,6 @@ internal class CameraWidgetConfigureViewModel @AssistedInject constructor(
     ),
     entityFilter = EntityFilter(domains = setOf(CAMERA_DOMAIN, IMAGE_DOMAIN)),
 ) {
-
-    fun onEntitySelected(entityId: String?) {
-        updateState { it.copy(selectedEntityId = entityId) }
-    }
-
-    fun onTapActionSelected(action: WidgetTapAction) {
-        updateState { it.copy(selectedTapAction = action) }
-    }
-
     override val widgetProviderClass: Class<*> = CameraWidget::class.java
 
     override fun withEntityDisplayState(
@@ -76,6 +67,14 @@ internal class CameraWidgetConfigureViewModel @AssistedInject constructor(
                 tapAction = current.selectedTapAction,
             )
         }
+    }
+
+    fun onEntitySelected(entityId: String?) {
+        updateState { it.copy(selectedEntityId = entityId) }
+    }
+
+    fun onTapActionSelected(action: WidgetTapAction) {
+        updateState { it.copy(selectedTapAction = action) }
     }
 
     @AssistedFactory

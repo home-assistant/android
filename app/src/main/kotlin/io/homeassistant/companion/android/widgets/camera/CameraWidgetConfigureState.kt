@@ -30,6 +30,7 @@ internal data class CameraWidgetConfigureState(
 
     override fun withSelectedServerId(serverId: Int) = copy(selectedServerId = serverId)
 
+    // Not used in this widget but still required by the interface
     override fun withBackgroundType(backgroundType: WidgetBackgroundType) = this
 
     /** Resets the state that only makes sense for the previously selected server. */
