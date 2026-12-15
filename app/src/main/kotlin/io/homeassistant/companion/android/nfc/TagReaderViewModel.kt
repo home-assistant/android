@@ -2,6 +2,7 @@ package io.homeassistant.companion.android.nfc
 
 import android.net.Uri
 import androidx.annotation.VisibleForTesting
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -30,27 +31,46 @@ import timber.log.Timber
 @VisibleForTesting
 internal val MIN_SCANNING_DURATION = 1.5.seconds
 
+/** Saved state key preventing the launching intent from being handled again after recreation. */
+@VisibleForTesting
+internal const val KEY_INTENT_HANDLED = "tag_reader_intent_handled"
+
 /**
  * Drives the NFC / QR tag reader flow.
  *
  * Reads the tag id from the incoming URL, decides whether it can be auto-scanned
  * based on whether it is already present in the allowed tags preference, or requires
  * manual user approval when it is not yet allowed, and exposes the result as [uiState].
+ * Handles the launching intent at most once across activity recreation and process death
+ * so a recreated activity does not send the tag again.
  */
 @HiltViewModel
 class TagReaderViewModel @Inject constructor(
     private val serverManager: ServerManager,
     private val prefsRepository: PrefsRepository,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow<TagReaderUiState>(TagReaderUiState.Initial)
+    private val isIntentHandled: Boolean
+        get() = savedStateHandle.get<Boolean>(KEY_INTENT_HANDLED) == true
+
+    private val _uiState = MutableStateFlow<TagReaderUiState>(
+        if (isIntentHandled) TagReaderUiState.Done else TagReaderUiState.Initial,
+    )
     val uiState: StateFlow<TagReaderUiState> = _uiState.asStateFlow()
 
     /**
      * Called by the activity once the launching intent has been parsed. Drives
-     * a single tag-handling cycle and updates [uiState] accordingly.
+     * a single tag-handling cycle and updates [uiState] accordingly. Handles the intent
+     * at most once across activity recreation and process death so a recreated activity
+     * does not send the tag again.
      */
     fun onIntentReceived(url: Uri?, isNfcTag: Boolean) {
+        if (isIntentHandled) {
+            Timber.d("Tag reader launching intent already handled")
+            return
+        }
+        savedStateHandle[KEY_INTENT_HANDLED] = true
         viewModelScope.launch {
             val tagId = UrlUtil.splitNfcTagId(url)
             if (tagId == null) {
