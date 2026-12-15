@@ -161,6 +161,7 @@ androidx-test-runner = { group = "androidx.test", name = "runner", version.ref =
 apache-commons-text = { module = "org.apache.commons:commons-text", version.ref = "apacheCommonsText" }
 appcompat = { module = "androidx.appcompat:appcompat", version.ref = "appcompat" }
 biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
+biometric-compose = { module = "androidx.biometric:biometric-compose", version.ref = "biometric" }
 blurView = { module = "com.github.Dimezis:BlurView", version.ref = "blurView" }
 car-core = { module = "androidx.car.app:app", version.ref = "car-versions" }
 car-automotive = { module = "androidx.car.app:app-automotive", version.ref = "car-versions" }
