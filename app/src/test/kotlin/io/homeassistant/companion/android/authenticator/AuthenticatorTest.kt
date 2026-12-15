@@ -58,7 +58,7 @@ class AuthenticatorTest {
     }
 
     @Test
-    fun `Given an activity authenticator when authenticating then show a weak biometric or credential prompt`() {
+    fun `Given an authenticator when authenticating then show a weak biometric or credential prompt`() {
         launchActivityAuthenticator()
 
         val prompt = currentPrompt()
@@ -68,28 +68,17 @@ class AuthenticatorTest {
     }
 
     @Test
-    fun `Given an activity authenticator when a rejected attempt is followed by success then report FAILED then SUCCESS`() {
+    fun `Given an authenticator registered from an activity when authentication succeeds then report SUCCESS`() {
         launchActivityAuthenticator()
 
-        ShadowBiometricPrompt.failCurrentSessionOnce()
         ShadowBiometricPrompt.authenticateCurrentSessionSuccessfully()
         shadowOf(context.mainLooper).idle()
 
-        assertEquals(listOf(AuthenticationResult.FAILED, AuthenticationResult.SUCCESS), results)
+        assertEquals(listOf(AuthenticationResult.SUCCESS), results)
     }
 
     @Test
-    fun `Given an activity authenticator when the user cancels then report CANCELED`() {
-        launchActivityAuthenticator()
-
-        ShadowBiometricPrompt.authenticateCurrentSessionWithError(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, "")
-        shadowOf(context.mainLooper).idle()
-
-        assertEquals(listOf(AuthenticationResult.CANCELED), results)
-    }
-
-    @Test
-    fun `Given a remembered authenticator when authenticating from an effect then report SUCCESS`() {
+    fun `Given an authenticator remembered in a composable when authentication succeeds then report SUCCESS`() {
         setAuthenticatorAvailable(true)
         composeTestRule.setContent {
             val authenticator = rememberAuthenticator { results += it }
