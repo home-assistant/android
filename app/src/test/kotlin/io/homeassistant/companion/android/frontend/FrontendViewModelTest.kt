@@ -2560,6 +2560,32 @@ class FrontendViewModelTest {
 
             assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
         }
+
+        @Test
+        fun `Given a non-timeout error on a deep link when frontend connects then onRetry loads the same target`() = runTest {
+            val target = FrontendTarget.Path("/dashboard")
+            val messageFlow = MutableSharedFlow<FrontendHandlerEvent>()
+            every { frontendBusObserver.messageResults() } returns messageFlow
+            every { urlManager.serverUrlFlow(serverId, target) } returns flowOf(
+                UrlLoadResult.PanelsUnavailable(
+                    url = "https://example.com/",
+                    targetUrl = "https://example.com/dashboard",
+                    serverId = serverId,
+                ),
+            )
+
+            val viewModel = createViewModel(path = "/dashboard")
+            advanceUntilIdle()
+            assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+
+            messageFlow.emit(FrontendHandlerEvent.Connected)
+            advanceUntilIdle()
+            viewModel.onRetry()
+            advanceUntilIdle()
+
+            verify(exactly = 2) { urlManager.serverUrlFlow(serverId, target) }
+            verify(exactly = 0) { urlManager.serverUrlFlow(serverId, FrontendTarget.Default) }
+        }
     }
 
     @Nested
