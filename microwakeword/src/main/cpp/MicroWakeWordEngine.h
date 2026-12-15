@@ -62,9 +62,18 @@ public:
      */
     void reset();
 
+    /**
+     * Size of the tensor arena the model was loaded with, or 0 if no model is loaded.
+     */
+    [[nodiscard]] size_t tensorArenaSize() const { return tensorArena_.size(); }
+
 private:
-    // Tensor arena size for the model interpreter
-    static constexpr size_t TENSOR_ARENA_SIZE = 64 * 1024;
+    // Tensor arena sizes tried in order until the model fits. Like ESPHome's
+    // StreamingModel::probe_arena_size_(), bigger models get a bigger arena instead of
+    // failing; the upper bound keeps a broken model from claiming lots of memory.
+    static constexpr std::array<size_t, 8> TENSOR_ARENA_SIZES = {
+        64 * 1024, 96 * 1024, 128 * 1024, 192 * 1024, 256 * 1024, 384 * 1024, 512 * 1024, 1024 * 1024
+    };
 
     // Variable arena size for streaming state (ESPHome uses 1024 on ESP32; we need
     // more because MicroAllocator::Create also allocates a GreedyMemoryPlanner here)
@@ -75,6 +84,7 @@ private:
     static constexpr int MIN_SLICES_BEFORE_DETECTION = 100;
 
     [[nodiscard]] bool loadModel();
+    [[nodiscard]] std::unique_ptr<tflite::MicroInterpreter> createInterpreter(const tflite::Model* model, size_t arenaSize);
     [[nodiscard]] bool registerOps();
     [[nodiscard]] bool processFeatureFrame(const int8_t* features);
     [[nodiscard]] bool checkDetection() const;
@@ -90,7 +100,7 @@ private:
     // TFLite Micro interpreter
     std::unique_ptr<uint8_t[]> modelCopy_;
     size_t modelSize_ = 0;
-    std::array<uint8_t, TENSOR_ARENA_SIZE> tensorArena_{};
+    std::vector<uint8_t> tensorArena_;
     std::array<uint8_t, VARIABLE_ARENA_SIZE> varArena_{};
     // 20 is the max number of registered ops, matching ESPHome's hardcoded value
     tflite::MicroMutableOpResolver<20> opResolver_;

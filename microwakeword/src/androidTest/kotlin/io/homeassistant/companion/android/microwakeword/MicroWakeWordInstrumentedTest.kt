@@ -1,9 +1,13 @@
 package io.homeassistant.companion.android.microwakeword
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -84,6 +88,29 @@ class MicroWakeWordInstrumentedTest {
                 probabilityCutoff = 0.5f,
                 slidingWindowSize = 20,
             )
+        }
+    }
+
+    @Test
+    fun modelNeedingMoreThan64KiBGetsABiggerArena() {
+        // Untrained test model (mixednet, 1024 filters) that does not fit in a 64 KiB tensor arena
+        val bytes = InstrumentationRegistry.getInstrumentation().context.assets
+            .open("large_arena_model.tflite")
+            .use { it.readBytes() }
+        val modelBuffer = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes)
+        modelBuffer.rewind()
+
+        MicroWakeWord(
+            modelBuffer = modelBuffer,
+            featureStepSizeMs = 10,
+            probabilityCutoff = 0.97f,
+            slidingWindowSize = 5,
+        ).use { detector ->
+            assertTrue(
+                "Expected an arena bigger than 64 KiB, was ${detector.tensorArenaSize}",
+                detector.tensorArenaSize > 64 * 1024,
+            )
+            assertFalse(detector.processAudio(ShortArray(16_000)))
         }
     }
 }
