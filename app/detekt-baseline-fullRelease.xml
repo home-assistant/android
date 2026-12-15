@@ -27,7 +27,6 @@
     <ID>CyclomaticComplexMethod:ButtonWidget.kt:ButtonWidget$private suspend fun getWidgetRemoteViews: RemoteViews</ID>
     <ID>CyclomaticComplexMethod:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity$public override fun onCreate</ID>
     <ID>CyclomaticComplexMethod:CameraWidget.kt:CameraWidget$private suspend fun getWidgetRemoteViews: RemoteViews</ID>
-    <ID>CyclomaticComplexMethod:CameraWidgetConfigureActivity.kt:CameraWidgetConfigureActivity$public override fun onCreate</ID>
     <ID>CyclomaticComplexMethod:CarSensorManager.kt:CarSensorManager$@androidx.annotation.OptIn(androidx.car.app.annotations.ExperimentalCarApi::class) private fun setListener</ID>
     <ID>CyclomaticComplexMethod:DeveloperSettingsPresenterImpl.kt:DeveloperSettingsPresenterImpl$override fun runThreadDebug</ID>
     <ID>CyclomaticComplexMethod:EntityGridVehicleScreen.kt:EntityGridVehicleScreen$private fun createEntityGrid: ItemList.Builder</ID>
@@ -64,7 +63,6 @@
     <ID>DoubleMutabilityForCollection:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity$private var actions = mutableMapOf&lt;Int, HashMap&lt;String, Action&gt;&gt;()</ID>
     <ID>DoubleMutabilityForCollection:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity$private var dynamicFields = ArrayList&lt;ActionFieldBinder&gt;()</ID>
     <ID>DoubleMutabilityForCollection:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity$private var entities = mutableMapOf&lt;Int, HashMap&lt;String, Entity&gt;&gt;()</ID>
-    <ID>DoubleMutabilityForCollection:CameraWidgetConfigureActivity.kt:CameraWidgetConfigureActivity$private var entities = mutableMapOf&lt;Int, List&lt;Entity&gt;&gt;()</ID>
     <ID>DoubleMutabilityForCollection:LocationSensorManager.kt:LocationSensorManager.Companion$private var geofenceRegistered = mutableSetOf&lt;Int&gt;()</ID>
     <ID>DoubleMutabilityForCollection:LocationSensorManager.kt:LocationSensorManager.Companion$private var lastEnteredGeoZones: MutableList&lt;String&gt; = ArrayList()</ID>
     <ID>DoubleMutabilityForCollection:LocationSensorManager.kt:LocationSensorManager.Companion$private var lastExitedGeoZones: MutableList&lt;String&gt; = ArrayList()</ID>
@@ -137,7 +135,6 @@
     <ID>LongMethod:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity$public override fun onCreate</ID>
     <ID>LongMethod:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity.&lt;no name provided&gt;$@SuppressLint("NotifyDataSetChanged") override fun afterTextChanged</ID>
     <ID>LongMethod:CameraWidget.kt:CameraWidget$private suspend fun getWidgetRemoteViews: RemoteViews</ID>
-    <ID>LongMethod:CameraWidgetConfigureActivity.kt:CameraWidgetConfigureActivity$public override fun onCreate</ID>
     <ID>LongMethod:ConnectivityChecksSection.kt:@Composable private fun CheckResultRow</ID>
     <ID>LongMethod:DeveloperSettingsFragment.kt:DeveloperSettingsFragment$override fun onCreatePreferences</ID>
     <ID>LongMethod:EntityGridVehicleScreen.kt:EntityGridVehicleScreen$private fun createEntityGrid: ItemList.Builder</ID>
@@ -527,7 +524,6 @@
     <ID>UseOrEmpty:AssistViewModel.kt:AssistViewModel$serverPipelines?.pipelines ?: emptyList()</ID>
     <ID>UseOrEmpty:ButtonWidget.kt:ButtonWidget$widget?.label ?: ""</ID>
     <ID>UseOrEmpty:CameraWidget.kt:CameraWidget$urlState.url?.toString()?.removeSuffix("/") ?: ""</ID>
-    <ID>UseOrEmpty:CameraWidgetConfigureActivity.kt:CameraWidgetConfigureActivity$it?.entityId ?: ""</ID>
     <ID>UseOrEmpty:CarSensorManager.kt:CarSensorManager$carSensorsList.firstOrNull { it.sensor.id == sensorId }?.let { if (isAutomotive) { it.automotivePermissions.toTypedArray() } else { it.autoPermissions.toTypedArray() } } ?: emptyArray()</ID>
     <ID>UseOrEmpty:ClimateControl.kt:ClimateControl$controls?.temperatureUnit ?: ""</ID>
     <ID>UseOrEmpty:ClimateControl.kt:ClimateControl$temperatureControlModes.entries.find { it.value == action.newMode }?.key ?: ""</ID>
@@ -562,7 +558,6 @@
     <ID>VarCouldBeVal:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity$private var dynamicFields = ArrayList&lt;ActionFieldBinder&gt;()</ID>
     <ID>VarCouldBeVal:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity$private var entities = mutableMapOf&lt;Int, HashMap&lt;String, Entity&gt;&gt;()</ID>
     <ID>VarCouldBeVal:CameraWidget.kt:CameraWidget.Companion$private var widgetScope: CoroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob())</ID>
-    <ID>VarCouldBeVal:CameraWidgetConfigureActivity.kt:CameraWidgetConfigureActivity$private var entities = mutableMapOf&lt;Int, List&lt;Entity&gt;&gt;()</ID>
     <ID>VarCouldBeVal:LocationSensorManager.kt:LocationSensorManager.Companion$private var geofenceRegistered = mutableSetOf&lt;Int&gt;()</ID>
     <ID>VarCouldBeVal:LocationSensorManager.kt:LocationSensorManager.Companion$private var lastEnteredGeoZones: MutableList&lt;String&gt; = ArrayList()</ID>
     <ID>VarCouldBeVal:LocationSensorManager.kt:LocationSensorManager.Companion$private var lastExitedGeoZones: MutableList&lt;String&gt; = ArrayList()</ID>
