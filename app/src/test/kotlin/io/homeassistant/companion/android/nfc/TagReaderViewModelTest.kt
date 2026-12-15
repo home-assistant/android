@@ -112,11 +112,13 @@ class TagReaderViewModelTest {
         coEvery { serverManager.isRegistered() } returns true
         coEvery { prefsRepository.getAllowedTags() } returns emptySet()
 
-        val viewModel = createViewModel()
+        val savedStateHandle = SavedStateHandle()
+        val viewModel = createViewModel(savedStateHandle)
         viewModel.uiState.test {
             assertEquals(TagReaderUiState.Initial, awaitItem())
             viewModel.onIntentReceived(url = url, isNfcTag = true)
             assertEquals(TagReaderUiState.ApprovingTag("custom-tag-foo"), awaitItem())
+            assertEquals("custom-tag-foo", savedStateHandle.get<String>(KEY_PENDING_TAG_ID))
 
             viewModel.onIntentReceived(url = url, isNfcTag = true)
             advanceUntilIdle()
@@ -124,6 +126,53 @@ class TagReaderViewModelTest {
         }
 
         coVerify(exactly = 1) { prefsRepository.getAllowedTags() }
+    }
+
+    @Test
+    fun `Given restored pending approval, when allowing once after the intent is received again, then each server is scanned once`() = runTest {
+        val savedStateHandle = SavedStateHandle(mapOf(KEY_INTENT_HANDLED to true, KEY_PENDING_TAG_ID to "custom-tag-foo"))
+        val server1: Server = mockk(relaxed = true) { every { id } returns 1 }
+        val server2: Server = mockk(relaxed = true) { every { id } returns 2 }
+        val repo1: IntegrationRepository = mockk(relaxed = true)
+        val repo2: IntegrationRepository = mockk(relaxed = true)
+        coEvery { serverManager.servers() } returns listOf(server1, server2)
+        coEvery { serverManager.integrationRepository(1) } returns repo1
+        coEvery { serverManager.integrationRepository(2) } returns repo2
+
+        val viewModel = createViewModel(savedStateHandle)
+        viewModel.uiState.test {
+            assertEquals(TagReaderUiState.ApprovingTag("custom-tag-foo"), awaitItem())
+            viewModel.onIntentReceived(uri("https://www.home-assistant.io/tag/custom-tag-foo"), true)
+            advanceUntilIdle()
+            expectNoEvents()
+            viewModel.onAllowOnce()
+            assertEquals(null, savedStateHandle.get<String>(KEY_PENDING_TAG_ID))
+            assertEquals(TagReaderUiState.Scanning, awaitItem())
+            assertEquals(TagReaderUiState.Done, awaitItem())
+        }
+        coVerify(exactly = 0) { prefsRepository.getAllowedTags() }
+        coVerify(exactly = 1) { repo1.scanTag(mapOf("tag_id" to "custom-tag-foo")) }
+        coVerify(exactly = 1) { repo2.scanTag(mapOf("tag_id" to "custom-tag-foo")) }
+    }
+
+    @Test
+    fun `Given restored pending approval, when allowing always, then the tag is saved and scanned once`() = runTest {
+        val savedStateHandle = SavedStateHandle(mapOf(KEY_INTENT_HANDLED to true, KEY_PENDING_TAG_ID to "custom-tag-foo"))
+        val server: Server = mockk(relaxed = true) { every { id } returns 1 }
+        val repo: IntegrationRepository = mockk(relaxed = true)
+        coEvery { serverManager.servers() } returns listOf(server)
+        coEvery { serverManager.integrationRepository(1) } returns repo
+
+        val viewModel = createViewModel(savedStateHandle)
+        viewModel.uiState.test {
+            assertEquals(TagReaderUiState.ApprovingTag("custom-tag-foo"), awaitItem())
+            viewModel.onAllowAlways()
+            assertEquals(null, savedStateHandle.get<String>(KEY_PENDING_TAG_ID))
+            assertEquals(TagReaderUiState.Scanning, awaitItem())
+            assertEquals(TagReaderUiState.Done, awaitItem())
+        }
+        coVerify(exactly = 1) { prefsRepository.addAllowedTag("custom-tag-foo") }
+        coVerify(exactly = 1) { repo.scanTag(mapOf("tag_id" to "custom-tag-foo")) }
     }
 
     @Test
@@ -370,7 +419,8 @@ class TagReaderViewModelTest {
     fun `Given ApprovingTag state, when onDismissed, then state becomes Done`() = runTest {
         coEvery { serverManager.isRegistered() } returns true
 
-        val viewModel = createViewModel()
+        val savedStateHandle = SavedStateHandle()
+        val viewModel = createViewModel(savedStateHandle)
         viewModel.uiState.test {
             assertEquals(TagReaderUiState.Initial, awaitItem())
             viewModel.onIntentReceived(
@@ -381,6 +431,8 @@ class TagReaderViewModelTest {
 
             viewModel.onDismissed()
             assertEquals(TagReaderUiState.Done, awaitItem())
+            assertEquals(null, savedStateHandle.get<String>(KEY_PENDING_TAG_ID))
         }
+        coVerify(exactly = 0) { serverManager.servers() }
     }
 }

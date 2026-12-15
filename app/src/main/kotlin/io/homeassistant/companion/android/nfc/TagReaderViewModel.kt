@@ -35,6 +35,10 @@ internal val MIN_SCANNING_DURATION = 1.5.seconds
 @VisibleForTesting
 internal const val KEY_INTENT_HANDLED = "tag_reader_intent_handled"
 
+/** Saved state key for a tag awaiting user approval. */
+@VisibleForTesting
+internal const val KEY_PENDING_TAG_ID = "tag_reader_pending_tag_id"
+
 /**
  * Drives the NFC / QR tag reader flow.
  *
@@ -42,7 +46,7 @@ internal const val KEY_INTENT_HANDLED = "tag_reader_intent_handled"
  * based on whether it is already present in the allowed tags preference, or requires
  * manual user approval when it is not yet allowed, and exposes the result as [uiState].
  * Handles the launching intent at most once across activity recreation and process death
- * so a recreated activity does not send the tag again.
+ * so a recreated activity does not send the tag again. Pending approval is restored.
  */
 @HiltViewModel
 class TagReaderViewModel @Inject constructor(
@@ -55,9 +59,18 @@ class TagReaderViewModel @Inject constructor(
         get() = savedStateHandle.get<Boolean>(KEY_INTENT_HANDLED) == true
 
     private val _uiState = MutableStateFlow<TagReaderUiState>(
-        if (isIntentHandled) TagReaderUiState.Done else TagReaderUiState.Initial,
+        initialState(),
     )
     val uiState: StateFlow<TagReaderUiState> = _uiState.asStateFlow()
+
+    private fun initialState(): TagReaderUiState {
+        val pendingTagId = savedStateHandle.get<String>(KEY_PENDING_TAG_ID)
+        return when {
+            pendingTagId != null -> TagReaderUiState.ApprovingTag(pendingTagId)
+            isIntentHandled -> TagReaderUiState.Done
+            else -> TagReaderUiState.Initial
+        }
+    }
 
     /**
      * Called by the activity once the launching intent has been parsed. Drives
@@ -86,6 +99,7 @@ class TagReaderViewModel @Inject constructor(
             if (prefsRepository.getAllowedTags().contains(tagId)) {
                 scanAndFinish(tagId)
             } else {
+                savedStateHandle[KEY_PENDING_TAG_ID] = tagId
                 _uiState.value = TagReaderUiState.ApprovingTag(tagId)
             }
         }
@@ -99,6 +113,7 @@ class TagReaderViewModel @Inject constructor(
      */
     fun onAllowOnce() {
         val current = _uiState.value as? TagReaderUiState.ApprovingTag ?: return
+        savedStateHandle.remove<String>(KEY_PENDING_TAG_ID)
         viewModelScope.launch {
             scanAndFinish(current.tagId)
         }
@@ -113,6 +128,7 @@ class TagReaderViewModel @Inject constructor(
      */
     fun onAllowAlways() {
         val current = _uiState.value as? TagReaderUiState.ApprovingTag ?: return
+        savedStateHandle.remove<String>(KEY_PENDING_TAG_ID)
         viewModelScope.launch {
             prefsRepository.addAllowedTag(current.tagId)
             scanAndFinish(current.tagId)
@@ -134,6 +150,7 @@ class TagReaderViewModel @Inject constructor(
      * Transitions to [TagReaderUiState.Done] so the activity can finish.
      */
     fun onDismissed() {
+        savedStateHandle.remove<String>(KEY_PENDING_TAG_ID)
         _uiState.value = TagReaderUiState.Done
     }
 
