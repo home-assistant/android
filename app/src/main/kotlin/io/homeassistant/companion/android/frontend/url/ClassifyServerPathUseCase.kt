@@ -19,6 +19,9 @@ private val NON_FRONTEND_PATH_SEGMENTS = setOf("api", "local", "media", "hacsfil
 /**
  * First path segments of the built-in panels of Home Assistant, considered to be the frontend
  * without asking the server for its panels.
+ *
+ * Each integration registers its own panel through `async_register_built_in_panel`, see
+ * https://github.com/search?q=repo%3Ahome-assistant%2Fcore+async_register_built_in_panel&type=code
  */
 private val FRONTEND_PATH_SEGMENTS = setOf(
     "lovelace",
@@ -30,6 +33,8 @@ private val FRONTEND_PATH_SEGMENTS = setOf(
     "media-browser",
     "todo",
     "calendar",
+    // Redirects of the `my` integration, used by the my.home-assistant.io links
+    "_my_redirect",
     "marketplace",
     // Panel of the HACS custom integration, redirected to the marketplace by the servers having it
     "hacs",

@@ -53,6 +53,7 @@ class ClassifyServerPathUseCaseTest {
             "/media-browser/browser",
             "/todo",
             "/calendar",
+            "/_my_redirect/config_flow_start?domain=hue",
             "/marketplace",
             "/hacs/repository/123",
         ],

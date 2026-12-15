@@ -1390,7 +1390,6 @@ internal class FrontendViewModel @VisibleForTesting constructor(
      * No-op on the state when the content is already shown.
      */
     private suspend fun showContent() {
-        retryTarget = FrontendTarget.Default
         val wasAwaitingConnection = _viewState.value.isAwaitingConnection()
         val serverHandleInsets = serverHandlesInsets(_viewState.value.serverId)
         val serverHandleTopInsets = serverHandlesTopInsets(_viewState.value.serverId)
@@ -1407,6 +1406,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
             }
         }
         if (wasAwaitingConnection) {
+            retryTarget = FrontendTarget.Default
             // Remove any previous navigation
             _webViewActions.emit(WebViewAction.ClearHistory())
             checkSecurityVersion(_viewState.value.serverId)
