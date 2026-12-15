@@ -36,7 +36,6 @@ class Authenticator internal constructor(private val launcher: AuthenticationRes
         }
 
         // Must match the request built in [authenticate]
-
         @VisibleForTesting
         const val AUTH_TYPES = Authenticators.DEVICE_CREDENTIAL or Authenticators.BIOMETRIC_WEAK
 

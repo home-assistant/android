@@ -21,7 +21,7 @@ internal class AuthenticatorCallback(private val callback: (AuthenticationResult
             is BiometricAuthenticationResult.Success -> callback(AuthenticationResult.SUCCESS)
 
             is BiometricAuthenticationResult.Error -> {
-                Timber.d("Unlock onAuthenticationError -> ${result.errorCode} :: ${result.errString}")
+                Timber.d("Authenticator onAuthenticationError -> ${result.errorCode} :: ${result.errString}")
                 if (result.errorCode == BiometricPrompt.ERROR_USER_CANCELED) {
                     callback(AuthenticationResult.CANCELED)
                 } else {
