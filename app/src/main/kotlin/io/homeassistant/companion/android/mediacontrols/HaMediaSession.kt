@@ -193,14 +193,15 @@ class HaMediaSession @AssistedInject constructor(
 
     /**
      * Creates the [MediaSession] and player, starts observing entity state, and suspends until
-     * the calling coroutine is cancelled. Calls [onSessionReady] with the new session immediately
-     * after creation so the caller can register it with
-     * [androidx.media3.session.MediaSessionService.addSession].
+     * the calling coroutine is cancelled. Calls [onSessionReady] on the main thread, in the same step
+     * as the creation, so the caller can register the new session with
+     * [androidx.media3.session.MediaSessionService.addSession] before anything can stop it.
      *
      * All Media3 resources are released in a `finally` block, so they are always cleaned up
-     * regardless of how the coroutine ends (cancellation or normal flow completion).
+     * regardless of how the coroutine ends (cancellation or normal flow completion). Call [release]
+     * to release them without waiting for the coroutine to end.
      */
-    suspend fun observe(onSessionReady: suspend (MediaSession) -> Unit) {
+    suspend fun observe(onSessionReady: (MediaSession) -> Unit) {
         coroutineScope {
             FailFast.failWhen(mediaSession != null) {
                 "observe() called while a session is already active for ${config.entityId}"
@@ -213,27 +214,37 @@ class HaMediaSession @AssistedInject constructor(
                     Timber.e(e, "Command failed for ${config.entityId}")
                 },
             )
-            val (player, session) = withContext(Dispatchers.Main) {
-                val player = HaRemoteMediaPlayer(Looper.getMainLooper(), getCommandCallback(commandScope), clock)
-                val session = buildMediaSession(player)
-                mediaSession = session
-                player to session
-            }
             try {
-                onSessionReady(session)
+                val player = withContext(Dispatchers.Main) {
+                    val player = HaRemoteMediaPlayer(Looper.getMainLooper(), getCommandCallback(commandScope), clock)
+                    val session = buildMediaSession(player)
+                    mediaSession = session
+                    onSessionReady(session)
+                    player
+                }
                 startObservingState(player)
             } finally {
                 commandScope.cancel()
                 Timber.d("observe: finally block running for ${config.entityId}, releasing player and session")
-                withContext(NonCancellable + Dispatchers.Main) {
-                    mediaSession = null
-                    notificationArtwork = null
-                    notificationEntityName = null
-                    player.release()
-                    session.release()
-                }
+                withContext(NonCancellable + Dispatchers.Main) { release() }
             }
         }
+    }
+
+    /**
+     * Releases the [MediaSession] and its player, making [id] available for a new session right away.
+     * Does nothing when there is no active session.
+     */
+    @MainThread
+    fun release() {
+        // Media3 frees the ID on every release, even when a newer session already took it, so a
+        // session must never be released twice.
+        val session = mediaSession ?: return
+        mediaSession = null
+        notificationArtwork = null
+        notificationEntityName = null
+        session.player.release()
+        session.release()
     }
 
     /**

@@ -26,7 +26,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
@@ -141,8 +140,7 @@ class HaMediaSessionService @VisibleForTesting constructor(private val serviceSc
         activeSessions.clear()
         sessionsToClean.forEach { (session, job) ->
             notificationManager.cancel(session.id.hashCode())
-            session.mediaSession?.let { removeSession(it) }
-            job.cancel()
+            stopSession(session, job)
         }
         serviceScope.cancel()
         super.onDestroy()
@@ -204,8 +202,8 @@ class HaMediaSessionService @VisibleForTesting constructor(private val serviceSc
         if (foregroundNotificationId == notificationId) {
             promoteForegroundOrStop(excludeKey = key)
         }
-        haSession.mediaSession?.let { removeSession(it) }
-        job.cancelAndJoin()
+        stopSession(haSession, job)
+        job.join()
         Timber.d("Removed media session for $key")
     }
 
@@ -215,9 +213,7 @@ class HaMediaSessionService @VisibleForTesting constructor(private val serviceSc
      */
     private suspend fun launchSession(key: String, session: HaMediaSession) {
         val job = serviceScope.launch {
-            session.observe { mediaSession ->
-                withContext(Dispatchers.Main) { addSession(mediaSession) }
-            }
+            session.observe(onSessionReady = ::addSession)
             // Session ended normally. Remove the stale map entry so a subsequent
             // reconcileSessions emission can restart the session if the entity is still configured.
             withContext(Dispatchers.Main) {
@@ -286,4 +282,15 @@ class HaMediaSessionService @VisibleForTesting constructor(private val serviceSc
             }
         }
     }
+}
+
+/**
+ * Cancels [job], then unregisters and releases [session] without waiting for [job] to end, so a
+ * restarted service can create a session with the same ID.
+ */
+@MainThread
+private fun MediaSessionService.stopSession(session: HaMediaSession, job: Job) {
+    job.cancel()
+    session.mediaSession?.let(::removeSession)
+    session.release()
 }
