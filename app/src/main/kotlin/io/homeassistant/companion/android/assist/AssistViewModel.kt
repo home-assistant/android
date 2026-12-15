@@ -9,10 +9,8 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewModelScope
-import dagger.assisted.Assisted
-import dagger.assisted.AssistedFactory
-import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
+import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
 import io.homeassistant.companion.android.assist.ui.AssistMessage
 import io.homeassistant.companion.android.assist.ui.AssistUiPipeline
 import io.homeassistant.companion.android.common.R as commonR
@@ -23,6 +21,7 @@ import io.homeassistant.companion.android.common.assist.AssistViewModelBase
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineResponse
 import io.homeassistant.companion.android.common.util.AudioUrlPlayer
+import javax.inject.Inject
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -55,36 +54,43 @@ sealed interface AssistTrigger {
     data object ContinueConversation : AssistTrigger
 }
 
-@HiltViewModel(assistedFactory = AssistViewModel.Factory::class)
-class AssistViewModel internal constructor(
+@Suppress("LongParameterList")
+@HiltViewModel
+class AssistViewModel @VisibleForTesting internal constructor(
     serverManager: ServerManager,
     initialAudioStrategy: AssistAudioStrategy,
     audioUrlPlayer: AudioUrlPlayer,
     private val chimeUseCase: AssistChimeUseCase,
+    private val wakeWordListeningUseCase: WakeWordListeningUseCase,
     application: Application,
     audioDispatcher: CoroutineDispatcher,
 ) : AssistViewModelBase(serverManager, initialAudioStrategy, audioUrlPlayer, application, audioDispatcher) {
 
-    @AssistedInject
+    @Inject
     internal constructor(
         serverManager: ServerManager,
-        @Assisted initialAudioStrategy: AssistAudioStrategy,
+        audioStrategy: WakeWordAssistAudioStrategy,
         audioUrlPlayer: AudioUrlPlayer,
         chimeUseCase: AssistChimeUseCase,
+        wakeWordListeningUseCase: WakeWordListeningUseCase,
         application: Application,
-    ) : this(serverManager, initialAudioStrategy, audioUrlPlayer, chimeUseCase, application, Dispatchers.Default)
-
-    @AssistedFactory
-    interface Factory {
-        fun create(audioStrategy: AssistAudioStrategy): AssistViewModel
-    }
+    ) : this(
+        serverManager,
+        audioStrategy,
+        audioUrlPlayer,
+        chimeUseCase,
+        wakeWordListeningUseCase,
+        application,
+        Dispatchers.Default,
+    )
 
     init {
         viewModelScope.launch {
-            audioStrategy.wakeWordDetected.collect { detectedPhrase ->
-                if (inputMode != AssistInputMode.VOICE_ACTIVE) {
-                    wakeWordPhrase = detectedPhrase
-                    onMicrophoneInput(trigger = AssistTrigger.WakeWord(detectedPhrase))
+            audioStrategy.wakeWordDetected.collect { phrase ->
+                // Ignored while there is nothing to listen with: loading, blocked or text-only
+                if (inputMode == AssistInputMode.VOICE_INACTIVE || inputMode == AssistInputMode.TEXT) {
+                    wakeWordPhrase = phrase
+                    onMicrophoneInput(trigger = AssistTrigger.WakeWord(phrase))
                 }
             }
         }
@@ -587,5 +593,7 @@ class AssistViewModel internal constructor(
         inactivityTimerJob?.cancel()
         stopRecording()
         stopPlayback()
+        // This is a safety net: if the listener did not properly start, we still want to resume.
+        wakeWordListeningUseCase.resumeListening()
     }
 }
