@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Looper
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry.getInstrumentation
 import app.cash.turbine.turbineScope
 import dagger.hilt.android.testing.BindValue
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -24,6 +25,8 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Rule
 import org.junit.Test
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -93,6 +96,56 @@ class AssistActivityTest {
             }
             // Closing Assist resumes the background listener
             commands.cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `Given Assist kept when a shortcut opens it then it is reused`() {
+        // Still setting up, so the screen is not blocked
+        coEvery { serverManager.integrationRepository(any()) } coAnswers { awaitCancellation() }
+        launchAssist { scenario ->
+            scenario.onActivity { activity ->
+                getInstrumentation().callActivityOnNewIntent(
+                    activity,
+                    AssistActivity.newInstance(context, serverId = 2, pipelineId = "other"),
+                )
+
+                assertFalse(activity.isFinishing)
+                assertNull(shadowOf(activity).nextStartedActivity)
+            }
+        }
+    }
+
+    @Test
+    fun `Given Assist that could not be set up when a wake word opens it then it is reused`() {
+        // The mocked server does not support Assist, so the screen ends up blocked
+        launchAssist { scenario ->
+            scenario.onActivity { activity ->
+                getInstrumentation().callActivityOnNewIntent(
+                    activity,
+                    AssistActivity.newInstance(context, wakeWordPhrase = "Okay Nabu", fromSystemAssistant = true),
+                )
+
+                assertFalse(activity.isFinishing)
+                assertNull(shadowOf(activity).nextStartedActivity)
+            }
+        }
+    }
+
+    @Test
+    fun `Given Assist kept when a wake word opens it then it is reused`() {
+        // Still setting up, so the screen is not blocked
+        coEvery { serverManager.integrationRepository(any()) } coAnswers { awaitCancellation() }
+        launchAssist { scenario ->
+            scenario.onActivity { activity ->
+                getInstrumentation().callActivityOnNewIntent(
+                    activity,
+                    AssistActivity.newInstance(context, wakeWordPhrase = "Okay Nabu", fromSystemAssistant = true),
+                )
+
+                assertFalse(activity.isFinishing)
+                assertNull(shadowOf(activity).nextStartedActivity)
+            }
         }
     }
 

@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import app.cash.turbine.test
 import io.homeassistant.companion.android.assist.service.WakeWordCommand
 import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
+import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.assist.AssistAudioStrategy
 import io.homeassistant.companion.android.common.assist.AssistChimeUseCase
 import io.homeassistant.companion.android.common.assist.AssistViewModelBase
@@ -35,12 +36,14 @@ import io.homeassistant.companion.android.common.util.AudioUrlPlayer
 import io.homeassistant.companion.android.common.util.PlaybackState
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.unmockkAll
 import io.mockk.verify
 import java.net.URL
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -52,12 +55,14 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
@@ -230,6 +235,17 @@ class AssistViewModelTest {
             coEvery {
                 webSocketRepository.runAssistPipelineForVoice(any(), any(), anyNullable(), anyNullable(), anyNullable())
             } returns pipelineEvents andThen MutableSharedFlow()
+        }
+
+        private fun TestScope.reopenWithWakeWord() {
+            viewModel.onNewIntent(
+                clearConversation = false,
+                serverId = null,
+                pipelineId = null,
+                startListening = null,
+                launchTrigger = AssistTrigger.WakeWord("Okay Nabu"),
+            )
+            runCurrent()
         }
 
         private suspend fun emitSttEnd() {
@@ -459,6 +475,350 @@ class AssistViewModelTest {
         }
 
         @Test
+        fun `Given a session when one that cannot be set up replaces it then the previous pipeline is not shown`() = runTest {
+            coEvery {
+                integrationRepository.isHomeAssistantVersionAtLeast(any(), any(), any())
+            } returns true andThen false
+            viewModel = createAndInitialize()
+            runCurrent()
+            assertEquals("test-pipeline", viewModel.currentPipeline?.id)
+
+            viewModel.onNewIntent(
+                clearConversation = false,
+                serverId = 2,
+                pipelineId = null,
+                startListening = null,
+                launchTrigger = AssistTrigger.ScreenUi,
+            )
+            assertNull(viewModel.currentPipeline)
+            runCurrent()
+
+            assertEquals(AssistViewModelBase.AssistInputMode.BLOCKED, viewModel.inputMode)
+            assertNull(viewModel.currentPipeline)
+        }
+
+        @Test
+        fun `Given a listening session when a shortcut that does not listen opens it then it stops listening`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_ACTIVE, viewModel.inputMode)
+
+            viewModel.onNewIntent(
+                clearConversation = false,
+                serverId = null,
+                pipelineId = null,
+                startListening = false,
+                launchTrigger = AssistTrigger.ScreenUi,
+            )
+            runCurrent()
+
+            assertEquals(AssistViewModelBase.AssistInputMode.TEXT, viewModel.inputMode)
+        }
+
+        @Test
+        fun `Given a wake word launch when Assist cannot be set up then the screen does not wait for a confirmation`() = runTest {
+            coEvery { integrationRepository.getLastUsedPipelineSttSupport() } returns true
+            coEvery { webSocketRepository.getConfig() } returns null
+            viewModel = createViewModel()
+            viewModel.initialize(
+                hasPermission = true,
+                serverId = null,
+                pipelineId = AssistViewModelBase.PIPELINE_LAST_USED,
+                startListening = null,
+                launchTrigger = AssistTrigger.WakeWord("Okay Nabu"),
+            )
+            runCurrent()
+
+            assertEquals(AssistViewModelBase.AssistInputMode.BLOCKED, viewModel.inputMode)
+            assertFalse(viewModel.pendingWakeWordConfirmation)
+        }
+
+        @Test
+        fun `Given Assist still setting up without listening when a wake word intent arrives then it listens once ready`() = runTest {
+            setupVoicePipeline()
+            val loading = CompletableDeferred<Unit>()
+            coEvery { integrationRepository.isHomeAssistantVersionAtLeast(any(), any(), any()) } coAnswers {
+                loading.await()
+                true
+            }
+            viewModel = createViewModel()
+            viewModel.initialize(
+                hasPermission = true,
+                serverId = null,
+                pipelineId = null,
+                startListening = false,
+                launchTrigger = AssistTrigger.ScreenUi,
+            )
+            runCurrent()
+
+            viewModel.onNewIntent(
+                clearConversation = false,
+                serverId = null,
+                pipelineId = null,
+                startListening = null,
+                launchTrigger = AssistTrigger.WakeWord("Okay Nabu"),
+            )
+            loading.complete(Unit)
+            runCurrent()
+
+            coVerify {
+                webSocketRepository.runAssistPipelineForVoice(any(), any(), anyNullable(), anyNullable(), "Okay Nabu")
+            }
+        }
+
+        @Test
+        fun `Given Assist stuck setting up when a shortcut opens it for another server then it does not wait for the setup`() = runTest {
+            setupVoicePipeline()
+            // Only the first server never answers
+            coEvery { integrationRepository.isHomeAssistantVersionAtLeast(any(), any(), any()) } coAnswers {
+                awaitCancellation()
+            } andThen true
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+            assertNull(viewModel.inputMode)
+
+            viewModel.onNewIntent(
+                clearConversation = false,
+                serverId = 2,
+                pipelineId = "other",
+                startListening = true,
+                launchTrigger = AssistTrigger.ScreenUi,
+            )
+            runCurrent()
+
+            assertEquals(2, viewModel.currentPipeline?.serverId)
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_ACTIVE, viewModel.inputMode)
+            // The interrupted setup must not report its server as unsupported
+            verify(exactly = 0) { application.getString(commonR.string.no_assist_support, *anyVararg()) }
+        }
+
+        @Test
+        fun `Given a response still streaming when a shortcut replaces the session then the response does not reach the new conversation`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+            pipelineEvents.emit(
+                AssistPipelineEvent(AssistPipelineEventType.STT_END, AssistPipelineSttEnd(AssistPipelineSttOutput(text = "Hello"))),
+            )
+            pipelineEvents.emit(
+                AssistPipelineEvent(
+                    AssistPipelineEventType.INTENT_PROGRESS,
+                    AssistPipelineIntentProgress(AssistChatLogDelta("First")),
+                ),
+            )
+            runCurrent()
+            assertEquals("First", viewModel.conversation.last().message)
+
+            viewModel.onNewIntent(
+                clearConversation = false,
+                serverId = null,
+                pipelineId = null,
+                startListening = false,
+                launchTrigger = AssistTrigger.ScreenUi,
+            )
+            runCurrent()
+            val replaced = viewModel.conversation.toList()
+            pipelineEvents.emit(
+                AssistPipelineEvent(
+                    AssistPipelineEventType.INTENT_PROGRESS,
+                    AssistPipelineIntentProgress(AssistChatLogDelta(" second")),
+                ),
+            )
+            runCurrent()
+
+            assertEquals(1, replaced.size)
+            assertEquals(replaced, viewModel.conversation)
+        }
+
+        @Test
+        fun `Given Assist that could not be set up when a wake word intent arrives then it is set up again and listens`() = runTest {
+            setupVoicePipeline()
+            coEvery {
+                integrationRepository.isHomeAssistantVersionAtLeast(any(), any(), any())
+            } returns false andThen true
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+            assertEquals(AssistViewModelBase.AssistInputMode.BLOCKED, viewModel.inputMode)
+
+            viewModel.onNewIntent(
+                clearConversation = false,
+                serverId = null,
+                pipelineId = null,
+                startListening = null,
+                launchTrigger = AssistTrigger.WakeWord("Okay Nabu"),
+            )
+            runCurrent()
+
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_ACTIVE, viewModel.inputMode)
+            coVerify {
+                webSocketRepository.runAssistPipelineForVoice(any(), any(), anyNullable(), anyNullable(), "Okay Nabu")
+            }
+        }
+
+        @Test
+        fun `Given a run still going when a shortcut replaces the session then its end does not stop the new recording`() = runTest {
+            val newRunEvents = MutableSharedFlow<AssistPipelineEvent>()
+            coEvery {
+                webSocketRepository.runAssistPipelineForVoice(any(), any(), anyNullable(), anyNullable(), anyNullable())
+            } returns pipelineEvents andThen newRunEvents
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+
+            viewModel.onNewIntent(
+                clearConversation = false,
+                serverId = null,
+                pipelineId = null,
+                startListening = true,
+                launchTrigger = AssistTrigger.ScreenUi,
+            )
+            runCurrent()
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_ACTIVE, viewModel.inputMode)
+            pipelineEvents.emit(AssistPipelineEvent(AssistPipelineEventType.RUN_END, null))
+            runCurrent()
+
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_ACTIVE, viewModel.inputMode)
+        }
+
+        @Test
+        fun `Given a pipeline still being selected when a shortcut replaces the session then the selection is dropped`() = runTest {
+            setupVoicePipeline()
+            val selection = CompletableDeferred<Unit>()
+            val pipeline = checkNotNull(webSocketRepository.getAssistPipeline(null))
+            coEvery { webSocketRepository.getAssistPipeline("slow") } coAnswers {
+                selection.await()
+                pipeline.copy(id = "slow")
+            }
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+            viewModel.changePipeline(serverId = 1, id = "slow")
+            runCurrent()
+
+            viewModel.onNewIntent(
+                clearConversation = false,
+                serverId = 2,
+                pipelineId = null,
+                startListening = false,
+                launchTrigger = AssistTrigger.ScreenUi,
+            )
+            runCurrent()
+            selection.complete(Unit)
+            runCurrent()
+
+            assertEquals("test-pipeline", viewModel.currentPipeline?.id)
+            assertEquals(2, viewModel.currentPipeline?.serverId)
+            assertEquals(AssistViewModelBase.AssistInputMode.TEXT, viewModel.inputMode)
+        }
+
+        @Test
+        fun `Given a session on the active server when another server becomes active then the session stays on its server`() = runTest {
+            setupVoicePipelineWithNextRun()
+            coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns mockk(relaxed = true) {
+                every { id } returns 1
+            }
+            coEvery { webSocketRepository.getAssistPipelines() } returns AssistPipelineListResponse(
+                pipelines = listOf(checkNotNull(webSocketRepository.getAssistPipeline(null))),
+                preferredPipeline = "test-pipeline",
+            )
+            viewModel = createViewModel()
+            viewModel.initialize(
+                hasPermission = true,
+                serverId = ServerManager.SERVER_ID_ACTIVE,
+                pipelineId = null,
+                startListening = null,
+                launchTrigger = AssistTrigger.ScreenUi,
+            )
+            runCurrent()
+
+            reopenWithWakeWord()
+
+            assertEquals(1, viewModel.currentPipeline?.serverId)
+            assertEquals(listOf(1), viewModel.pipelines.map { it.serverId })
+            // The active server can change between two lookups, so it is never used directly
+            coVerify(exactly = 0) {
+                serverManager.webSocketRepository(ServerManager.SERVER_ID_ACTIVE)
+                serverManager.integrationRepository(ServerManager.SERVER_ID_ACTIVE)
+            }
+        }
+
+        @Test
+        fun `Given a response arriving late when the conversation was cleared for the lock screen then it is not continued`() = runTest {
+            val newRunEvents = MutableSharedFlow<AssistPipelineEvent>()
+            coEvery {
+                webSocketRepository.runAssistPipelineForVoice(any(), any(), anyNullable(), anyNullable(), anyNullable())
+            } returns pipelineEvents andThen newRunEvents
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+
+            viewModel.onNewIntent(
+                clearConversation = true,
+                serverId = null,
+                pipelineId = null,
+                startListening = null,
+                launchTrigger = AssistTrigger.WakeWord("Okay Nabu"),
+            )
+            runCurrent()
+            emitIntentEnd() // The previous run would give the conversation its id
+            runCurrent()
+            viewModel.onMicrophoneInput(AssistTrigger.ScreenUi) // Stops listening
+            viewModel.onMicrophoneInput(AssistTrigger.ScreenUi) // Listens again, with a new run
+            runCurrent()
+
+            coVerify(exactly = 0) {
+                webSocketRepository.runAssistPipelineForVoice(any(), any(), anyNullable(), "test-conv", anyNullable())
+            }
+        }
+
+        @Test
+        fun `Given a wake word launch recording early when the pipeline cannot listen then the screen does not wait for a confirmation`() = runTest {
+            coEvery { integrationRepository.getLastUsedPipelineSttSupport() } returns true
+            coEvery { webSocketRepository.getAssistPipeline(anyNullable()) } returns AssistPipelineResponse(
+                id = "test-pipeline",
+                name = "Test Pipeline",
+                language = "en",
+                conversationEngine = "conversation",
+                conversationLanguage = "en",
+                sttEngine = null,
+                sttLanguage = null,
+                ttsEngine = null,
+                ttsLanguage = null,
+                ttsVoice = null,
+            )
+            viewModel = createViewModel()
+            viewModel.initialize(
+                hasPermission = true,
+                serverId = null,
+                pipelineId = AssistViewModelBase.PIPELINE_LAST_USED,
+                startListening = null,
+                launchTrigger = AssistTrigger.WakeWord("Okay Nabu"),
+            )
+            runCurrent()
+
+            assertEquals(AssistViewModelBase.AssistInputMode.TEXT_ONLY, viewModel.inputMode)
+            assertFalse(viewModel.pendingWakeWordConfirmation)
+        }
+
+        @Test
+        fun `Given a session in text mode when a wake word intent arrives then it listens`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+            viewModel.onChangeInput() // Switches to the keyboard
+            assertEquals(AssistViewModelBase.AssistInputMode.TEXT, viewModel.inputMode)
+
+            viewModel.onNewIntent(
+                clearConversation = false,
+                serverId = null,
+                pipelineId = null,
+                startListening = null,
+                launchTrigger = AssistTrigger.WakeWord("Okay Nabu"),
+            )
+            runCurrent()
+
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_ACTIVE, viewModel.inputMode)
+        }
+
+        @Test
         fun `Given screen UI session reused with a wake word intent when recording stops and response arrives then timer fires`() = runTest {
             setupVoicePipeline()
 
@@ -468,8 +828,10 @@ class AssistViewModelTest {
 
             // A new wake-word intent reaches the running (singleTask) activity, reclassifying the session.
             viewModel.onNewIntent(
-                intent = mockk(relaxed = true),
-                lockedMatches = true,
+                clearConversation = false,
+                serverId = null,
+                pipelineId = null,
+                startListening = null,
                 launchTrigger = AssistTrigger.WakeWord("Okay Nabu"),
             )
             runCurrent()
@@ -829,6 +1191,28 @@ class AssistViewModelTest {
         }
 
         @Test
+        fun `Given Assist still loading when the wake word is detected then it listens once when ready`() = runTest {
+            val loading = CompletableDeferred<Unit>()
+            coEvery { integrationRepository.isHomeAssistantVersionAtLeast(any(), any(), any()) } coAnswers {
+                loading.await()
+                true
+            }
+            viewModel = createAndInitialize(hasPermission = true, audioStrategy = audioStrategy)
+            runCurrent()
+
+            wakeWordDetected.emit("Okay Nabu")
+            runCurrent()
+            assertTrue(events.isEmpty())
+            loading.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf(CHIME, CAPTURE), events)
+            coVerify(exactly = 1) {
+                webSocketRepository.runAssistPipelineForVoice(any(), any(), anyNullable(), anyNullable(), "Okay Nabu")
+            }
+        }
+
+        @Test
         fun `Given a text only pipeline when the wake word is detected then do not capture audio`() = runTest {
             val pipeline = checkNotNull(webSocketRepository.getAssistPipeline(null))
             coEvery { webSocketRepository.getAssistPipeline(anyNullable()) } returns pipeline.copy(sttEngine = null)
@@ -840,6 +1224,22 @@ class AssistViewModelTest {
 
             assertTrue(events.isEmpty())
             assertEquals(AssistViewModelBase.AssistInputMode.TEXT_ONLY, viewModel.inputMode)
+        }
+
+        @Test
+        fun `Given Assist that could not be set up when the wake word is detected then it is set up again and listens`() = runTest {
+            coEvery {
+                integrationRepository.isHomeAssistantVersionAtLeast(any(), any(), any())
+            } returns false andThen true
+            viewModel = createAndInitialize(hasPermission = true, audioStrategy = audioStrategy)
+            runCurrent()
+            assertEquals(AssistViewModelBase.AssistInputMode.BLOCKED, viewModel.inputMode)
+
+            wakeWordDetected.emit("Okay Nabu")
+            runCurrent()
+
+            assertEquals("test-pipeline", viewModel.currentPipeline?.id)
+            assertEquals(listOf(CHIME, CAPTURE), events)
         }
 
         @Test
