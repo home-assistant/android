@@ -84,13 +84,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.lastOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import timber.log.Timber
@@ -213,22 +213,22 @@ internal class FrontendViewModel @VisibleForTesting constructor(
     ) : StateFlow<FrontendViewState> by _state.asStateFlow() {
 
         /**
-         * Updates the view state using [transform] and returns the state before the update.
+         * Updates the view state using the given [transform] function.
          *
          * If the current state is an [FrontendConnectionError] with an [FrontendConnectionError.Unrecoverable],
          * the update is silently ignored because the state cannot be recovered.
          */
-        fun update(transform: (FrontendViewState) -> FrontendViewState): FrontendViewState =
-            _state.getAndUpdate { currentState ->
+        fun update(transform: (FrontendViewState) -> FrontendViewState) {
+            _state.update { currentState ->
                 if (currentState is FrontendViewState.Error &&
                     currentState.error is FrontendConnectionError.Unrecoverable
                 ) {
                     Timber.w("Ignoring state transition: unrecoverable error present")
-                    currentState
-                } else {
-                    transform(currentState)
+                    return
                 }
+                transform(currentState)
             }
+        }
     }
 
     private val _viewState = ViewStateManager(
@@ -379,7 +379,6 @@ internal class FrontendViewModel @VisibleForTesting constructor(
 
     /** Job tracking the urlFlow collection - cancelled when switching servers. */
     private var urlFlowJob: Job? = null
-    private var nextNavigationId = 0L
 
     /** Job tracking the zoom settings flow collection - restarted on each page load. */
     private var zoomObserverJob: Job? = null
@@ -654,12 +653,9 @@ internal class FrontendViewModel @VisibleForTesting constructor(
             ErrorActionIntent.RefreshWhenReachable -> refreshWhenReachable()
 
             ErrorActionIntent.Wait -> _viewState.update { state ->
-                if (state is FrontendViewState.Error) {
-                    FrontendViewState.Loading(
-                        serverId = state.serverId,
-                        url = state.url,
-                        navigationId = state.navigationId,
-                    )
+                val loadRequest = state.loadRequest
+                if (state is FrontendViewState.Error && loadRequest is LoadRequest.Frontend) {
+                    FrontendViewState.Loading(serverId = state.serverId, loadRequest = loadRequest)
                 } else {
                     state
                 }
@@ -897,7 +893,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         if (state !is FrontendViewState.Loading) return
 
         if (state.connected) {
-            showContent(state.navigationId)
+            showContent()
         } else {
             onError(FrontendConnectionError.ExternalBusTimeout)
         }
@@ -909,11 +905,10 @@ internal class FrontendViewModel @VisibleForTesting constructor(
 
     private fun loadServer(serverId: Int, target: FrontendTarget) {
         urlFlowJob?.cancel()
-        val navigationId = nextNavigationId++
         urlFlowJob = viewModelScope.launch {
             permissionManager.checkLocalNetworkPermission()
             urlManager.serverUrlFlow(serverId = serverId, target = target).collect { result ->
-                handleUrlResult(result, navigationId)
+                handleUrlResult(result)
             }
         }
     }
@@ -947,7 +942,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
 
     private suspend fun handleMessageResult(result: FrontendHandlerEvent) {
         when (result) {
-            is FrontendHandlerEvent.Connected -> onConnected(result.navigationId)
+            is FrontendHandlerEvent.Connected -> onConnected()
 
             is FrontendHandlerEvent.Disconnected -> {
                 Timber.d("Frontend external bus disconnected")
@@ -969,7 +964,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
             is FrontendHandlerEvent.StopWebRtcStream ->
                 viewModelScope.launch { webRtcHandler.stop(result.sessionId) }
 
-            is FrontendHandlerEvent.Loaded -> showContent(result.navigationId)
+            is FrontendHandlerEvent.Loaded -> showContent()
 
             is FrontendHandlerEvent.ThemeUpdated -> {
                 viewModelScope.launch { updateThemeColors() }
@@ -1103,16 +1098,15 @@ internal class FrontendViewModel @VisibleForTesting constructor(
      *
      * @param result The URL load result to handle
      */
-    private suspend fun handleUrlResult(result: UrlLoadResult, navigationId: Long) {
+    private suspend fun handleUrlResult(result: UrlLoadResult) {
         when (result) {
             is UrlLoadResult.Success -> {
                 pendingMoreInfoEntityId = result.moreInfoEntityId
                 _viewState.update { currentState ->
                     FrontendViewState.Loading(
                         serverId = result.serverId,
-                        url = result.url,
+                        loadRequest = LoadRequest.Frontend(result.url),
                         target = currentState.pendingTarget,
-                        navigationId = navigationId,
                     )
                 }
             }
@@ -1245,8 +1239,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         _viewState.update { currentState ->
             FrontendViewState.Error(
                 serverId = currentState.serverId,
-                url = currentState.url,
-                navigationId = currentState.navigationId,
+                loadRequest = currentState.loadRequest,
                 error = error,
                 actions = actions,
             )
@@ -1360,21 +1353,13 @@ internal class FrontendViewModel @VisibleForTesting constructor(
      * [serverReportsLoaded]) the loading screen stays up until [showContent] runs for that event,
      * otherwise the connection is the best available signal and the content is shown right away.
      */
-    private suspend fun onConnected(navigationId: Long?) {
-        val state = _viewState.value
-        if (state.navigationId != navigationId) return
-        if (serverReportsLoaded(state.serverId)) {
+    private suspend fun onConnected() {
+        if (serverReportsLoaded(_viewState.value.serverId)) {
             // Keep the loading screen up until the frontend reports Loaded; mark the handshake as
             // done so the loading timeout no longer treats the wait as a connection failure.
-            _viewState.update { currentState ->
-                if (currentState is FrontendViewState.Loading && currentState.navigationId == navigationId) {
-                    currentState.copy(connected = true)
-                } else {
-                    currentState
-                }
-            }
+            _viewState.update { if (it is FrontendViewState.Loading) it.copy(connected = true) else it }
         } else {
-            showContent(navigationId)
+            showContent()
         }
     }
 
@@ -1384,18 +1369,16 @@ internal class FrontendViewModel @VisibleForTesting constructor(
      * frontend theme and checking the notification permission once the content is visible.
      * No-op on the state when the content is already shown.
      */
-    private suspend fun showContent(navigationId: Long?) {
-        val state = _viewState.value
-        if (state.navigationId != navigationId) return
-        val serverHandleInsets = serverHandlesInsets(state.serverId)
-        val serverHandleTopInsets = serverHandlesTopInsets(state.serverId)
-        // A retry can start while the server lookups are suspended.
-        val previous = _viewState.update { currentState ->
-            if (currentState.navigationId == navigationId && currentState.isAwaitingConnection()) {
+    private suspend fun showContent() {
+        val wasAwaitingConnection = _viewState.value.isAwaitingConnection()
+        val serverHandleInsets = serverHandlesInsets(_viewState.value.serverId)
+        val serverHandleTopInsets = serverHandlesTopInsets(_viewState.value.serverId)
+        _viewState.update { currentState ->
+            val loadRequest = currentState.loadRequest
+            if (currentState.isAwaitingConnection() && loadRequest is LoadRequest.Frontend) {
                 FrontendViewState.Content(
                     serverId = currentState.serverId,
-                    url = currentState.url,
-                    navigationId = currentState.navigationId,
+                    loadRequest = loadRequest,
                     serverHandleInsets = serverHandleInsets,
                     serverHandleTopInsets = serverHandleTopInsets,
                 )
@@ -1403,12 +1386,11 @@ internal class FrontendViewModel @VisibleForTesting constructor(
                 currentState
             }
         }
-        if (previous.navigationId != navigationId) return
-        if (previous.isAwaitingConnection()) {
+        if (wasAwaitingConnection) {
             // Remove any previous navigation
             _webViewActions.emit(WebViewAction.ClearHistory())
-            checkSecurityVersion(previous.serverId)
-            permissionManager.checkNotificationPermission(previous.serverId)
+            checkSecurityVersion(_viewState.value.serverId)
+            permissionManager.checkNotificationPermission(_viewState.value.serverId)
         }
         viewModelScope.launch { updateThemeColors() }
         viewModelScope.launch { applySafeAreaInsetsIfHandled() }

@@ -323,20 +323,18 @@ class FrontendJsBridgeTest {
 
         @ParameterizedTest
         @EnumSource(BridgeVersion::class)
-        fun `Given a queued message when navigation changes then the handler receives its original navigation ID`(bridgeVersion: BridgeVersion) = runTest {
+        fun `Given externalBus then handler receives parsed JsonElement`(bridgeVersion: BridgeVersion) = runTest {
             val bridge = createBridge(scope = this)
             val invoke = attach(bridge, bridgeVersion)
 
-            bridge.onNavigationStarted(1L)
-            invoke("externalBus", """{"type":"loaded","id":1}""")
-            bridge.onNavigationStarted(2L)
+            invoke("externalBus", """{"type":"config/get","id":1}""")
             advanceUntilIdle()
 
             val expected = buildJsonObject {
-                put("type", "loaded")
+                put("type", "config/get")
                 put("id", 1)
             }
-            coVerify(exactly = 1) { handler.externalBus(expected, 1L) }
+            coVerify(exactly = 1) { handler.externalBus(expected) }
         }
 
         @ParameterizedTest

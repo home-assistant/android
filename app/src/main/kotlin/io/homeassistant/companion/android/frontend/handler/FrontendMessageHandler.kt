@@ -137,9 +137,9 @@ class FrontendMessageHandler @Inject constructor(
         }
     }
 
-    override suspend fun externalBus(message: JsonElement, navigationId: Long?) {
+    override suspend fun externalBus(message: JsonElement) {
         Timber.v("External bus message received: ${sensitive { message.toString() }}")
-        externalBusRepository.onMessageReceived(message, navigationId)
+        externalBusRepository.onMessageReceived(message)
     }
 
     /**
@@ -149,28 +149,28 @@ class FrontendMessageHandler @Inject constructor(
      * download results) into a single stream of [FrontendHandlerEvent].
      */
     override fun messageResults(): Flow<FrontendHandlerEvent> {
-        val incomingResults = externalBusRepository.incomingMessages().map { (message, navigationId) ->
-            handleMessage(message, navigationId)
+        val incomingResults = externalBusRepository.incomingMessages().map { message ->
+            handleMessage(message)
         }
         return merge(incomingResults, jsCallbackEvents.receiveAsFlow())
     }
 
     override fun webViewActions(): Flow<WebViewAction> = externalBusRepository.webViewActions()
 
-    private suspend fun handleMessage(message: IncomingExternalBusMessage, navigationId: Long?): FrontendHandlerEvent {
+    private suspend fun handleMessage(message: IncomingExternalBusMessage): FrontendHandlerEvent {
         return when (message) {
             is ConnectionStatusMessage -> {
                 val isConnected = message.payload.isConnected
                 Timber.d("Connection status: ${if (isConnected) "connected" else "disconnected"}")
                 if (isConnected) {
-                    FrontendHandlerEvent.Connected(navigationId)
+                    FrontendHandlerEvent.Connected
                 } else {
                     FrontendHandlerEvent.Disconnected
                 }
             }
             is FrontendLoaded -> {
                 Timber.d("Frontend is loaded and ready to be displayed")
-                FrontendHandlerEvent.Loaded(navigationId)
+                FrontendHandlerEvent.Loaded
             }
 
             is ConfigGetMessage -> {
