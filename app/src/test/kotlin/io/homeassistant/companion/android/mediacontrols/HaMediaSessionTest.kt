@@ -40,6 +40,7 @@ import org.junit.Test
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.assertNotNull
 import org.junit.jupiter.api.assertNull
@@ -397,6 +398,26 @@ class HaMediaSessionTest {
         assertSame(session.mediaSession, capturedSession)
 
         job.cancel()
+    }
+
+    @Test
+    fun `Given released session replaced by a new one when its coroutine ends then the new session keeps its ID`() {
+        every { entitiesForDisplayManager.observe(SERVER_ID, EntityFilter(entityIds = setOf(config.entityId))) } returns MutableSharedFlow()
+        val releasedSession = buildSession()
+        val releasedJob = testScope.launch { releasedSession.observe {} }
+        idleMainLooper()
+        releasedSession.release()
+        var newSession: MediaSession? = null
+        testScope.launch { buildSession().observe { newSession = it } }
+        idleMainLooper()
+
+        releasedJob.cancel()
+        idleMainLooper()
+
+        val player = checkNotNull(newSession).player
+        assertThrows(IllegalStateException::class.java) {
+            MediaSession.Builder(ApplicationProvider.getApplicationContext(), player).setId(config.id).build()
+        }
     }
 
     // -- Media button preferences tests --

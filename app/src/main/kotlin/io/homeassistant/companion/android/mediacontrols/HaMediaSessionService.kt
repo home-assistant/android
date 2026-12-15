@@ -191,11 +191,10 @@ class HaMediaSessionService @VisibleForTesting constructor(private val serviceSc
     }
 
     /**
-     * Cancels the notification for a session, unregisters it from the service, and joins the
-     * observation coroutine so all Media3 resources are released before returning.
+     * Cancels the notification for a session, unregisters it from the service and releases it.
      */
     @MainThread
-    private suspend fun tearDownSession(key: String, pair: Pair<HaMediaSession, Job>) {
+    private fun tearDownSession(key: String, pair: Pair<HaMediaSession, Job>) {
         val (haSession, job) = pair
         val notificationId = key.hashCode()
         notificationManager.cancel(notificationId)
@@ -203,7 +202,6 @@ class HaMediaSessionService @VisibleForTesting constructor(private val serviceSc
             promoteForegroundOrStop(excludeKey = key)
         }
         stopSession(haSession, job)
-        job.join()
         Timber.d("Removed media session for $key")
     }
 

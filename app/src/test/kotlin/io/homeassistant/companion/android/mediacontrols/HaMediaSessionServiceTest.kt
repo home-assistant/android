@@ -136,14 +136,14 @@ class HaMediaSessionServiceTest {
     }
 
     /** Starts a new service while the main looper still holds the pending work of the destroyed one. */
-    private fun assertRestartedServiceAddsSession(config: MediaControlsEntityConfig) {
+    private fun assertRestartedServiceAddsSessions(vararg configs: MediaControlsEntityConfig) {
         val restartedScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher())
         try {
             val restartedService = createService(restartedScope)
             restartedService.startObservingEntities()
             idleMainLooper()
 
-            assertEquals(listOf(config.id), restartedService.sessions.map { it.id })
+            assertEquals(configs.map { it.id }.toSet(), restartedService.sessions.map { it.id }.toSet())
         } finally {
             restartedScope.cancel()
             idleMainLooper()
@@ -314,7 +314,7 @@ class HaMediaSessionServiceTest {
 
         service.onDestroy()
 
-        assertRestartedServiceAddsSession(config)
+        assertRestartedServiceAddsSessions(config)
     }
 
     @Test
@@ -332,7 +332,31 @@ class HaMediaSessionServiceTest {
 
         destroyedService.onDestroy()
 
-        assertRestartedServiceAddsSession(config)
+        assertRestartedServiceAddsSessions(config)
+        scheduler.advanceUntilIdle()
+    }
+
+    @Test
+    fun `Given entities being removed from config when onDestroy then a restarted service can add them`() {
+        val configA = uniqueConfig()
+        val configB = uniqueConfig()
+        configuredEntitiesFlow.tryEmit(listOf(configA, configB))
+        val scheduler = TestCoroutineScheduler()
+        val destroyedService = createService(CoroutineScope(SupervisorJob() + StandardTestDispatcher(scheduler)))
+        destroyedService.startObservingEntities()
+        while (destroyedService.sessions.size < 2) {
+            scheduler.advanceUntilIdle()
+            idleMainLooper()
+        }
+        configuredEntitiesFlow.tryEmit(listOf(uniqueConfig()))
+        scheduler.advanceUntilIdle()
+        // The coroutines of the removed sessions can't end, since the scheduler doesn't run anymore
+        runMainLooperUntil { destroyedService.sessions.size < 2 }
+
+        destroyedService.onDestroy()
+
+        configuredEntitiesFlow.tryEmit(listOf(configA, configB))
+        assertRestartedServiceAddsSessions(configA, configB)
         scheduler.advanceUntilIdle()
     }
 }
