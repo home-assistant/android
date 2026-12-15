@@ -163,9 +163,12 @@ class NotificationListenerSensorManager @VisibleForTesting internal constructor(
         listenerConnected.set(connected)
     }
 
-    /** Called by [NotificationSensorManager.onNotificationPosted]. */
-    fun onNotificationPosted(sbn: StatusBarNotification, activeNotifications: Array<StatusBarNotification>) {
-        updateActiveNotificationCount(activeNotifications)
+    /**
+     * Called by [NotificationSensorManager.onNotificationPosted]. The active notification count is not updated when
+     * [activeNotifications] is null.
+     */
+    fun onNotificationPosted(sbn: StatusBarNotification, activeNotifications: Array<StatusBarNotification>?) {
+        activeNotifications?.let(::updateActiveNotificationCount)
 
         sensorWorkerScope.launch {
             if (!shouldProcessNotification(lastNotification, sbn.packageName)) {
@@ -206,9 +209,12 @@ class NotificationListenerSensorManager @VisibleForTesting internal constructor(
         }
     }
 
-    /** Called by [NotificationSensorManager.onNotificationRemoved]. */
-    fun onNotificationRemoved(sbn: StatusBarNotification, activeNotifications: Array<StatusBarNotification>) {
-        updateActiveNotificationCount(activeNotifications)
+    /**
+     * Called by [NotificationSensorManager.onNotificationRemoved]. The active notification count is not updated when
+     * [activeNotifications] is null.
+     */
+    fun onNotificationRemoved(sbn: StatusBarNotification, activeNotifications: Array<StatusBarNotification>?) {
+        activeNotifications?.let(::updateActiveNotificationCount)
 
         sensorWorkerScope.launch {
             if (!shouldProcessNotification(lastRemovedNotification, sbn.packageName)) {
