@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.pm.PackageManager
 import io.homeassistant.companion.android.common.assist.AssistAudioStrategy
 import io.homeassistant.companion.android.common.assist.AssistChimeUseCase
+import io.homeassistant.companion.android.common.assist.AssistViewModelBase
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.servers.ServerConnectionStateProvider
 import io.homeassistant.companion.android.common.data.servers.ServerManager
@@ -14,11 +15,13 @@ import io.homeassistant.companion.android.common.data.websocket.impl.entities.As
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineIntentEnd
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineListResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineResponse
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineRunStart
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineTtsEnd
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.ConversationResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.ConversationSpeechPlainResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.ConversationSpeechResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetConfigResponse
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.StreamTtsOutputResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.TtsOutputResponse
 import io.homeassistant.companion.android.common.util.AudioUrlPlayer
 import io.homeassistant.companion.android.common.util.PlaybackState
@@ -27,8 +30,10 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.unmockkAll
+import io.mockk.verify
 import java.net.URL
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
@@ -37,6 +42,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -122,6 +128,8 @@ class AssistViewModelTest {
                 // No-op for testing
             }
         },
+        // Shares the scheduler of the main test dispatcher so runCurrent() also runs the audio coroutines.
+        audioDispatcher: CoroutineDispatcher = StandardTestDispatcher(),
     ): AssistViewModel {
         return AssistViewModel(
             serverManager = serverManager,
@@ -129,8 +137,7 @@ class AssistViewModelTest {
             chimeUseCase = chimeUseCase,
             application = application,
             initialAudioStrategy = audioStrategy,
-            // Shares the scheduler of the main test dispatcher so runCurrent() also runs the audio coroutines.
-            audioDispatcher = StandardTestDispatcher(),
+            audioDispatcher = audioDispatcher,
         )
     }
 
@@ -192,7 +199,7 @@ class AssistViewModelTest {
             every { connectionStateProvider.urlFlow(anyNullable()) } returns flowOf(
                 UrlState.HasUrl(URL("http://test-ha.local")),
             )
-            every { audioUrlPlayer.playAudio(any(), any()) } returns playbackStates
+            every { audioUrlPlayer.playAudio(any(), any(), any()) } returns playbackStates
         }
 
         private suspend fun emitIntentEnd() {
@@ -489,6 +496,40 @@ class AssistViewModelTest {
         }
 
         @Test
+        fun `Given streaming TTS when run starts with a pipeline timeout then playback uses that timeout`() = runTest {
+            val playbackStates = MutableSharedFlow<PlaybackState>()
+            setupVoicePipelineWithTts(playbackStates)
+
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+
+            pipelineEvents.emit(
+                AssistPipelineEvent(
+                    type = AssistPipelineEventType.RUN_START,
+                    data = AssistPipelineRunStart(
+                        pipeline = "test-pipeline",
+                        language = "en",
+                        runnerData = mapOf("stt_binary_handler_id" to 42, "timeout" to 300),
+                        ttsOutput = StreamTtsOutputResponse(
+                            mimeType = "audio/mpeg",
+                            url = "/api/tts_proxy/test.mp3",
+                            streamResponse = true,
+                        ),
+                    ),
+                ),
+            )
+            runCurrent()
+
+            verify {
+                audioUrlPlayer.playAudio(
+                    "http://test-ha.local/api/tts_proxy/test.mp3",
+                    true,
+                    300.seconds,
+                )
+            }
+        }
+
+        @Test
         fun `Given started with wake word and voice inactive mode and audio playing when playback stops then timer starts`() = runTest {
             val playbackStates = MutableSharedFlow<PlaybackState>()
             setupVoicePipelineWithTts(playbackStates)
@@ -641,6 +682,34 @@ class AssistViewModelTest {
         }
 
         @Test
+        fun `Given listening when recording fails then stop listening and show an error from the main dispatcher`() = runTest {
+            val failingStrategy = object : AssistAudioStrategy by audioStrategy {
+                override val audioData: Flow<ShortArray> = flow { throw IllegalStateException("Microphone busy") }
+            }
+            // Its own scheduler, so the failure is reported before anything runs on the main dispatcher
+            val audioScheduler = TestCoroutineScheduler()
+            viewModel = createViewModel(failingStrategy, audioDispatcher = StandardTestDispatcher(audioScheduler))
+            viewModel.onCreate(
+                hasPermission = true,
+                serverId = null,
+                pipelineId = null,
+                startListening = null,
+                launchTrigger = AssistTrigger.ScreenUi,
+            )
+            runCurrent()
+
+            audioScheduler.runCurrent()
+
+            assertFalse(viewModel.conversation.any { it.isError })
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_ACTIVE, viewModel.inputMode)
+
+            runCurrent()
+
+            assertTrue(viewModel.conversation.last().isError)
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_INACTIVE, viewModel.inputMode)
+        }
+
+        @Test
         fun `Given screen UI launch when listening starts then do not play the chime`() = runTest {
             viewModel = createAndInitialize(hasPermission = true, fromSystemAssistant = false, audioStrategy = audioStrategy)
             runCurrent()
@@ -732,7 +801,7 @@ class AssistViewModelTest {
                 UrlState.HasUrl(URL("http://test-ha.local")),
             )
             val playbackStates = MutableSharedFlow<PlaybackState>()
-            every { audioUrlPlayer.playAudio(any(), any()) } returns playbackStates
+            every { audioUrlPlayer.playAudio(any(), any(), any()) } returns playbackStates
 
             viewModel = createAndInitialize(hasPermission = true, fromSystemAssistant = false, audioStrategy = audioStrategy)
             runCurrent()

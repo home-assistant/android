@@ -88,7 +88,7 @@ fun ExternalUrlCloudView(useCloud: Boolean, onUseCloudToggle: (Boolean) -> Unit,
 
 @Preview
 @Composable
-fun PreviewExternalUrlViewCloudOn() {
+private fun PreviewExternalUrlViewCloudOn() {
     ExternalUrlView(
         canUseCloud = true,
         useCloud = true,
@@ -100,7 +100,7 @@ fun PreviewExternalUrlViewCloudOn() {
 
 @Preview
 @Composable
-fun PreviewExternalUrlViewCloudOff() {
+private fun PreviewExternalUrlViewCloudOff() {
     ExternalUrlView(
         canUseCloud = true,
         useCloud = false,
@@ -112,7 +112,7 @@ fun PreviewExternalUrlViewCloudOff() {
 
 @Preview
 @Composable
-fun PreviewExternalUrlViewCloudNone() {
+private fun PreviewExternalUrlViewCloudNone() {
     ExternalUrlView(
         canUseCloud = false,
         useCloud = false,

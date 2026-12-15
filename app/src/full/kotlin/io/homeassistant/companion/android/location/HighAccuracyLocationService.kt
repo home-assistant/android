@@ -31,6 +31,7 @@ import io.homeassistant.companion.android.common.util.SdkVersion
 import io.homeassistant.companion.android.sensors.LocationSensorManager
 import io.homeassistant.companion.android.sensors.LocationSensorReceiver
 import io.homeassistant.companion.android.util.ForegroundServiceLauncher
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -113,8 +114,8 @@ class HighAccuracyLocationService : Service() {
                     )
             } catch (e: java.lang.Exception) {
                 (
-                    "" + String.format("%8.5f", latitude) + "  " +
-                        String.format("%8.5f", longitude)
+                    "" + String.format(Locale.ROOT, "%8.5f", latitude) + "  " +
+                        String.format(Locale.ROOT, "%8.5f", longitude)
                     )
             }
         }
