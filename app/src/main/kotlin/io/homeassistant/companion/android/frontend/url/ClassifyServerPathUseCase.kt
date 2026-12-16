@@ -38,6 +38,9 @@ private val FRONTEND_PATH_SEGMENTS = setOf(
     "marketplace",
     // Panel of the HACS custom integration, redirected to the marketplace by the servers having it
     "hacs",
+    // Former panels, redirected by the server to `config` and `todo`
+    "developer-tools",
+    "shopping-list",
 )
 
 /** What Home Assistant serves under a path of the server. */
@@ -114,7 +117,7 @@ class ClassifyServerPathUseCase @Inject constructor(private val serverManager: S
             throw e
         } catch (e: Exception) {
             Timber.e(e, "Failed to get the panels of server $serverId")
-            null
+            return null
         }
         if (panels == null) Timber.w("Panels not available for server $serverId")
         return panels?.map { it.urlPath }?.toSet()

@@ -173,7 +173,7 @@ class FrontendUrlManager @Inject constructor(
                 Timber.w("Target ${sensitive(url.toString())} cannot be classified without the panels")
                 // The WebView loads the URL of the error state, only the server URL is known to be the frontend
                 UrlLoadResult.PanelsUnavailable(
-                    url = baseUrl.toString(),
+                    url = frontendUrl(baseUrl, serverId, moreInfoEntityId = null).url,
                     targetUrl = url.toString(),
                     serverId = serverId,
                 )

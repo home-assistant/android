@@ -516,7 +516,7 @@ class FrontendUrlManagerTest {
         urlManager.serverUrlFlow(serverId = 1, target = FrontendTarget.Path("/dashboard")).test {
             assertEquals(
                 UrlLoadResult.PanelsUnavailable(
-                    url = "https://home.example.com/",
+                    url = "https://home.example.com/?external_auth=1",
                     targetUrl = "https://home.example.com/dashboard",
                     serverId = 1,
                 ),

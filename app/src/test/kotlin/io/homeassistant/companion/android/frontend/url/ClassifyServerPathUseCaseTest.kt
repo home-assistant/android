@@ -56,6 +56,8 @@ class ClassifyServerPathUseCaseTest {
             "/_my_redirect/config_flow_start?domain=hue",
             "/marketplace",
             "/hacs/repository/123",
+            "/developer-tools/state",
+            "/shopping-list",
         ],
     )
     fun `Given known frontend path when classify then returns Frontend without getting the panels`(
