@@ -2,6 +2,7 @@ package io.homeassistant.companion.android.common.assist
 
 import android.app.Application
 import android.content.pm.PackageManager
+import androidx.lifecycle.viewModelScope
 import io.homeassistant.companion.android.common.R
 import io.homeassistant.companion.android.common.data.servers.ServerConnectionStateProvider
 import io.homeassistant.companion.android.common.data.servers.ServerManager
@@ -44,6 +45,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.job
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
@@ -499,6 +501,44 @@ class AssistViewModelBaseTest {
         advanceUntilIdle()
 
         coVerify(exactly = 0) { webSocketRepository.sendVoiceData(any(), any()) }
+    }
+
+    @Test
+    fun `Given a recording stopped before RUN_START When the pipeline ends without starting Then its audio is released`() = runTest {
+        val connectionLost = CompletableDeferred<Unit>()
+        coEvery {
+            webSocketRepository.runAssistPipelineForVoice(any(), any(), any(), any(), any())
+        } returns flow { connectionLost.await() }
+        val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(testScheduler))
+        viewModel.setupRecorder()
+        viewModel.runVoicePipeline()
+        advanceUntilIdle()
+        audioDataFlow.emit(shortArrayOf(1, 2, 3))
+        advanceUntilIdle()
+        viewModel.callStopRecording(sendRecorded = true)
+        advanceUntilIdle()
+
+        connectionLost.complete(Unit)
+        advanceUntilIdle()
+
+        // Nothing is left waiting for the server with the recorded audio
+        assertTrue(viewModel.viewModelScope.coroutineContext.job.children.none { it.isActive })
+        coVerify(exactly = 0) { webSocketRepository.sendVoiceData(any(), any()) }
+    }
+
+    @Test
+    fun `Given a recording started ahead of the pipeline When the pipeline cannot be started Then it can be used again`() = runTest {
+        coEvery {
+            webSocketRepository.runAssistPipelineForVoice(any(), any(), any(), any(), any())
+        } throws IllegalStateException("Not connected")
+        val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(testScheduler))
+        viewModel.startProactiveRecording()
+
+        viewModel.runVoicePipeline()
+        advanceUntilIdle()
+
+        assertEquals(AssistViewModelBase.AssistInputMode.VOICE_INACTIVE, viewModel.getInput())
+        assertEquals(0, audioDataFlow.subscriptionCount.value)
     }
 
     @Test
@@ -1019,6 +1059,12 @@ class AssistViewModelBaseTest {
                 wakeWordPhrase = wakeWordPhrase,
                 onEvent = { receivedEvents += it },
             )
+        }
+
+        fun startProactiveRecording() {
+            setupRecorder()
+            inputMode = AssistInputMode.VOICE_ACTIVE
+            recorderProactive = true
         }
 
         fun runTextPipeline(text: String) {

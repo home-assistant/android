@@ -177,6 +177,8 @@ abstract class AssistViewModelBase(
     ) {
         val isVoice = text == null
         cancelPreviousRun(isVoice)
+        // Not ahead of the pipeline anymore
+        recorderProactive = false
         pipelineRun = viewModelScope.launch {
             val flow = try {
                 if (isVoice) {
@@ -248,6 +250,7 @@ abstract class AssistViewModelBase(
             // A run that ended cancelled this job, so getting here means the pipeline could not be
             // started, or its connection was lost before it ended
             ensureActive()
+            stopRecording(sendRecorded = false)
             onEvent(AssistEvent.Message.Output(app.getString(R.string.assist_error)))
         }
     }
