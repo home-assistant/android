@@ -26,7 +26,6 @@ import dagger.hilt.components.SingletonComponent
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.util.CHANNEL_HIGH_ACCURACY
 import io.homeassistant.companion.android.common.util.CheckLocalNetworkPermissionUseCase
-import io.homeassistant.companion.android.common.util.FailFast
 import io.homeassistant.companion.android.common.util.SdkVersion
 import io.homeassistant.companion.android.sensors.LocationSensorManager
 import io.homeassistant.companion.android.sensors.LocationSensorReceiver
@@ -180,17 +179,16 @@ class HighAccuracyLocationService : Service() {
         notification = notificationBuilder.build()
 
         val type = if (SdkVersion.isAtLeast(Build.VERSION_CODES.Q)) FOREGROUND_SERVICE_TYPE_LOCATION else 0
-        FailFast.failOnCatch {
-            // Sometimes the service cannot be started as foreground due to the app being in a state where
-            // this is not allowed. We haven't identified how to avoid starting the service in this state yet.
-            LAUNCHER.onServiceCreated(this, notificationId, notification, type)
-        }
+        LAUNCHER.onServiceCreated(this, notificationId, notification, type)
 
         Timber.d("High accuracy location service created -> onCreate")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
+
+        // Still called when the service is being stopped because it could not run in the foreground
+        if (!LAUNCHER.isRunning()) return START_NOT_STICKY
 
         val intervalInSeconds =
             intent?.getIntExtra("intervalInSeconds", DEFAULT_UPDATE_INTERVAL_SECONDS) ?: DEFAULT_UPDATE_INTERVAL_SECONDS
