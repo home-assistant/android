@@ -24,6 +24,7 @@ import io.mockk.unmockkAll
 import java.net.URL
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -857,6 +858,24 @@ class ServerConnectionStateProviderImplTest {
 
                 coEvery { serverManager.getServer(serverId) } returns null
                 networkChanges.emit(Unit)
+
+                awaitComplete()
+            }
+        }
+
+        @Test
+        fun `Given server removed while collecting urlFlow when nothing else changes then flow completes`() = runTest {
+            val provider = createServerConnectionStateProvider()
+            val storedServer = MutableStateFlow(serverManager.getServer(serverId))
+            every { serverDao.getFlow(serverId) } returns storedServer
+
+            provider.urlFlow().test {
+                assertEquals(UrlState.HasUrl(URL("https://external.example.com/")), awaitItem())
+                // Ensures every source is observed before removing the server
+                advanceUntilIdle()
+
+                coEvery { serverManager.getServer(serverId) } returns null
+                storedServer.value = null
 
                 awaitComplete()
             }

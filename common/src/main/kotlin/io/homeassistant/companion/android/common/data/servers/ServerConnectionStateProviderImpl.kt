@@ -24,7 +24,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.transformWhile
 import okhttp3.HttpUrl
@@ -187,9 +187,10 @@ internal class ServerConnectionStateProviderImpl @AssistedInject constructor(
         }
     }
 
-    private fun observeConnectionInfoChanges(): Flow<ServerConnectionInfo> {
+    /** Emits null once the server is removed. */
+    private fun observeConnectionInfoChanges(): Flow<ServerConnectionInfo?> {
         return serverDao.getFlow(serverId)
-            .mapNotNull { it?.connection }
+            .map { it?.connection }
             .distinctUntilChanged()
     }
 
