@@ -183,18 +183,18 @@ class AssistViewModel @VisibleForTesting internal constructor(
         setupJob = viewModelScope.launch {
             // Its server may not answer, and the new session must not wait for it
             previousSetup?.cancelAndJoin()
-            setUpSession(pipelineId)
+            setUpSession(pipelineId, isFirstSession = previousSetup == null)
         }
     }
 
-    private suspend fun setUpSession(pipelineId: String?) {
+    private suspend fun setUpSession(pipelineId: String?, isFirstSession: Boolean) {
         if (!serverManager.isRegistered()) {
             blockWith(app.getString(commonR.string.not_registered))
             return
         }
 
         bindToActiveServer()
-        startProactiveRecording(pipelineId)
+        startProactiveRecording(pipelineId, isFirstSession)
         setPipelineIfSupported(pipelineId)
         if (inputMode != AssistInputMode.VOICE_ACTIVE && inputMode != AssistInputMode.VOICE_INACTIVE) {
             // The setup ended blocked or without voice input: stop the recording started before the
@@ -244,9 +244,10 @@ class AssistViewModel @VisibleForTesting internal constructor(
 
     /**
      * Starts recording before the pipeline is known when the last used one supports it, to prevent
-     * missing voice input while doing network checks.
+     * missing voice input while doing network checks. Only the first session waits for a wake word
+     * confirmation to be shown, the screen is already visible for the next ones.
      */
-    private suspend fun startProactiveRecording(pipelineId: String?) {
+    private suspend fun startProactiveRecording(pipelineId: String?, isFirstSession: Boolean) {
         if (
             pipelineId == PIPELINE_LAST_USED &&
             recorderAutoStart &&
@@ -255,7 +256,7 @@ class AssistViewModel @VisibleForTesting internal constructor(
             serverManager.getServer(selectedServerId) != null &&
             serverManager.integrationRepository(selectedServerId).getLastUsedPipelineSttSupport()
         ) {
-            pendingWakeWordConfirmation = wakeWordPhrase != null
+            pendingWakeWordConfirmation = isFirstSession && wakeWordPhrase != null
             onMicrophoneInput(proactive = true, trigger = sessionTrigger)
         }
     }

@@ -16,6 +16,7 @@ import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCas
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.di.ServerManagerModule
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import javax.inject.Inject
@@ -92,10 +93,11 @@ class AssistActivityTest {
     }
 
     @Test
-    fun `Given Assist kept when a shortcut opens it then it is reused`() {
+    fun `Given Assist kept when a shortcut opens it then it is reused for the server of the shortcut`() {
         // Still setting up, so the screen is not blocked
         coEvery { serverManager.integrationRepository(any()) } coAnswers { awaitCancellation() }
         assertReusedBy(AssistActivity.newInstance(context, serverId = 2, pipelineId = "other"))
+        coVerify { serverManager.integrationRepository(2) }
     }
 
     @Test
@@ -120,6 +122,7 @@ class AssistActivityTest {
                 assertFalse(activity.isFinishing)
                 assertNull(shadowOf(activity).nextStartedActivity)
             }
+            idleMainLooper()
         }
     }
 
