@@ -3842,6 +3842,18 @@ class FrontendViewModelTest {
         }
 
         @Test
+        fun `Given active server without session when RemoveServerAndRelaunch then removes the resolved server`() = runTest {
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(UrlLoadResult.SessionNotConnected(serverId))
+            val viewModel = createViewModel(serverId = ServerManager.SERVER_ID_ACTIVE)
+
+            viewModel.onErrorAction(ErrorActionIntent.RemoveServerAndRelaunch)
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { serverManager.removeServer(serverId) }
+            coVerify(exactly = 0) { serverManager.removeServer(ServerManager.SERVER_ID_ACTIVE) }
+        }
+
+        @Test
         fun `Given ClearKeychainAndRelaunch when onErrorAction then clears keychain and sends Relaunch`() = runTest {
             val viewModel = createViewModel()
             advanceUntilIdle()
