@@ -111,13 +111,17 @@ class TodoListViewModel @Inject constructor(
     // Optimistic statuses for items whose updates have not settled yet, applied over server loads until each
     // change finishes. Only used on the main thread, where the view model scope runs.
     private val pendingStatuses = mutableMapOf<PendingItem, PendingStatus>()
+
+    // Last items confirmed by the server for the open list, used to roll back failed optimistic changes if refresh
+    // also fails. Only used on the main thread, where the view model scope runs.
+    private var confirmedItems: List<TodoItem> = emptyList()
     private var changeSequence = 0L
 
     /** Keeps the lists up to date with the ones of the server until cancelled, see [retryLists]. */
     suspend fun observeLists() {
         listsRetry.collectLatest { _ ->
             // Lists that are already known stay on the screen while the server is asked again or cannot be reached
-            if (_lists.value.isEmpty()) _listsStatus.value = ListsStatus.Loading
+            _listsStatus.value = ListsStatus.Loading
             entitiesForDisplayManager
                 .observeInContext(ServerManager.SERVER_ID_ACTIVE, EntityFilter(domains = setOf(TODO_DOMAIN)))
                 .collect { state ->
@@ -126,7 +130,7 @@ class TodoListViewModel @Inject constructor(
                             _lists.value = state.entities.map { TodoList(it.entityId, it.name) }
                             _listsStatus.value = ListsStatus.Loaded
                         }
-                        EntityDisplayState.Error -> if (_lists.value.isEmpty()) _listsStatus.value = ListsStatus.Error
+                        EntityDisplayState.Error -> _listsStatus.value = ListsStatus.Error
                         EntityDisplayState.Loading -> Unit
                     }
                 }
@@ -141,10 +145,15 @@ class TodoListViewModel @Inject constructor(
     /** Opens the list and loads its items from the server. */
     fun load(entityId: String) {
         val current = _uiState.value
-        if (current.entityId != entityId || (current.items.isEmpty() && current.hasLoadError)) {
+        if (current.entityId != entityId) {
+            confirmedItems = emptyList()
             _uiState.value = UiState(entityId = entityId, isLoading = true)
+        } else if (current.items.isEmpty() && current.hasLoadError) {
+            _uiState.value = UiState(entityId = entityId, isLoading = true)
+        } else {
+            _uiState.update { it.copy(hasActionError = false) }
         }
-        viewModelScope.launch { reload(entityId, actionFailed = false) }
+        viewModelScope.launch { reload(entityId) }
     }
 
     /**
@@ -166,7 +175,12 @@ class TodoListViewModel @Inject constructor(
         }
         change(
             entityId = entityId,
-            onSettled = {
+            onSettled = { succeeded ->
+                if (succeeded && _uiState.value.entityId == entityId) {
+                    confirmedItems = confirmedItems.map { current ->
+                        if (current.key() == key) current.copy(status = status) else current
+                    }
+                }
                 if (pendingStatuses[pendingKey]?.sequence == token) {
                     pendingStatuses.remove(pendingKey)
                 }
@@ -195,10 +209,12 @@ class TodoListViewModel @Inject constructor(
     }
 
     /** Makes the change on the server and loads the list again, which shows what the server has now. */
-    private fun change(entityId: String, onSettled: () -> Unit = {}, send: suspend () -> Boolean) {
+    private fun change(entityId: String, onSettled: (Boolean) -> Unit = {}, send: suspend () -> Boolean) {
+        _uiState.update { if (it.entityId == entityId) it.copy(hasActionError = false) else it }
         viewModelScope.launch {
-            val done = try {
-                mutationMutex.withLock {
+            var done = false
+            try {
+                done = mutationMutex.withLock {
                     try {
                         send()
                     } catch (e: CancellationException) {
@@ -209,9 +225,21 @@ class TodoListViewModel @Inject constructor(
                     }
                 }
             } finally {
-                onSettled()
+                onSettled(done)
             }
-            reload(entityId, actionFailed = !done)
+            if (!done) {
+                _uiState.update { state ->
+                    if (state.entityId != entityId) {
+                        state
+                    } else {
+                        state.copy(
+                            items = confirmedItems.withPendingStatuses(entityId, pendingStatuses),
+                            hasActionError = true,
+                        )
+                    }
+                }
+            }
+            reload(entityId)
         }
     }
 
@@ -220,17 +248,22 @@ class TodoListViewModel @Inject constructor(
         return true
     }
 
-    private suspend fun reload(entityId: String, actionFailed: Boolean) {
+    private suspend fun reload(entityId: String) {
+        if (_uiState.value.entityId != entityId) return
         val sequence = ++loadSequence
         val items = fetchItems(entityId)
         // Only the newest load of the open list counts, an older answer or one of another list is dropped
         if (sequence != loadSequence || _uiState.value.entityId != entityId) return
+        if (items != null) {
+            confirmedItems = items
+        }
+        val baseItems = items ?: confirmedItems
         _uiState.update {
             UiState(
                 entityId = entityId,
-                items = items?.withPendingStatuses(entityId, pendingStatuses) ?: it.items,
+                items = baseItems.withPendingStatuses(entityId, pendingStatuses),
                 hasLoadError = items == null,
-                hasActionError = actionFailed,
+                hasActionError = it.hasActionError,
             )
         }
     }

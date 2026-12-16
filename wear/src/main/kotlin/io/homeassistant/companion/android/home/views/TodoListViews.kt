@@ -96,6 +96,9 @@ fun TodoListsView(
                     }
                 }
             } else {
+                if (status == TodoListViewModel.ListsStatus.Error) {
+                    refreshStatusItems(commonR.string.todo_lists_load_failed, onRetry)
+                }
                 items(lists, key = { it.entityId }) { list ->
                     Button(
                         modifier = rowModifier,
@@ -132,18 +135,21 @@ fun TodoListView(
 ) {
     val moves = rememberItemMoves()
     val dotsScale = rememberPulse(moves.moved)
-    val (open, completed) = state.items.partition { !moves.isOnCompletedPage(it) }
+    val displayedItems = remember(state.items) { state.items.withUniqueKeys() }
+    val (open, completed) = displayedItems.partition { !moves.isOnCompletedPage(it) }
     var itemToRemove by remember { mutableStateOf<TodoItem?>(null) }
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
     val locale = LocalConfiguration.current.locales[0]
     val is24Hour = DateFormat.is24HourFormat(context)
-    val setCompleted: (TodoItem, Boolean) -> Unit = { item, completed ->
+    val setCompleted: (DisplayedTodoItem, Boolean) -> Unit = { entry, isCompleted ->
         if (hapticFeedback) {
-            haptic.performHapticFeedback(if (completed) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+            haptic.performHapticFeedback(
+                if (isCompleted) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff,
+            )
         }
-        moves.ticked(item)
-        onSetCompleted(item, completed)
+        moves.ticked(entry)
+        onSetCompleted(entry.item, isCompleted)
     }
 
     WearAppTheme {
@@ -154,16 +160,17 @@ fun TodoListView(
             initialPage = initialPage,
             listState = listState,
             dotsScale = { dotsScale.value },
-            row = { item ->
+            row = { entry ->
+                val item = entry.item
                 val checked = item.isCompleted()
                 val dueDate = remember(item.due, checked, now, locale, is24Hour) {
                     TodoDueDateFormatter.format(item.due, checked, now, locale, is24Hour)
                 }
-                LeavingItem(leaving = moves.isLeaving(item)) {
+                LeavingItem(leaving = moves.isLeaving(entry)) {
                     TodoItemRow(
                         item = item,
                         checked = checked,
-                        onSetCompleted = setCompleted,
+                        onSetCompleted = { _, next -> setCompleted(entry, next) },
                         onLongClick = { itemToRemove = it },
                         modifier = rowModifier,
                         dueDate = dueDate,
@@ -188,12 +195,12 @@ fun TodoListView(
 @Composable
 private fun TodoListPages(
     state: TodoListViewModel.UiState,
-    open: List<TodoItem>,
-    completed: List<TodoItem>,
+    open: List<DisplayedTodoItem>,
+    completed: List<DisplayedTodoItem>,
     initialPage: Int,
     listState: ScalingLazyListState,
     dotsScale: () -> Float,
-    row: @Composable (TodoItem) -> Unit,
+    row: @Composable (DisplayedTodoItem) -> Unit,
     onAddItem: (String) -> Unit,
     onClearCompleted: () -> Unit,
     onRetry: () -> Unit,
@@ -212,13 +219,14 @@ private fun TodoListPages(
                         }
                     } else {
                         statusItems(state, onRetry)
-                        items(open, key = { "open.${it.itemKey()}" }) { item -> row(item) }
+                        items(open, key = { "open.${it.key}" }) { entry -> row(entry) }
                         item { AddItemButton(onAddItem = onAddItem) }
                     }
                 }
             } else {
                 ThemeLazyColumn {
-                    items(completed, key = { "done.${it.itemKey()}" }) { item -> row(item) }
+                    statusItems(state, onRetry)
+                    items(completed, key = { "done.${it.key}" }) { entry -> row(entry) }
                     item { ClearCompletedButton(onClearCompleted) }
                 }
             }

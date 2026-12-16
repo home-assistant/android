@@ -28,6 +28,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,8 +59,8 @@ import kotlinx.coroutines.launch
 // longer and slides out to the other page
 private const val CHECK_START_SCALE = 0.6f
 private const val STRIKE_MILLIS = 250
-private const val TICK_SHOWN_MILLIS = 600L
-private const val LEAVE_MILLIS = 300
+internal const val TICK_SHOWN_MILLIS = 600L
+internal const val LEAVE_MILLIS = 300
 private const val COMPLETED_ALPHA = 0.7f
 private val DUE_DATE_ICON_SIZE = 12.dp
 private val DUE_DATE_ICON_GAP = 4.dp
@@ -64,7 +69,22 @@ private val DUE_DATE_ICON_GAP = 4.dp
 private const val PULSE_SCALE = 1.4f
 private const val PULSE_MILLIS = 150
 
-internal fun TodoItem.itemKey(): String = uid ?: summary.orEmpty()
+/** A [TodoItem] paired with a display [key] that is unique within its list. */
+internal data class DisplayedTodoItem(val key: String, val item: TodoItem)
+
+/**
+ * Pairs each item with a display key that is unique within the list, even when UID-less items share a summary.
+ */
+internal fun List<TodoItem>.withUniqueKeys(): List<DisplayedTodoItem> {
+    val seen = mutableMapOf<String, Int>()
+    return map { item ->
+        val base = item.uid?.let { "uid:$it" } ?: "summary:${item.summary.orEmpty()}"
+        val occurrence = seen.getOrDefault(base, 0)
+        seen[base] = occurrence + 1
+        val key = if (occurrence == 0) base else "$base#$occurrence"
+        DisplayedTodoItem(key = key, item = item)
+    }
+}
 
 internal fun TodoItem.isCompleted(): Boolean = status == TodoItem.COMPLETED_STATUS
 
@@ -82,17 +102,17 @@ internal class ItemMoves(private val scope: CoroutineScope) {
     var moved by mutableIntStateOf(0)
         private set
 
-    fun isOnCompletedPage(item: TodoItem): Boolean = staying[item.itemKey()] ?: item.isCompleted()
+    fun isOnCompletedPage(entry: DisplayedTodoItem): Boolean = staying[entry.key] ?: entry.item.isCompleted()
 
-    fun isLeaving(item: TodoItem): Boolean = item.itemKey() in leaving
+    fun isLeaving(entry: DisplayedTodoItem): Boolean = entry.key in leaving
 
-    fun ticked(item: TodoItem) {
-        val key = item.itemKey()
+    fun ticked(entry: DisplayedTodoItem) {
+        val key = entry.key
         jobs.remove(key)?.cancel()
         leaving.remove(key)
         // Ticked back before it left: it is already on the right page
         if (staying.remove(key) != null) return
-        staying[key] = item.isCompleted()
+        staying[key] = entry.item.isCompleted()
         jobs[key] = scope.launch {
             delay(TICK_SHOWN_MILLIS)
             leaving[key] = Unit
@@ -166,7 +186,10 @@ internal fun TodoItemRow(
     val labelAlpha by animateFloatAsState(if (checked) COMPLETED_ALPHA else 1f, tween(STRIKE_MILLIS))
 
     Button(
-        modifier = modifier,
+        modifier = modifier.semantics {
+            role = Role.Checkbox
+            toggleableState = ToggleableState(checked)
+        },
         onClick = { onSetCompleted(item, !checked) },
         onLongClick = { onLongClick(item) },
         onLongClickLabel = stringResource(commonR.string.todo_list_remove_item),

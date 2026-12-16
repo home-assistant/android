@@ -282,8 +282,12 @@ class TodoListViewModelTest {
     }
 
     @Test
-    fun `Given lists that were loaded when the server cannot be reached later then they stay and no error shows`() = runTest {
-        givenServerListsStates(EntityDisplayState.Loaded(listOf(fakeList("todo.a", "Home"))), EntityDisplayState.Error)
+    fun `Given lists that were loaded when the server cannot be reached later then they stay with an error and can be retried`() = runTest {
+        givenServerListsStates(
+            EntityDisplayState.Loaded(listOf(fakeList("todo.a", "Home"))),
+            EntityDisplayState.Error,
+            EntityDisplayState.Loaded(listOf(fakeList("todo.b", "Work"))),
+        )
         val viewModel = createViewModel()
 
         backgroundScope.launch { viewModel.observeLists() }
@@ -292,6 +296,12 @@ class TodoListViewModelTest {
         runCurrent()
 
         assertEquals(listOf("Home"), viewModel.lists.value.map { it.name })
+        assertEquals(TodoListViewModel.ListsStatus.Error, viewModel.listsStatus.value)
+
+        viewModel.retryLists()
+        runCurrent()
+
+        assertEquals(listOf("Work"), viewModel.lists.value.map { it.name })
         assertEquals(TodoListViewModel.ListsStatus.Loaded, viewModel.listsStatus.value)
     }
 
@@ -441,6 +451,11 @@ class TodoListViewModelTest {
         advanceUntilIdle()
 
         assertEquals(listOf(milk, breadCompleted), viewModel.uiState.value.items)
+        assertTrue(viewModel.uiState.value.hasActionError)
+
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+
         assertFalse(viewModel.uiState.value.hasActionError)
     }
 
@@ -466,5 +481,109 @@ class TodoListViewModelTest {
 
         pendingUpdate.complete(true)
         advanceUntilIdle()
+    }
+
+    @Test
+    fun `Given a slow mutation on list A when list B is opened before A finishes then A does not cancel B loading`() = runTest {
+        val listAUpdate = CompletableDeferred<Boolean>()
+        val listBLoad = CompletableDeferred<GetTodosResponse?>()
+        coEvery { webSocket.getTodos("todo.shopping") } returns serverItems("todo.shopping", milk)
+        coEvery { webSocket.getTodos("todo.chores") } coAnswers { listBLoad.await() }
+        coEvery { webSocket.updateTodo("todo.shopping", "1", null, TodoItem.COMPLETED_STATUS) } coAnswers {
+            listAUpdate.await()
+        }
+        val viewModel = createViewModel()
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+
+        viewModel.setCompleted("todo.shopping", milk, completed = true)
+        runCurrent()
+        viewModel.load("todo.chores")
+        runCurrent()
+
+        assertTrue(viewModel.uiState.value.isLoading)
+
+        listAUpdate.complete(true)
+        runCurrent()
+
+        coVerify(exactly = 1) { webSocket.getTodos("todo.shopping") }
+        assertTrue(viewModel.uiState.value.isLoading)
+
+        listBLoad.complete(serverItems("todo.chores", bread))
+        advanceUntilIdle()
+
+        assertEquals("todo.chores", viewModel.uiState.value.entityId)
+        assertFalse(viewModel.uiState.value.isLoading)
+        assertEquals(listOf(bread), viewModel.uiState.value.items)
+    }
+
+    @Test
+    fun `Given a refused toggle when refresh also fails then it reverts without undoing newer queued toggles`() = runTest {
+        val breadCompleted = bread.copy(status = TodoItem.COMPLETED_STATUS)
+        val secondUpdate = CompletableDeferred<Boolean>()
+        var shoppingLoads = 0
+        coEvery { webSocket.getTodos("todo.shopping") } coAnswers {
+            if (shoppingLoads++ == 0) serverItems("todo.shopping", milk, bread) else null
+        }
+        coEvery { webSocket.updateTodo("todo.shopping", "1", null, TodoItem.COMPLETED_STATUS) } returns false
+        coEvery {
+            webSocket.updateTodo("todo.shopping", "2", null, TodoItem.COMPLETED_STATUS)
+        } coAnswers { secondUpdate.await() }
+        val viewModel = createViewModel()
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+
+        viewModel.setCompleted("todo.shopping", milk, completed = true)
+        viewModel.setCompleted("todo.shopping", bread, completed = true)
+        runCurrent()
+
+        assertEquals(listOf(milk, breadCompleted), viewModel.uiState.value.items)
+        assertTrue(viewModel.uiState.value.hasActionError)
+        assertTrue(viewModel.uiState.value.hasLoadError)
+
+        secondUpdate.complete(true)
+        advanceUntilIdle()
+
+        assertEquals(listOf(milk, breadCompleted), viewModel.uiState.value.items)
+        assertTrue(viewModel.uiState.value.hasActionError)
+        assertTrue(viewModel.uiState.value.hasLoadError)
+    }
+
+    @Test
+    fun `Given a refused toggle whose reload is superseded by a newer success then action error stays visible`() = runTest {
+        val breadCompleted = bread.copy(status = TodoItem.COMPLETED_STATUS)
+        val firstReload = CompletableDeferred<GetTodosResponse?>()
+        val secondUpdate = CompletableDeferred<Boolean>()
+        var shoppingLoads = 0
+        coEvery { webSocket.getTodos("todo.shopping") } coAnswers {
+            when (shoppingLoads++) {
+                0 -> serverItems("todo.shopping", milk, bread)
+                1 -> firstReload.await()
+                else -> serverItems("todo.shopping", milk, breadCompleted)
+            }
+        }
+        coEvery { webSocket.updateTodo("todo.shopping", "1", null, TodoItem.COMPLETED_STATUS) } returns false
+        coEvery {
+            webSocket.updateTodo("todo.shopping", "2", null, TodoItem.COMPLETED_STATUS)
+        } coAnswers { secondUpdate.await() }
+        val viewModel = createViewModel()
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+
+        viewModel.setCompleted("todo.shopping", milk, completed = true)
+        viewModel.setCompleted("todo.shopping", bread, completed = true)
+        runCurrent()
+
+        secondUpdate.complete(true)
+        runCurrent()
+
+        assertTrue(viewModel.uiState.value.hasActionError)
+        assertEquals(listOf(milk, breadCompleted), viewModel.uiState.value.items)
+
+        firstReload.complete(serverItems("todo.shopping", milk, bread))
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.hasActionError)
+        assertEquals(listOf(milk, breadCompleted), viewModel.uiState.value.items)
     }
 }
