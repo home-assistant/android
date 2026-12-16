@@ -3,6 +3,8 @@
 package io.homeassistant.companion.android.tiles
 
 import android.content.Context
+import android.text.format.DateFormat
+import androidx.compose.ui.graphics.toArgb
 import androidx.wear.protolayout.ActionBuilders
 import androidx.wear.protolayout.ColorBuilders
 import androidx.wear.protolayout.DimensionBuilders
@@ -21,6 +23,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import dagger.hilt.android.AndroidEntryPoint
 import io.homeassistant.companion.android.R
 import io.homeassistant.companion.android.common.R as commonR
+import io.homeassistant.companion.android.common.compose.theme.DarkHAColorScheme
 import io.homeassistant.companion.android.common.data.integration.EntityFilter
 import io.homeassistant.companion.android.common.data.integration.display.EntitiesForDisplayManager
 import io.homeassistant.companion.android.common.data.integration.display.awaitLoadedOrNull
@@ -28,14 +31,18 @@ import io.homeassistant.companion.android.common.data.prefs.WearPrefsRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.websocket.WebSocketRepository
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
+import io.homeassistant.companion.android.common.util.FormattedDueDate
+import io.homeassistant.companion.android.common.util.TodoDueDateFormatter
 import io.homeassistant.companion.android.database.wear.TodoListTile
 import io.homeassistant.companion.android.database.wear.TodoListTileDao
 import io.homeassistant.companion.android.home.HomeActivity
+import io.homeassistant.companion.android.theme.wearColorScheme
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -72,11 +79,16 @@ private const val ITEM_PADDING_START_DP = 10f
 private const val ITEM_PADDING_END_DP = 12f
 private const val CHECKBOX_SIZE_DP = 20f
 private const val CHECKBOX_GAP_DP = 8f
+private const val ITEM_SUMMARY_WITH_DUE_SP = 14f
+private const val DUE_DATE_TEXT_SIZE_SP = 11f
+private const val DUE_DATE_ICON_SIZE_DP = 10f
+private const val DUE_DATE_ICON_GAP_DP = 3f
 
 // The list is this many times as wide as each side margin
 private const val LIST_WIDTH_WEIGHT = 6f
 
 internal const val RESOURCE_CHECKBOX = "checkbox"
+internal const val RESOURCE_CLOCK = "clock"
 private const val CLICK_COMPLETE_PREFIX = "complete:"
 private const val CLICK_ID_SEPARATOR = ':'
 
@@ -101,8 +113,8 @@ private const val NAME_TIMEOUT_MS = 2_000L
 class TodoListTile : TileService() {
 
     companion object {
-        // The resources are the refresh and checkbox icons, which never change
-        private const val RESOURCES_VERSION = "2"
+        // The resources are the refresh, checkbox, and clock icons, which never change
+        private const val RESOURCES_VERSION = "3"
         const val DEFAULT_REFRESH_INTERVAL = 600L
     }
 
@@ -158,7 +170,13 @@ class TodoListTile : TileService() {
                     commonR.string.todo_list_tile_no_entity_yet,
                     HomeActivity.Companion.LaunchMode.TodoListTile,
                 )
-                else -> listTimeline(requestParams, entityId, lastId, showName = tileConfig.showListName != false)
+                else -> listTimeline(
+                    requestParams,
+                    entityId,
+                    lastId,
+                    showName = tileConfig.showListName != false,
+                    showDueDate = tileConfig.showDueDate != false,
+                )
             }
 
             Tile.Builder()
@@ -175,13 +193,15 @@ class TodoListTile : TileService() {
 
     /**
      * The open items of the list, after completing the one tapped on the previous request, as the To-do widget does.
-     * The name of the list is only looked up when the tile is set to [showName].
+     * The name of the list is only looked up when the tile is set to [showName], and due dates are included when
+     * [showDueDate] is enabled.
      */
     private suspend fun listTimeline(
         requestParams: RequestBuilders.TileRequest,
         entityId: String,
         lastId: String,
         showName: Boolean,
+        showDueDate: Boolean,
     ): Timeline = try {
         val webSocket = serverManager.webSocketRepository()
         // A tile has to answer within seconds, so completing the tapped item and loading the list share one time limit
@@ -203,11 +223,18 @@ class TodoListTile : TileService() {
             } else {
                 null
             }
+            val now = clock.now()
             todoListTimeline(
                 this,
-                TodoListContent(entityId, listName, items.filter { it.status == TodoItem.NEEDS_ACTION_STATUS }),
+                TodoListContent(
+                    entityId,
+                    listName,
+                    items.filter { it.status == TodoItem.NEEDS_ACTION_STATUS },
+                    showDueDate = showDueDate,
+                ),
                 screenHeightDp = requestParams.deviceConfiguration.screenHeightDp,
-                renderId = clock.now().toEpochMilliseconds(),
+                now = now,
+                renderId = now.toEpochMilliseconds(),
             )
         }
     } catch (e: CancellationException) {
@@ -273,6 +300,15 @@ class TodoListTile : TileService() {
                                 .build(),
                         ).build(),
                 )
+                .addIdToImageMapping(
+                    RESOURCE_CLOCK,
+                    ResourceBuilders.ImageResource.Builder()
+                        .setAndroidResourceByResId(
+                            ResourceBuilders.AndroidImageResourceByResId.Builder()
+                                .setResourceId(R.drawable.ic_clock)
+                                .build(),
+                        ).build(),
+                )
                 .build()
         }
 
@@ -323,7 +359,13 @@ class TodoListTile : TileService() {
  * A row of the list, drawn as a chip with an empty checkbox so it reads as something to tap and tick off. It is
  * [ITEM_ROW_HEIGHT_DP] high, the tap target size Wear OS allows for small screens.
  */
-private fun itemRow(context: Context, item: TodoItem, entityId: String, renderId: Long): LayoutElementBuilders.Box {
+private fun itemRow(
+    context: Context,
+    item: TodoItem,
+    dueDate: FormattedDueDate?,
+    entityId: String,
+    renderId: Long,
+): LayoutElementBuilders.Box {
     val itemKey = item.uid?.takeIf { it.isNotEmpty() } ?: item.summary?.takeIf { it.isNotEmpty() }
     val modifiers = ModifiersBuilders.Modifiers.Builder()
         .setBackground(
@@ -356,19 +398,79 @@ private fun itemRow(context: Context, item: TodoItem, entityId: String, renderId
         .setModifiers(modifiers.build())
         .addContent(
             LayoutElementBuilders.Row.Builder()
+                .setWidth(DimensionBuilders.expand())
                 .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
                 .addContent(checkbox(context))
                 .addContent(
                     LayoutElementBuilders.Spacer.Builder().setWidth(DimensionBuilders.dp(CHECKBOX_GAP_DP)).build(),
                 )
-                .addContent(
-                    LayoutElementBuilders.Text.Builder()
-                        .setText(item.summary.orEmpty())
-                        .setMultilineAlignment(LayoutElementBuilders.TEXT_ALIGN_START)
-                        .setMaxLines(1)
-                        .setOverflow(LayoutElementBuilders.TEXT_OVERFLOW_ELLIPSIZE_END)
+                .addContent(itemTextContent(item, dueDate))
+                .build(),
+        )
+        .build()
+}
+
+private fun itemTextContent(item: TodoItem, dueDate: FormattedDueDate?): LayoutElementBuilders.LayoutElement {
+    if (dueDate == null) {
+        return LayoutElementBuilders.Text.Builder()
+            .setText(item.summary.orEmpty())
+            .setMultilineAlignment(LayoutElementBuilders.TEXT_ALIGN_START)
+            .setMaxLines(1)
+            .setOverflow(LayoutElementBuilders.TEXT_OVERFLOW_ELLIPSIZE_END)
+            .build()
+    }
+    return LayoutElementBuilders.Column.Builder()
+        .setWidth(DimensionBuilders.weight(1f))
+        .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_START)
+        .addContent(
+            LayoutElementBuilders.Text.Builder()
+                .setText(item.summary.orEmpty())
+                .setFontStyle(
+                    LayoutElementBuilders.FontStyle.Builder()
+                        .setSize(DimensionBuilders.sp(ITEM_SUMMARY_WITH_DUE_SP))
                         .build(),
                 )
+                .setMultilineAlignment(LayoutElementBuilders.TEXT_ALIGN_START)
+                .setMaxLines(1)
+                .setOverflow(LayoutElementBuilders.TEXT_OVERFLOW_ELLIPSIZE_END)
+                .build(),
+        )
+        .addContent(dueDateRow(dueDate))
+        .build()
+}
+
+private fun dueDateRow(dueDate: FormattedDueDate): LayoutElementBuilders.Row {
+    val dueColor = (
+        if (dueDate.isOverdue) DarkHAColorScheme.colorOnWarningNormal else wearColorScheme.onSurfaceVariant
+        ).toArgb()
+    return LayoutElementBuilders.Row.Builder()
+        .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+        .addContent(
+            LayoutElementBuilders.Image.Builder()
+                .setResourceId(RESOURCE_CLOCK)
+                .setWidth(DimensionBuilders.dp(DUE_DATE_ICON_SIZE_DP))
+                .setHeight(DimensionBuilders.dp(DUE_DATE_ICON_SIZE_DP))
+                .setColorFilter(
+                    LayoutElementBuilders.ColorFilter.Builder()
+                        .setTint(ColorBuilders.argb(dueColor))
+                        .build(),
+                )
+                .build(),
+        )
+        .addContent(
+            LayoutElementBuilders.Spacer.Builder().setWidth(DimensionBuilders.dp(DUE_DATE_ICON_GAP_DP)).build(),
+        )
+        .addContent(
+            LayoutElementBuilders.Text.Builder()
+                .setText(dueDate.text)
+                .setFontStyle(
+                    LayoutElementBuilders.FontStyle.Builder()
+                        .setSize(DimensionBuilders.sp(DUE_DATE_TEXT_SIZE_SP))
+                        .setColor(ColorBuilders.argb(dueColor))
+                        .build(),
+                )
+                .setMaxLines(1)
+                .setOverflow(LayoutElementBuilders.TEXT_OVERFLOW_ELLIPSIZE_END)
                 .build(),
         )
         .build()
@@ -413,18 +515,27 @@ private fun titleArc(context: Context, listName: String?, hiddenItems: Int): Lay
         .build()
 }
 
-/** What the tile shows of the list [entityId]: its [listName], `null` when the tile hides it, and its open [items]. */
-internal data class TodoListContent(val entityId: String, val listName: String?, val items: List<TodoItem>)
+/**
+ * What the tile shows of the list [entityId]: its [listName], `null` when the tile hides it, its open [items], and
+ * whether to display item due dates ([showDueDate]).
+ */
+internal data class TodoListContent(
+    val entityId: String,
+    val listName: String?,
+    val items: List<TodoItem>,
+    val showDueDate: Boolean = true,
+)
 
 /**
  * The layout of the tile: the list name above the open items, a tap on an item completes it. A screen of
- * [screenHeightDp] shows as many items as fit it. The [renderId] tells this layout from the ones before it, so a tap
- * that is asked again is not mistaken for a new one.
+ * [screenHeightDp] shows as many items as fit it. Due dates are formatted relative to [now] when enabled. The
+ * [renderId] tells this layout from the ones before it, so a tap that is asked again is not mistaken for a new one.
  */
 internal fun todoListTimeline(
     context: Context,
     content: TodoListContent,
     screenHeightDp: Int,
+    now: Instant = Clock.System.now(),
     renderId: Long = 0L,
 ): Timeline {
     val maxVisibleItems = if (screenHeightDp >= LARGE_SCREEN_MIN_HEIGHT_DP) {
@@ -435,7 +546,7 @@ internal fun todoListTimeline(
     val hiddenItems = content.items.size - maxVisibleItems
     return Timeline.fromLayoutElement(
         LayoutElementBuilders.Box.Builder()
-            .addContent(listArea(itemColumn(context, content, maxVisibleItems, renderId)))
+            .addContent(listArea(itemColumn(context, content, maxVisibleItems, now, renderId)))
             .apply { titleArc(context, content.listName, hiddenItems)?.let(::addContent) }
             .addContent(getRefreshButton())
             .setModifiers(getRefreshModifiers())
@@ -448,6 +559,7 @@ private fun itemColumn(
     context: Context,
     content: TodoListContent,
     maxVisibleItems: Int,
+    now: Instant,
     renderId: Long,
 ): LayoutElementBuilders.Column {
     val column = LayoutElementBuilders.Column.Builder()
@@ -460,13 +572,20 @@ private fun itemColumn(
                 .build(),
         )
     }
+    val locale = if (content.showDueDate) context.resources.configuration.locales[0] else null
+    val is24Hour = if (content.showDueDate) DateFormat.is24HourFormat(context) else false
     content.items.take(maxVisibleItems).forEachIndexed { index, item ->
         if (index > 0) {
             column.addContent(
                 LayoutElementBuilders.Spacer.Builder().setHeight(DimensionBuilders.dp(ITEM_GAP_DP)).build(),
             )
         }
-        column.addContent(itemRow(context, item, content.entityId, renderId))
+        val dueDate = if (locale != null) {
+            TodoDueDateFormatter.format(item.due, isCompleted = false, now = now, locale = locale, is24Hour = is24Hour)
+        } else {
+            null
+        }
+        column.addContent(itemRow(context, item, dueDate, content.entityId, renderId))
     }
     return column.build()
 }

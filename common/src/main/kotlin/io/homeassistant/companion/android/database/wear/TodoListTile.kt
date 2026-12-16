@@ -23,4 +23,7 @@ data class TodoListTile(
     /** Whether the tile shows the name of the list */
     @ColumnInfo(name = "show_list_name")
     val showListName: Boolean? = true,
+    /** Whether the tile shows due dates on items that have one */
+    @ColumnInfo(name = "show_due_date")
+    val showDueDate: Boolean? = true,
 )

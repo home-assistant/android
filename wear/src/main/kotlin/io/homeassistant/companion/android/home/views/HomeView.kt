@@ -592,25 +592,21 @@ private fun NavGraphBuilder.todoListTileScreens(
         val tileId = backStackEntry.arguments?.getInt(ARG_SCREEN_TODO_LIST_TILE_ID)
         val todoTile = mainViewModel.todoListTiles.value.firstOrNull { it.id == tileId }
         val context = LocalContext.current
+        val requestTileUpdate = { TileService.getUpdater(context).requestUpdate(TodoListTile::class.java) }
         SetTodoListTileView(
             tile = todoTile,
             entityItem = uiState().todoItems.firstOrNull { it.entityId == todoTile?.entityId },
             onSelectEntity = {
-                navController.navigate(
-                    "$ROUTE_TODO_LIST_TILE/$tileId/$SCREEN_SET_TODO_LIST_TILE_ENTITY",
-                )
+                navController.navigate("$ROUTE_TODO_LIST_TILE/$tileId/$SCREEN_SET_TODO_LIST_TILE_ENTITY")
             },
             onSelectRefreshInterval = {
-                navController.navigate(
-                    "$ROUTE_TODO_LIST_TILE/$tileId/$SCREEN_SET_TODO_LIST_TILE_REFRESH_INTERVAL",
-                )
+                navController.navigate("$ROUTE_TODO_LIST_TILE/$tileId/$SCREEN_SET_TODO_LIST_TILE_REFRESH_INTERVAL")
             },
             onNameEnabled = { showName ->
-                tileId?.let {
-                    mainViewModel.setTodoListTileShowName(it, showName) {
-                        TileService.getUpdater(context).requestUpdate(TodoListTile::class.java)
-                    }
-                }
+                tileId?.let { mainViewModel.setTodoListTileShowName(it, showName, requestTileUpdate) }
+            },
+            onDueDateEnabled = { showDueDate ->
+                tileId?.let { mainViewModel.setTodoListTileShowDueDate(it, showDueDate, requestTileUpdate) }
             },
         )
     }

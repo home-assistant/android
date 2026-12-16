@@ -31,6 +31,9 @@ interface TodoListTileDao {
     @Query("UPDATE todo_list_tiles SET show_list_name = :showListName WHERE id = :id")
     suspend fun updateShowListName(id: Int, showListName: Boolean)
 
+    @Query("UPDATE todo_list_tiles SET show_due_date = :showDueDate WHERE id = :id")
+    suspend fun updateShowDueDate(id: Int, showDueDate: Boolean)
+
     @Query("DELETE FROM todo_list_tiles where id = :id")
     suspend fun delete(id: Int)
 }

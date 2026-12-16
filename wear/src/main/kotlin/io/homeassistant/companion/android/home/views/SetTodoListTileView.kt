@@ -13,6 +13,8 @@ import androidx.wear.compose.material3.Text
 import io.github.timoptr.mdiicons.Mdi
 import io.github.timoptr.mdiicons.generated.Alphabetical
 import io.github.timoptr.mdiicons.generated.AlphabeticalOff
+import io.github.timoptr.mdiicons.generated.Clock
+import io.github.timoptr.mdiicons.generated.ClockRemove
 import io.github.timoptr.mdiicons.generated.FormatListChecks
 import io.github.timoptr.mdiicons.generated.TimerCog
 import io.github.timoptr.mdiicons.rememberImageVector
@@ -35,6 +37,7 @@ fun SetTodoListTileView(
     onSelectEntity: () -> Unit,
     onSelectRefreshInterval: () -> Unit,
     onNameEnabled: (Boolean) -> Unit,
+    onDueDateEnabled: (Boolean) -> Unit,
 ) {
     WearAppTheme {
         ThemeLazyColumn {
@@ -79,6 +82,7 @@ fun SetTodoListTileView(
                 )
             }
             item { ShowNameSwitch(tile = tile, onNameEnabled = onNameEnabled) }
+            item { ShowDueDateSwitch(tile = tile, onDueDateEnabled = onDueDateEnabled) }
         }
     }
 }
@@ -95,6 +99,26 @@ private fun ShowNameSwitch(tile: TodoListTile?, onNameEnabled: (Boolean) -> Unit
         icon = {
             Image(
                 imageVector = (if (showName) Mdi.Alphabetical else Mdi.AlphabeticalOff).rememberImageVector(),
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(wearColorScheme.onSurface),
+            )
+        },
+        colors = getSwitchButtonColors(),
+    )
+}
+
+@Composable
+private fun ShowDueDateSwitch(tile: TodoListTile?, onDueDateEnabled: (Boolean) -> Unit) {
+    val showDueDate = tile?.showDueDate != false
+    SwitchButton(
+        modifier = Modifier.fillMaxWidth(),
+        checked = showDueDate,
+        enabled = tile != null,
+        onCheckedChange = onDueDateEnabled,
+        label = { Text(stringResource(commonR.string.widget_todo_show_due_date)) },
+        icon = {
+            Image(
+                imageVector = (if (showDueDate) Mdi.Clock else Mdi.ClockRemove).rememberImageVector(),
                 contentDescription = null,
                 colorFilter = ColorFilter.tint(wearColorScheme.onSurface),
             )

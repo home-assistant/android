@@ -136,6 +136,21 @@ class MainViewModelTest {
     }
 
     @Test
+    fun `Given a tile when hiding due dates then only the show due date column is changed`() = runTest {
+        stubTodoListTileWrites()
+        val viewModel = createViewModel()
+
+        viewModel.setTodoListTileShowDueDate(7, false)
+        advanceUntilIdle()
+
+        coVerifyOrder {
+            todoListTileDao.addIfAbsent(TodoListTile(id = 7))
+            todoListTileDao.updateShowDueDate(7, false)
+        }
+        coVerify(exactly = 0) { todoListTileDao.add(any()) }
+    }
+
+    @Test
     fun `Given a tile when saving its list then the tile is told only once the list is stored`() = runTest {
         val steps = mutableListOf<String>()
         stubTodoListTileWrites()
@@ -153,5 +168,6 @@ class MainViewModelTest {
         coEvery { todoListTileDao.updateEntityId(any(), any()) } returns Unit
         coEvery { todoListTileDao.updateRefreshInterval(any(), any()) } returns Unit
         coEvery { todoListTileDao.updateShowListName(any(), any()) } returns Unit
+        coEvery { todoListTileDao.updateShowDueDate(any(), any()) } returns Unit
     }
 }

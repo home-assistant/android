@@ -541,6 +541,10 @@ class MainViewModel @Inject constructor(
     fun setTodoListTileShowName(tileId: Int, showName: Boolean, onSaved: () -> Unit = {}) =
         updateTodoListTile(tileId, onSaved) { todoListTileDao.updateShowListName(tileId, showName) }
 
+    /** Saves whether the tile shows due dates on items, [onSaved] is called once it is stored. */
+    fun setTodoListTileShowDueDate(tileId: Int, showDueDate: Boolean, onSaved: () -> Unit = {}) =
+        updateTodoListTile(tileId, onSaved) { todoListTileDao.updateShowDueDate(tileId, showDueDate) }
+
     /**
      * Changes one setting of a to-do list tile. The tile is added first when it is not stored yet, and [update] only
      * changes its own column, so settings saved at the same time do not undo each other.
