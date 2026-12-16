@@ -206,6 +206,17 @@ class HaMediaSessionService @VisibleForTesting constructor(private val serviceSc
     }
 
     /**
+     * Cancels [job], then unregisters and releases [session] without waiting for [job] to end, so a
+     * restarted service can create a session with the same ID.
+     */
+    @MainThread
+    private fun stopSession(session: HaMediaSession, job: Job) {
+        job.cancel()
+        session.mediaSession?.let(::removeSession)
+        session.release()
+    }
+
+    /**
      * Launches the observation coroutine for a new session, registers it with the service, and
      * stores it in [activeSessions].
      */
@@ -280,15 +291,4 @@ class HaMediaSessionService @VisibleForTesting constructor(private val serviceSc
             }
         }
     }
-}
-
-/**
- * Cancels [job], then unregisters and releases [session] without waiting for [job] to end, so a
- * restarted service can create a session with the same ID.
- */
-@MainThread
-private fun MediaSessionService.stopSession(session: HaMediaSession, job: Job) {
-    job.cancel()
-    session.mediaSession?.let(::removeSession)
-    session.release()
 }
