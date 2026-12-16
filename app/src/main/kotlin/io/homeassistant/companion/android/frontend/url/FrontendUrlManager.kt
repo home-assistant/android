@@ -10,8 +10,11 @@ import io.homeassistant.companion.android.util.compose.webview.EXTERNAL_AUTH_QUE
 import io.homeassistant.companion.android.util.hasSameOrigin
 import io.homeassistant.companion.android.util.sensitive
 import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.mapLatest
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import timber.log.Timber
@@ -55,6 +58,7 @@ class FrontendUrlManager @Inject constructor(
      * @param target The frontend destination to open on the initial URL (e.g., a deep link)
      * @return Flow of [UrlLoadResult] that emits when URL state changes
      */
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun serverUrlFlow(serverId: Int, target: FrontendTarget): Flow<UrlLoadResult> = flow {
         val server = serverManager.getServer(serverId)
         if (server == null) {
@@ -73,7 +77,8 @@ class FrontendUrlManager @Inject constructor(
         serverManager.activateServer(actualServerId)
 
         var targetConsumed = false
-        serverManager.connectionStateProvider(actualServerId).urlFlow().collect { urlState ->
+        // A new URL cancels the handling of the previous one, which can be waiting for the server
+        val results = serverManager.connectionStateProvider(actualServerId).urlFlow().mapLatest { urlState ->
             val currentTarget = if (targetConsumed) FrontendTarget.Default else target
 
             val result = handleUrlState(
@@ -85,8 +90,9 @@ class FrontendUrlManager @Inject constructor(
             if (urlState is UrlState.HasUrl && result !is UrlLoadResult.PanelsUnavailable) {
                 targetConsumed = true
             }
-            emit(result)
+            result
         }
+        emitAll(results)
     }
 
     private suspend fun handleUrlState(serverId: Int, urlState: UrlState, target: FrontendTarget): UrlLoadResult {

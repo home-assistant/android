@@ -83,9 +83,11 @@ import io.mockk.verify
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
@@ -428,6 +430,51 @@ class FrontendViewModelTest {
             assertEquals(targetUrl, viewModel.urlFlow.value)
             assertInstanceOf(FrontendConnectionError.Unreachable::class.java, state.error)
             assertEquals(errorActions(state.error), state.actions)
+        }
+
+        @Test
+        fun `Given panels unavailable when the WebView fails to load the server url then the target url is still shown`() = runTest {
+            val serverRootUrl = "https://home.example.com/"
+            val targetUrl = "https://home.example.com/dashboard"
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                UrlLoadResult.PanelsUnavailable(url = serverRootUrl, targetUrl = targetUrl, serverId = serverId),
+            )
+            var onFrontendError: ((FrontendConnectionError) -> Unit)? = null
+            coEvery {
+                webViewClientFactory.create(
+                    currentUrlFlow = any(),
+                    onFrontendError = any(),
+                    onCrash = any(),
+                    onUrlIntercepted = any(),
+                    onPageFinished = any(),
+                    onPageStarted = any(),
+                    onReceivedHttpAuthRequest = any(),
+                    onCanGoBackChanged = any(),
+                    onSubresourceSslError = any(),
+                )
+            } answers {
+                // onFrontendError is at parameter index 1 in HAWebViewClientFactory.create
+                onFrontendError = arg(1)
+                mockk(relaxed = true)
+            }
+
+            val viewModel = createViewModel()
+            viewModel.getWebViewClient()
+            advanceUntilIdle()
+
+            val webViewError = FrontendConnectionError.Unreachable(
+                message = commonR.string.error_connection_failed,
+                errorDetails = "Connection refused",
+                rawErrorType = "ERROR_CONNECT",
+            )
+            onFrontendError!!.invoke(webViewError)
+            advanceUntilIdle()
+
+            val state = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+            assertEquals(webViewError, state.error)
+            assertEquals(serverRootUrl, state.url)
+            assertEquals(targetUrl, state.displayUrl)
+            assertEquals(targetUrl, viewModel.urlFlow.value)
         }
 
         @Test
@@ -779,6 +826,70 @@ class FrontendViewModelTest {
             advanceUntilIdle()
 
             verify(exactly = 2) { urlManager.serverUrlFlow(serverId, target) }
+        }
+
+        @Test
+        fun `Given panels unavailable on a deep link when the url changes and the load is interrupted then the same target is loaded again`() = runTest {
+            assertInterruptedLoadRestartsTarget(
+                UrlLoadResult.PanelsUnavailable(
+                    url = "https://example.com/",
+                    targetUrl = "https://example.com/dashboard",
+                    serverId = serverId,
+                ),
+            )
+        }
+
+        @Test
+        fun `Given insecure state on a deep link when the url changes and the load is interrupted then the same target is loaded again`() = runTest {
+            assertInterruptedLoadRestartsTarget(
+                UrlLoadResult.InsecureBlocked(serverId = serverId, missingHomeSetup = false, missingLocation = false),
+            )
+        }
+
+        /** Asserts that a load succeeding after [firstResult] keeps the target when resuming the app restarts it. */
+        private fun TestScope.assertInterruptedLoadRestartsTarget(firstResult: UrlLoadResult) {
+            val target = FrontendTarget.Path("/dashboard")
+            every { urlManager.serverUrlFlow(serverId, target) } returns flow {
+                emit(firstResult)
+                delay(1.seconds)
+                emit(
+                    UrlLoadResult.Success(
+                        url = "https://internal.example.com/dashboard?external_auth=1",
+                        serverId = serverId,
+                    ),
+                )
+            }
+
+            val viewModel = createViewModel(path = "/dashboard")
+            advanceTimeBy(2.seconds)
+            assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
+
+            viewModel.onScreenStartedChanged(false)
+            viewModel.onScreenStartedChanged(true)
+            advanceTimeBy(1.seconds)
+
+            verify(exactly = 2) { urlManager.serverUrlFlow(serverId, target) }
+            verify(exactly = 0) { urlManager.serverUrlFlow(serverId, FrontendTarget.Default) }
+        }
+
+        @Test
+        fun `Given a timeout on a deep link when waiting and the load is interrupted then the same target is loaded again`() = runTest {
+            val target = FrontendTarget.Path("/dashboard")
+            every { urlManager.serverUrlFlow(serverId, target) } returns flowOf(
+                UrlLoadResult.Success(url = "https://example.com/dashboard?external_auth=1", serverId = serverId),
+            )
+
+            val viewModel = createViewModel(path = "/dashboard")
+            advanceTimeBy(CONNECTION_TIMEOUT + 1.seconds)
+            assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+
+            viewModel.onErrorAction(ErrorActionIntent.Wait)
+            viewModel.onScreenStartedChanged(false)
+            viewModel.onScreenStartedChanged(true)
+            advanceTimeBy(1.seconds)
+
+            verify(exactly = 2) { urlManager.serverUrlFlow(serverId, target) }
+            verify(exactly = 0) { urlManager.serverUrlFlow(serverId, FrontendTarget.Default) }
         }
 
         @Test
