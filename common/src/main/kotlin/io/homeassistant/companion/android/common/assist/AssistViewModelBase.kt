@@ -134,10 +134,6 @@ abstract class AssistViewModelBase(
     /** The latest pipeline run, collecting its events until it ends. */
     private var pipelineRun: Job? = null
 
-    /**
-     * Forgets the conversation kept with the server. A pipeline run that is still going is
-     * cancelled, so it cannot write into what replaces its conversation.
-     */
     protected fun clearPipelineData() {
         pipelineRun?.cancel()
         binaryHandlerId = null
@@ -160,8 +156,7 @@ abstract class AssistViewModelBase(
     protected var isPlayingAudio = false
 
     /**
-     * Runs a pipeline in the current conversation. A previous run that is still going is cancelled,
-     * so it cannot write into the new turn or stop its recording.
+     * Runs a pipeline in the current conversation. A previous run that is still going is cancelled.
      *
      * @param text input to run an intent pipeline with, or `null` to run a STT pipeline (check if
      * STT is supported _before_ calling this function)
@@ -252,7 +247,6 @@ abstract class AssistViewModelBase(
     }
 
     private fun handleRunStart(data: AssistPipelineRunStart?, isVoice: Boolean, onEvent: (AssistEvent) -> Unit) {
-        // Known before the response, so a run that interrupts this one continues the same conversation
         data?.conversationId?.let { conversationId = it }
         if (!isVoice) return
 
@@ -374,13 +368,10 @@ abstract class AssistViewModelBase(
     @VisibleForTesting(otherwise = PROTECTED)
     fun setupRecorder(onError: (Throwable) -> Unit, beforeRecording: suspend () -> Unit = {}) {
         Timber.d("Setting up recorder")
-        // Nothing could stop a capture still running once its job is replaced
         producerJob?.cancel()
-        // The sender of a previous recording that never got ready would wait for it forever
         sttReady?.cancel()
         val sttReadyDeferred = CompletableDeferred<Int>()
         sttReady = sttReadyDeferred
-        // A previous recording can still be sending its audio, its handler is not for this one
         binaryHandlerId = null
         val serverId = selectedServerId
         val audioChannel = Channel<ByteArray>(Channel.UNLIMITED)
@@ -480,10 +471,7 @@ abstract class AssistViewModelBase(
         producerJob = null
     }
 
-    /**
-     * Sends what is left of the current recording, then its end marker. A new recording, possibly for
-     * another server, can start in the meantime and must not be affected.
-     */
+    /** Sends what is left of the current recording, then its end marker. */
     private fun finalizeRecording(handlerId: Int) {
         val serverId = selectedServerId
         val recording = sttReady
