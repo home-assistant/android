@@ -93,6 +93,8 @@ class SettingsActivityTest {
     @After
     fun tearDown() {
         activities.forEach { it.close() }
+        activities.clear()
+        clearMocks(appLockStateManager)
     }
 
     @Before
