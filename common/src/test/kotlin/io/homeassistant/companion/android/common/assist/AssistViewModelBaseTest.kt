@@ -457,6 +457,51 @@ class AssistViewModelBaseTest {
     }
 
     @Test
+    fun `Given a recording stopped before RUN_START When the server is ready Then its audio and end marker are sent`() = runTest {
+        val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(testScheduler))
+        val samples = shortArrayOf(1, 2, 3)
+        viewModel.setupRecorder()
+        viewModel.runVoicePipeline()
+        advanceUntilIdle()
+        audioDataFlow.emit(samples)
+        advanceUntilIdle()
+
+        viewModel.callStopRecording(sendRecorded = true)
+        advanceUntilIdle()
+        audioDataFlow.emit(shortArrayOf(4, 5, 6)) // Said after the stop, must not be captured
+        pipelineEventsFlow.emit(createRunStartEvent(handlerId = 42))
+        pipelineEventsFlow.emit(createSttStartEvent())
+        advanceUntilIdle()
+
+        coVerifyOrder {
+            webSocketRepository.sendVoiceData(42, samples.toAudioBytes())
+            webSocketRepository.sendVoiceData(42, byteArrayOf())
+        }
+        coVerify(exactly = 2) { webSocketRepository.sendVoiceData(any(), any()) }
+    }
+
+    @Test
+    fun `Given a recording stopped before RUN_START When a new one replaces it Then nothing of the stopped one is sent`() = runTest {
+        val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(testScheduler))
+        viewModel.setupRecorder()
+        viewModel.runVoicePipeline()
+        advanceUntilIdle()
+        audioDataFlow.emit(shortArrayOf(1, 2, 3))
+        advanceUntilIdle()
+        viewModel.callStopRecording(sendRecorded = true)
+        advanceUntilIdle()
+
+        viewModel.setupRecorder()
+        viewModel.runVoicePipeline()
+        advanceUntilIdle()
+        pipelineEventsFlow.emit(createRunStartEvent(handlerId = 43))
+        pipelineEventsFlow.emit(createSttStartEvent())
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { webSocketRepository.sendVoiceData(any(), any()) }
+    }
+
+    @Test
     fun `Given no binaryHandlerId When stopRecording Then jobs are cancelled without sending`() = runTest {
         val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(testScheduler))
         viewModel.setupRecorder()
