@@ -495,8 +495,9 @@ abstract class AssistViewModelBase(
     protected fun stopRecording(sendRecorded: Boolean = true) {
         stopAudioCapture()
 
-        val handlerId = binaryHandlerId
-        if (sendRecorded && handlerId != null) finalizeRecording(handlerId) else clearRecorderState()
+        // A run that is still starting gives the handler later, what was recorded is kept until then
+        val isRunStarting = sttReady != null && pipelineRun?.isActive == true
+        if (sendRecorded && (binaryHandlerId != null || isRunStarting)) finalizeRecording() else clearRecorderState()
 
         updateInputModeAfterRecording()
     }
@@ -507,13 +508,16 @@ abstract class AssistViewModelBase(
         producerJob = null
     }
 
-    /** Sends what is left of the current recording, then its end marker. */
-    private fun finalizeRecording(handlerId: Int) {
+    /** Sends what is left of the current recording once the server is ready, then its end marker. */
+    private fun finalizeRecording() {
+        val knownHandlerId = binaryHandlerId
         val serverId = selectedServerId
+        val recording = sttReady
         val sendingJob = recorderJob
         finalizeJob?.cancel()
         finalizeJob = viewModelScope.launch {
             sendingJob?.join()
+            val handlerId = knownHandlerId ?: recording?.await() ?: return@launch
             try {
                 serverManager.webSocketRepository(serverId).sendVoiceData(handlerId, byteArrayOf())
             } catch (e: CancellationException) {
