@@ -15,7 +15,9 @@ import io.homeassistant.companion.android.common.data.websocket.impl.entities.As
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineRunnerData
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineSttEnd
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineSttOutput
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineTtsEnd
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.StreamTtsOutputResponse
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.TtsOutputResponse
 import io.homeassistant.companion.android.common.util.AudioUrlPlayer
 import io.homeassistant.companion.android.common.util.PlaybackState
 import io.homeassistant.companion.android.common.util.VoiceAudioRecorder
@@ -311,7 +313,7 @@ class AssistViewModelBaseTest {
     }
 
     @Test
-    fun `Given a stopped recording still sending its audio When a new one starts Then the new one is not interrupted`() = runTest {
+    fun `Given a stopped recording still sending its audio When a new one starts Then only the new one is sent`() = runTest {
         val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(testScheduler))
         val newHandlerId = 43
         val newSamples = shortArrayOf(4, 5, 6)
@@ -331,7 +333,7 @@ class AssistViewModelBaseTest {
         audioDataFlow.emit(newSamples)
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { webSocketRepository.sendVoiceData(42, byteArrayOf()) }
+        coVerify(exactly = 0) { webSocketRepository.sendVoiceData(42, byteArrayOf()) }
         coVerify(exactly = 1) { webSocketRepository.sendVoiceData(newHandlerId, newSamples.toAudioBytes()) }
     }
 
@@ -367,7 +369,7 @@ class AssistViewModelBaseTest {
     }
 
     @Test
-    fun `Given a recording stopped before STT_START When a new one starts Then the stopped one still ends on the server`() = runTest {
+    fun `Given a recording stopped before STT_START When a new one starts Then nothing is sent for the stopped one`() = runTest {
         val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(testScheduler))
         viewModel.setupRecorder()
         viewModel.runVoicePipeline()
@@ -381,7 +383,55 @@ class AssistViewModelBaseTest {
         viewModel.runVoicePipeline()
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { webSocketRepository.sendVoiceData(42, byteArrayOf()) }
+        coVerify(exactly = 0) { webSocketRepository.sendVoiceData(any(), any()) }
+    }
+
+    @Test
+    fun `Given a stopped recording still sending its audio When a text is sent Then the rest of the recording is dropped`() = runTest {
+        val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(testScheduler))
+        val sendGate = CompletableDeferred<Boolean>()
+        coEvery { webSocketRepository.sendVoiceData(42, any()) } coAnswers { sendGate.await() }
+        startRecordingWithBlockedSend(viewModel, handlerId = 42)
+        audioDataFlow.emit(shortArrayOf(4, 5, 6)) // Queued behind the blocked send
+        advanceUntilIdle()
+        viewModel.callStopRecording(sendRecorded = true)
+        advanceUntilIdle()
+
+        viewModel.runTextPipeline("Hello")
+        advanceUntilIdle()
+        sendGate.complete(true)
+        advanceUntilIdle()
+
+        // Only the frame that was already being sent
+        coVerify(exactly = 1) { webSocketRepository.sendVoiceData(any(), any()) }
+    }
+
+    @Test
+    fun `Given an answer streamed from RUN_START When the pipeline is cleared Then the next answer plays from TTS_END`() = runTest {
+        every { audioUrlPlayer.playAudio(any(), any(), any()) } returns flow { awaitCancellation() }
+        val connectionStateProvider = mockk<ServerConnectionStateProvider>()
+        coEvery { serverManager.connectionStateProvider(any()) } returns connectionStateProvider
+        every { connectionStateProvider.urlFlow(anyNullable()) } returns
+            flowOf(UrlState.HasUrl(URL("http://test-ha.local")))
+        val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(testScheduler))
+        viewModel.runVoicePipeline()
+        advanceUntilIdle()
+        pipelineEventsFlow.emit(createRunStartEvent(handlerId = 42, ttsUrl = "/streamed.mp3"))
+        advanceUntilIdle()
+
+        viewModel.callClearPipelineData()
+        viewModel.runVoicePipeline()
+        advanceUntilIdle()
+        pipelineEventsFlow.emit(createRunStartEvent(handlerId = 43))
+        pipelineEventsFlow.emit(
+            AssistPipelineEvent(
+                type = AssistPipelineEventType.TTS_END,
+                data = AssistPipelineTtsEnd(TtsOutputResponse(mimeType = "audio/mpeg", url = "/complete.mp3")),
+            ),
+        )
+        advanceUntilIdle()
+
+        verify(exactly = 1) { audioUrlPlayer.playAudio("http://test-ha.local/complete.mp3", any(), any()) }
     }
 
     @Test
@@ -792,7 +842,11 @@ class AssistViewModelBaseTest {
         )
     }
 
-    private fun createRunStartEvent(handlerId: Int, conversationId: String? = null): AssistPipelineEvent {
+    private fun createRunStartEvent(
+        handlerId: Int,
+        conversationId: String? = null,
+        ttsUrl: String? = null,
+    ): AssistPipelineEvent {
         return AssistPipelineEvent(
             type = AssistPipelineEventType.RUN_START,
             data = AssistPipelineRunStart(
@@ -800,6 +854,9 @@ class AssistViewModelBaseTest {
                 language = "en",
                 runnerData = AssistPipelineRunnerData(sttBinaryHandlerId = handlerId),
                 conversationId = conversationId,
+                ttsOutput = ttsUrl?.let {
+                    StreamTtsOutputResponse(mimeType = "audio/mpeg", url = it, streamResponse = true)
+                },
             ),
         )
     }
@@ -869,6 +926,14 @@ class AssistViewModelBaseTest {
                 wakeWordPhrase = wakeWordPhrase,
                 onEvent = { receivedEvents += it },
             )
+        }
+
+        fun runTextPipeline(text: String) {
+            runAssistPipelineInternal(text = text, pipeline = null, onEvent = { receivedEvents += it })
+        }
+
+        fun callClearPipelineData() {
+            clearPipelineData()
         }
 
         fun selectServer(serverId: Int) {
