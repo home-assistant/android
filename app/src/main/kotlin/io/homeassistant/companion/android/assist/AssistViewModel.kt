@@ -308,8 +308,9 @@ class AssistViewModel @VisibleForTesting internal constructor(
             recorderAutoStart = true
             return
         }
-        // The wake word and the system assistant ask to listen, even if the keyboard was used last
-        if (inputMode == AssistInputMode.TEXT) inputMode = AssistInputMode.VOICE_INACTIVE
+        // The wake word and the system assistant ask to listen, even if the keyboard was used last.
+        // Without the permission nothing can listen, so the keyboard is kept.
+        if (inputMode == AssistInputMode.TEXT && hasPermission) inputMode = AssistInputMode.VOICE_INACTIVE
         if (inputMode == AssistInputMode.VOICE_ACTIVE || inputMode == AssistInputMode.VOICE_INACTIVE) {
             sessionTrigger = trigger
             if (trigger is AssistTrigger.WakeWord && inputMode == AssistInputMode.VOICE_INACTIVE) {
