@@ -180,21 +180,23 @@ class AssistViewModel @VisibleForTesting internal constructor(
         recorderAutoStart = startListening ?: true
 
         val previousSetup = setupJob
+        // Only a wake word that opens the screen waits for its confirmation, it is already visible afterwards
+        val awaitConfirmation = previousSetup == null && launchTrigger is AssistTrigger.WakeWord
         setupJob = viewModelScope.launch {
             // Its server may not answer, and the new session must not wait for it
             previousSetup?.cancelAndJoin()
-            setUpSession(pipelineId, isFirstSession = previousSetup == null)
+            setUpSession(pipelineId, awaitConfirmation)
         }
     }
 
-    private suspend fun setUpSession(pipelineId: String?, isFirstSession: Boolean) {
+    private suspend fun setUpSession(pipelineId: String?, awaitConfirmation: Boolean) {
         if (!serverManager.isRegistered()) {
             blockWith(app.getString(commonR.string.not_registered))
             return
         }
 
         bindToActiveServer()
-        startProactiveRecording(pipelineId, isFirstSession)
+        startProactiveRecording(pipelineId, awaitConfirmation)
         setPipelineIfSupported(pipelineId)
         if (inputMode != AssistInputMode.VOICE_ACTIVE && inputMode != AssistInputMode.VOICE_INACTIVE) {
             // The setup ended blocked or without voice input: stop the recording started before the
@@ -244,10 +246,10 @@ class AssistViewModel @VisibleForTesting internal constructor(
 
     /**
      * Starts recording before the pipeline is known when the last used one supports it, to prevent
-     * missing voice input while doing network checks. Only the first session waits for a wake word
-     * confirmation to be shown, the screen is already visible for the next ones.
+     * missing voice input while doing network checks. With [awaitConfirmation], the screen is not shown
+     * until the server confirms the wake word.
      */
-    private suspend fun startProactiveRecording(pipelineId: String?, isFirstSession: Boolean) {
+    private suspend fun startProactiveRecording(pipelineId: String?, awaitConfirmation: Boolean) {
         if (
             pipelineId == PIPELINE_LAST_USED &&
             recorderAutoStart &&
@@ -256,7 +258,7 @@ class AssistViewModel @VisibleForTesting internal constructor(
             serverManager.getServer(selectedServerId) != null &&
             serverManager.integrationRepository(selectedServerId).getLastUsedPipelineSttSupport()
         ) {
-            pendingWakeWordConfirmation = isFirstSession && wakeWordPhrase != null
+            pendingWakeWordConfirmation = awaitConfirmation
             onMicrophoneInput(proactive = true, trigger = sessionTrigger)
         }
     }

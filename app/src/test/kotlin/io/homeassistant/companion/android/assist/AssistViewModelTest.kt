@@ -238,6 +238,7 @@ class AssistViewModelTest {
         }
 
         private fun TestScope.reopenWithWakeWord() {
+            viewModel.onPause() // Always called before a new intent
             viewModel.onNewIntent(
                 clearConversation = false,
                 serverId = null,
@@ -737,6 +738,9 @@ class AssistViewModelTest {
 
             assertEquals(1, viewModel.currentPipeline?.serverId)
             assertEquals(listOf(1), viewModel.pipelines.map { it.serverId })
+            coVerify(exactly = 2) {
+                webSocketRepository.runAssistPipelineForVoice(any(), any(), anyNullable(), anyNullable(), anyNullable())
+            }
             // The active server can change between two lookups, so it is never used directly
             coVerify(exactly = 0) {
                 serverManager.webSocketRepository(ServerManager.SERVER_ID_ACTIVE)
@@ -1307,6 +1311,32 @@ class AssistViewModelTest {
             runCurrent()
 
             assertEquals(1, permission.listenerStarts)
+        }
+
+        @Test
+        fun `Given Assist opened from the screen when the wake word is detected early in its setup then the screen stays visible`() = runTest {
+            val loading = CompletableDeferred<Boolean>()
+            coEvery { integrationRepository.getLastUsedPipelineSttSupport() } coAnswers { loading.await() }
+            coEvery { integrationRepository.isHomeAssistantVersionAtLeast(any(), any(), any()) } coAnswers {
+                awaitCancellation()
+            }
+            viewModel = createViewModel(audioStrategy)
+            viewModel.initialize(
+                hasPermission = true,
+                serverId = null,
+                pipelineId = AssistViewModelBase.PIPELINE_LAST_USED,
+                startListening = null,
+                launchTrigger = AssistTrigger.ScreenUi,
+            )
+            runCurrent()
+
+            wakeWordDetected.emit("Okay Nabu")
+            loading.complete(true)
+            runCurrent()
+
+            // Already listening while the setup is still running
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_ACTIVE, viewModel.inputMode)
+            assertFalse(viewModel.pendingWakeWordConfirmation)
         }
 
         @Test
