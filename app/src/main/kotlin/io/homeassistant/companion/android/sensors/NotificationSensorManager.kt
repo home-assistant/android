@@ -45,11 +45,9 @@ class NotificationSensorManager : NotificationListenerService() {
     /** Returns the active notifications, or null when the system fails to provide them. */
     private fun activeNotificationsOrNull(): Array<StatusBarNotification>? = try {
         activeNotifications
-    } catch (e: SecurityException) {
-        Timber.w(e, "Failed to get active notifications, listener is not registered")
-        null
-    } catch (e: IllegalArgumentException) {
-        Timber.w(e, "Failed to get active notifications, invalid notification content")
+    } catch (e: RuntimeException) {
+        // The system throws plain RuntimeExceptions, for instance when it fails to read a bitmap
+        Timber.w(e, "Failed to get active notifications")
         null
     }
 }

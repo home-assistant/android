@@ -24,15 +24,8 @@ class NotificationSensorManagerTest {
     }
 
     @Test
-    fun `Given listener unknown to the system when receiving a callback then forward only the notification`() {
-        every { service.activeNotifications } throws SecurityException("Disallowed call")
-
-        assertForwarded(activeNotifications = null)
-    }
-
-    @Test
-    fun `Given unreadable active notification when receiving a callback then forward only the notification`() {
-        every { service.activeNotifications } throws IllegalArgumentException("Duplicate key in ArrayMap")
+    fun `Given active notifications unavailable when receiving a callback then forward only the notification`() {
+        every { service.activeNotifications } throws RuntimeException("Could not read bitmap blob.")
 
         assertForwarded(activeNotifications = null)
     }
