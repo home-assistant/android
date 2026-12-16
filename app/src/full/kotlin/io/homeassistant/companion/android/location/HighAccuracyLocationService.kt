@@ -75,9 +75,10 @@ class HighAccuracyLocationService : Service() {
             LAUNCHER.stopService(context)
         }
 
-        fun restartService(context: Context, intervalInSeconds: Int) {
+        /** @return `false` when the restart is ignored because the service is already starting or restarting */
+        fun restartService(context: Context, intervalInSeconds: Int): Boolean {
             Timber.d("Try restarting high accuracy location service (Interval: ${intervalInSeconds}s)...")
-            LAUNCHER.restartService(context) {
+            return LAUNCHER.restartService(context) {
                 putExtra("intervalInSeconds", intervalInSeconds)
             }
         }

@@ -399,6 +399,7 @@ class LocationSensorManager @Inject constructor(
                 DisabledLocationHandler.isLocationEnabled(applicationContext)
             val highAccuracyTriggerRange = getHighAccuracyModeTriggerRange()
             val highAccuracyZones = getHighAccuracyModeZones(false)
+            var isUpdateIntervalApplied = true
 
             if (!isBackgroundLocationSetup) {
                 isBackgroundLocationSetup = true
@@ -421,7 +422,7 @@ class LocationSensorManager @Inject constructor(
                     if (highAccuracyModeEnabled) {
                         Timber.d("High accuracy mode parameters changed. Enable high accuracy mode.")
                         if (updateIntervalHighAccuracySeconds != lastHighAccuracyUpdateInterval) {
-                            restartHighAccuracyService(updateIntervalHighAccuracySeconds)
+                            isUpdateIntervalApplied = restartHighAccuracyService(updateIntervalHighAccuracySeconds)
                         } else {
                             removeBackgroundUpdateRequests()
                             startHighAccuracyService(updateIntervalHighAccuracySeconds)
@@ -472,7 +473,8 @@ class LocationSensorManager @Inject constructor(
             lastHighAccuracyZones = highAccuracyZones
             lastHighAccuracyTriggerRange = highAccuracyTriggerRange
             lastHighAccuracyMode = highAccuracyModeEnabled
-            lastHighAccuracyUpdateInterval = updateIntervalHighAccuracySeconds
+            // Otherwise it still differs from the setting, so the next update tries again
+            if (isUpdateIntervalApplied) lastHighAccuracyUpdateInterval = updateIntervalHighAccuracySeconds
 
             serverManager.servers().forEach {
                 getSendLocationAsSetting(it.id) // Sets up the setting, value isn't used right now
@@ -486,8 +488,10 @@ class LocationSensorManager @Inject constructor(
         return clock.now() - lastHighAccuracyStartAttempt < gracePeriod
     }
 
-    private suspend fun restartHighAccuracyService(intervalInSeconds: Int) {
+    /** @return `false` when the restart is ignored because the service is already starting or restarting */
+    private suspend fun restartHighAccuracyService(intervalInSeconds: Int): Boolean {
         lastHighAccuracyStartAttempt = clock.now()
+        if (!HighAccuracyLocationService.restartService(applicationContext, intervalInSeconds)) return false
         onSensorUpdated(
             highAccuracyMode,
             true,
@@ -501,7 +505,7 @@ class LocationSensorManager @Inject constructor(
             emptyMap(),
         )
         SensorReceiver.updateAllSensors(applicationContext)
-        HighAccuracyLocationService.restartService(applicationContext, intervalInSeconds)
+        return true
     }
 
     private suspend fun startHighAccuracyService(intervalInSeconds: Int) {

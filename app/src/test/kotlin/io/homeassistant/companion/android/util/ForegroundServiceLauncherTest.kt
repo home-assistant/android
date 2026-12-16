@@ -54,7 +54,7 @@ class ForegroundServiceLauncherTest {
         every { context.startService(any()) } throws IllegalStateException("startForegroundService() not allowed")
 
         launcher.startService(context)
-        launcher.restartService(context)
+        assertTrue(launcher.restartService(context))
 
         assertFalse(launcher.isRunning())
         verify(exactly = 2) { context.startService(any()) }
@@ -73,6 +73,14 @@ class ForegroundServiceLauncherTest {
         assertEquals(error, reportedError)
         verify(exactly = 1) { service.stopSelf() }
         assertFalse(launcher.isRunning())
+    }
+
+    @Test
+    fun `Given service starting when restarting then the restart is reported as ignored`() {
+        launcher.startService(context)
+
+        assertFalse(launcher.restartService(context))
+        verify(exactly = 1) { context.startService(any()) }
     }
 
     private fun createService() {

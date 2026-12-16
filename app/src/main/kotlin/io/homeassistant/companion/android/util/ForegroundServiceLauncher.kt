@@ -65,8 +65,9 @@ class ForegroundServiceLauncher(private val serviceClass: Class<out Service>) {
         }
     }
 
+    /** @return `false` when the restart is ignored because the service is already starting or restarting */
     @Synchronized
-    fun restartService(context: Context, block: Intent.() -> Unit = {}) {
+    fun restartService(context: Context, block: Intent.() -> Unit = {}): Boolean {
         if (!restartInProcess && !isStarting) {
             if (isRunning) {
                 Timber.d("Restart service ${serviceClass.simpleName}")
@@ -93,12 +94,14 @@ class ForegroundServiceLauncher(private val serviceClass: Class<out Service>) {
                 Timber.d("Restart service ${serviceClass.simpleName}. Service was not running.")
                 startService(context, block)
             }
+            return true
         } else {
             if (restartInProcess) {
                 Timber.w("Cannot restart service ${serviceClass.simpleName}. Service currently restarting...")
             } else {
                 Timber.w("Cannot restart service ${serviceClass.simpleName}. Service is currently starting...")
             }
+            return false
         }
     }
 
