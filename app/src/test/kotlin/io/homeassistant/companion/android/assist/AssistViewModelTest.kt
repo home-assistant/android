@@ -1996,7 +1996,7 @@ class AssistViewModelTest {
         }
 
         @Test
-        fun `Given the screen hidden before listening ahead of the pipeline then do not capture audio`() = runTest {
+        fun `Given the screen hidden while Assist is loading when it is ready to listen ahead of the pipeline then do not capture audio`() = runTest {
             val loading = CompletableDeferred<Unit>()
             coEvery { integrationRepository.getLastUsedPipelineSttSupport() } coAnswers {
                 loading.await()
