@@ -74,18 +74,6 @@ class MicroWakeWord(
     }
 
     /**
-     * Size in bytes of the working memory (tensor arena) the model was loaded with.
-     *
-     * The engine starts at 64 KiB and grows it step by step, up to 1 MiB, until the model fits,
-     * similar to how ESPHome sizes the arena for each model.
-     */
-    val tensorArenaSize: Int
-        get() {
-            check(nativeHandle != 0L) { "MicroWakeWord has been closed" }
-            return nativeTensorArenaSize(nativeHandle)
-        }
-
-    /**
      * Reset all internal state (frontend, feature buffer, detection state).
      *
      * Call this after a detection to prevent immediate re-triggering,
@@ -147,9 +135,6 @@ class MicroWakeWord(
 
         @JvmStatic
         external fun nativeProcessAudio(handle: Long, samples: ShortArray): Boolean
-
-        @JvmStatic
-        external fun nativeTensorArenaSize(handle: Long): Int
 
         @JvmStatic
         external fun nativeReset(handle: Long)

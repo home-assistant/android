@@ -97,17 +97,16 @@ bool MicroWakeWordEngine::loadModel() {
     }
 
     std::unique_ptr<tflite::MicroInterpreter> interpreter;
-    for (size_t arenaSize : TENSOR_ARENA_SIZES) {
+    for (size_t arenaSize = MIN_TENSOR_ARENA_SIZE;
+         interpreter == nullptr && arenaSize <= MAX_TENSOR_ARENA_SIZE;
+         arenaSize *= 2) {
         interpreter = createInterpreter(model, arenaSize);
-        if (interpreter != nullptr) {
-            break;
-        }
     }
     if (interpreter == nullptr) {
         tensorArena_.clear();
         tensorArena_.shrink_to_fit();
         LOGE(LOG_TAG, "Failed to create the interpreter with any tensor arena size up to %zu bytes",
-             TENSOR_ARENA_SIZES.back());
+             MAX_TENSOR_ARENA_SIZE);
         return false;
     }
 

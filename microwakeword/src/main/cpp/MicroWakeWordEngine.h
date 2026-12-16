@@ -62,18 +62,11 @@ public:
      */
     void reset();
 
-    /**
-     * Size of the tensor arena the model was loaded with, or 0 if no model is loaded.
-     */
-    [[nodiscard]] size_t tensorArenaSize() const { return tensorArena_.size(); }
-
 private:
-    // Tensor arena sizes tried in order until the model fits. Like ESPHome's
-    // StreamingModel::probe_arena_size_(), bigger models get a bigger arena instead of
-    // failing; the upper bound keeps a broken model from claiming lots of memory.
-    static constexpr std::array<size_t, 8> TENSOR_ARENA_SIZES = {
-        64 * 1024, 96 * 1024, 128 * 1024, 192 * 1024, 256 * 1024, 384 * 1024, 512 * 1024, 1024 * 1024
-    };
+    // The tensor arena starts at the minimum and doubles until the model fits. The upper bound
+    // keeps a broken model from claiming lots of memory.
+    static constexpr size_t MIN_TENSOR_ARENA_SIZE = 64 * 1024;
+    static constexpr size_t MAX_TENSOR_ARENA_SIZE = 1024 * 1024;
 
     // Variable arena size for streaming state (ESPHome uses 1024 on ESP32; we need
     // more because MicroAllocator::Create also allocates a GreedyMemoryPlanner here)
