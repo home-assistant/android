@@ -443,4 +443,28 @@ class TodoListViewModelTest {
         assertEquals(listOf(milk, breadCompleted), viewModel.uiState.value.items)
         assertFalse(viewModel.uiState.value.hasActionError)
     }
+
+    @Test
+    fun `Given an item with a due date when ticked optimistically then its due date is preserved`() = runTest {
+        val milkWithDue = milk.copy(due = "2026-09-16")
+        val pendingUpdate = CompletableDeferred<Boolean>()
+        coEvery { webSocket.updateTodo("todo.shopping", "1", null, TodoItem.COMPLETED_STATUS) } coAnswers {
+            pendingUpdate.await()
+        }
+        coEvery { webSocket.getTodos("todo.shopping") } returns serverItems("todo.shopping", milkWithDue)
+        val viewModel = createViewModel()
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+
+        viewModel.setCompleted("todo.shopping", milkWithDue, completed = true)
+        runCurrent()
+
+        assertEquals(
+            listOf(milkWithDue.copy(status = TodoItem.COMPLETED_STATUS)),
+            viewModel.uiState.value.items,
+        )
+
+        pendingUpdate.complete(true)
+        advanceUntilIdle()
+    }
 }

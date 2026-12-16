@@ -2,6 +2,7 @@ package io.homeassistant.companion.android.home.views
 
 import android.app.Activity
 import android.app.RemoteInput
+import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -17,6 +18,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -41,10 +44,15 @@ import io.github.timoptr.mdiicons.generated.Plus
 import io.github.timoptr.mdiicons.rememberImageVector
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
+import io.homeassistant.companion.android.common.util.TodoDueDateFormatter
 import io.homeassistant.companion.android.home.TodoListViewModel
 import io.homeassistant.companion.android.theme.WearAppTheme
 import io.homeassistant.companion.android.theme.getFilledTonalButtonColors
 import io.homeassistant.companion.android.views.ThemeLazyColumn
+import java.time.LocalDateTime
+import java.time.ZoneId
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 private const val REMOTE_INPUT_KEY = "todo_item"
 
@@ -104,10 +112,10 @@ fun TodoListsView(
 /**
  * The items of one to-do list on two pages, with dots to tell there is a second one. The first page has the open
  * items and a button after them to add an item with the keyboard or voice input of the watch. The second page, shown
- * once an item is completed, has the completed items and a button to clear them. A tap completes or reopens an item,
- * a long press asks to remove it, so a slip of the finger does not remove anything. A ticked item stays on its page
- * for a moment, ticked, before it slides out to the other page and the dots pulse; the watch ticks too with
- * [hapticFeedback]. The pages start at [initialPage].
+ * once an item is completed, has the completed items and a button to clear them. Items with a due date show it below
+ * their summary, formatted relative to [now]. A tap completes or reopens an item, a long press asks to remove it, so a
+ * slip of the finger does not remove anything. A ticked item stays on its page for a moment, ticked, before it slides
+ * out to the other page and the dots pulse; the watch ticks too with [hapticFeedback]. The pages start at [initialPage].
  */
 @Composable
 fun TodoListView(
@@ -118,6 +126,7 @@ fun TodoListView(
     onClearCompleted: () -> Unit,
     onRetry: () -> Unit,
     initialPage: Int = OPEN_PAGE,
+    now: Instant = Clock.System.now(),
     hapticFeedback: Boolean = false,
     listState: ScalingLazyListState = rememberScalingLazyListState(),
 ) {
@@ -126,6 +135,9 @@ fun TodoListView(
     val (open, completed) = state.items.partition { !moves.isOnCompletedPage(it) }
     var itemToRemove by remember { mutableStateOf<TodoItem?>(null) }
     val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val locale = LocalConfiguration.current.locales[0]
+    val is24Hour = DateFormat.is24HourFormat(context)
     val setCompleted: (TodoItem, Boolean) -> Unit = { item, completed ->
         if (hapticFeedback) {
             haptic.performHapticFeedback(if (completed) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
@@ -143,13 +155,18 @@ fun TodoListView(
             listState = listState,
             dotsScale = { dotsScale.value },
             row = { item ->
+                val checked = item.isCompleted()
+                val dueDate = remember(item.due, checked, now, locale, is24Hour) {
+                    TodoDueDateFormatter.format(item.due, checked, now, locale, is24Hour)
+                }
                 LeavingItem(leaving = moves.isLeaving(item)) {
                     TodoItemRow(
                         item = item,
-                        checked = item.isCompleted(),
+                        checked = checked,
                         onSetCompleted = setCompleted,
                         onLongClick = { itemToRemove = it },
                         modifier = rowModifier,
+                        dueDate = dueDate,
                     )
                 }
             },
@@ -300,12 +317,16 @@ private fun ClearCompletedButton(onClearCompleted: () -> Unit) {
 @Preview(device = WearDevices.LARGE_ROUND)
 @Composable
 private fun PreviewTodoListView() {
+    val previewNow = LocalDateTime.of(2026, 9, 17, 12, 0)
+        .atZone(ZoneId.systemDefault())
+        .toInstant()
+        .let { Instant.fromEpochSeconds(it.epochSecond, it.nano) }
     TodoListView(
         state = TodoListViewModel.UiState(
             entityId = "todo.groceries",
             items = listOf(
-                TodoItem("1", "Milk", TodoItem.NEEDS_ACTION_STATUS),
-                TodoItem("2", "Bread", TodoItem.NEEDS_ACTION_STATUS),
+                TodoItem("1", "Milk", TodoItem.NEEDS_ACTION_STATUS, due = "2026-09-16"),
+                TodoItem("2", "Bread", TodoItem.NEEDS_ACTION_STATUS, due = "2026-09-17T14:00:00"),
                 TodoItem("3", "Eggs", TodoItem.COMPLETED_STATUS),
             ),
         ),
@@ -314,6 +335,7 @@ private fun PreviewTodoListView() {
         onRemoveItem = {},
         onClearCompleted = {},
         onRetry = {},
+        now = previewNow,
     )
 }
 

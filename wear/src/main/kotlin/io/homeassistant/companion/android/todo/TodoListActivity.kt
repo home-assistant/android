@@ -6,6 +6,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -24,6 +27,7 @@ import io.homeassistant.companion.android.home.views.TodoListView
 import io.homeassistant.companion.android.home.views.TodoListsView
 import io.homeassistant.companion.android.theme.WearAppTheme
 import javax.inject.Inject
+import kotlin.time.Clock
 import kotlinx.coroutines.launch
 
 private const val ROUTE_LISTS = "lists"
@@ -39,6 +43,9 @@ class TodoListActivity : ComponentActivity() {
 
     @Inject
     lateinit var serverManager: ServerManager
+
+    @Inject
+    lateinit var clock: Clock
 
     private val viewModel by viewModels<TodoListViewModel>()
 
@@ -76,7 +83,7 @@ class TodoListActivity : ComponentActivity() {
                         arguments = listOf(navArgument(ARG_ENTITY_ID) { type = NavType.StringType }),
                     ) { backStackEntry ->
                         val entityId = backStackEntry.arguments?.getString(ARG_ENTITY_ID) ?: return@composable
-                        TodoListDestination(entityId, state, viewModel)
+                        TodoListDestination(entityId, state, viewModel, clock)
                     }
                 }
             }
@@ -86,9 +93,16 @@ class TodoListActivity : ComponentActivity() {
 
 /** The items of one list, loaded each time the screen resumes: they can change on the phone or elsewhere. */
 @Composable
-private fun TodoListDestination(entityId: String, state: TodoListViewModel.UiState, viewModel: TodoListViewModel) {
+private fun TodoListDestination(
+    entityId: String,
+    state: TodoListViewModel.UiState,
+    viewModel: TodoListViewModel,
+    clock: Clock,
+) {
     val isHapticEnabled by viewModel.isHapticEnabled.collectAsStateWithLifecycle()
+    var now by remember { mutableStateOf(clock.now()) }
     LifecycleResumeEffect(entityId) {
+        now = clock.now()
         viewModel.load(entityId)
         onPauseOrDispose {}
     }
@@ -104,7 +118,11 @@ private fun TodoListDestination(entityId: String, state: TodoListViewModel.UiSta
         onAddItem = { viewModel.addItem(entityId, it) },
         onRemoveItem = { viewModel.removeItem(entityId, it) },
         onClearCompleted = { viewModel.clearCompleted(entityId) },
-        onRetry = { viewModel.load(entityId) },
+        onRetry = {
+            now = clock.now()
+            viewModel.load(entityId)
+        },
+        now = now,
         hapticFeedback = isHapticEnabled,
     )
 }

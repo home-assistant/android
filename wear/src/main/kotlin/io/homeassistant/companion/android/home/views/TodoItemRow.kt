@@ -3,6 +3,7 @@ package io.homeassistant.companion.android.home.views
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -10,6 +11,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -20,10 +24,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
@@ -31,9 +38,12 @@ import androidx.wear.compose.material3.Text
 import io.github.timoptr.mdiicons.Mdi
 import io.github.timoptr.mdiicons.generated.CheckboxBlankCircleOutline
 import io.github.timoptr.mdiicons.generated.CheckboxMarkedCircle
+import io.github.timoptr.mdiicons.generated.Clock
 import io.github.timoptr.mdiicons.rememberImageVector
 import io.homeassistant.companion.android.common.R as commonR
+import io.homeassistant.companion.android.common.compose.theme.DarkHAColorScheme
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
+import io.homeassistant.companion.android.common.util.FormattedDueDate
 import io.homeassistant.companion.android.theme.getFilledTonalButtonColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -47,6 +57,8 @@ private const val STRIKE_MILLIS = 250
 private const val TICK_SHOWN_MILLIS = 600L
 private const val LEAVE_MILLIS = 300
 private const val COMPLETED_ALPHA = 0.7f
+private val DUE_DATE_ICON_SIZE = 12.dp
+private val DUE_DATE_ICON_GAP = 4.dp
 
 // The dots grow this much and back when an item went to the other page
 private const val PULSE_SCALE = 1.4f
@@ -128,9 +140,10 @@ internal fun rememberPulse(key: Int): Animatable<Float, *> {
 
 /**
  * An item as a chip with a round checkbox in front of it, as on the to-do list tile: empty while it is open, ticked
- * and struck through once it is completed. A tap completes or reopens it, a long press calls [onLongClick]. A change
- * of [checked] shows: the checkbox fills or empties with a little bounce, and the strike and the dimmed text fade in
- * or out. A fade rather than a line drawn across, which only looks right on a single line.
+ * and struck through once it is completed. When [dueDate] is provided, it is shown below the summary with overdue
+ * styling when applicable. A tap completes or reopens it, a long press calls [onLongClick]. A change of [checked]
+ * shows: the checkbox fills or empties with a little bounce, and the strike and the dimmed text fade in or out. A fade
+ * rather than a line drawn across, which only looks right on a single line.
  */
 @Composable
 internal fun TodoItemRow(
@@ -139,6 +152,7 @@ internal fun TodoItemRow(
     onSetCompleted: (TodoItem, Boolean) -> Unit,
     onLongClick: (TodoItem) -> Unit,
     modifier: Modifier = Modifier,
+    dueDate: FormattedDueDate? = null,
 ) {
     val checkScale = remember { Animatable(1f) }
     var lastChecked by remember { mutableStateOf(checked) }
@@ -187,5 +201,44 @@ internal fun TodoItemRow(
                 )
             }
         },
+        secondaryLabel = dueDate?.let { due ->
+            { DueDateLabel(due = due, checked = checked, labelAlpha = labelAlpha) }
+        },
     )
+}
+
+@Composable
+private fun DueDateLabel(due: FormattedDueDate, checked: Boolean, labelAlpha: Float) {
+    val dueColor by animateColorAsState(
+        targetValue = if (due.isOverdue) {
+            DarkHAColorScheme.colorOnWarningNormal
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = tween(STRIKE_MILLIS),
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(DUE_DATE_ICON_GAP),
+        modifier = Modifier.graphicsLayer { alpha = labelAlpha },
+    ) {
+        Icon(
+            imageVector = Mdi.Clock.rememberImageVector(),
+            contentDescription = null,
+            tint = dueColor,
+            modifier = Modifier.size(DUE_DATE_ICON_SIZE),
+        )
+        Crossfade(
+            targetState = checked,
+            animationSpec = tween(STRIKE_MILLIS),
+        ) { struck ->
+            Text(
+                text = due.text,
+                color = dueColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textDecoration = if (struck) TextDecoration.LineThrough else null,
+            )
+        }
+    }
 }
