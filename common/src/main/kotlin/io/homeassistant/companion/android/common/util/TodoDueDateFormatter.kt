@@ -1,4 +1,4 @@
-package io.homeassistant.companion.android.widgets.todo
+package io.homeassistant.companion.android.common.util
 
 import android.icu.text.DisplayContext
 import android.icu.text.RelativeDateTimeFormatter
@@ -10,7 +10,6 @@ import android.icu.util.ULocale
 import android.os.Build
 import android.text.format.DateFormat
 import androidx.annotation.RequiresApi
-import io.homeassistant.companion.android.common.util.SdkVersion
 import java.time.Instant as JavaInstant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -37,7 +36,8 @@ private const val MONTHS_THRESHOLD = 11
 private const val SKELETON_TIME_24H = "Hm"
 private const val SKELETON_TIME_12H = "hm"
 
-internal data class FormattedDueDate(val text: String, val isOverdue: Boolean)
+/** A localized due date label and whether the to-do item is overdue. */
+data class FormattedDueDate(val text: String, val isOverdue: Boolean)
 
 private sealed interface ParsedDue {
     data class DateOnly(val date: LocalDate) : ParsedDue
@@ -87,7 +87,8 @@ private data class RelativeAmount(val value: Int, val unit: RelativeTimeUnit) {
     }
 }
 
-internal object TodoDueDateFormatter {
+/** Formats Home Assistant to-do item due dates into localized labels matching the frontend. */
+object TodoDueDateFormatter {
 
     /**
      * Formats a Home Assistant to-do item's ISO-8601 [due] string into a localized label

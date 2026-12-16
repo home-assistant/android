@@ -1,8 +1,6 @@
-package io.homeassistant.companion.android.widgets.todo
+package io.homeassistant.companion.android.common.util
 
-import android.os.Build
 import dagger.hilt.android.testing.HiltTestApplication
-import io.homeassistant.companion.android.common.util.SdkVersion
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -18,6 +16,8 @@ import org.junit.jupiter.api.assertNotNull
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+
+private const val ANDROID_7_SDK = 24
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = HiltTestApplication::class)
@@ -50,7 +50,7 @@ class TodoDueDateFormatterTest {
 
     @Test
     fun `Given date-only due values when formatting on API 24 then returns HA relative labels and overdue status`() {
-        SdkVersion.sdkInt = Build.VERSION_CODES.N
+        SdkVersion.sdkInt = ANDROID_7_SDK
         assertDateOnlyCases()
     }
 
@@ -96,7 +96,7 @@ class TodoDueDateFormatterTest {
 
     @Test
     fun `Given datetime due values when formatting on API 24 then uses absolute time only for today`() {
-        SdkVersion.sdkInt = Build.VERSION_CODES.N
+        SdkVersion.sdkInt = ANDROID_7_SDK
         assertDateTimeCases()
     }
 
@@ -203,7 +203,7 @@ class TodoDueDateFormatterTest {
     @Test
     fun `Given non-English locales when formatting then returns translated strings`() {
         assertNonEnglishLocales()
-        SdkVersion.sdkInt = Build.VERSION_CODES.N
+        SdkVersion.sdkInt = ANDROID_7_SDK
         assertNonEnglishLocales()
     }
 
@@ -248,7 +248,7 @@ class TodoDueDateFormatterTest {
 
     @Test
     fun `Given dates across unit selection boundaries when formatting on API 24 then uses expected relative unit`() {
-        SdkVersion.sdkInt = Build.VERSION_CODES.N
+        SdkVersion.sdkInt = ANDROID_7_SDK
         assertUnitSelectionBoundaries()
     }
 

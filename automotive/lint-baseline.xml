@@ -1389,17 +1389,6 @@
 
     <issue
         id="ObsoleteSdkInt"
-        message="Unnecessary; `SDK_INT` is always >= 28"
-        errorLine1="    @RequiresApi(Build.VERSION_CODES.P)"
-        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="${:automotive*fullDebug*MAIN*sourceProvider*0*javaDir*5}/io/homeassistant/companion/android/widgets/todo/TodoDueDateFormatter.kt"
-            line="54"
-            column="5"/>
-    </issue>
-
-    <issue
-        id="ObsoleteSdkInt"
         message="This folder configuration (`v26`) is unnecessary; `minSdkVersion` is 29. Merge all the resources in this folder into `drawable`.">
         <location
             file="${:automotive*fullDebug*MAIN*sourceProvider*0*resDir*1}/drawable-v26"/>
