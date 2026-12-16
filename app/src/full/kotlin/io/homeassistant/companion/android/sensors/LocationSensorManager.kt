@@ -267,7 +267,10 @@ class LocationSensorManager @Inject constructor(
 
     private val ioScope: CoroutineScope = CoroutineScope(Dispatchers.IO + Job())
 
-    @Volatile
+    /** Prevents overlapping updates from starting and stopping the location updates at the same time. */
+    private val locationSetupMutex = Mutex()
+
+    /** Guarded by [locationSetupMutex]. */
     private var lastHighAccuracyStartAttempt = Instant.DISTANT_PAST
 
     fun onReceive(intent: Intent) {
@@ -295,19 +298,21 @@ class LocationSensorManager @Inject constructor(
                             forceHighAccuracyModeOn = turnOn
                             forceHighAccuracyModeOff = false
                             sensorRepository.setHighAccuracyModeSetting(turnOn)
-                            setupBackgroundLocation()
+                            locationSetupMutex.withLock { setupBackgroundLocation() }
                         }
 
                         MessagingManager.FORCE_OFF -> {
                             Timber.d("High accuracy mode forced off")
                             forceHighAccuracyModeOn = false
                             forceHighAccuracyModeOff = true
-                            setupBackgroundLocation()
+                            locationSetupMutex.withLock { setupBackgroundLocation() }
                         }
 
                         MessagingManager.HIGH_ACCURACY_SET_UPDATE_INTERVAL -> {
                             if (lastHighAccuracyMode) {
-                                restartHighAccuracyService(getHighAccuracyModeIntervalSetting())
+                                locationSetupMutex.withLock {
+                                    restartHighAccuracyService(getHighAccuracyModeIntervalSetting())
+                                }
                             }
                         }
                     }
@@ -327,10 +332,10 @@ class LocationSensorManager @Inject constructor(
     }
 
     /** Starts, stops or restarts background and zone location updates to match the current settings and permissions. */
-    private suspend fun refreshLocationTrackingSetup() {
+    private suspend fun refreshLocationTrackingSetup() = locationSetupMutex.withLock {
         if (!checkPermission(backgroundLocation.id)) {
             Timber.w("Not starting location reporting because of permissions.")
-            return
+            return@withLock
         }
 
         val backgroundEnabled = isEnabled(backgroundLocation)
@@ -391,6 +396,7 @@ class LocationSensorManager @Inject constructor(
         }
     }
 
+    /** Must be called with [locationSetupMutex] held. */
     private suspend fun setupBackgroundLocation(backgroundEnabled: Boolean? = null, zoneEnabled: Boolean? = null) {
         var isBackgroundEnabled = backgroundEnabled
         var isZoneEnable = zoneEnabled
@@ -483,7 +489,18 @@ class LocationSensorManager @Inject constructor(
     }
 
     private suspend fun restartHighAccuracyService(intervalInSeconds: Int) {
+        if (!DisabledLocationHandler.isLocationEnabled(applicationContext)) {
+            Timber.w("Not restarting high accuracy mode because location is turned off")
+            stopHighAccuracyService()
+            return
+        }
         lastHighAccuracyStartAttempt = clock.now()
+        onSensorUpdated(
+            highAccuracyMode,
+            true,
+            highAccuracyMode.statelessIcon,
+            emptyMap(),
+        )
         onSensorUpdated(
             highAccuracyUpdateInterval,
             intervalInSeconds,
@@ -916,7 +933,7 @@ class LocationSensorManager @Inject constructor(
             }
         }
 
-        setupBackgroundLocation()
+        locationSetupMutex.withLock { setupBackgroundLocation() }
     }
 
     private suspend fun sendLocationUpdate(location: Location, serverId: Int, trigger: LocationUpdateTrigger?) {

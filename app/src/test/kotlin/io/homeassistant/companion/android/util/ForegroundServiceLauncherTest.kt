@@ -4,9 +4,11 @@ import android.app.Notification
 import android.app.Service
 import android.content.Context
 import android.os.PowerManager
+import io.homeassistant.companion.android.common.util.FailFast
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -56,6 +58,21 @@ class ForegroundServiceLauncherTest {
 
         assertFalse(launcher.isRunning())
         verify(exactly = 2) { context.startService(any()) }
+    }
+
+    @Test
+    fun `Given unexpected error when service is created then it is stopped and FailFast is triggered`() {
+        val error = IllegalArgumentException("Invalid type")
+        every { service.startForeground(any(), any()) } throws error
+        var reportedError: Throwable? = null
+        FailFast.setHandler { throwable, _ -> reportedError = throwable }
+        launcher.startService(context)
+
+        createService()
+
+        assertEquals(error, reportedError)
+        verify(exactly = 1) { service.stopSelf() }
+        assertFalse(launcher.isRunning())
     }
 
     private fun createService() {

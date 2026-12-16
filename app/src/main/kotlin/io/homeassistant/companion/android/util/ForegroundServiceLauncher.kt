@@ -9,6 +9,7 @@ import android.content.Intent
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
+import io.homeassistant.companion.android.common.util.FailFast
 import io.homeassistant.companion.android.common.util.isIgnoringBatteryOptimizations
 import java.util.Calendar
 import timber.log.Timber
@@ -124,11 +125,21 @@ class ForegroundServiceLauncher(private val serviceClass: Class<out Service>) {
     @Synchronized
     fun onServiceCreated(service: Service, id: Int, notification: Notification, foregroundServiceType: Int) {
         // Make sure to call the startForeground method as fast as possible
-        try {
+        val error = try {
             ServiceCompat.startForeground(service, id, notification, foregroundServiceType)
+            null
+        } catch (e: SecurityException) {
+            e
+        } catch (e: IllegalStateException) {
+            e
         } catch (e: RuntimeException) {
+            // The system refuses with one of the exceptions above, anything else is an error in the app
+            FailFast.failWith(e)
+            e
+        }
+        if (error != null) {
             Timber.w(
-                e,
+                error,
                 "Service ${serviceClass.simpleName} cannot run in the foreground, ignoring battery optimizations: ${service.isIgnoringBatteryOptimizations()}. Stop service",
             )
             isStarting = false

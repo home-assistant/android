@@ -12,6 +12,7 @@ import io.homeassistant.companion.android.database.sensor.SensorSetting
 import io.homeassistant.companion.android.database.sensor.SensorSettingType
 import io.homeassistant.companion.android.location.HighAccuracyLocationService
 import io.homeassistant.companion.android.testing.unit.FakeClock
+import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -21,8 +22,13 @@ import io.mockk.mockkObject
 import io.mockk.runs
 import io.mockk.unmockkObject
 import io.mockk.verify
+import io.mockk.verifyOrder
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -112,16 +118,69 @@ class LocationSensorManagerTest {
         verify(exactly = 1) { HighAccuracyLocationService.startService(any(), any()) }
     }
 
+    @Test
+    fun `Given location turned off when update interval changes then service is stopped instead of restarted`() = runTest {
+        mockHighAccuracyService(isLocationEnabled = true)
+        var updateInterval = 5
+        val manager = createManagerWithHighAccuracyMode(FakeClock()) { updateInterval }
+        manager.requestSensorUpdate()
+        clearMocks(HighAccuracyLocationService.Companion, answers = false)
+
+        every { DisabledLocationHandler.isLocationEnabled(any()) } returns false
+        updateInterval = 10
+        manager.requestSensorUpdate()
+
+        verify(exactly = 0) { HighAccuracyLocationService.restartService(any(), any()) }
+        verify(exactly = 1) { HighAccuracyLocationService.stopService(any()) }
+    }
+
+    @Test
+    fun `Given service being restarted when sensors update again then the update waits for the restart`() = runTest {
+        mockHighAccuracyService(isLocationEnabled = true)
+        val clock = FakeClock()
+        val manager = createManagerWithHighAccuracyMode(clock)
+        manager.requestSensorUpdate()
+        clearMocks(HighAccuracyLocationService.Companion, DisabledLocationHandler, answers = false)
+        val stopping = CompletableDeferred<Unit>()
+        val finishStop = CompletableDeferred<Unit>()
+        coEvery { manager.sensorRepository.update(match { it.state == "false" }) } coAnswers {
+            stopping.complete(Unit)
+            finishStop.await()
+        }
+
+        clock.currentInstant += 2.minutes
+        val restart = launch { manager.requestSensorUpdate() }
+        stopping.await()
+        val overlappingUpdate = launch { manager.requestSensorUpdate() }
+        runCurrent()
+
+        // Checked first when starting the service
+        verify(exactly = 0) { DisabledLocationHandler.isLocationEnabled(any()) }
+
+        finishStop.complete(Unit)
+        joinAll(restart, overlappingUpdate)
+
+        verifyOrder {
+            HighAccuracyLocationService.stopService(any())
+            HighAccuracyLocationService.startService(any(), any())
+        }
+        verify(exactly = 1) { HighAccuracyLocationService.startService(any(), any()) }
+    }
+
     private fun mockHighAccuracyService(isLocationEnabled: Boolean) {
         SdkVersion.sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
         mockkObject(HighAccuracyLocationService.Companion, SensorReceiver.Companion, DisabledLocationHandler)
         every { HighAccuracyLocationService.startService(any(), any()) } just runs
         every { HighAccuracyLocationService.stopService(any()) } just runs
+        every { HighAccuracyLocationService.restartService(any(), any()) } just runs
         every { SensorReceiver.updateAllSensors(any()) } just runs
         every { DisabledLocationHandler.isLocationEnabled(any()) } returns isLocationEnabled
     }
 
-    private fun createManagerWithHighAccuracyMode(clock: FakeClock): LocationSensorManager {
+    private fun createManagerWithHighAccuracyMode(
+        clock: FakeClock,
+        updateInterval: () -> Int = { 5 },
+    ): LocationSensorManager {
         val context = mockk<Context>(relaxed = true) {
             every { checkPermission(any(), any(), any()) } returns PackageManager.PERMISSION_GRANTED
         }
@@ -137,9 +196,10 @@ class LocationSensorManagerTest {
                 (LocationSensorManager.backgroundLocation.settings + LocationSensorManager.singleAccurateLocation.settings)
                     .distinctBy { it.name }
                     .map { setting ->
-                        val value = when (setting) {
-                            is Setting.Number -> setting.default.toString()
-                            is Setting.Toggle -> (setting.name == "location_ham_enabled").toString()
+                        val value = when {
+                            setting.name == "location_ham_update_interval" -> updateInterval().toString()
+                            setting is Setting.Number -> setting.default.toString()
+                            setting is Setting.Toggle -> (setting.name == "location_ham_enabled").toString()
                             else -> ""
                         }
                         SensorSetting(firstArg(), setting.name, value, SensorSettingType.STRING)
