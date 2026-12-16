@@ -300,8 +300,8 @@ class AssistViewModel @VisibleForTesting internal constructor(
         startListening: Boolean?,
         launchTrigger: AssistTrigger,
     ) {
+        // A hidden screen gets the new intent before it is resumed
         val wasHidden = isHidden
-        // The new intent is delivered before the screen is started again
         isHidden = false
         if (launchTrigger == AssistTrigger.ScreenUi || inputMode == AssistInputMode.BLOCKED) {
             replaceSession(serverId, pipelineId, startListening, launchTrigger)
@@ -685,14 +685,23 @@ class AssistViewModel @VisibleForTesting internal constructor(
                 is AssistEvent.ContinueConversation -> if (!isHidden) {
                     onMicrophoneInput(trigger = AssistTrigger.ContinueConversation)
                 }
-                // A hidden screen is not in the way, and its conversation is kept for when it is shown again
-                is AssistEvent.Dismiss -> if (!isHidden) shouldFinish = true
+                is AssistEvent.Dismiss -> onDismissed()
             }
             if (!shouldFinish && pendingWakeWordConfirmation) {
                 // Any event confirms this is not a duplicate wake-up, so the UI can be shown.
                 // Skipped when finishing to avoid a brief UI flash before dismissal.
                 pendingWakeWordConfirmation = false
             }
+        }
+    }
+
+    /** A hidden screen is not in the way: it stays open to keep its conversation, without the dismissed run. */
+    private fun onDismissed() {
+        if (isHidden) {
+            // A placeholder left at the end would prevent the inactivity timer from running
+            _conversation.removeAll { it.isPlaceholder }
+        } else {
+            shouldFinish = true
         }
     }
 
@@ -747,9 +756,13 @@ class AssistViewModel @VisibleForTesting internal constructor(
      * Listens for the wake word again, now that the screen is visible.
      */
     fun onStart() {
+        if (wakeWordJob?.isActive != true) detectWakeWord()
+    }
+
+    /** The user is back on the screen. Not done in [onStart], which comes before a new intent. */
+    fun onResume() {
         isHidden = false
         restartInactivityTimer()
-        if (wakeWordJob?.isActive != true) detectWakeWord()
     }
 
     /**
@@ -758,6 +771,8 @@ class AssistViewModel @VisibleForTesting internal constructor(
      */
     fun onStop() {
         isHidden = true
+        // Only a new launch waits for a confirmation, not the user coming back
+        pendingWakeWordConfirmation = false
         wakeWordJob?.cancel()
         // Both can have started again between the screen being paused and stopped
         inactivityTimerJob?.cancel()

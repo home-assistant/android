@@ -136,6 +136,7 @@ class AssistActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        viewModel.onResume()
         viewModel.setPermissionInfo(hasRecordingPermission()) {
             requestPermission.launch(Manifest.permission.RECORD_AUDIO)
         }

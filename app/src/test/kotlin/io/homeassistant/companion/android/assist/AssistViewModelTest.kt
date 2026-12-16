@@ -176,8 +176,9 @@ class AssistViewModelTest {
                 else -> AssistTrigger.ScreenUi
             },
         )
-        // The activity starts right after it was created
+        // The activity is shown right after it was created
         vm.onStart()
+        vm.onResume()
         return vm
     }
 
@@ -257,6 +258,7 @@ class AssistViewModelTest {
             viewModel.onPause()
             viewModel.onStop()
             runCurrent()
+            viewModel.onStart() // Android starts a stopped activity before giving it the new intent
             viewModel.onNewIntent(
                 clearConversation = false,
                 serverId = null,
@@ -264,7 +266,7 @@ class AssistViewModelTest {
                 startListening = null,
                 launchTrigger = AssistTrigger.WakeWord("Okay Nabu"),
             )
-            viewModel.onStart()
+            viewModel.onResume()
             runCurrent()
         }
 
@@ -521,6 +523,7 @@ class AssistViewModelTest {
             assertFalse(viewModel.shouldFinish)
 
             viewModel.onStart()
+            viewModel.onResume()
             advanceTimeBy(CLOSE_INACTIVE)
             runCurrent()
 
@@ -561,6 +564,7 @@ class AssistViewModelTest {
                 startListening = null,
                 launchTrigger = AssistTrigger.WakeWord("Okay Nabu"),
             )
+            viewModel.onResume()
             runCurrent()
 
             coVerify {
@@ -595,9 +599,79 @@ class AssistViewModelTest {
             runCurrent()
 
             viewModel.onStart() // From the recent apps, without a new intent
+            viewModel.onResume()
             runCurrent()
 
             assertFalse(viewModel.shouldFinish)
+            assertFalse(viewModel.pendingWakeWordConfirmation)
+        }
+
+        @Test
+        fun `Given a wake word reported as duplicate while the screen was hidden when the user returns to it then it still closes once inactive`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = true, startedWithWakeWord = true)
+            runCurrent()
+            viewModel.onPause()
+            viewModel.onStop()
+            emitDuplicateWakeWord()
+            runCurrent()
+
+            viewModel.onStart()
+            viewModel.onResume()
+            advanceTimeBy(CLOSE_INACTIVE)
+            runCurrent()
+
+            assertTrue(viewModel.shouldFinish)
+        }
+
+        @Test
+        fun `Given Assist hidden before its wake word is confirmed when the user returns to it then it is shown`() = runTest {
+            setupVoicePipeline()
+            coEvery { integrationRepository.getLastUsedPipelineSttSupport() } returns true
+            viewModel = createViewModel()
+            viewModel.initialize(
+                hasPermission = true,
+                serverId = null,
+                pipelineId = AssistViewModelBase.PIPELINE_LAST_USED,
+                startListening = null,
+                launchTrigger = AssistTrigger.WakeWord("Okay Nabu"),
+            )
+            viewModel.onStart()
+            viewModel.onResume()
+            runCurrent()
+            assertTrue(viewModel.pendingWakeWordConfirmation)
+
+            viewModel.onPause()
+            viewModel.onStop()
+            viewModel.onStart()
+            viewModel.onResume()
+            runCurrent()
+
+            assertFalse(viewModel.pendingWakeWordConfirmation)
+        }
+
+        @Test
+        fun `Given a hidden session the user returned to when a wake word opens it again then it stays visible`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+            viewModel.onPause()
+            viewModel.onStop()
+            viewModel.onStart()
+            viewModel.onResume()
+            runCurrent()
+
+            viewModel.onPause() // Always called before a new intent
+            viewModel.onNewIntent(
+                clearConversation = false,
+                serverId = null,
+                pipelineId = null,
+                startListening = null,
+                launchTrigger = AssistTrigger.WakeWord("Okay Nabu"),
+            )
+            runCurrent()
+
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_ACTIVE, viewModel.inputMode)
             assertFalse(viewModel.pendingWakeWordConfirmation)
         }
 
@@ -660,6 +734,7 @@ class AssistViewModelTest {
                 startListening = null,
                 launchTrigger = AssistTrigger.WakeWord("Okay Nabu"),
             )
+            viewModel.onResume()
             runCurrent()
 
             coVerify {
@@ -684,6 +759,7 @@ class AssistViewModelTest {
                 launchTrigger = AssistTrigger.ScreenUi,
             )
             viewModel.onStart()
+            viewModel.onResume()
             runCurrent()
 
             coVerify {
@@ -752,6 +828,7 @@ class AssistViewModelTest {
             runCurrent()
 
             viewModel.onStart()
+            viewModel.onResume()
             viewModel.onMicrophoneInput(AssistTrigger.ScreenUi)
             runCurrent()
 
@@ -795,6 +872,7 @@ class AssistViewModelTest {
                 launchTrigger = AssistTrigger.ScreenUi,
             )
             viewModel.onStart()
+            viewModel.onResume()
             runCurrent()
 
             viewModel.onNewIntent(
@@ -831,6 +909,7 @@ class AssistViewModelTest {
             viewModel.onStop()
 
             viewModel.onStart()
+            viewModel.onResume()
             advanceTimeBy(CLOSE_INACTIVE + 1.seconds)
             runCurrent()
             assertFalse(viewModel.shouldFinish)
@@ -1049,6 +1128,7 @@ class AssistViewModelTest {
                 launchTrigger = AssistTrigger.ScreenUi,
             )
             viewModel.onStart()
+            viewModel.onResume()
             runCurrent()
 
             coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns mockk(relaxed = true) {
@@ -1142,6 +1222,7 @@ class AssistViewModelTest {
                 launchTrigger = AssistTrigger.WakeWord("Okay Nabu"),
             )
             viewModel.onStart()
+            viewModel.onResume()
             runCurrent()
             assertTrue(viewModel.pendingWakeWordConfirmation)
             viewModel.onPause()
@@ -1632,6 +1713,7 @@ class AssistViewModelTest {
             assertTrue(events.isEmpty())
 
             viewModel.onStart()
+            viewModel.onResume()
             runCurrent()
             wakeWordDetected.emit("Okay Nabu")
             runCurrent()
@@ -1652,6 +1734,7 @@ class AssistViewModelTest {
             runCurrent()
 
             viewModel.onStart() // A configuration change starts the screen again without stopping it
+            viewModel.onResume()
             runCurrent()
 
             assertEquals(1, listenerStarts)
@@ -1774,6 +1857,7 @@ class AssistViewModelTest {
             assertEquals(1, permission.listenerStarts)
 
             viewModel.onStart()
+            viewModel.onResume()
             runCurrent()
             assertEquals(2, permission.listenerStarts)
         }
