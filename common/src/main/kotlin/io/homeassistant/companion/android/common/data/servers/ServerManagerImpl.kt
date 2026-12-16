@@ -91,6 +91,9 @@ internal class ServerManagerImpl @Inject constructor(
     /** Serializes the read-modify-write of [updateServer]. */
     private val updateMutex = Mutex()
 
+    /** Serializes [removeServer] so that overlapping calls remove a server only once. */
+    private val removeMutex = Mutex()
+
     override suspend fun servers(): List<Server> {
         return serverDao.getAll()
     }
@@ -144,27 +147,29 @@ internal class ServerManagerImpl @Inject constructor(
         }
     }
 
-    override suspend fun removeServer(id: Int) = withContext(NonCancellable) {
-        val serverId = getServer(id)?.id
-        if (serverId == null) {
-            Timber.w("No server to remove for ID ($id)")
-            return@withContext
+    override suspend fun removeServer(id: Int) = removeMutex.withLock {
+        withContext(NonCancellable) {
+            val serverId = getServer(id)?.id
+            if (serverId == null) {
+                Timber.w("No server to remove for ID ($id)")
+                return@withContext
+            }
+
+            authenticationRepository(serverId).deletePreferences()
+            integrationRepository(serverId).deletePreferences()
+            prefsRepository.removeServer(serverId)
+            authenticationRepos.remove(serverId)
+            integrationRepos.remove(serverId)
+            webSocketRepos[serverId]?.shutdown()
+            webSocketRepos.remove(serverId)
+            connectionStateProviders.remove(serverId)
+
+            if (localStorage.getInt(PREF_ACTIVE_SERVER) == serverId) localStorage.remove(PREF_ACTIVE_SERVER)
+            settingsDao.delete(serverId)
+            sensorRepository.removeServer(serverId)
+            mediaControlsDao.deleteByServerId(serverId)
+            serverDao.delete(serverId)
         }
-
-        authenticationRepository(serverId).deletePreferences()
-        integrationRepository(serverId).deletePreferences()
-        prefsRepository.removeServer(serverId)
-        authenticationRepos.remove(serverId)
-        integrationRepos.remove(serverId)
-        webSocketRepos[serverId]?.shutdown()
-        webSocketRepos.remove(serverId)
-        connectionStateProviders.remove(serverId)
-
-        if (localStorage.getInt(PREF_ACTIVE_SERVER) == serverId) localStorage.remove(PREF_ACTIVE_SERVER)
-        settingsDao.delete(serverId)
-        sensorRepository.removeServer(serverId)
-        mediaControlsDao.deleteByServerId(serverId)
-        serverDao.delete(serverId)
     }
 
     override suspend fun authenticationRepository(serverId: Int): AuthenticationRepository {

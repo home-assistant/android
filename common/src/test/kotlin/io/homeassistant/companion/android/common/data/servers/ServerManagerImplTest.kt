@@ -34,6 +34,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -538,6 +539,38 @@ class ServerManagerImplTest {
 
             coVerify {
                 integrationRepo.deletePreferences()
+                serverDao.delete(serverId)
+            }
+        }
+
+        @Test
+        fun `Given removal in progress when removing the same server again then removes it only once`() = runTest {
+            val serverId = 5
+            val authRepo: AuthenticationRepositoryImpl = mockk()
+            val integrationRepo: IntegrationRepositoryImpl = mockk()
+            val preferencesDeletion = CompletableDeferred<Unit>()
+
+            coEvery { serverDao.get(serverId) } returns createServer(id = serverId)
+            coEvery { authenticationRepositoryFactory.create(serverId) } returns authRepo
+            coEvery { integrationRepositoryFactory.create(serverId) } returns integrationRepo
+            coEvery { authRepo.deletePreferences() } coAnswers { preferencesDeletion.await() }
+            coEvery { integrationRepo.deletePreferences() } just Runs
+            coEvery { prefsRepository.removeServer(serverId) } just Runs
+            coEvery { localStorage.getInt("active_server") } returns null
+            coEvery { settingsDao.delete(serverId) } just Runs
+            coEvery { sensorRepository.removeServer(serverId) } just Runs
+            coEvery { mediaControlsDao.deleteByServerId(serverId) } just Runs
+            coEvery { serverDao.delete(serverId) } coAnswers {
+                coEvery { serverDao.get(serverId) } returns null
+            }
+
+            val removals = List(2) { launch { serverManager.removeServer(serverId) } }
+            runCurrent()
+            preferencesDeletion.complete(Unit)
+            removals.joinAll()
+
+            coVerify(exactly = 1) {
+                authRepo.deletePreferences()
                 serverDao.delete(serverId)
             }
         }
