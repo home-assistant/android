@@ -1391,7 +1391,8 @@ internal class FrontendViewModel @VisibleForTesting constructor(
                 currentState
             }
         }
-        if (wasAwaitingConnection) {
+        // A new load can have started during the server lookups above, leaving the content not shown
+        if (wasAwaitingConnection && _viewState.value is FrontendViewState.Content) {
             retryTarget = FrontendTarget.Default
             // Remove any previous navigation
             _webViewActions.emit(WebViewAction.ClearHistory())

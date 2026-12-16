@@ -29,6 +29,7 @@ import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.util.GestureDirection
 import io.homeassistant.companion.android.database.authentication.Authentication
 import io.homeassistant.companion.android.database.authentication.AuthenticationDao
+import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.frontend.WebViewAction.ApplySafeAreaInsets.Companion.SafeAreaInsets
 import io.homeassistant.companion.android.frontend.auth.FrontendHttpAuthHandler
 import io.homeassistant.companion.android.frontend.barcode.FrontendBarcodeScannerHandler
@@ -82,6 +83,7 @@ import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -890,6 +892,42 @@ class FrontendViewModelTest {
 
             verify(exactly = 2) { urlManager.serverUrlFlow(serverId, target) }
             verify(exactly = 0) { urlManager.serverUrlFlow(serverId, FrontendTarget.Default) }
+        }
+
+        @Test
+        fun `Given a deep link retried while the content is about to be shown then the retried load keeps the target`() = runTest {
+            val target = FrontendTarget.Path("/dashboard")
+            val messageFlow = MutableSharedFlow<FrontendHandlerEvent>()
+            every { frontendBusObserver.messageResults() } returns messageFlow
+            val urlResults = MutableSharedFlow<UrlLoadResult>()
+            every { urlManager.serverUrlFlow(serverId, target) } returns urlResults
+            val success = UrlLoadResult.Success(
+                url = "https://example.com/dashboard?external_auth=1",
+                serverId = serverId,
+            )
+
+            val viewModel = createViewModel(path = "/dashboard")
+            runCurrent()
+            urlResults.emit(success)
+            advanceTimeBy(CONNECTION_TIMEOUT + 1.seconds)
+            assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+
+            // A late handshake starts showing the content, suspended in the server lookup
+            val serverLookup = CompletableDeferred<Server?>()
+            coEvery { serverManager.getServer(serverId) } coAnswers { serverLookup.await() }
+            messageFlow.emit(FrontendHandlerEvent.Loaded)
+            runCurrent()
+            viewModel.onRetry()
+            runCurrent()
+            serverLookup.complete(null)
+            runCurrent()
+            assertInstanceOf(FrontendViewState.LoadServer::class.java, viewModel.viewState.value)
+
+            urlResults.emit(success)
+            runCurrent()
+
+            val state = assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
+            assertEquals(target, state.target)
         }
 
         @Test
