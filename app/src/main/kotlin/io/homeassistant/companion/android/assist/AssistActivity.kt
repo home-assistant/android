@@ -34,6 +34,8 @@ private const val EXTRA_SERVER = "server"
 private const val EXTRA_PIPELINE = "pipeline"
 private const val EXTRA_START_LISTENING = "start_listening"
 private const val EXTRA_FROM_SYSTEM_ASSISTANT = "from_system_assistant"
+private const val EXTRA_FROM_FRONTEND = "from_frontend"
+private const val EXTRA_FROM_WAKE_WORD_PHRASE = "from_wake_word_phrase"
 private val SYSTEM_ASSISTANT_ACTIONS =
     listOf(Intent.ACTION_ASSIST, "android.intent.action.VOICE_ASSIST", Intent.ACTION_VOICE_COMMAND)
 
@@ -61,9 +63,6 @@ class AssistActivity : BaseActivity() {
     private var contextIsLocked = true
 
     companion object {
-        private const val EXTRA_FROM_FRONTEND = "from_frontend"
-        private const val EXTRA_FROM_WAKE_WORD_PHRASE = "from_wake_word_phrase"
-
         fun newInstance(
             context: Context,
             serverId: Int = -1,
