@@ -39,9 +39,11 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
@@ -50,6 +52,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -840,6 +843,51 @@ class AssistViewModelBaseTest {
                 ),
             ),
         )
+    }
+
+    @Test
+    fun `Given an answer streamed from RUN_START When it has been played Then the player is released`() = runTest {
+        val answerEnd = CompletableDeferred<Unit>()
+        var isPlayerReleased = false
+        every { audioUrlPlayer.playAudio(any(), any(), any()) } returns flow {
+            emit(PlaybackState.PLAYING)
+            answerEnd.await()
+            emit(PlaybackState.STOP_PLAYING)
+            awaitCancellation() // The player is kept until the collection is cancelled
+        }.onCompletion { isPlayerReleased = true }
+        val connectionStateProvider = mockk<ServerConnectionStateProvider>()
+        coEvery { serverManager.connectionStateProvider(any()) } returns connectionStateProvider
+        every { connectionStateProvider.urlFlow(anyNullable()) } returns
+            MutableStateFlow(UrlState.HasUrl(URL("http://test-ha.local")))
+        val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(testScheduler))
+        viewModel.runVoicePipeline()
+        advanceUntilIdle()
+        pipelineEventsFlow.emit(createRunStartEvent(handlerId = 1, ttsUrl = "/api/tts_proxy/test.mp3"))
+        advanceUntilIdle()
+        assertFalse(isPlayerReleased)
+
+        answerEnd.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(isPlayerReleased)
+        assertEquals(1, viewModel.receivedEvents.count { it is AssistEvent.PlaybackFinished })
+    }
+
+    @Test
+    fun `Given an answer that cannot be played When RUN_START is received Then the playback is not reported as finished`() = runTest {
+        every { audioUrlPlayer.playAudio(any(), any(), any()) } returns emptyFlow()
+        val connectionStateProvider = mockk<ServerConnectionStateProvider>()
+        coEvery { serverManager.connectionStateProvider(any()) } returns connectionStateProvider
+        every { connectionStateProvider.urlFlow(anyNullable()) } returns
+            flowOf(UrlState.HasUrl(URL("http://test-ha.local")))
+        val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(testScheduler))
+        viewModel.runVoicePipeline()
+        advanceUntilIdle()
+
+        pipelineEventsFlow.emit(createRunStartEvent(handlerId = 1, ttsUrl = "/api/tts_proxy/test.mp3"))
+        advanceUntilIdle()
+
+        assertEquals(0, viewModel.receivedEvents.count { it is AssistEvent.PlaybackFinished })
     }
 
     private fun createRunStartEvent(
