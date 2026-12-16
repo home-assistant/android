@@ -97,10 +97,6 @@ class TodoListViewModel @Inject constructor(
     /** Whether the watch should tick when an item is ticked off, the haptic feedback setting of the app. */
     val isHapticEnabled: StateFlow<Boolean> = _isHapticEnabled.asStateFlow()
 
-    init {
-        viewModelScope.launch { _isHapticEnabled.value = wearPrefsRepository.getWearHapticFeedback() }
-    }
-
     // The newest load of the open list, the answer of an older one may come after it. Only used on the main thread,
     // where the view model scope runs
     private var loadSequence = 0L
@@ -117,8 +113,12 @@ class TodoListViewModel @Inject constructor(
     private var confirmedItems: List<TodoItem> = emptyList()
     private var changeSequence = 0L
 
-    /** Keeps the lists up to date with the ones of the server until cancelled, see [retryLists]. */
+    /**
+     * Keeps the lists up to date with the ones of the server until cancelled, see [retryLists]. Also reads the haptic
+     * feedback setting again each time it starts, as it may have changed in the meantime.
+     */
     suspend fun observeLists() {
+        _isHapticEnabled.value = wearPrefsRepository.getWearHapticFeedback()
         listsRetry.collectLatest { _ ->
             // Lists that are already known stay on the screen while the server is asked again or cannot be reached
             _listsStatus.value = ListsStatus.Loading
@@ -134,6 +134,8 @@ class TodoListViewModel @Inject constructor(
                         EntityDisplayState.Loading -> Unit
                     }
                 }
+            // The updates stopped, for instance when they could not be subscribed to: the lists shown may go stale
+            _listsStatus.value = ListsStatus.Error
         }
     }
 

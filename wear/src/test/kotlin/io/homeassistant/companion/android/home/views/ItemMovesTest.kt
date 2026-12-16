@@ -135,10 +135,51 @@ class ItemMovesTest {
     }
 
     @Test
+    fun `Given ticked item when the change is rolled back before leaving then it stays and never leaves`() = runTest {
+        val moves = ItemMoves(this)
+        val openItem = DisplayedTodoItem("uid:1", TodoItem(uid = "1", summary = "Milk", status = TodoItem.NEEDS_ACTION_STATUS))
+        val completedItem = openItem.copy(item = openItem.item.copy(status = TodoItem.COMPLETED_STATUS))
+
+        moves.ticked(openItem)
+        moves.settle(listOf(completedItem))
+        advanceTimeBy(TICK_SHOWN_MILLIS / 2)
+        runCurrent()
+
+        moves.settle(listOf(openItem))
+        advanceUntilIdle()
+
+        assertFalse(moves.isLeaving(openItem))
+        assertFalse(moves.isOnCompletedPage(openItem))
+        assertEquals(0, moves.moved)
+    }
+
+    @Test
+    fun `Given ticked item when the change is rolled back during leave animation then it comes back without a move`() = runTest {
+        val moves = ItemMoves(this)
+        val completedItem = DisplayedTodoItem("uid:1", TodoItem(uid = "1", summary = "Eggs", status = TodoItem.COMPLETED_STATUS))
+        val openItem = completedItem.copy(item = completedItem.item.copy(status = TodoItem.NEEDS_ACTION_STATUS))
+
+        moves.ticked(completedItem)
+        advanceTimeBy(TICK_SHOWN_MILLIS + LEAVE_MILLIS / 2)
+        runCurrent()
+        assertTrue(moves.isLeaving(openItem))
+
+        moves.settle(listOf(completedItem))
+        advanceUntilIdle()
+
+        assertFalse(moves.isLeaving(completedItem))
+        assertTrue(moves.isOnCompletedPage(completedItem))
+        assertEquals(0, moves.moved)
+    }
+
+    @Test
     fun `Given UID-less, null-summary, and colliding items when generating unique keys then all keys are distinct`() {
         val items = listOf(
             TodoItem(uid = null, summary = "Milk", status = TodoItem.NEEDS_ACTION_STATUS),
             TodoItem(uid = null, summary = "Milk", status = TodoItem.NEEDS_ACTION_STATUS),
+            TodoItem(uid = null, summary = "Milk#1", status = TodoItem.NEEDS_ACTION_STATUS),
+            TodoItem(uid = null, summary = "Milk#1", status = TodoItem.NEEDS_ACTION_STATUS),
+            TodoItem(uid = null, summary = "Milk#0", status = TodoItem.NEEDS_ACTION_STATUS),
             TodoItem(uid = null, summary = null, status = TodoItem.NEEDS_ACTION_STATUS),
             TodoItem(uid = null, summary = "", status = TodoItem.NEEDS_ACTION_STATUS),
             TodoItem(uid = "Milk", summary = "Milk", status = TodoItem.NEEDS_ACTION_STATUS),

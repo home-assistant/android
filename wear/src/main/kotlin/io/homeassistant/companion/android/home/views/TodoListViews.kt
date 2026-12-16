@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -136,6 +137,7 @@ fun TodoListView(
     val moves = rememberItemMoves()
     val dotsScale = rememberPulse(moves.moved)
     val displayedItems = remember(state.items) { state.items.withUniqueKeys() }
+    LaunchedEffect(displayedItems) { moves.settle(displayedItems) }
     val (open, completed) = displayedItems.partition { !moves.isOnCompletedPage(it) }
     var itemToRemove by remember { mutableStateOf<TodoItem?>(null) }
     val haptic = LocalHapticFeedback.current

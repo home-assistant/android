@@ -19,6 +19,8 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -59,7 +61,12 @@ class TodoListViewModelTest {
     private fun givenServerListsStates(vararg states: EntityDisplayState<EntityDisplayWithContext>) {
         every {
             entitiesForDisplayManager.observeInContext(ServerManager.SERVER_ID_ACTIVE, any<EntityFilter>())
-        } returnsMany states.map { flowOf(it) }
+        } returnsMany states.map { state ->
+            flow {
+                emit(state)
+                awaitCancellation()
+            }
+        }
     }
 
     @Test
@@ -211,11 +218,44 @@ class TodoListViewModelTest {
     }
 
     @Test
-    fun `Given haptic feedback is on in the settings when created then it is enabled`() = runTest {
+    fun `Given haptic feedback is on in the settings when observing then it is enabled`() = runTest {
+        givenServerListsStates(EntityDisplayState.Loading)
         val viewModel = createViewModel()
-        advanceUntilIdle()
+
+        backgroundScope.launch { viewModel.observeLists() }
+        runCurrent()
 
         assertTrue(viewModel.isHapticEnabled.value)
+    }
+
+    @Test
+    fun `Given haptic feedback changed while stopped when observing again then the new setting is used`() = runTest {
+        coEvery { wearPrefsRepository.getWearHapticFeedback() } returnsMany listOf(true, false)
+        givenServerListsStates(EntityDisplayState.Loading, EntityDisplayState.Loading)
+        val viewModel = createViewModel()
+        val firstObserver = backgroundScope.launch { viewModel.observeLists() }
+        runCurrent()
+        assertTrue(viewModel.isHapticEnabled.value)
+
+        firstObserver.cancel()
+        backgroundScope.launch { viewModel.observeLists() }
+        runCurrent()
+
+        assertFalse(viewModel.isHapticEnabled.value)
+    }
+
+    @Test
+    fun `Given lists were loaded when the updates stop then they stay with an error`() = runTest {
+        every {
+            entitiesForDisplayManager.observeInContext(ServerManager.SERVER_ID_ACTIVE, any<EntityFilter>())
+        } returns flowOf(EntityDisplayState.Loaded(listOf(fakeList("todo.a", "Home"))))
+        val viewModel = createViewModel()
+
+        backgroundScope.launch { viewModel.observeLists() }
+        runCurrent()
+
+        assertEquals(listOf("Home"), viewModel.lists.value.map { it.name })
+        assertEquals(TodoListViewModel.ListsStatus.Error, viewModel.listsStatus.value)
     }
 
     @Test

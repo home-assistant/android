@@ -73,7 +73,8 @@ private const val PULSE_MILLIS = 150
 internal data class DisplayedTodoItem(val key: String, val item: TodoItem)
 
 /**
- * Pairs each item with a display key that is unique within the list, even when UID-less items share a summary.
+ * Pairs each item with a display key that is unique within the list, even when UID-less items share a summary. Every
+ * key ends with its occurrence, so a summary that itself ends like one, `Milk#1`, cannot match the key of another.
  */
 internal fun List<TodoItem>.withUniqueKeys(): List<DisplayedTodoItem> {
     val seen = mutableMapOf<String, Int>()
@@ -81,8 +82,7 @@ internal fun List<TodoItem>.withUniqueKeys(): List<DisplayedTodoItem> {
         val base = item.uid?.let { "uid:$it" } ?: "summary:${item.summary.orEmpty()}"
         val occurrence = seen.getOrDefault(base, 0)
         seen[base] = occurrence + 1
-        val key = if (occurrence == 0) base else "$base#$occurrence"
-        DisplayedTodoItem(key = key, item = item)
+        DisplayedTodoItem(key = "$base#$occurrence", item = item)
     }
 }
 
@@ -121,6 +121,20 @@ internal class ItemMoves(private val scope: CoroutineScope) {
             leaving.remove(key)
             jobs.remove(key)
             moved++
+        }
+    }
+
+    /**
+     * Cancels the move of each item whose status went back to the page it is held on, as when the server refused the
+     * change, so it does not leave and come back.
+     */
+    fun settle(entries: List<DisplayedTodoItem>) {
+        entries.forEach { entry ->
+            if (staying[entry.key] == entry.item.isCompleted()) {
+                jobs.remove(entry.key)?.cancel()
+                leaving.remove(entry.key)
+                staying.remove(entry.key)
+            }
         }
     }
 }
