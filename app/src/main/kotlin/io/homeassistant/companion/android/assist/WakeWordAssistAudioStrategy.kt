@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.android.scopes.ViewModelScoped
 import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
 import io.homeassistant.companion.android.assist.wakeword.MicroWakeWordModelConfig
 import io.homeassistant.companion.android.assist.wakeword.WakeWordListenerFactory
@@ -37,8 +38,9 @@ import timber.log.Timber
  * the listener, and cancelling the collection stops it and releases all resources. The listener
  * takes over from the background wake word service, which is stopped meanwhile.
  *
- * It must not be shared: it holds the listener of a single Assist screen.
+ * It is scoped to the ViewModel since it holds the listener of a single Assist screen.
  */
+@ViewModelScoped
 class WakeWordAssistAudioStrategy @Inject constructor(
     @ApplicationContext private val context: Context,
     voiceAudioRecorder: VoiceAudioRecorder,
