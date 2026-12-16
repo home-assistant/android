@@ -1,6 +1,7 @@
 package io.homeassistant.companion.android.assist
 
 import android.content.Context
+import android.content.Intent
 import android.os.Looper
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -103,45 +104,27 @@ class AssistActivityTest {
     fun `Given Assist kept when a shortcut opens it then it is reused`() {
         // Still setting up, so the screen is not blocked
         coEvery { serverManager.integrationRepository(any()) } coAnswers { awaitCancellation() }
-        launchAssist { scenario ->
-            scenario.onActivity { activity ->
-                getInstrumentation().callActivityOnNewIntent(
-                    activity,
-                    AssistActivity.newInstance(context, serverId = 2, pipelineId = "other"),
-                )
-
-                assertFalse(activity.isFinishing)
-                assertNull(shadowOf(activity).nextStartedActivity)
-            }
-        }
+        assertReusedBy(AssistActivity.newInstance(context, serverId = 2, pipelineId = "other"))
     }
 
     @Test
     fun `Given Assist that could not be set up when a wake word opens it then it is reused`() {
         // The mocked server does not support Assist, so the screen ends up blocked
-        launchAssist { scenario ->
-            scenario.onActivity { activity ->
-                getInstrumentation().callActivityOnNewIntent(
-                    activity,
-                    AssistActivity.newInstance(context, wakeWordPhrase = "Okay Nabu", fromSystemAssistant = true),
-                )
-
-                assertFalse(activity.isFinishing)
-                assertNull(shadowOf(activity).nextStartedActivity)
-            }
-        }
+        assertReusedBy(AssistActivity.newInstance(context, wakeWordPhrase = "Okay Nabu", fromSystemAssistant = true))
     }
 
     @Test
     fun `Given Assist kept when a wake word opens it then it is reused`() {
         // Still setting up, so the screen is not blocked
         coEvery { serverManager.integrationRepository(any()) } coAnswers { awaitCancellation() }
+        assertReusedBy(AssistActivity.newInstance(context, wakeWordPhrase = "Okay Nabu", fromSystemAssistant = true))
+    }
+
+    /** Opens Assist, then checks that the new [intent] neither closes it nor starts another activity. */
+    private fun assertReusedBy(intent: Intent) {
         launchAssist { scenario ->
             scenario.onActivity { activity ->
-                getInstrumentation().callActivityOnNewIntent(
-                    activity,
-                    AssistActivity.newInstance(context, wakeWordPhrase = "Okay Nabu", fromSystemAssistant = true),
-                )
+                getInstrumentation().callActivityOnNewIntent(activity, intent)
 
                 assertFalse(activity.isFinishing)
                 assertNull(shadowOf(activity).nextStartedActivity)

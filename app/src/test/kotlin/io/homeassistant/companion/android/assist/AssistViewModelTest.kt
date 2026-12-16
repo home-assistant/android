@@ -819,6 +819,26 @@ class AssistViewModelTest {
         }
 
         @Test
+        fun `Given a session in text mode without permission when the system assistant opens it then the keyboard is kept`() = runTest {
+            viewModel = createAndInitialize(hasPermission = false)
+            runCurrent()
+            viewModel.onPermissionResult(granted = false)
+            assertEquals(AssistViewModelBase.AssistInputMode.TEXT, viewModel.inputMode)
+
+            viewModel.onPause() // Always called before a new intent
+            viewModel.onNewIntent(
+                clearConversation = false,
+                serverId = null,
+                pipelineId = null,
+                startListening = null,
+                launchTrigger = AssistTrigger.SystemAssistant,
+            )
+            runCurrent()
+
+            assertEquals(AssistViewModelBase.AssistInputMode.TEXT, viewModel.inputMode)
+        }
+
+        @Test
         fun `Given screen UI session reused with a wake word intent when recording stops and response arrives then timer fires`() = runTest {
             setupVoicePipeline()
 
