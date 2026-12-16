@@ -304,21 +304,23 @@ class AssistViewModel @VisibleForTesting internal constructor(
         startListening: Boolean?,
         launchTrigger: AssistTrigger,
     ) {
+        val wasHidden = isHidden
         // The new intent is delivered before the screen is started again
         isHidden = false
-        // A hidden screen cannot finish, so a dismissal received meanwhile must not close this launch
-        shouldFinish = false
         if (launchTrigger == AssistTrigger.ScreenUi || inputMode == AssistInputMode.BLOCKED) {
             replaceSession(serverId, pipelineId, startListening, launchTrigger)
             return
         }
         // The conversation kept by the server must not cross the lock screen either
         if (clearConversation && inputMode != null) resetConversation()
-        continueSession(launchTrigger)
+        continueSession(launchTrigger, awaitConfirmation = wasHidden)
     }
 
-    /** Listens in the current session for a hands-free [trigger], if its pipeline supports voice. */
-    private fun continueSession(trigger: AssistTrigger) {
+    /**
+     * Listens in the current session for a hands-free [trigger], if its pipeline supports voice. With
+     * [awaitConfirmation], the screen is not shown until the server confirms the wake word.
+     */
+    private fun continueSession(trigger: AssistTrigger, awaitConfirmation: Boolean = false) {
         if (trigger is AssistTrigger.WakeWord) heardWakeWord = true
         if (inputMode == null) {
             // Still setting up: the setup listens for this trigger once the pipeline is ready
@@ -340,6 +342,7 @@ class AssistViewModel @VisibleForTesting internal constructor(
             sessionTrigger = trigger
             if (trigger is AssistTrigger.WakeWord && inputMode == AssistInputMode.VOICE_INACTIVE) {
                 wakeWordPhrase = trigger.phrase
+                pendingWakeWordConfirmation = awaitConfirmation && hasPermission
             }
             onMicrophoneInput(trigger = trigger)
         }
@@ -697,7 +700,8 @@ class AssistViewModel @VisibleForTesting internal constructor(
                 is AssistEvent.ContinueConversation -> if (!isHidden) {
                     onMicrophoneInput(trigger = AssistTrigger.ContinueConversation)
                 }
-                is AssistEvent.Dismiss -> shouldFinish = true
+                // A hidden screen is not in the way, and its conversation is kept for when it is shown again
+                is AssistEvent.Dismiss -> if (!isHidden) shouldFinish = true
             }
             if (!shouldFinish && pendingWakeWordConfirmation) {
                 // Any event confirms this is not a duplicate wake-up, so the UI can be shown.

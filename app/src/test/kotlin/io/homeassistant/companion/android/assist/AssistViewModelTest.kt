@@ -275,6 +275,15 @@ class AssistViewModelTest {
             runCurrent()
         }
 
+        private suspend fun emitDuplicateWakeWord() {
+            pipelineEvents.emit(
+                AssistPipelineEvent(
+                    AssistPipelineEventType.ERROR,
+                    AssistPipelineError(code = "duplicate_wake_up_detected", message = null),
+                ),
+            )
+        }
+
         private suspend fun emitSttEnd() {
             pipelineEvents.emit(
                 AssistPipelineEvent(AssistPipelineEventType.STT_END, AssistPipelineSttEnd(AssistPipelineSttOutput(text = "Hi"))),
@@ -573,18 +582,70 @@ class AssistViewModelTest {
             runCurrent()
             viewModel.onPause()
             viewModel.onStop()
-            pipelineEvents.emit(
-                AssistPipelineEvent(
-                    AssistPipelineEventType.ERROR,
-                    AssistPipelineError(code = "duplicate_wake_up_detected", message = null),
-                ),
-            )
+            emitDuplicateWakeWord()
             runCurrent()
 
             hideAndReopenWithWakeWord()
 
             assertFalse(viewModel.shouldFinish)
             assertEquals(AssistViewModelBase.AssistInputMode.VOICE_ACTIVE, viewModel.inputMode)
+        }
+
+        @Test
+        fun `Given a wake word reported as duplicate while the screen was hidden when the user returns to it then it stays open`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = true, startedWithWakeWord = true)
+            runCurrent()
+            viewModel.onPause()
+            viewModel.onStop()
+            emitDuplicateWakeWord()
+            runCurrent()
+
+            viewModel.onStart() // From the recent apps, without a new intent
+            runCurrent()
+
+            assertFalse(viewModel.shouldFinish)
+            assertFalse(viewModel.pendingWakeWordConfirmation)
+        }
+
+        @Test
+        fun `Given a hidden session when a wake word reopens it then it is only shown once the server confirms the wake word`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+
+            hideAndReopenWithWakeWord()
+            assertTrue(viewModel.pendingWakeWordConfirmation)
+
+            emitSttEnd()
+            runCurrent()
+            assertFalse(viewModel.pendingWakeWordConfirmation)
+        }
+
+        @Test
+        fun `Given a hidden session when the wake word that reopens it is a duplicate then it closes without being shown`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+            hideAndReopenWithWakeWord()
+
+            emitDuplicateWakeWord()
+            runCurrent()
+
+            assertTrue(viewModel.shouldFinish)
+            assertTrue(viewModel.pendingWakeWordConfirmation)
+        }
+
+        @Test
+        fun `Given a hidden session that cannot listen when a wake word reopens it then it is shown right away`() = runTest {
+            val pipeline = checkNotNull(webSocketRepository.getAssistPipeline(null))
+            coEvery { webSocketRepository.getAssistPipeline(anyNullable()) } returns pipeline.copy(sttEngine = null)
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+
+            hideAndReopenWithWakeWord()
+
+            assertFalse(viewModel.pendingWakeWordConfirmation)
         }
 
         @Test
