@@ -165,8 +165,12 @@ class AssistActivity : BaseActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        this.intent = intent
-        fromFrontend = intent.getBooleanExtra(EXTRA_FROM_FRONTEND, false)
+        val launchTrigger = intent.launchTrigger()
+        // A hands-free launch continues the session, which keeps where it was opened from
+        if (launchTrigger == AssistTrigger.ScreenUi) {
+            this.intent = intent
+            fromFrontend = intent.getBooleanExtra(EXTRA_FROM_FRONTEND, false)
+        }
 
         val isLocked = getSystemService<KeyguardManager>()?.isKeyguardLocked ?: false
         viewModel.onNewIntent(
@@ -174,7 +178,7 @@ class AssistActivity : BaseActivity() {
             serverId = intent.serverId(),
             pipelineId = intent.pipelineId(),
             startListening = intent.startListening(),
-            launchTrigger = intent.launchTrigger(),
+            launchTrigger = launchTrigger,
         )
         updateShowWhenLocked(isLocked)
     }
