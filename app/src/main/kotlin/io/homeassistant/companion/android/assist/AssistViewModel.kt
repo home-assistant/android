@@ -431,7 +431,6 @@ class AssistViewModel @VisibleForTesting internal constructor(
                 serverManager.webSocketRepository(selectedServerId).getConfig()?.components?.contains("assist_pipeline")
             }
         } catch (e: CancellationException) {
-            // It is an IllegalStateException too
             throw e
         } catch (e: IllegalStateException) {
             Timber.e(e, "Failed to check support")
