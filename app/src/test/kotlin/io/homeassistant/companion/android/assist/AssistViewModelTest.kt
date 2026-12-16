@@ -46,6 +46,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -736,6 +737,17 @@ class AssistViewModelTest {
             }
         }
 
+        /** Checks the permission only when the detection starts, like [WakeWordAssistAudioStrategy]. */
+        private inner class PermissionCheckingStrategy : AssistAudioStrategy by audioStrategy {
+            var isGranted = false
+            var listenerStarts = 0
+
+            override val wakeWordDetected: Flow<String> = flow {
+                listenerStarts++
+                if (isGranted) emitAll(this@ListeningChimeTest.wakeWordDetected) else awaitCancellation()
+            }
+        }
+
         @BeforeEach
         fun setUpChime() {
             coEvery { chimeUseCase.playListeningChimeIfEnabled() } coAnswers { events += CHIME }
@@ -828,6 +840,50 @@ class AssistViewModelTest {
 
             assertTrue(events.isEmpty())
             assertEquals(AssistViewModelBase.AssistInputMode.TEXT_ONLY, viewModel.inputMode)
+        }
+
+        @Test
+        fun `Given Assist opened without permission when it is granted from the prompt then the wake word is detected`() = runTest {
+            val permission = PermissionCheckingStrategy()
+            viewModel = createAndInitialize(hasPermission = false, audioStrategy = permission)
+            runCurrent()
+
+            permission.isGranted = true
+            viewModel.onPermissionResult(granted = true)
+            viewModel.onMicrophoneInput(AssistTrigger.ScreenUi) // Stops listening
+            runCurrent()
+            events.clear()
+            wakeWordDetected.emit("Okay Nabu")
+            runCurrent()
+
+            assertEquals(listOf(CHIME, CAPTURE), events)
+        }
+
+        @Test
+        fun `Given Assist opened without permission when it is granted from the settings then the wake word is detected`() = runTest {
+            val permission = PermissionCheckingStrategy()
+            viewModel = createAndInitialize(hasPermission = false, audioStrategy = permission)
+            runCurrent()
+
+            permission.isGranted = true
+            viewModel.setPermissionInfo(hasPermission = true) {}
+            runCurrent()
+            wakeWordDetected.emit("Okay Nabu")
+            runCurrent()
+
+            assertEquals(listOf(CHIME, CAPTURE), events)
+        }
+
+        @Test
+        fun `Given Assist opened with permission when it is resumed then its wake word listener keeps running`() = runTest {
+            val permission = PermissionCheckingStrategy().apply { isGranted = true }
+            viewModel = createAndInitialize(hasPermission = true, audioStrategy = permission)
+            runCurrent()
+
+            viewModel.setPermissionInfo(hasPermission = true) {}
+            runCurrent()
+
+            assertEquals(1, permission.listenerStarts)
         }
 
         @Test

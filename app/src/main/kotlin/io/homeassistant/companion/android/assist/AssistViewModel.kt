@@ -84,16 +84,11 @@ class AssistViewModel @VisibleForTesting internal constructor(
         Dispatchers.Default,
     )
 
+    /** Detects the wake word said while the screen is open. */
+    private var wakeWordJob: Job? = null
+
     init {
-        viewModelScope.launch {
-            audioStrategy.wakeWordDetected.collect { detectedPhrase ->
-                // Ignored while there is nothing to listen with: loading, blocked or text-only
-                if (inputMode == AssistInputMode.VOICE_INACTIVE || inputMode == AssistInputMode.TEXT) {
-                    wakeWordPhrase = detectedPhrase
-                    onMicrophoneInput(trigger = AssistTrigger.WakeWord(detectedPhrase))
-                }
-            }
-        }
+        detectWakeWord()
     }
 
     private var filteredServerId: Int? = null
@@ -558,13 +553,33 @@ class AssistViewModel @VisibleForTesting internal constructor(
         }
     }
 
+    private fun detectWakeWord() {
+        wakeWordJob?.cancel()
+        wakeWordJob = viewModelScope.launch {
+            audioStrategy.wakeWordDetected.collect { detectedPhrase ->
+                // Ignored while there is nothing to listen with: loading, blocked or text-only
+                if (inputMode == AssistInputMode.VOICE_INACTIVE || inputMode == AssistInputMode.TEXT) {
+                    wakeWordPhrase = detectedPhrase
+                    onMicrophoneInput(trigger = AssistTrigger.WakeWord(detectedPhrase))
+                }
+            }
+        }
+    }
+
+    /** The wake word detection only checks the permission when it starts, so a new grant restarts it. */
+    private fun updatePermission(granted: Boolean) {
+        val isNewGrant = granted && !hasPermission
+        hasPermission = granted
+        if (isNewGrant) detectWakeWord()
+    }
+
     fun setPermissionInfo(hasPermission: Boolean, callback: () -> Unit) {
-        this.hasPermission = hasPermission
+        updatePermission(hasPermission)
         requestPermission = callback
     }
 
     fun onPermissionResult(granted: Boolean) {
-        hasPermission = granted
+        updatePermission(granted)
         val proactive = currentPipeline == null
         // Keep the trigger that requested the microphone (e.g. a screen tap) rather than the session
         // trigger, so the chime only plays for hands-free triggers.
