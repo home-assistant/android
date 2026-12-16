@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Looper
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry.getInstrumentation
@@ -18,6 +19,7 @@ import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCas
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.di.ServerManagerModule
+import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -82,12 +84,43 @@ class AssistActivityTest {
     }
 
     @Test
+    fun `Given Assist shown when it is hidden then it is kept without its wake word listener until shown again`() {
+        launchAssist { scenario ->
+            assertEquals(listOf(START), listenerEvents)
+
+            scenario.moveToState(Lifecycle.State.CREATED) // triggers onStop
+            idleMainLooper()
+
+            scenario.onActivity { assertFalse(it.isFinishing) }
+            assertEquals(listOf(START, STOP), listenerEvents)
+
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            idleMainLooper()
+
+            assertEquals(listOf(START, STOP, START), listenerEvents)
+        }
+    }
+
+    @Test
     fun `Given Assist shown when the configuration changes then its wake word listener keeps running`() {
         launchAssist { scenario ->
             scenario.recreate()
             idleMainLooper()
 
             assertEquals(listOf(START), listenerEvents)
+        }
+    }
+
+    @Test
+    fun `Given Assist shown when the configuration changes then its session is not set up again`() {
+        launchAssist { scenario ->
+            coVerify { serverManager.isRegistered() }
+            clearMocks(serverManager, answers = false)
+
+            scenario.recreate()
+            idleMainLooper()
+
+            coVerify(exactly = 0) { serverManager.isRegistered() }
         }
     }
 
