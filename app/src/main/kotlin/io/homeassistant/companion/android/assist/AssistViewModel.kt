@@ -86,11 +86,11 @@ class AssistViewModel @VisibleForTesting internal constructor(
 
     init {
         viewModelScope.launch {
-            audioStrategy.wakeWordDetected.collect { phrase ->
+            audioStrategy.wakeWordDetected.collect { detectedPhrase ->
                 // Ignored while there is nothing to listen with: loading, blocked or text-only
                 if (inputMode == AssistInputMode.VOICE_INACTIVE || inputMode == AssistInputMode.TEXT) {
-                    wakeWordPhrase = phrase
-                    onMicrophoneInput(trigger = AssistTrigger.WakeWord(phrase))
+                    wakeWordPhrase = detectedPhrase
+                    onMicrophoneInput(trigger = AssistTrigger.WakeWord(detectedPhrase))
                 }
             }
         }
@@ -593,7 +593,6 @@ class AssistViewModel @VisibleForTesting internal constructor(
         inactivityTimerJob?.cancel()
         stopRecording()
         stopPlayback()
-        // This is a safety net: if the listener did not properly start, we still want to resume.
         wakeWordListeningUseCase.resumeListening()
     }
 }
