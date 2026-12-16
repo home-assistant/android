@@ -10,6 +10,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.viewModels
+import androidx.appcompat.widget.Toolbar
 import androidx.core.content.IntentCompat
 import androidx.fragment.app.commit
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -26,6 +27,7 @@ import eightbitlab.com.blurview.BlurView
 import io.homeassistant.companion.android.BaseActivity
 import io.homeassistant.companion.android.R
 import io.homeassistant.companion.android.applock.AppLockUiState
+import io.homeassistant.companion.android.applock.SettingsLock
 import io.homeassistant.companion.android.applock.applyAppLockState
 import io.homeassistant.companion.android.authenticator.Authenticator
 import io.homeassistant.companion.android.authenticator.Authenticator.Companion.AuthenticationResult
@@ -64,8 +66,11 @@ class SettingsActivity : BaseActivity() {
     lateinit var serverManager: ServerManager
 
     private val viewModel: SettingsViewModel by viewModels()
+    internal val settingsDialogs = SettingsDialogs { viewModel.appLockState }
 
-    private val authenticator = Authenticator(this, ::settingsActivityAuthenticationResult)
+    private val authenticator by lazy {
+        SettingsAuthenticator(supportFragmentManager, ::settingsActivityAuthenticationResult)
+    }
 
     private val visibleServerId: Int?
         get() {
@@ -74,12 +79,22 @@ class SettingsActivity : BaseActivity() {
         }
 
     private val resumed: Boolean get() = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-    private val canActivate: Boolean get() = resumed && hasWindowFocus() && !isFinishing
+    private val canShowPrompt: Boolean get() = resumed && !isFinishing && !supportFragmentManager.isStateSaved
+    private val canActivate: Boolean get() = canShowPrompt && hasWindowFocus()
 
+    private val touchGuard = SettingsTouchGuard { super.dispatchTouchEvent(it) }
+    private val recovery by lazy {
+        UnlockRecovery(findViewById(R.id.root), cancel = ::finishAffinity) {
+            authenticator.cancel()
+            unlockPrompt = null
+            if (canActivate) refreshAppLock()
+        }
+    }
+    private var promptTarget: SettingsLock? = null
     private var lockCheck: Job? = null
     private var unlockPrompt: UnlockPrompt? = null
     private var pendingAuthenticationSuccess = false
-    private var externalAuthCallback: ((AuthenticationResult) -> Boolean)? = null
+    private var externalAuthCallback: ((AuthenticationResult) -> Unit)? = null
 
     companion object {
         fun newInstance(context: Context, screen: Deeplink? = null): Intent {
@@ -110,6 +125,8 @@ class SettingsActivity : BaseActivity() {
         val entryPoint = EntryPointAccessors.fromActivity(this, SettingsFragmentFactoryEntryPoint::class.java)
         supportFragmentManager.fragmentFactory = entryPoint.getSettingsFragmentFactory()
 
+        // Include dialogs restored by FragmentActivity during super.onCreate.
+        supportFragmentManager.registerFragmentLifecycleCallbacks(settingsDialogs, true)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
 
@@ -194,15 +211,32 @@ class SettingsActivity : BaseActivity() {
 
         viewModel.updateVisibleServer(visibleServerId)
         supportFragmentManager.addOnBackStackChangedListener {
-            if (viewModel.updateVisibleServer(visibleServerId) && resumed && !isFinishing) refreshAppLock()
+            if (viewModel.updateVisibleServer(visibleServerId)) {
+                lockCheck?.cancel()
+                if (resumed && !isFinishing) refreshAppLock()
+            }
         }
 
         lifecycleScope.launch {
-            viewModel.isAppLockEnabled.collect(::setRecentsScreenshotProtection)
+            viewModel.requiresAppLockProtection.collect(::setRecentsScreenshotProtection)
+        }
+        lifecycleScope.launch {
+            viewModel.lockSettings.collect { settings ->
+                if (viewModel.onLockSettingsChanged(settings)) {
+                    lockCheck?.cancel()
+                    if (!isFinishing && (resumed || !settings.enabled)) refreshAppLock()
+                }
+            }
         }
         val focusability = content.descendantFocusability
         lifecycleScope.launch {
             viewModel.appLockState.collect { state ->
+                if (state.isCovered) {
+                    touchGuard.cancel()
+                    findViewById<Toolbar>(R.id.toolbar).dismissPopupMenus()
+                } else {
+                    recovery.dismiss()
+                }
                 blurView.setBlurEnabled(state.isCovered)
                 // A field added while covered must not start a new input connection.
                 content.descendantFocusability =
@@ -214,9 +248,24 @@ class SettingsActivity : BaseActivity() {
     }
 
     private val appLockLifecycle = object : DefaultLifecycleObserver {
+        override fun onStart(owner: LifecycleOwner) {
+            lockCheck?.cancel()
+            viewModel.onAppStarted()
+        }
+
         override fun onPause(owner: LifecycleOwner) {
             lockCheck?.cancel()
+            if (authenticator.cancelPending()) {
+                externalAuthCallback = null
+                unlockPrompt = null
+            }
             viewModel.onAppPaused()
+        }
+
+        override fun onDestroy(owner: LifecycleOwner) {
+            authenticator.cancel()
+            touchGuard.clear()
+            recovery.dismiss()
         }
 
         override fun onStop(owner: LifecycleOwner) {
@@ -224,7 +273,7 @@ class SettingsActivity : BaseActivity() {
                 pendingAuthenticationSuccess = false
                 externalAuthCallback = null
                 unlockPrompt = null
-            } else if (unlockPrompt != null) {
+            } else if (unlockPrompt != null || externalAuthCallback != null) {
                 // A device credential can still succeed on return. A biometric prompt can report cancellation late.
                 unlockPrompt = UnlockPrompt.Interrupted
             }
@@ -248,12 +297,27 @@ class SettingsActivity : BaseActivity() {
         lockCheck?.cancel()
         lockCheck = lifecycleScope.launch {
             viewModel.refreshAppLockState { canActivate }
-            if (canActivate && viewModel.appLockState.value is AppLockUiState.Locked && unlockPrompt == null) {
+            if (!canActivate) return@launch
+            val locked = viewModel.appLockState.value is AppLockUiState.Locked
+            val abandoned = externalAuthCallback != null || !locked
+            if (unlockPrompt == UnlockPrompt.Interrupted && abandoned) {
+                // A completed check can make an interrupted window prompt unnecessary too.
+                externalAuthCallback = null
+                unlockPrompt = null
+                authenticator.cancel()
+            }
+            if (locked && unlockPrompt == UnlockPrompt.Interrupted) {
+                recovery.show()
+            } else if (locked && !promptPending) {
+                promptTarget = viewModel.promptTarget
                 unlockPrompt = UnlockPrompt.Showing
                 authenticator.authenticate(getString(commonR.string.biometric_title))
             }
         }
     }
+
+    private val promptPending: Boolean
+        get() = unlockPrompt != null || recovery.showing || externalAuthCallback != null
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
         // Menu is a system key, but it opens the Settings toolbar's overflow menu.
@@ -262,7 +326,7 @@ class SettingsActivity : BaseActivity() {
             super.dispatchKeyEvent(event)
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean =
-        viewModel.appLockState.value.isCovered || super.dispatchTouchEvent(event)
+        touchGuard.dispatch(event, viewModel.appLockState.value.isCovered)
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
         viewModel.appLockState.value.isCovered || super.dispatchGenericMotionEvent(event)
@@ -285,31 +349,35 @@ class SettingsActivity : BaseActivity() {
             return
         }
 
-        externalAuthCallback?.let {
-            if (it(result)) {
-                externalAuthCallback = null
-            }
+        val callback = externalAuthCallback
+        if (callback != null) {
+            externalAuthCallback = null
+            unlockPrompt = null
+            recovery.dismiss()
+            callback(result)
+            if (resumed && !isFinishing) refreshAppLock()
+        } else {
+            unlockPrompt?.let { handleUnlockResult(it, result) }
         }
-
-        unlockPrompt?.let { handleUnlockResult(it, result) }
     }
 
     private fun handleUnlockResult(prompt: UnlockPrompt, result: AuthenticationResult) {
         unlockPrompt = null
-        when (result) {
-            AuthenticationResult.SUCCESS -> {
+        recovery.dismiss()
+        when {
+            result == AuthenticationResult.SUCCESS -> {
                 lockCheck?.cancel()
-                viewModel.onAuthenticated()
+                if (!viewModel.onAuthenticated(promptTarget)) refreshAppLock()
             }
-
-            AuthenticationResult.CANCELED -> finishAffinity()
-
-            AuthenticationResult.ERROR -> {
-                // If the check on return still saw the old prompt, no new one has been shown yet.
-                if (prompt == UnlockPrompt.Interrupted && canActivate) refreshAppLock()
+            result == AuthenticationResult.CANCELED && (prompt == UnlockPrompt.Interrupted || !resumed) -> {
+                // Back from a full-screen PIN challenge also stops this activity. Do not relaunch it.
+                if (!isFinishing && viewModel.appLockState.value is AppLockUiState.Locked) recovery.show()
             }
-
-            AuthenticationResult.FAILED -> Unit
+            prompt == UnlockPrompt.Interrupted -> {
+                if (canActivate) refreshAppLock()
+            }
+            result == AuthenticationResult.CANCELED -> finishAffinity()
+            viewModel.appLockState.value is AppLockUiState.Locked && !isFinishing -> recovery.show()
         }
     }
 
@@ -324,14 +392,21 @@ class SettingsActivity : BaseActivity() {
         }
     }
 
-    fun requestAuthentication(title: String, callback: (AuthenticationResult) -> Boolean): Boolean {
-        return if (!Authenticator.canAuthenticate(this)) {
-            false
-        } else {
-            externalAuthCallback = callback
-            authenticator.authenticate(title)
-
-            true
+    /** Run a single server preference challenge without also consuming its result as a window unlock. */
+    internal fun requestAuthentication(
+        title: String,
+        onUnavailable: () -> Unit,
+        callback: (AuthenticationResult) -> Unit,
+    ) {
+        when {
+            !canShowPrompt || viewModel.appLockState.value.isCovered -> Unit
+            promptPending -> Unit
+            !Authenticator.canAuthenticate(this) -> onUnavailable()
+            else -> {
+                promptTarget = null
+                externalAuthCallback = callback
+                authenticator.authenticate(title)
+            }
         }
     }
 

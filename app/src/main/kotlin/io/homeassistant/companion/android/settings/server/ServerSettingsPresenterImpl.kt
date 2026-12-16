@@ -105,12 +105,6 @@ class ServerSettingsPresenterImpl @Inject constructor(
     }
 
     override fun onFinish() {
-        runBlocking {
-            val currentServer = serverManager.getServer()
-            if (currentServer != null && currentServer.id != serverId) {
-                setAppActive(false)
-            }
-        }
         mainScope.cancel()
     }
 
@@ -147,14 +141,6 @@ class ServerSettingsPresenterImpl @Inject constructor(
         mainScope.launch {
             serverManager.updateServer(serverId) { connection { internalSsids = emptyList() } }
             updateUrlStatus()
-        }
-    }
-
-    override fun setAppActive(active: Boolean) = runBlocking {
-        try {
-            serverManager.integrationRepository(serverId).setAppActive(active)
-        } catch (e: IllegalStateException) {
-            Timber.w(e, "Cannot set app active $active for server $serverId")
         }
     }
 

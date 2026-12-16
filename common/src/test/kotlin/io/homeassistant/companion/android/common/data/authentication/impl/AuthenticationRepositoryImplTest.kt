@@ -2,6 +2,7 @@ package io.homeassistant.companion.android.common.data.authentication.impl
 
 import app.cash.turbine.test
 import io.homeassistant.companion.android.common.data.LocalStorage
+import io.homeassistant.companion.android.common.data.authentication.AppLockChanges
 import io.homeassistant.companion.android.common.data.authentication.AuthorizationException
 import io.homeassistant.companion.android.common.data.authentication.SessionState
 import io.homeassistant.companion.android.common.data.authentication.impl.entities.Token
@@ -64,13 +65,35 @@ class AuthenticationRepositoryImplTest {
 
     private val authenticationService = mockk<AuthenticationService>()
     private val serverManager = mockk<ServerManager>(relaxed = true)
+    private val changes = AppLockChanges()
     private val repository = AuthenticationRepositoryImpl(
         authenticationService = authenticationService,
         serverManager = serverManager,
         serverId = SERVER_ID,
         localStorage = localStorage,
         installId = INSTALL_ID,
+        appLockChanges = changes,
     )
+
+    @Test
+    fun `Given a lock command when its write overlaps a returning window then the old snapshot is invalid`() = runTest {
+        val before = changes.current
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        coEvery { localStorage.putBoolean(LOCK_ENABLED_KEY, true) } coAnswers {
+            started.complete(Unit)
+            finish.await()
+        }
+        val write = launch { repository.setLockEnabled(true) }
+        started.await()
+        assertNull(changes.current)
+        val next = async { changes.awaitStable() }
+        yield()
+        assertFalse(next.isCompleted)
+        finish.complete(Unit)
+        write.join()
+        assertTrue(next.await() != before)
+    }
 
     @Nested
     inner class LockEnabledRawFlow {

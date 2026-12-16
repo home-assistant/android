@@ -44,6 +44,7 @@ internal class AuthenticationRepositoryFactory @Inject constructor(
     private val serverManagerProvider: Provider<ServerManager>,
     @NamedSessionStorage private val localStorage: LocalStorage,
     @NamedInstallId private val installIdProvider: SuspendProvider<String>,
+    private val appLockChanges: AppLockChanges,
 ) {
     suspend fun create(serverId: Int): AuthenticationRepositoryImpl {
         return AuthenticationRepositoryImpl(
@@ -52,6 +53,7 @@ internal class AuthenticationRepositoryFactory @Inject constructor(
             serverId = serverId,
             localStorage = localStorage,
             installId = installIdProvider(),
+            appLockChanges = appLockChanges,
         )
     }
 }

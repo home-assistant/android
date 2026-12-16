@@ -25,6 +25,7 @@ import io.homeassistant.companion.android.frontend.navigation.FrontendRoute
 import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.onboarding.OnboardingRoute
 import io.homeassistant.companion.android.onboarding.WearOnboardingRoute
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -135,6 +136,9 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     ) { preference, requested -> preference || requested }
         .stateIn(viewModelScope, SharingStarted.Eagerly, initialValue = false)
 
+    /** Identifies the sessions held by this Launch window. */
+    private val sessionOwner = AppLockStateManager.Owner()
+
     /** The running lock check, replaced by each refresh so the late result of an older one is never applied. */
     private var lockCheck: Job? = null
 
@@ -192,9 +196,13 @@ internal class LaunchViewModel @VisibleForTesting constructor(
      * Mark the app as inactive for the active server.
      */
     fun onAppPaused() {
-        viewModelScope.launch {
-            appLockStateManager.setAppActive(active = false)
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            appLockStateManager.setActiveServerSession(sessionOwner, active = false)
         }
+    }
+
+    override fun onCleared() {
+        onAppPaused()
     }
 
     /**
@@ -202,8 +210,8 @@ internal class LaunchViewModel @VisibleForTesting constructor(
      * authentication.
      */
     fun onAuthenticated() {
-        viewModelScope.launch {
-            appLockStateManager.setAppActive(active = true)
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            appLockStateManager.setActiveServerSession(sessionOwner, active = true)
             _appLockState.value = AppLockUiState.Unlocked
         }
     }

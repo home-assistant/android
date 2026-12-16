@@ -1,14 +1,23 @@
 package io.homeassistant.companion.android.settings
 
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import app.cash.turbine.test
 import io.homeassistant.companion.android.applock.AppLockStateManager
 import io.homeassistant.companion.android.applock.AppLockUiState
+import io.homeassistant.companion.android.applock.SettingsLock
+import io.homeassistant.companion.android.common.data.authentication.AppLockChanges
+import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
 import io.mockk.coEvery
 import io.mockk.coJustRun
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -21,33 +30,34 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
-import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.ValueSource
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @ExtendWith(MainDispatcherJUnit5Extension::class)
 class SettingsViewModelTest {
 
-    private val appLockStateManager: AppLockStateManager = mockk()
+    private val appLockStateManager: AppLockStateManager = mockk {
+        every { changes } returns AppLockChanges()
+        coEvery { activeServerId() } returns 2
+    }
     private lateinit var viewModel: SettingsViewModel
 
     @Test
     fun `Given app lock off when opening a locked server then settings are covered before its check`() = runTest {
-        coEvery { appLockStateManager.isAppLockEnabled(ServerManager.SERVER_ID_ACTIVE) } returns false
+        coEvery { appLockStateManager.isAppLockEnabled(2) } returns false
         coEvery { appLockStateManager.isAppLockEnabled(1) } returns true
         coEvery { appLockStateManager.isAppLocked(1) } returns true
-        coJustRun { appLockStateManager.setAppActive(any(), any()) }
+        coJustRun { appLockStateManager.setSessions(any(), any()) }
         viewModel = SettingsViewModel(appLockStateManager)
 
         viewModel.appLockState.test {
             assertEquals(AppLockUiState.Unknown, awaitItem())
             viewModel.refreshAppLockState { true }
             assertEquals(AppLockUiState.Unlocked, awaitItem())
-            assertFalse(viewModel.isAppLockEnabled.value)
+            assertFalse(viewModel.requiresAppLockProtection.value)
 
             assertTrue(viewModel.updateVisibleServer(1))
             assertEquals(AppLockUiState.Unknown, awaitItem())
-            assertTrue(viewModel.isAppLockEnabled.value)
+            assertTrue(viewModel.requiresAppLockProtection.value)
             viewModel.refreshAppLockState { true }
             assertEquals(AppLockUiState.Locked, awaitItem())
 
@@ -57,109 +67,231 @@ class SettingsViewModelTest {
             assertEquals(AppLockUiState.Unknown, awaitItem())
         }
         advanceUntilIdle()
-        coVerify { appLockStateManager.setAppActive(1, true) }
-        coVerify { appLockStateManager.setAppActive(1, false) }
+        coVerify { appLockStateManager.setSessions(any(), setOf(1, 2)) }
+        coVerify { appLockStateManager.setSessions(any(), emptySet()) }
+    }
+
+    @Test
+    fun `Given authenticated navigation and switch changes then Settings never hide the focused preference`() = runTest {
+        var enabled = false
+        coEvery { appLockStateManager.isAppLockEnabled(2) } returns false
+        coEvery { appLockStateManager.isAppLockEnabled(1) } answers { enabled }
+        coEvery { appLockStateManager.isAppLocked(any()) } returns false
+        coJustRun { appLockStateManager.setSessions(any(), any()) }
+        viewModel = SettingsViewModel(appLockStateManager)
+        viewModel.refreshAppLockState { true }
+        viewModel.appLockState.test {
+            assertEquals(AppLockUiState.Unlocked, awaitItem())
+            viewModel.openServerSettings(1)
+            // A focus callback can run before the fragment transaction.
+            viewModel.refreshAppLockState { true }
+            coVerify(exactly = 1) { appLockStateManager.setSessions(any(), setOf(2)) }
+            viewModel.updateVisibleServer(1)
+            viewModel.refreshAppLockState { true }
+            viewModel.onLockEnabled(1)
+            enabled = true
+            viewModel.refreshAppLockState { true }
+            assertTrue(viewModel.requiresAppLockProtection.value)
+            enabled = false
+            assertTrue(viewModel.onLockSettingsChanged(SettingsLock(2, 1, activeEnabled = false, visibleEnabled = false)))
+            viewModel.refreshAppLockState { true }
+            viewModel.updateVisibleServer(null)
+            assertFalse(viewModel.requiresAppLockProtection.value)
+            viewModel.refreshAppLockState { true }
+            assertFalse(viewModel.requiresAppLockProtection.value)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `Given the active lock switch when its write races a refresh then the preference stays accessible`() = runTest {
+        var version = 0L
+        val changes = mockk<AppLockChanges> {
+            every { current } answers { version }
+            coEvery { awaitStable() } answers { version }
+        }
+        every { appLockStateManager.changes } returns changes
+        coEvery { appLockStateManager.isAppLockEnabled(2) } returns false
+        coEvery { appLockStateManager.isAppLocked(2) } returns false
+        coJustRun { appLockStateManager.setSessions(any(), any()) }
+        viewModel = SettingsViewModel(appLockStateManager)
+        viewModel.updateVisibleServer(2)
+        viewModel.refreshAppLockState { true }
+        viewModel.appLockState.test {
+            assertEquals(AppLockUiState.Unlocked, awaitItem())
+            viewModel.onLockEnabled(2)
+            coEvery { appLockStateManager.isAppLockEnabled(2) } coAnswers {
+                version++
+                false
+            } andThen true
+            viewModel.refreshAppLockState { true }
+            assertTrue(viewModel.requiresAppLockProtection.value)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `Given an unrelated write during activation then the check retries without an observer event`() = runTest {
+        val changes = mockk<AppLockChanges> {
+            // The read is valid, but the revision changes just before the session can be acquired.
+            coEvery { awaitStable() } returns 0L andThen 1L
+            every { current } returns 0L andThen 1L
+        }
+        every { appLockStateManager.changes } returns changes
+        coEvery { appLockStateManager.isAppLockEnabled(2) } returns true
+        coEvery { appLockStateManager.isAppLocked(2) } returns false
+        coJustRun { appLockStateManager.setSessions(any(), any()) }
+        viewModel = SettingsViewModel(appLockStateManager)
+        viewModel.refreshAppLockState { true }
+        assertEquals(AppLockUiState.Unlocked, viewModel.appLockState.value)
+        coVerify(exactly = 2) { appLockStateManager.isAppLocked(2) }
+        coVerify(exactly = 1) { appLockStateManager.setSessions(any(), setOf(2)) }
+    }
+
+    @Test
+    fun `Given the check was invalidated during PIN entry then only the still visible server gets a session`() = runTest {
+        coEvery { appLockStateManager.isAppLockEnabled(any()) } returns false
+        coJustRun { appLockStateManager.setSessions(any(), any()) }
+        viewModel = SettingsViewModel(appLockStateManager)
+        viewModel.updateVisibleServer(1)
+        viewModel.refreshAppLockState { true }
+        viewModel.onAppPaused()
+        every { appLockStateManager.changes } returns mockk { every { current } returns 1L }
+        viewModel.onAppStarted()
+        assertEquals(AppLockUiState.Unknown, viewModel.appLockState.value)
+
+        viewModel.onLockEnabled(3)
+        viewModel.onLockEnabled(1)
+        coVerify(exactly = 0) { appLockStateManager.setSessions(any(), match { 3 in it }) }
+        coVerify(exactly = 1) { appLockStateManager.setSessions(any(), setOf(1)) }
+        assertEquals(AppLockUiState.Unknown, viewModel.appLockState.value)
+    }
+
+    @Test
+    fun `Given a cleared window when no pause arrived then it releases its sessions`() = runTest {
+        coJustRun { appLockStateManager.setSessions(any(), any()) }
+        val store = ViewModelStore()
+        val factory = viewModelFactory { initializer { SettingsViewModel(appLockStateManager) } }
+        val window = ViewModelProvider.create(store, factory)[SettingsViewModel::class]
+        window.openServerSettings(1)
+        store.clear()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { appLockStateManager.setSessions(any(), emptySet()) }
     }
 
     @Test
     fun `Given an unlocked server on screen when the active server is locked then settings stay covered`() = runTest {
         coEvery { appLockStateManager.isAppLockEnabled(1) } returns false
-        coEvery { appLockStateManager.isAppLockEnabled(ServerManager.SERVER_ID_ACTIVE) } returns true
+        coEvery { appLockStateManager.isAppLockEnabled(2) } returns true
         coEvery { appLockStateManager.isAppLocked(1) } returns false
-        coEvery { appLockStateManager.isAppLocked(ServerManager.SERVER_ID_ACTIVE) } returns true
+        coEvery { appLockStateManager.isAppLocked(2) } returns true
         viewModel = SettingsViewModel(appLockStateManager)
         viewModel.updateVisibleServer(1)
 
         viewModel.refreshAppLockState { true }
 
         assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
-        assertTrue(viewModel.isAppLockEnabled.value)
-        coVerify(exactly = 0) { appLockStateManager.setAppActive(any(), true) }
+        assertTrue(viewModel.requiresAppLockProtection.value)
+        coVerify(exactly = 0) { appLockStateManager.setSessions(any(), match { it.isNotEmpty() }) }
     }
 
     @Test
-    fun `Given a delayed foreground write when settings pause then the next check observes the pause`() = runTest {
-        val finishWrite = CompletableDeferred<Unit>()
-        var active = false
-        coEvery { appLockStateManager.setAppActive(1, any()) } coAnswers {
-            val requested = secondArg<Boolean>()
-            if (requested) finishWrite.await()
-            active = requested
-        }
-        coEvery { appLockStateManager.isAppLocked(1) } answers { !active }
+    fun `Given a pending unlock when the server changes then a late success cannot open the old session`() = runTest {
+        coEvery { appLockStateManager.isAppLockEnabled(2) } returns true
+        coEvery { appLockStateManager.isAppLocked(2) } returns true
         viewModel = SettingsViewModel(appLockStateManager)
+        viewModel.refreshAppLockState { true }
+        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
 
-        viewModel.setAppActive(1, true)
-        viewModel.setAppActive(1, false)
-        val locked = async { viewModel.isAppLocked(1) }
+        assertTrue(viewModel.onLockSettingsChanged(SettingsLock(3, null, activeEnabled = true, visibleEnabled = false)))
+        assertFalse(viewModel.onAuthenticated())
+        assertEquals(AppLockUiState.Unknown, viewModel.appLockState.value)
+        coVerify(exactly = 0) { appLockStateManager.setSessions(any(), match { it.isNotEmpty() }) }
+    }
+
+    @Test
+    fun `Given a switch during pause then only the two originally activated servers are paused`() = runTest {
+        var activeId = 2
+        coEvery { appLockStateManager.activeServerId() } answers { activeId }
+        coEvery { appLockStateManager.isAppLockEnabled(any()) } returns false
+        val finish = CompletableDeferred<Unit>()
+        coJustRun { appLockStateManager.setSessions(any(), any()) }
+        coEvery { appLockStateManager.setSessions(any(), emptySet()) } coAnswers { finish.await() }
+        viewModel = SettingsViewModel(appLockStateManager)
+        viewModel.updateVisibleServer(1)
+        viewModel.refreshAppLockState { true }
+        viewModel.onAppPaused()
+        activeId = 1
+        finish.complete(Unit)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { appLockStateManager.setSessions(any(), emptySet()) }
+        coVerify(exactly = 1) { appLockStateManager.setSessions(any(), setOf(1, 2)) }
+    }
+
+    @Test
+    fun `Given one server in both roles when the active server changes then pause closes the original session once`() = runTest {
+        coEvery { appLockStateManager.isAppLockEnabled(any()) } returns false
+        coJustRun { appLockStateManager.setSessions(any(), any()) }
+        viewModel = SettingsViewModel(appLockStateManager)
+        viewModel.updateVisibleServer(2)
+        viewModel.refreshAppLockState { true }
+        coEvery { appLockStateManager.activeServerId() } returns 3
+        viewModel.onAppPaused()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { appLockStateManager.setSessions(any(), setOf(2)) }
+        coVerify(exactly = 1) { appLockStateManager.setSessions(any(), emptySet()) }
+    }
+
+    @Test
+    fun `Given activation pending when leaving server settings then the secondary session ends last`() = runTest {
+        val servers = mockk<ServerManager>()
+        val secondary = mockk<Server> { every { id } returns 1 }
+        coEvery { servers.getServer() } returns mockk { every { id } returns 2 }
+        val lookup = CompletableDeferred<Server>()
+        coEvery { servers.getServer(1) } coAnswers { lookup.await() } coAndThen { secondary }
+        val repository = mockk<IntegrationRepository>()
+        coEvery { servers.integrationRepository(1) } returns repository
+        val written = mutableListOf<Boolean>()
+        coEvery { repository.setAppActive(any()) } answers { written += firstArg<Boolean>() }
+        val manager = AppLockStateManager(servers, AppLockChanges())
+        viewModel = SettingsViewModel(manager)
+
+        viewModel.openServerSettings(1)
+        viewModel.updateVisibleServer(1)
+        viewModel.updateVisibleServer(null)
+        advanceUntilIdle()
+        assertTrue(written.isEmpty())
+        lookup.complete(secondary)
+        advanceUntilIdle()
+        assertEquals(listOf(true, false), written)
+    }
+
+    @Test
+    fun `Given settings close during activation then another screen waits for the final pause`() = runTest {
+        val servers = mockk<ServerManager>()
+        val repository = mockk<IntegrationRepository>()
+        coEvery { servers.getServer(any<Int>()) } returns mockk { every { id } returns 1 }
+        coEvery { servers.integrationRepository(1) } returns repository
+        val finishWrite = CompletableDeferred<Unit>()
+        val written = mutableListOf<Boolean>()
+        coEvery { repository.setAppActive(any()) } coAnswers {
+            if (firstArg<Boolean>()) finishWrite.await()
+            written += firstArg<Boolean>()
+        }
+        coEvery { repository.isAppLocked() } answers { written.lastOrNull() == false }
+        val manager = AppLockStateManager(servers, AppLockChanges())
+        viewModel = SettingsViewModel(manager)
+        viewModel.openServerSettings(1)
+        viewModel.onAppPaused()
+        viewModel.viewModelScope.cancel()
+        val locked = async { manager.isAppLocked() }
         advanceUntilIdle()
         assertFalse(locked.isCompleted)
         finishWrite.complete(Unit)
 
         assertTrue(locked.await())
-        assertFalse(active)
-    }
-
-    @Test
-    fun `Given a write that marks the app inactive behind another when the settings close then both still end`() = runTest {
-        val finishWrite = CompletableDeferred<Unit>()
-        val written = mutableListOf<Boolean>()
-        // Only the first write waits: without the order kept, the second would end first
-        coEvery { appLockStateManager.setAppActive(1, any()) } coAnswers {
-            if (secondArg()) finishWrite.await()
-            written += secondArg<Boolean>()
-        }
-        viewModel = SettingsViewModel(appLockStateManager)
-
-        viewModel.setAppActive(1, true)
-        viewModel.setAppActive(1, false)
-        advanceUntilIdle()
-        viewModel.viewModelScope.cancel()
-        finishWrite.complete(Unit)
-        advanceUntilIdle()
-
         assertEquals(listOf(true, false), written)
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = [true, false])
-    fun `Given setAppActive when invoked then delegates to manager in viewModelScope`(
-        active: Boolean,
-    ) = runTest {
-        coJustRun { appLockStateManager.setAppActive(any(), any()) }
-        viewModel = SettingsViewModel(appLockStateManager)
-
-        viewModel.setAppActive(serverId = 1, active = active)
-        advanceUntilIdle()
-
-        coVerify { appLockStateManager.setAppActive(serverId = 1, active = active) }
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = [true, false])
-    fun `Given isAppLocked when invoked then returns the manager's result`(
-        locked: Boolean,
-    ) = runTest {
-        coEvery { appLockStateManager.isAppLocked(any()) } returns locked
-        viewModel = SettingsViewModel(appLockStateManager)
-
-        val result = viewModel.isAppLocked(serverId = 1)
-
-        if (locked) assertTrue(result) else assertFalse(result)
-        coVerify { appLockStateManager.isAppLocked(serverId = 1) }
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = [true, false])
-    fun `Given isAppLockEnabled when invoked then returns the manager's result`(
-        enabled: Boolean,
-    ) = runTest {
-        coEvery { appLockStateManager.isAppLockEnabled(any()) } returns enabled
-        viewModel = SettingsViewModel(appLockStateManager)
-
-        val result = viewModel.isAppLockEnabled(serverId = 1)
-
-        if (enabled) assertTrue(result) else assertFalse(result)
-        coVerify { appLockStateManager.isAppLockEnabled(serverId = 1) }
     }
 }

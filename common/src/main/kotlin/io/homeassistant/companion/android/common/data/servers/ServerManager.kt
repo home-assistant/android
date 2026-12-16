@@ -25,6 +25,9 @@ interface ServerManager {
      */
     val serversFlow: Flow<List<Server>>
 
+    /** Emits the selected server ID, including changes that do not modify the server list. */
+    val activeServerIdFlow: Flow<Int?>
+
     /**
      * @return `true` if the app is registered with any server
      */

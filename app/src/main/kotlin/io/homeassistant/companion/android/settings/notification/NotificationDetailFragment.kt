@@ -19,6 +19,7 @@ import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.database.notification.NotificationDao
 import io.homeassistant.companion.android.database.notification.NotificationItem
 import io.homeassistant.companion.android.settings.notification.views.LoadNotification
+import io.homeassistant.companion.android.settings.showSettingsDialog
 import io.homeassistant.companion.android.util.compose.HomeAssistantAppTheme
 import javax.inject.Inject
 import kotlinx.coroutines.launch
@@ -106,7 +107,6 @@ class NotificationDetailFragment : Fragment() {
             dialog.dismiss()
         }
 
-        val alert: android.app.AlertDialog? = builder.create()
-        alert?.show()
+        showSettingsDialog(builder.create())
     }
 }

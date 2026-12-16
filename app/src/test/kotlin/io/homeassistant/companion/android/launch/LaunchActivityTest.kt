@@ -67,6 +67,7 @@ class LaunchActivityTest {
     @JvmField
     val serverManager: ServerManager = mockk(relaxed = true) {
         coEvery { getServer(any<Int>()) } returns null
+        every { activeServerIdFlow } returns flowOf(null)
     }
 
     @Before
@@ -205,7 +206,7 @@ class LaunchActivityTest {
     @Config(sdk = [Build.VERSION_CODES.S])
     fun `Given app lock enabled when launched then the window is marked secure`() {
         val server = mockk<Server>(relaxed = true) { every { id } returns 1 }
-        every { serverManager.serversFlow } returns flowOf(listOf(server))
+        every { serverManager.activeServerIdFlow } returns flowOf(server.id)
         coEvery { serverManager.getServer(any<Int>()) } returns server
         coEvery { serverManager.authenticationRepository(any()) } returns mockk {
             every { lockEnabledRawFlow() } returns flowOf(true)
@@ -223,7 +224,7 @@ class LaunchActivityTest {
     @Config(sdk = [Build.VERSION_CODES.S])
     fun `Given app lock disabled when launched then the window is not marked secure`() {
         // No server resolves (see field setup), so app lock is disabled.
-        every { serverManager.serversFlow } returns flowOf(emptyList())
+        every { serverManager.activeServerIdFlow } returns flowOf(null)
 
         ActivityScenario.launch(LaunchActivity::class.java).use { scenario ->
             shadowOf(Looper.getMainLooper()).idle()
@@ -298,7 +299,7 @@ class LaunchActivityTest {
     /** Launches the activity with app lock on and the app locked, so its content is covered. */
     private fun launchLocked(block: (LaunchActivity) -> Unit) {
         val server = mockk<Server>(relaxed = true) { every { id } returns 1 }
-        every { serverManager.serversFlow } returns flowOf(listOf(server))
+        every { serverManager.activeServerIdFlow } returns flowOf(server.id)
         coEvery { serverManager.getServer(any<Int>()) } returns server
         coEvery { serverManager.authenticationRepository(any()) } returns mockk {
             every { lockEnabledRawFlow() } returns flowOf(true)

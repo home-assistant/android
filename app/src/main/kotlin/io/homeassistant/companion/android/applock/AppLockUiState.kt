@@ -20,7 +20,10 @@ internal sealed interface AppLockUiState {
     val isCovered: Boolean get() = this != Unlocked
 }
 
-/** Accessibility services and input methods can interact with covered views without sending touch or key events. */
+/**
+ * Hides covered content from accessibility services and ends text input. When uncovered, restores automatic
+ * accessibility handling. The activity is responsible for the visual overlay and blocking dispatched input.
+ */
 internal fun ViewGroup.applyAppLockState(state: AppLockUiState) {
     importantForAccessibility = if (state.isCovered) {
         View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS

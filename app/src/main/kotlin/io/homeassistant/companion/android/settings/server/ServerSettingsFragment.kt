@@ -15,6 +15,7 @@ import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.content.ContextCompat
 import androidx.core.view.MenuHost
 import androidx.core.view.MenuProvider
+import androidx.fragment.app.activityViewModels
 import androidx.fragment.app.commit
 import androidx.fragment.app.setFragmentResultListener
 import androidx.lifecycle.Lifecycle
@@ -35,6 +36,8 @@ import io.homeassistant.companion.android.launch.LaunchActivity
 import io.homeassistant.companion.android.launch.intentLaunchWithNavigateTo
 import io.homeassistant.companion.android.settings.ConnectionSecurityLevelFragment
 import io.homeassistant.companion.android.settings.SettingsActivity
+import io.homeassistant.companion.android.settings.SettingsViewModel
+import io.homeassistant.companion.android.settings.showSettingsDialog
 import io.homeassistant.companion.android.settings.ssid.SsidFragment
 import io.homeassistant.companion.android.settings.url.ExternalUrlFragment
 import io.homeassistant.companion.android.settings.websocket.WebsocketSettingFragment
@@ -63,6 +66,7 @@ class ServerSettingsFragment :
     lateinit var presenter: ServerSettingsPresenter
 
     private var serverId = -1
+    private val activityViewModel: SettingsViewModel by activityViewModels()
 
     private var serverDeleteDialog: AlertDialog? = null
     private var serverDeleteHandler = Handler(Looper.getMainLooper())
@@ -81,11 +85,12 @@ class ServerSettingsFragment :
         val onChangeUrlValidator = OnPreferenceChangeListener { _, newValue ->
             val isValid = newValue.toString().isBlank() || newValue.toString().toHttpUrlOrNull() != null
             if (!isValid) {
-                AlertDialog.Builder(requireActivity())
+                val notice = AlertDialog.Builder(requireActivity())
                     .setTitle(commonR.string.url_invalid)
                     .setMessage(commonR.string.url_parse_error)
                     .setPositiveButton(android.R.string.ok) { _, _ -> }
-                    .show()
+                    .create()
+                showSettingsDialog(notice)
             }
             isValid
         }
@@ -118,19 +123,20 @@ class ServerSettingsFragment :
                 findPreference<EditTextPreference>("session_timeout")?.isVisible = false
             } else {
                 val settingsActivity = requireActivity() as SettingsActivity
-                val canAuth = settingsActivity.requestAuthentication(
+                settingsActivity.requestAuthentication(
                     getString(commonR.string.biometric_set_title),
-                    ::setLockAuthenticationResult,
+                    onUnavailable = {
+                        val notice = AlertDialog.Builder(requireActivity())
+                            .setTitle(commonR.string.set_lock_title)
+                            .setMessage(commonR.string.set_lock_message)
+                            .setPositiveButton(android.R.string.ok) { _, _ -> }
+                            .create()
+                        showSettingsDialog(notice)
+                    },
+                    callback = ::setLockAuthenticationResult,
                 )
-                isValid = canAuth
-
-                if (!canAuth) {
-                    AlertDialog.Builder(requireActivity())
-                        .setTitle(commonR.string.set_lock_title)
-                        .setMessage(commonR.string.set_lock_message)
-                        .setPositiveButton(android.R.string.ok) { _, _ -> }
-                        .show()
-                }
+                // Persist the change only after a successful device challenge.
+                isValid = false
             }
             isValid
         }
@@ -209,7 +215,7 @@ class ServerSettingsFragment :
 
         findPreference<Preference>("delete_server")?.let {
             it.setOnPreferenceClickListener {
-                AlertDialog.Builder(requireContext())
+                val confirmation = AlertDialog.Builder(requireContext())
                     .setMessage(commonR.string.server_delete_confirm)
                     .setPositiveButton(commonR.string.delete) { dialog, _ ->
                         dialog.cancel()
@@ -219,14 +225,15 @@ class ServerSettingsFragment :
                                     .setMessage(commonR.string.server_delete_working)
                                     .setCancelable(false)
                                     .create()
-                                serverDeleteDialog?.show()
+                                serverDeleteDialog?.let(::showSettingsDialog)
                             },
                             2500L,
                         )
                         lifecycleScope.launch { presenter.deleteServer() }
                     }
                     .setNegativeButton(commonR.string.cancel, null)
-                    .show()
+                    .create()
+                showSettingsDialog(confirmation)
                 return@setOnPreferenceClickListener true
             }
         }
@@ -353,17 +360,15 @@ class ServerSettingsFragment :
         }
     }
 
-    private fun setLockAuthenticationResult(result: AuthenticationResult): Boolean {
+    private fun setLockAuthenticationResult(result: AuthenticationResult) {
+        if (!isAdded || view == null) return
         val success = result == AuthenticationResult.SUCCESS
+        if (success) activityViewModel.onLockEnabled(serverId)
         val switchLock = findPreference<SwitchPreference>("app_lock")
         switchLock?.isChecked = success
 
-        // Prevent requesting authentication after just enabling the app lock
-        presenter.setAppActive(true)
-
         findPreference<SwitchPreference>("app_lock_home_bypass")?.isVisible = success && presenter.hasWifi()
         findPreference<EditTextPreference>("session_timeout")?.isVisible = success
-        return (result == AuthenticationResult.SUCCESS || result == AuthenticationResult.CANCELED)
     }
 
     override fun onRemovedServer(success: Boolean, hasAnyRemaining: Boolean) {

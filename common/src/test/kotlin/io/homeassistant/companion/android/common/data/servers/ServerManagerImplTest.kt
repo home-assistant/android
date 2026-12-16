@@ -1,6 +1,8 @@
 package io.homeassistant.companion.android.common.data.servers
 
+import app.cash.turbine.test
 import io.homeassistant.companion.android.common.data.LocalStorage
+import io.homeassistant.companion.android.common.data.authentication.AppLockChanges
 import io.homeassistant.companion.android.common.data.authentication.AuthenticationRepositoryFactory
 import io.homeassistant.companion.android.common.data.authentication.SessionState
 import io.homeassistant.companion.android.common.data.authentication.impl.AuthenticationRepositoryImpl
@@ -31,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -85,6 +88,7 @@ class ServerManagerImplTest {
             settingsDao = settingsDao,
             mediaControlsDao = mediaControlsDao,
             localStorage = localStorage,
+            appLockChanges = AppLockChanges(),
         )
     }
 
@@ -113,6 +117,24 @@ class ServerManagerImplTest {
 
     @Nested
     inner class ServersFlowTest {
+
+        @Test
+        fun `Given the same registered servers when selection changes then active server ID is updated`() = runTest {
+            val changes = MutableSharedFlow<String>()
+            val servers = listOf(createServer(1), createServer(2))
+            every { serverDao.getAllFlow() } returns flowOf(servers)
+            every { localStorage.observeChanges("active_server") } returns changes
+            var activeId = 1
+            coEvery { localStorage.getInt("active_server") } answers { activeId }
+            coEvery { serverDao.get(any<Int>()) } answers { servers.first { it.id == firstArg<Int>() } }
+
+            serverManager.activeServerIdFlow.test {
+                assertEquals(1, awaitItem())
+                activeId = 2
+                changes.emit("active_server")
+                assertEquals(2, awaitItem())
+            }
+        }
 
         @Test
         fun `Given serversFlow then returns flow from DAO`() {
@@ -297,11 +319,19 @@ class ServerManagerImplTest {
 
         @Test
         fun `Given valid id when activateServer then stores in localStorage`() = runTest {
+            coEvery { localStorage.getInt("active_server") } returns null
             coEvery { localStorage.putInt("active_server", 5) } just Runs
 
             serverManager.activateServer(5)
 
             coVerify { localStorage.putInt("active_server", 5) }
+        }
+
+        @Test
+        fun `Given the current server when the frontend loads again then the selection is not rewritten`() = runTest {
+            coEvery { localStorage.getInt("active_server") } returns 5
+            serverManager.activateServer(5)
+            coVerify(exactly = 0) { localStorage.putInt(any(), any()) }
         }
 
         @Test

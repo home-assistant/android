@@ -1,6 +1,7 @@
 package io.homeassistant.companion.android.common.data.servers
 
 import io.homeassistant.companion.android.common.data.LocalStorage
+import io.homeassistant.companion.android.common.data.authentication.AppLockChanges
 import io.homeassistant.companion.android.common.data.authentication.AuthenticationRepository
 import io.homeassistant.companion.android.common.data.authentication.AuthenticationRepositoryFactory
 import io.homeassistant.companion.android.common.data.authentication.SessionState
@@ -20,6 +21,9 @@ import io.homeassistant.companion.android.database.settings.SettingsDao
 import io.homeassistant.companion.android.di.qualifiers.NamedSessionStorage
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
@@ -78,6 +82,7 @@ internal class ServerManagerImpl @Inject constructor(
     private val settingsDao: SettingsDao,
     private val mediaControlsDao: MediaControlsDao,
     @NamedSessionStorage private val localStorage: LocalStorage,
+    private val appLockChanges: AppLockChanges,
 ) : ServerManager {
 
     private val authenticationRepos = ServerMap<AuthenticationRepository>(authenticationRepositoryFactory::create)
@@ -96,6 +101,12 @@ internal class ServerManagerImpl @Inject constructor(
     override val serversFlow: Flow<List<Server>>
         get() = serverDao.getAllFlow()
 
+    override val activeServerIdFlow: Flow<Int?>
+        get() = combine(
+            serversFlow,
+            localStorage.observeChanges(PREF_ACTIVE_SERVER).onStart { emit(PREF_ACTIVE_SERVER) },
+        ) { _, _ -> getServer()?.id }.distinctUntilChanged()
+
     override suspend fun isRegistered(): Boolean {
         return serverDao.getAll().any {
             it.connection.isRegistered &&
@@ -108,8 +119,8 @@ internal class ServerManagerImpl @Inject constructor(
         }
     }
 
-    override suspend fun addServer(server: TemporaryServer): Int {
-        return serverDao.add(Server.fromTemporaryServer(server)).toInt()
+    override suspend fun addServer(server: TemporaryServer): Int = appLockChanges.changing {
+        serverDao.add(Server.fromTemporaryServer(server)).toInt()
     }
 
     override suspend fun getServer(id: Int): Server? {
@@ -124,10 +135,10 @@ internal class ServerManagerImpl @Inject constructor(
     }
 
     override suspend fun activateServer(id: Int) {
-        if (id != SERVER_ID_ACTIVE) {
-            localStorage.putInt(PREF_ACTIVE_SERVER, id)
-        } else {
+        if (id == SERVER_ID_ACTIVE) {
             Timber.w("Activate with SERVER_ID_ACTIVE is not doing anything")
+        } else if (localStorage.getInt(PREF_ACTIVE_SERVER) != id) {
+            appLockChanges.changing { localStorage.putInt(PREF_ACTIVE_SERVER, id) }
         }
     }
 
@@ -142,7 +153,7 @@ internal class ServerManagerImpl @Inject constructor(
         }
     }
 
-    override suspend fun removeServer(id: Int) {
+    override suspend fun removeServer(id: Int) = appLockChanges.changing {
         authenticationRepository(id).deletePreferences()
         integrationRepository(id).deletePreferences()
         prefsRepository.removeServer(id)

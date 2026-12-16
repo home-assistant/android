@@ -82,7 +82,6 @@ class SettingsFragment(
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             updateNotificationChannelPrefs()
         }
-    private var serverAuth: Int? = null
     private val serverMutex = Mutex()
 
     private var snackbar: Snackbar? = null
@@ -507,19 +506,26 @@ class SettingsFragment(
                 Timber.e(e, "Unable to set the server icon")
             }
             serverPreference.setOnPreferenceClickListener {
-                serverAuth = server.id
                 val settingsActivity = requireActivity() as SettingsActivity
-                lifecycleScope.launch {
+                viewLifecycleOwner.lifecycleScope.launch {
                     val needsAuth = activityViewModel.isAppLocked(server.id)
+                    if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
+                    if (activityViewModel.appLockState.value.isCovered) return@launch
                     if (!needsAuth) {
-                        onServerLockResult(AuthenticationResult.SUCCESS)
+                        onServerLockResult(server.id, AuthenticationResult.SUCCESS)
                     } else {
-                        val canAuth = settingsActivity.requestAuthentication(
+                        settingsActivity.requestAuthentication(
                             getString(commonR.string.biometric_set_title),
-                            ::onServerLockResult,
-                        )
-                        if (!canAuth) {
-                            onServerLockResult(AuthenticationResult.SUCCESS)
+                            onUnavailable = {
+                                // Restore a device credential before opening a locked server or changing its lock.
+                                Snackbar.make(
+                                    requireView(),
+                                    commonR.string.set_lock_message,
+                                    Snackbar.LENGTH_LONG,
+                                ).show()
+                            },
+                        ) {
+                            onServerLockResult(server.id, it)
                         }
                     }
                 }
@@ -546,20 +552,22 @@ class SettingsFragment(
         }
     }
 
-    private fun onServerLockResult(result: AuthenticationResult): Boolean {
-        if (result == AuthenticationResult.SUCCESS && serverAuth != null) {
-            activityViewModel.setAppActive(serverAuth, true)
+    private fun onServerLockResult(serverId: Int, result: AuthenticationResult) {
+        if (!isAdded || parentFragmentManager.isStateSaved) return
+        // A PIN can succeed before the returning window has finished checking the active server.
+        // Opening this server does not remove that cover.
+        if (result == AuthenticationResult.SUCCESS) {
+            activityViewModel.openServerSettings(serverId)
             parentFragmentManager.commit {
                 replace(
                     R.id.content,
                     ServerSettingsFragment::class.java,
-                    Bundle().apply { putInt(ServerSettingsFragment.EXTRA_SERVER, serverAuth!!) },
+                    Bundle().apply { putInt(ServerSettingsFragment.EXTRA_SERVER, serverId) },
                     ServerSettingsFragment.TAG,
                 )
                 addToBackStack(getString(commonR.string.server_settings))
             }
         }
-        return true
     }
 
     private fun openNotificationSettings() {

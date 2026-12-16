@@ -73,4 +73,5 @@ private object PreviewServerManager : ServerManager {
     override suspend fun webSocketRepository(serverId: Int): WebSocketRepository = error("preview-only")
     override suspend fun connectionStateProvider(serverId: Int): ServerConnectionStateProvider = error("preview-only")
     override val serversFlow: Flow<List<Server>> get() = error("preview-only")
+    override val activeServerIdFlow: Flow<Int?> get() = error("preview-only")
 }
