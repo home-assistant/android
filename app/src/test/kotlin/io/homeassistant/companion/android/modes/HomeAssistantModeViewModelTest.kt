@@ -56,6 +56,21 @@ class HomeAssistantModeViewModelTest {
     }
 
     @Test
+    fun `Given Android added the mode when reading it fails then the switch still allows removal`() = runTest {
+        viewModel.onForegroundUnlocked()
+        coEvery { modeManager.getState() } returns null
+
+        assertNull(viewModel.onToggle(add = true))
+        assertEquals(ADDED, viewModel.uiState.value)
+        viewModel.onForegroundUnlocked()
+        assertEquals(ADDED, viewModel.uiState.value)
+
+        assertNull(viewModel.onToggle(add = false))
+        coVerify(exactly = 1) { modeManager.remove() }
+        assertEquals(NOT_ADDED, viewModel.uiState.value)
+    }
+
+    @Test
     fun `Given no access when the settings reopen with access then the pending change runs once`() = runTest {
         viewModel.uiState.test {
             assertEquals(UiState.Loading, awaitItem())

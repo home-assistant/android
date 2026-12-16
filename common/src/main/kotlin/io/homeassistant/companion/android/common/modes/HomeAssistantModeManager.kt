@@ -85,7 +85,7 @@ class HomeAssistantModeManager @VisibleForTesting internal constructor(
         data object Failed : ChangeResult
     }
 
-    /** Serializes every change to the mode, so it cannot be added twice or changed while being removed. */
+    /** Queue changes before switching dispatchers so a later command cannot overtake an earlier one. */
     private val mutex = Mutex()
 
     private val conditionId: Uri by lazy {
@@ -167,12 +167,10 @@ class HomeAssistantModeManager @VisibleForTesting internal constructor(
      */
     suspend fun setActive(active: Boolean): ChangeResult {
         if (!isSupported()) return ChangeResult.Failed
-        return if (hasAccess()) changeActive(active) else ChangeResult.NoAccess
-    }
-
-    @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
-    private suspend fun changeActive(active: Boolean): ChangeResult =
-        withNotificationManager(if (active) "turn on" else "turn off") { manager ->
+        return withNotificationManager(
+            action = if (active) "turn on" else "turn off",
+            noAccessResult = ChangeResult.NoAccess,
+        ) { manager ->
             val (id, rule) = manager.findModes().entries.firstOrNull()
                 ?: return@withNotificationManager ChangeResult.NotAdded
             if (!rule.isEnabled) return@withNotificationManager ChangeResult.DisabledInAndroid
@@ -183,18 +181,20 @@ class HomeAssistantModeManager @VisibleForTesting internal constructor(
             )
             if (manager.isModeActive(id) == active) ChangeResult.Applied else ChangeResult.NotApplied
         } ?: ChangeResult.Failed
+    }
 
     @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
     private suspend fun <T : Any> withNotificationManager(
         action: String,
-        block: suspend (NotificationManager) -> T?,
+        noAccessResult: T? = null,
+        block: (NotificationManager) -> T?,
     ): T? {
         val manager = notificationManager ?: return null
-        return withContext(ioDispatcher) {
-            mutex.withLock {
+        return mutex.withLock {
+            withContext(ioDispatcher) {
                 try {
                     // Android refuses all of this without the access, which most users never grant: not worth a log
-                    if (manager.isNotificationPolicyAccessGranted) block(manager) else null
+                    if (manager.isNotificationPolicyAccessGranted) block(manager) else noAccessResult
                 } catch (e: SecurityException) {
                     Timber.w(e, "Failed to $action the Home Assistant mode, Do Not Disturb access was just revoked")
                     null
@@ -225,7 +225,8 @@ class HomeAssistantModeManager @VisibleForTesting internal constructor(
         val packageManager = context.packageManager
         val configurationActivity = packageManager.resolveActivity(
             Intent(NotificationManager.ACTION_AUTOMATIC_ZEN_RULE).setPackage(context.packageName),
-            PackageManager.ResolveInfoFlags.of(0),
+            // The app may still be enabling the component on its first start after an upgrade.
+            PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DISABLED_COMPONENTS.toLong()),
         )?.activityInfo?.let { ComponentName(it.packageName, it.name) }
             ?: packageManager.getLaunchIntentForPackage(context.packageName)?.component
         if (configurationActivity == null) {

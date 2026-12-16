@@ -2,6 +2,7 @@ package io.homeassistant.companion.android.common.data.websocket.impl
 
 import io.homeassistant.companion.android.common.data.integration.EntityFilter
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.servers.ServerUpdater
 import io.homeassistant.companion.android.common.data.websocket.SubscriptionReconnectPolicy
 import io.homeassistant.companion.android.common.data.websocket.WebSocketCore
 import io.homeassistant.companion.android.common.data.websocket.impl.WebSocketConstants.SUBSCRIBE_TYPE_ASSIST_PIPELINE_RUN
@@ -14,6 +15,7 @@ import io.homeassistant.companion.android.common.data.websocket.impl.entities.Co
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.CompressedStateChangedEvent
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.EntityRegistryDisplayEntry
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.MessageSocketResponse
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.PanelResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.WebRtcCandidate
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.WebRtcConfiguration
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.WebRtcEvent
@@ -261,24 +263,24 @@ class WebSocketRepositoryImplTest {
             mockUserResponse()
             val server = createServer()
             coEvery { webSocketCore.server() } returns server
-            val serverSlot = slot<Server>()
-            coEvery { serverManager.updateServer(capture(serverSlot)) } just Runs
+            val update = slot<ServerUpdater.() -> Unit>()
+            coEvery { serverManager.updateServer(server.id, capture(update)) } just Runs
 
             repository.getCurrentUser()
-            assertEquals(userInfo(), serverSlot.captured.user)
+            assertEquals(userInfo(), ServerUpdater(server).apply(update.captured).applyTo(server).user)
         }
 
         @Test
         fun `Given different user info when getting current user then picture path is cleared`() = runTest {
             val server = createServer(user = userInfo(picturePath = "/person.anna/picture.jpeg"))
             coEvery { webSocketCore.server() } returns server
-            val serverSlot = slot<Server>()
-            coEvery { serverManager.updateServer(capture(serverSlot)) } just Runs
+            val update = slot<ServerUpdater.() -> Unit>()
+            coEvery { serverManager.updateServer(server.id, capture(update)) } just Runs
 
             mockUserResponse(userId = "2")
 
             repository.getCurrentUser()
-            assertEquals(userInfo(userId = "2", picturePath = null), serverSlot.captured.user)
+            assertEquals(userInfo(userId = "2", picturePath = null), ServerUpdater(server).apply(update.captured).applyTo(server).user)
         }
 
         @Test
@@ -286,7 +288,7 @@ class WebSocketRepositoryImplTest {
             coEvery { webSocketCore.sendMessage(mapOf("type" to "auth/current_user")) } returns null
 
             repository.getCurrentUser()
-            coVerify(exactly = 0) { serverManager.updateServer(any()) }
+            coVerify(exactly = 0) { serverManager.updateServer(any(), any()) }
         }
     }
 
@@ -781,6 +783,37 @@ class WebSocketRepositoryImplTest {
             )
 
             assertFalse(accepted)
+        }
+    }
+
+    @Nested
+    inner class Panels {
+
+        @Test
+        fun `Given a panels response When getting panels Then sends get_panels and decodes the panels`() = runTest {
+            val messageSlot = slot<Map<String, Any?>>()
+            coEvery { webSocketCore.sendMessage(capture(messageSlot)) } returns MessageSocketResponse(
+                id = 1,
+                success = true,
+                result = kotlinJsonMapper.parseToJsonElement(
+                    """{
+                        "lovelace": {"component_name": "lovelace", "title": null, "url_path": "lovelace", "require_admin": false},
+                        "config": {"component_name": "config", "title": "config", "url_path": "config", "require_admin": true}
+                    }""",
+                ),
+            )
+
+            val panels = repository.getPanels()
+
+            assertEquals("get_panels", messageSlot.captured["type"])
+            assertEquals(listOf(PanelResponse("lovelace"), PanelResponse("config")), panels)
+        }
+
+        @Test
+        fun `Given no response When getting panels Then returns null`() = runTest {
+            coEvery { webSocketCore.sendMessage(any<Map<String, Any?>>()) } returns null
+
+            assertNull(repository.getPanels())
         }
     }
 

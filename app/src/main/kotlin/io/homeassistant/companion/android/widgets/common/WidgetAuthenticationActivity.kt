@@ -13,6 +13,7 @@ import timber.log.Timber
 
 class WidgetAuthenticationActivity : AppCompatActivity() {
 
+    private val authenticator = Authenticator(this, ::authenticationResult)
     private var authenticating = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -23,7 +24,6 @@ class WidgetAuthenticationActivity : AppCompatActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && !isFinishing && !authenticating) {
-            val authenticator = Authenticator(this, ::authenticationResult)
             authenticator.authenticate(getString(R.string.biometric_set_title))
             authenticating = true
         }
@@ -50,7 +50,7 @@ class WidgetAuthenticationActivity : AppCompatActivity() {
             }
 
             AuthenticationResult.ERROR -> {
-                Timber.d("Authentication failed, retry attempts allowed")
+                Timber.d("Authentication error, closing activity")
                 Toast.makeText(
                     applicationContext,
                     getString(R.string.widget_error_authenticating),
@@ -58,6 +58,8 @@ class WidgetAuthenticationActivity : AppCompatActivity() {
                 ).show()
                 finishAffinity()
             }
+
+            AuthenticationResult.FAILED -> Timber.d("Authentication attempt not recognized, retry allowed")
         }
     }
 }

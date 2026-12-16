@@ -238,7 +238,7 @@ class ActivitySensorManager @Inject constructor(
                 Manifest.permission.ACTIVITY_RECOGNITION,
             )
         } else {
-            arrayOf()
+            emptyArray()
         }
     }
 

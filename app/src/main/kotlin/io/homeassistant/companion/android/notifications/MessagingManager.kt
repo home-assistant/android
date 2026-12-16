@@ -35,7 +35,6 @@ import android.widget.Toast
 import androidx.annotation.ColorInt
 import androidx.annotation.ColorRes
 import androidx.annotation.RequiresApi
-import androidx.biometric.BiometricManager
 import androidx.car.app.notification.CarAppExtender
 import androidx.car.app.notification.CarNotificationManager
 import androidx.car.app.notification.CarPendingIntent
@@ -146,6 +145,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonElement
@@ -158,6 +159,7 @@ import timber.log.Timber
 private const val DND_MODE_ON = "mode_on"
 private const val DND_MODE_OFF = "mode_off"
 private val DND_MODE_COMMANDS = listOf(DND_MODE_ON, DND_MODE_OFF)
+private val modeCommandMutex = Mutex()
 
 /**
  * Turns the Home Assistant mode on for [DND_MODE_ON] and off for [DND_MODE_OFF].
@@ -383,8 +385,19 @@ class MessagingManager @Inject constructor(
 
     private val mainScope: CoroutineScope = CoroutineScope(Dispatchers.Main + Job())
 
-    fun handleMessage(notificationData: Map<String, String>, source: String) {
+    // Only mode commands need to wait for each other's database writes and optional confirmation webhooks.
+    private fun launchMessage(data: Map<String, String>, handle: suspend () -> Unit) {
         mainScope.launch {
+            if (data[NotificationData.MESSAGE] == COMMAND_DND && data[NotificationData.COMMAND] in DND_MODE_COMMANDS) {
+                modeCommandMutex.withLock { handle() }
+            } else {
+                handle()
+            }
+        }
+    }
+
+    fun handleMessage(notificationData: Map<String, String>, source: String) {
+        launchMessage(notificationData) {
             var now = System.currentTimeMillis()
             var jsonData = notificationData
             val notificationId: Long
@@ -396,7 +409,7 @@ class MessagingManager @Inject constructor(
 
                     now = it.received // Allow for updating the existing notification without a tag
                     jsonData = jsonData + dbData // Add the notificationData, this contains the reply text
-                } ?: return@launch
+                } ?: return@launchMessage
             } else {
                 val jsonObject = jsonData.toJsonObject()
                 val receivedServerId = jsonData[NotificationData.WEBHOOK_ID]?.let {
@@ -434,7 +447,7 @@ class MessagingManager @Inject constructor(
                             )
                         } but no matching server, ignoring",
                     )
-                    return@launch
+                    return@launchMessage
                 }
 
                 serverForWebhook.id
@@ -442,7 +455,7 @@ class MessagingManager @Inject constructor(
 
             if (serverManager.getServer(webhookServerId) == null) {
                 Timber.w("Received notification but no server available, ignoring")
-                return@launch
+                return@launchMessage
             }
 
             jsonData =
@@ -2427,10 +2440,7 @@ class MessagingManager @Inject constructor(
         val appLockTimeoutValue = data[APP_LOCK_TIMEOUT]?.toIntOrNull()
         val homeBypassEnableValue = data[HOME_BYPASS_ENABLED]?.lowercase()?.toBooleanStrictOrNull()
 
-        val canAuth = (
-            BiometricManager.from(context).canAuthenticate(Authenticator.AUTH_TYPES) ==
-                BiometricManager.BIOMETRIC_SUCCESS
-            )
+        val canAuth = Authenticator.canAuthenticate(context)
         val serverId = data[THIS_SERVER_ID]!!.toInt()
         if (canAuth) {
             if (appLockEnableValue != null) {

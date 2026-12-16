@@ -142,7 +142,7 @@ class TemplateTile : TileService() {
     private suspend fun timeline(templateTileConfig: TemplateTileConfig): Timeline {
         val renderedText = try {
             if (serverManager.isRegistered()) {
-                serverManager.integrationRepository().renderTemplate(templateTileConfig.template, mapOf()).toString()
+                serverManager.integrationRepository().renderTemplate(templateTileConfig.template, emptyMap()).toString()
             } else {
                 ""
             }

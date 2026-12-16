@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test
 
 class ErrorActionsTest {
 
-    private fun actionsFor(error: FrontendConnectionError, isInternalConnection: Boolean = true) = errorActions(error, isInternalConnection)
+    private fun actionsFor(error: FrontendConnectionError) = errorActions(error)
 
     private val tlsNotFound = FrontendConnectionError.TlsCertNotFound(null, "t")
     private val tlsExpired = FrontendConnectionError.TlsCertExpired(null, "t")
@@ -23,7 +23,7 @@ class ErrorActionsTest {
         assertEquals(
             listOf(
                 ErrorAction(commonR.string.error_action_install_certificate, ErrorAction.Style.Primary, ErrorActionIntent.OpenSecuritySettings),
-                ErrorAction(commonR.string.refresh_internal, ErrorAction.Style.Secondary, ErrorActionIntent.Refresh),
+                ErrorAction(commonR.string.refresh, ErrorAction.Style.Secondary, ErrorActionIntent.Refresh),
                 ErrorAction(commonR.string.error_action_remove_server, ErrorAction.Style.Secondary, ErrorActionIntent.RemoveServerAndRelaunch),
                 ErrorAction(commonR.string.open_settings, ErrorAction.Style.Secondary, ErrorActionIntent.GoToSettings),
             ),
@@ -45,7 +45,7 @@ class ErrorActionsTest {
             listOf(
                 ErrorAction(commonR.string.error_action_install_certificate, ErrorAction.Style.Primary, ErrorActionIntent.OpenSecuritySettings),
                 ErrorAction(commonR.string.error_action_clear_credentials, ErrorAction.Style.Secondary, ErrorActionIntent.ClearKeychainAndRelaunch),
-                ErrorAction(commonR.string.refresh_internal, ErrorAction.Style.Secondary, ErrorActionIntent.Refresh),
+                ErrorAction(commonR.string.refresh, ErrorAction.Style.Secondary, ErrorActionIntent.Refresh),
                 ErrorAction(commonR.string.open_settings, ErrorAction.Style.Secondary, ErrorActionIntent.GoToSettings),
             ),
             actionsFor(tlsExpired),
@@ -53,7 +53,33 @@ class ErrorActionsTest {
     }
 
     @Test
-    fun `Given SslError when building actions then only settings as primary`() {
+    fun `Given errors that can clear on their own when building actions then auto refresh primary then settings`() {
+        listOf(timeout, unknown, unreachable).forEach { error ->
+            assertEquals(
+                listOf(
+                    ErrorAction(
+                        commonR.string.refresh,
+                        ErrorAction.Style.Primary,
+                        ErrorActionIntent.RefreshWhenReachable,
+                        autoTriggerAfter = AUTO_REFRESH_DELAY,
+                    ),
+                    ErrorAction(commonR.string.open_settings, ErrorAction.Style.Secondary, ErrorActionIntent.GoToSettings),
+                ),
+                actionsFor(error),
+                "Unexpected actions for $error",
+            )
+        }
+    }
+
+    @Test
+    fun `Given errors needing user action when building actions then nothing triggers automatically`() {
+        listOf(tlsNotFound, tlsExpired, authRevoked, ssl, externalBusTimeout, webViewCreation).forEach { error ->
+            assertEquals(emptyList<ErrorAction>(), actionsFor(error).filter { it.autoTriggerAfter != null }, "For $error")
+        }
+    }
+
+    @Test
+    fun `Given SslError when building actions then settings primary only`() {
         assertEquals(
             listOf(ErrorAction(commonR.string.open_settings, ErrorAction.Style.Primary, ErrorActionIntent.GoToSettings)),
             actionsFor(ssl),
@@ -79,44 +105,23 @@ class ErrorActionsTest {
                 ErrorActionIntent.GoToSettings,
                 ErrorActionIntent.Wait,
             ),
-            actionsFor(externalBusTimeout, isInternalConnection = false).map { it.intent },
+            actionsFor(externalBusTimeout).map { it.intent },
         )
     }
 
     @Test
-    fun `Given general Timeout when building actions then refresh and settings without wait`() {
-        assertEquals(
-            listOf(ErrorActionIntent.Refresh, ErrorActionIntent.GoToSettings),
-            actionsFor(timeout, isInternalConnection = true).map { it.intent },
-        )
-    }
-
-    @Test
-    fun `Given Unreachable when building actions then refresh and settings`() {
-        assertEquals(
-            listOf(ErrorActionIntent.Refresh, ErrorActionIntent.GoToSettings),
-            actionsFor(unreachable, isInternalConnection = false).map { it.intent },
-        )
-    }
-
-    @Test
-    fun `Given Unknown when building actions then settings primary then retry`() {
+    fun `Given an auto triggering action when retrying then it is disabled and labeled as retrying`() {
         assertEquals(
             listOf(
-                ErrorAction(commonR.string.open_settings, ErrorAction.Style.Primary, ErrorActionIntent.GoToSettings),
-                ErrorAction(commonR.string.refresh_internal, ErrorAction.Style.Secondary, ErrorActionIntent.Refresh),
+                ErrorAction(
+                    commonR.string.error_action_retrying,
+                    ErrorAction.Style.Primary,
+                    ErrorActionIntent.RefreshWhenReachable,
+                    enabled = false,
+                ),
+                ErrorAction(commonR.string.open_settings, ErrorAction.Style.Secondary, ErrorActionIntent.GoToSettings),
             ),
-            actionsFor(unknown, isInternalConnection = true),
+            actionsFor(unreachable).whileRetrying(),
         )
-    }
-
-    @Test
-    fun `Given internal connection when refreshing then label is refresh internal`() {
-        assertEquals(commonR.string.refresh_internal, actionsFor(timeout, isInternalConnection = true).first().labelRes)
-    }
-
-    @Test
-    fun `Given external connection when refreshing then label is refresh external`() {
-        assertEquals(commonR.string.refresh_external, actionsFor(timeout, isInternalConnection = false).first().labelRes)
     }
 }

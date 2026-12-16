@@ -220,6 +220,18 @@ class FrontendConnectionErrorScreenshotTest {
     @PreviewTest
     @Preview
     @Composable
+    fun `FrontendConnectionErrorScreen Unreachable retrying actions`() {
+        val error = FrontendConnectionError.Unreachable(
+            commonR.string.webview_error_HOST_LOOKUP,
+            "net::ERR_NAME_NOT_RESOLVED",
+            "raw",
+        )
+        ErrorActionsPreview(error, actions = errorActions(error).whileRetrying())
+    }
+
+    @PreviewTest
+    @Preview
+    @Composable
     fun `FrontendConnectionErrorScreen WebViewCreationError actions`() = ErrorActionsPreview(
         FrontendConnectionError.Unrecoverable.WebViewCreationError(
             UnsatisfiedLinkError("dlopen failed: libwebviewchromium.so is 32-bit instead of 64-bit"),
@@ -230,6 +242,7 @@ class FrontendConnectionErrorScreenshotTest {
     private fun ErrorActionsPreview(
         error: FrontendConnectionError,
         url: String? = "http://home-assistant.local:8123",
+        actions: List<ErrorAction> = errorActions(error),
     ) {
         HAThemeForPreview {
             FrontendConnectionErrorScreen(
@@ -239,7 +252,7 @@ class FrontendConnectionErrorScreenshotTest {
                 connectivityCheckState = ConnectivityCheckState(),
                 actions = {
                     ErrorActions(
-                        actions = errorActions(error, isInternalConnection = false),
+                        actions = actions,
                         onAction = {},
                     )
                 },

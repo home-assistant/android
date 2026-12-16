@@ -15,8 +15,10 @@ import io.homeassistant.companion.android.database.notification.NotificationDao
 import io.homeassistant.companion.android.testing.unit.FakeClock
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -119,6 +121,25 @@ class DndCommandTest {
         receive(MODE_ON)
 
         assertFalse(postsNotification())
+    }
+
+    @Test
+    fun `Given mode_on awaits confirmation when mode_off arrives then the mode ends off`() {
+        val confirmation = CompletableDeferred<Unit>()
+        coEvery { serverManager.integrationRepository(any()).fireEvent(any(), any()) } coAnswers { confirmation.await() }
+
+        messagingManager.handleMessage(
+            mapOf(NotificationData.MESSAGE to COMMAND_DND, NotificationData.COMMAND to MODE_ON, "confirmation" to "true"),
+            SOURCE,
+        )
+        receive(MODE_OFF)
+        confirmation.complete(Unit)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        coVerifyOrder {
+            homeAssistantModeManager.setActive(true)
+            homeAssistantModeManager.setActive(false)
+        }
     }
 
     @Test

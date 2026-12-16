@@ -19,6 +19,9 @@ import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.verify
+import io.mockk.verifyOrder
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -218,6 +221,23 @@ class HomeAssistantModeManagerTest {
 
         assertFalse(homeAssistantModeManager.add())
         assertFalse(isAdded())
+    }
+
+    @Test
+    fun `Given two opposite commands when only the first switches dispatchers then the last command wins`() = runTest(testDispatcher) {
+        homeAssistantModeManager.add()
+
+        // Start before the off command, but reach the manager's IO dispatcher after it.
+        val turnOn = launch(StandardTestDispatcher(testScheduler), start = CoroutineStart.UNDISPATCHED) {
+            homeAssistantModeManager.setActive(true)
+        }
+        homeAssistantModeManager.setActive(false)
+        turnOn.join()
+
+        verifyOrder {
+            notificationManager.setAutomaticZenRuleState(MODE_ID, match { it.state == Condition.STATE_TRUE })
+            notificationManager.setAutomaticZenRuleState(MODE_ID, match { it.state == Condition.STATE_FALSE })
+        }
     }
 
     @Test

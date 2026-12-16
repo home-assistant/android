@@ -363,7 +363,7 @@ class CarSensorManager @Inject constructor(
                                 },
                             )
                         } else {
-                            mapOf()
+                            emptyMap()
                         }
                         onSensorUpdated(
                             it.sensor,

@@ -1,7 +1,10 @@
 package io.homeassistant.companion.android.modes
 
 import android.app.NotificationManager
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
@@ -13,6 +16,19 @@ import io.homeassistant.companion.android.settings.SettingsActivity
 import javax.inject.Inject
 import kotlinx.coroutines.launch
 import timber.log.Timber
+
+/** Keep the rule out of the legacy Do Not Disturb picker on devices without the Modes UI. */
+internal fun Context.updateModeSettingsActivity(supported: Boolean) {
+    val component = ComponentName(this, HomeAssistantModeSettingsActivity::class.java)
+    val state = if (supported) {
+        PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+    } else {
+        PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+    }
+    if (packageManager.getComponentEnabledSetting(component) != state) {
+        packageManager.setComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
+    }
+}
 
 /**
  * Opens the app's setting for the Home Assistant mode when the user follows the link to the app from the mode's page

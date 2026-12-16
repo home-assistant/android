@@ -18,9 +18,9 @@ data class IBeacon(
 
 class IBeaconMonitor {
     lateinit var sensorManager: BluetoothSensorManager
-    var beacons: List<IBeacon> = listOf()
-    var lastSeenBeacons: Collection<Beacon> = listOf()
-    private var uuidFilter = listOf<String>()
+    var beacons: List<IBeacon> = emptyList()
+    var lastSeenBeacons: Collection<Beacon> = emptyList()
+    private var uuidFilter = emptyList<String>()
     private var uuidFilterExclude = false
 
     private fun sort(tmp: Collection<IBeacon>): Collection<IBeacon> {
@@ -37,7 +37,7 @@ class IBeaconMonitor {
     }
 
     fun clearBeacons() {
-        beacons = listOf()
+        beacons = emptyList()
     }
 
     fun setBeacons(newBeacons: Collection<Beacon>) {

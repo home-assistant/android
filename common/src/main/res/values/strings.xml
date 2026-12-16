@@ -263,9 +263,11 @@
     <string name="entity_picker_add_entity">Add entity</string>
     <string name="entity_widget_desc">View any entity\'s current state and toggle it</string>
     <string name="todo_widget_desc">View any configured to-do list and mark items as completed</string>
+    <string name="error_action_auto_trigger">%1$s (%2$d)</string>
     <string name="error_action_clear_credentials">Clear credentials</string>
     <string name="error_action_install_certificate">Install certificate</string>
     <string name="error_action_remove_server">Remove server</string>
+    <string name="error_action_retrying">Retrying…</string>
     <string name="error_action_update_webview">Update WebView</string>
     <string name="error_auth_revoked">It appears that your authorization was revoked, please reconnect to Home Assistant.</string>
     <string name="error_connection_failed">Unable to connect to Home Assistant.</string>
@@ -404,7 +406,6 @@
     <string name="pinch_to_zoom">Pinch-to-zoom</string>
     <string name="label_attribute">Attribute</string>
     <string name="label_dynamic_data">Data</string>
-    <string name="label_entity_id">Entity ID</string>
     <string name="label_icon">Icon</string>
     <string name="label_label">Label</string>
     <string name="label_action">Action</string>
@@ -599,8 +600,6 @@
     <string name="quick_settings">Quick settings</string>
     <string name="rate_limit_summary">Rate limit data</string>
     <string name="rate_limit_title">Notification rate limit</string>
-    <string name="refresh_external">Refresh external URL</string>
-    <string name="refresh_internal">Refresh internal URL</string>
     <string name="refresh_log">Refresh logs</string>
     <string name="refresh">Refresh</string>
     <string name="refresh_interval">Refresh interval</string>
@@ -868,7 +867,7 @@
     <string name="shortcut_tiles">Shortcuts tiles</string>
     <string name="shortcuts_tile_n">Shortcuts tile #%d</string>
     <string name="shortcuts_tile_select">Select shortcuts tile to manage</string>
-    <string name="shortcuts_tile_description">Select up to 7 entities</string>
+    <string name="shortcuts_tile_description">Select up to 14 entities</string>
     <string name="shortcuts_tile_empty">Choose entities in settings</string>
     <string name="shortcuts_tile_text_setting">Show names on tile</string>
     <string name="shortcuts_tile_log_in">Log in to add your first shortcut</string>
@@ -1302,6 +1301,10 @@
     <string name="assist_stop_listening">Stop listening</string>
     <string name="assist_listening_title">Listening for wake word</string>
     <string name="assist_listening_wakeword">Say \"%s\" to activate Assist</string>
+    <string name="assist_wake_word_failed_title">Wake word detection stopped</string>
+    <string name="assist_wake_word_failed_message">Oops, something stopped the wake word detection.</string>
+    <string name="assist_wake_word_restart">Restart</string>
+    <string name="assist_wake_word_disable">Disable wake word</string>
     <string name="assist_listening_channel">Assist wake word</string>
     <string name="assist_listening_channel_description">Shows when the app is listening for sounds to activate Assist</string>
     <string name="assist_default_assistant_title">Default assistant</string>
@@ -1570,6 +1573,8 @@
     <string name="notification_permission_dialog_allow">Allow notifications</string>
     <string name="notification_permission_dialog_deny">Do not allow</string>
     <string name="connection_check_title">Connectivity checks</string>
+    <string name="connection_check_run_again">Run checks again</string>
+    <string name="connection_check_all_passed">Your server is reachable from this device. The error above occurred while loading Home Assistant itself.</string>
     <string name="connection_check_dns">DNS resolution</string>
     <string name="connection_check_port">Port reachability</string>
     <string name="connection_check_tls">TLS certificate</string>

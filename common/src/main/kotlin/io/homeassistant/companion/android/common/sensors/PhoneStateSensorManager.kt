@@ -286,7 +286,7 @@ class PhoneStateSensorManager @Inject constructor(
             ?.getActiveSubscriptionInfoForSimSlotIndex(slotIndex)
 
         var state = STATE_UNAVAILABLE
-        var attrs = mapOf<String, Any?>()
+        var attrs: Map<String, Any?> = emptyMap()
 
         subscription?.let {
             val telephonyManager = baseTelephonyManager.createForSubscriptionId(subscription.subscriptionId)
@@ -329,7 +329,7 @@ class PhoneStateSensorManager @Inject constructor(
             ?.getActiveSubscriptionInfoForSimSlotIndex(slotIndex)
 
         var state = STATE_UNAVAILABLE
-        var attrs = mapOf<String, Any?>()
+        var attrs: Map<String, Any?> = emptyMap()
 
         subscription?.let {
             val telephonyManager = baseTelephonyManager.createForSubscriptionId(subscription.subscriptionId)

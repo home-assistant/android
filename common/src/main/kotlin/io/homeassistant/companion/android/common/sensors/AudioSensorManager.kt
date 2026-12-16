@@ -369,7 +369,7 @@ class AudioSensorManager @Inject constructor(
             headphoneState,
             isHeadphones,
             icon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -386,7 +386,7 @@ class AudioSensorManager @Inject constructor(
             micMuted,
             isMicMuted,
             icon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -403,7 +403,7 @@ class AudioSensorManager @Inject constructor(
             musicActive,
             isMusicActive,
             icon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -422,7 +422,7 @@ class AudioSensorManager @Inject constructor(
             speakerphoneState,
             isSpeakerOn,
             icon,
-            mapOf(),
+            emptyMap(),
         )
     }
 

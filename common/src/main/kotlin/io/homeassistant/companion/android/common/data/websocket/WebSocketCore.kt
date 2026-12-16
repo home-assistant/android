@@ -83,7 +83,7 @@ internal interface WebSocketCore {
      */
     fun <T : Any> subscribeTo(
         type: String,
-        data: Map<String, Any?> = mapOf(),
+        data: Map<String, Any?> = emptyMap(),
         timeout: Duration = Duration.ZERO,
         reconnectPolicy: SubscriptionReconnectPolicy = SubscriptionReconnectPolicy.Resubscribe,
     ): Flow<T>
@@ -100,7 +100,7 @@ internal interface WebSocketCore {
      * @param data a key/value map of additional data to be included in the subscription message
      * @return the first event, or `null` if the subscription failed or ended without an event
      */
-    suspend fun <T : Any> firstEventOf(type: String, data: Map<String, Any?> = mapOf()): T?
+    suspend fun <T : Any> firstEventOf(type: String, data: Map<String, Any?> = emptyMap()): T?
 
     fun shutdown()
 

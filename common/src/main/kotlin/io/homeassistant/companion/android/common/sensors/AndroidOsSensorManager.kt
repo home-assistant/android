@@ -53,7 +53,7 @@ class AndroidOsSensorManager @Inject constructor(
     }
 
     override fun requiredPermissions(sensorId: String): Array<String> {
-        return arrayOf()
+        return emptyArray()
     }
 
     override suspend fun requestSensorUpdate() {

@@ -74,6 +74,17 @@ class LinkViewModelTest {
     }
 
     @Test
+    fun `Given OpenApp destination when onLinkReceived then OpenApp event is sent`() = runTest {
+        coEvery { linkHandler.handleLink(any()) } returns LinkDestination.OpenApp
+
+        val viewModel = createViewModel()
+        viewModel.navigationEvents.test {
+            viewModel.onLinkReceived(uri())
+            assertEquals(LinkNavigationEvent.OpenApp, awaitItem())
+        }
+    }
+
+    @Test
     fun `Given NoDestination when onLinkReceived then Finish event is sent`() = runTest {
         coEvery { linkHandler.handleLink(any()) } returns LinkDestination.NoDestination
 

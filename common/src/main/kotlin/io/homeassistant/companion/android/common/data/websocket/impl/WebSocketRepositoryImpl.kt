@@ -42,6 +42,7 @@ import io.homeassistant.companion.android.common.data.websocket.impl.entities.Fl
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetConfigResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.MatterCommissionResponse
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.PanelResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.RawMessageSocketResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.StateChangedEvent
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.TemplateUpdatedEvent
@@ -54,7 +55,6 @@ import io.homeassistant.companion.android.common.data.websocket.impl.entities.to
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.webRtcJsonMapper
 import io.homeassistant.companion.android.common.util.kotlinJsonMapper
 import io.homeassistant.companion.android.common.util.toHexString
-import io.homeassistant.companion.android.database.server.ServerUserInfo
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.flow.Flow
@@ -122,6 +122,17 @@ class WebSocketRepositoryImpl internal constructor(
         )
 
         return mapResponse(socketResponse)
+    }
+
+    override suspend fun getPanels(): List<PanelResponse>? {
+        val socketResponse = webSocketCore.sendMessage(
+            mapOf(
+                "type" to "get_panels",
+            ),
+        )
+
+        // The result is keyed by panel, each panel repeats its key as url_path
+        return mapResponse<Map<String, PanelResponse>>(socketResponse)?.values?.toList()
     }
 
     override suspend fun getTodos(entityId: String): GetTodosResponse? {
@@ -598,18 +609,15 @@ class WebSocketRepositoryImpl internal constructor(
      */
     private suspend fun updateServerWithUser(user: CurrentUserResponse) {
         webSocketCore.server()?.let { server ->
-            val userIdChanged = server.user.id != user.id
-            serverManager.updateServer(
-                server.copy(
-                    user = ServerUserInfo(
-                        id = user.id,
-                        name = user.name,
-                        isOwner = user.isOwner,
-                        isAdmin = user.isAdmin,
-                        picturePath = if (userIdChanged) null else server.user.picturePath,
-                    ),
-                ),
-            )
+            serverManager.updateServer(server.id) {
+                this.user {
+                    if (id != user.id) picturePath = null
+                    id = user.id
+                    name = user.name
+                    isOwner = user.isOwner
+                    isAdmin = user.isAdmin
+                }
+            }
         }
     }
 

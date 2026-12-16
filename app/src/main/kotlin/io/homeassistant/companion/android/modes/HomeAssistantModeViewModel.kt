@@ -109,7 +109,7 @@ internal class HomeAssistantModeViewModel @Inject constructor(
 
     private suspend fun applyChange(add: Boolean): Action? {
         val changed = if (add) modeManager.add() else modeManager.remove()
-        val state = refreshDisplay()
+        val state = refreshDisplay(confirmedAdded = if (changed) add else null)
         // What Android says about the mode afterwards decides, for example when it was removed there at the same
         // moment. The result of the change only counts if that cannot be read.
         val done = if (state != null) state.added == add else changed
@@ -123,11 +123,13 @@ internal class HomeAssistantModeViewModel @Inject constructor(
     }
 
     /** @return the state the switch now shows, `null` if it could not be read */
-    private suspend fun refreshDisplay(): HomeAssistantModeManager.State? {
+    private suspend fun refreshDisplay(confirmedAdded: Boolean? = null): HomeAssistantModeManager.State? {
         val state = modeManager.getState()
         val hasAccess = state != null || modeManager.hasAccess()
+        // A failed read does not mean the mode disappeared. Keep the last confirmed value while access remains.
+        val added = state?.added ?: confirmedAdded ?: (uiState.value as? UiState.Content)?.checked
         _uiState.value = UiState.Content(
-            checked = state?.added == true,
+            checked = hasAccess && added == true,
             summary = if (hasAccess) {
                 commonR.string.home_assistant_mode_summary
             } else {

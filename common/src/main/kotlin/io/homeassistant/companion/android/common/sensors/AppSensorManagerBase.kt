@@ -174,7 +174,7 @@ abstract class AppSensorManagerBase(
             currentVersion,
             state,
             currentVersion.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -194,7 +194,7 @@ abstract class AppSensorManagerBase(
             app_rx_gb,
             appRx.toBigDecimal().setScale(4, RoundingMode.HALF_EVEN),
             app_rx_gb.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -214,7 +214,7 @@ abstract class AppSensorManagerBase(
             app_tx_gb,
             appTx.toBigDecimal().setScale(4, RoundingMode.HALF_EVEN),
             app_tx_gb.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -252,7 +252,7 @@ abstract class AppSensorManagerBase(
             app_inactive,
             isAppInactive,
             icon,
-            mapOf(),
+            emptyMap(),
         )
     }
 

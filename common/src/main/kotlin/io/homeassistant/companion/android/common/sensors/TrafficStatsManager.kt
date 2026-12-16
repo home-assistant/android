@@ -129,7 +129,7 @@ class TrafficStatsManager @Inject constructor(
             rxBytesMobile,
             mobileRx.toBigDecimal().setScale(3, RoundingMode.HALF_EVEN),
             rxBytesMobile.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -149,7 +149,7 @@ class TrafficStatsManager @Inject constructor(
             txBytesMobile,
             mobileTx.toBigDecimal().setScale(3, RoundingMode.HALF_EVEN),
             txBytesMobile.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
     }
     private suspend fun updateTotalRxBytes() {
@@ -168,7 +168,7 @@ class TrafficStatsManager @Inject constructor(
             rxBytesTotal,
             totalRx.toBigDecimal().setScale(3, RoundingMode.HALF_EVEN),
             rxBytesTotal.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
     }
 
@@ -188,7 +188,7 @@ class TrafficStatsManager @Inject constructor(
             txBytesTotal,
             totalTx.toBigDecimal().setScale(3, RoundingMode.HALF_EVEN),
             txBytesTotal.statelessIcon,
-            mapOf(),
+            emptyMap(),
         )
     }
 }

@@ -243,6 +243,26 @@ class HomeAssistantModeFragmentTest {
     }
 
     @Test
+    fun `Given focus returns before resume when Settings resume then the lock is checked only once`() {
+        val settings = launch()
+        settings.pause().windowFocusChanged(false)
+        idle()
+        var checks = 0
+        coEvery { appLockStateManager.isAppLocked(any()) } answers {
+            checks++
+            false
+        }
+
+        settings.windowFocusChanged(true)
+        idle()
+        settings.resume()
+        idle()
+
+        assertEquals(1, checks)
+        modeSwitch().assertIsEnabled()
+    }
+
+    @Test
     fun `Given a pause that leaves the window focused when the settings resume then the switch is available again`() {
         hasAccess = true
         val settings = launch()

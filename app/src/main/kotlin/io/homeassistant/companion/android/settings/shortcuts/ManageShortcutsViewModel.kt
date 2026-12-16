@@ -1,4 +1,4 @@
-package io.homeassistant.companion.android.settings.shortcuts.legacy
+package io.homeassistant.companion.android.settings.shortcuts
 
 import android.app.Application
 import android.os.Build
@@ -24,9 +24,6 @@ import io.homeassistant.companion.android.common.data.integration.display.Entity
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.util.SdkVersion
 import io.homeassistant.companion.android.database.server.Server
-import io.homeassistant.companion.android.settings.shortcuts.HaShortcutManager
-import io.homeassistant.companion.android.settings.shortcuts.SHORTCUT_EXTRA_PATH
-import io.homeassistant.companion.android.settings.shortcuts.SHORTCUT_EXTRA_SERVER
 import io.homeassistant.companion.android.widgets.assist.AssistShortcutActivity
 import javax.inject.Inject
 import kotlinx.coroutines.launch

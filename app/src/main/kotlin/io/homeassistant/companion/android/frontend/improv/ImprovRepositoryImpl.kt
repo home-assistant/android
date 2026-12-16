@@ -46,7 +46,7 @@ internal const val SCAN_IDLE_WINDOW_MS: Long = 500L
 class ImprovRepositoryImpl @VisibleForTesting constructor(
     private val permissionChecker: PermissionChecker,
     improvManagerFactory: ImprovManagerFactory,
-    private val shareInScope: CoroutineScope,
+    shareInScope: CoroutineScope,
     // Injected so tests can pin BLE start/stop hops onto the test scheduler.
     private val backgroundDispatcher: CoroutineDispatcher,
 ) : ImprovRepository,

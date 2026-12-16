@@ -65,34 +65,14 @@ class ServerSettingsPresenterImpl @Inject constructor(
         mainScope.launch {
             when (key) {
                 "server_name" -> {
-                    serverManager.getServer(serverId)?.let {
-                        serverManager.updateServer(
-                            it.copy(
-                                nameOverride = value?.ifBlank { null },
-                            ),
-                        )
-                    }
-                    view.updateServerName(serverManager.getServer(serverId)?.friendlyName ?: "")
+                    serverManager.updateServer(serverId) { nameOverride = value?.ifBlank { null } }
+                    view.updateServerName(serverManager.getServer(serverId)?.friendlyName.orEmpty())
                 }
                 "registration_name" -> {
-                    serverManager.getServer(serverId)?.let {
-                        serverManager.updateServer(
-                            it.copy(
-                                deviceName = value?.ifBlank { null },
-                            ),
-                        )
-                    }
+                    serverManager.updateServer(serverId) { deviceName = value?.ifBlank { null } }
                 }
                 "connection_internal" -> {
-                    serverManager.getServer(serverId)?.let {
-                        serverManager.updateServer(
-                            it.copy(
-                                connection = it.connection.copy(
-                                    internalUrl = value,
-                                ),
-                            ),
-                        )
-                    }
+                    serverManager.updateServer(serverId) { connection { internalUrl = value } }
                 }
                 "session_timeout" -> {
                     try {
@@ -165,15 +145,7 @@ class ServerSettingsPresenterImpl @Inject constructor(
 
     override fun clearSsids() {
         mainScope.launch {
-            serverManager.getServer(serverId)?.let {
-                serverManager.updateServer(
-                    it.copy(
-                        connection = it.connection.copy(
-                            internalSsids = emptyList(),
-                        ),
-                    ),
-                )
-            }
+            serverManager.updateServer(serverId) { connection { internalSsids = emptyList() } }
             updateUrlStatus()
         }
     }

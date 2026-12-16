@@ -65,7 +65,7 @@ class MobileDataManager @Inject constructor(
         return if (sensorId == mobileDataRoaming.id || SdkVersion.isAtLeast(Build.VERSION_CODES.O)) {
             arrayOf(Manifest.permission.READ_PHONE_STATE)
         } else {
-            arrayOf()
+            emptyArray()
         }
     }
 
@@ -112,7 +112,7 @@ class MobileDataManager @Inject constructor(
             sensor,
             enabled,
             if (enabled) enabledIcon else disabledIcon,
-            mapOf(),
+            emptyMap(),
         )
     }
 }
