@@ -15,6 +15,7 @@ import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.servers.UrlState
 import io.homeassistant.companion.android.common.data.websocket.WebSocketRepository
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistChatLogDelta
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineError
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineEvent
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineEventType
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineIntentEnd
@@ -556,6 +557,27 @@ class AssistViewModelTest {
             coVerify {
                 webSocketRepository.runAssistPipelineForVoice(any(), any(), anyNullable(), anyNullable(), "Okay Nabu")
             }
+        }
+
+        @Test
+        fun `Given a wake word reported as duplicate while the screen was hidden when a new one shows it then it listens`() = runTest {
+            setupVoicePipelineWithNextRun()
+            viewModel = createAndInitialize(hasPermission = true, startedWithWakeWord = true)
+            runCurrent()
+            viewModel.onPause()
+            viewModel.onStop()
+            pipelineEvents.emit(
+                AssistPipelineEvent(
+                    AssistPipelineEventType.ERROR,
+                    AssistPipelineError(code = "duplicate_wake_up_detected", message = null),
+                ),
+            )
+            runCurrent()
+
+            hideAndReopenWithWakeWord()
+
+            assertFalse(viewModel.shouldFinish)
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_ACTIVE, viewModel.inputMode)
         }
 
         @Test

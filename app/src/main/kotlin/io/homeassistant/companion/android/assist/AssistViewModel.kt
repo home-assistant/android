@@ -302,6 +302,8 @@ class AssistViewModel @VisibleForTesting internal constructor(
     ) {
         // The new intent is delivered before the screen is started again
         isHidden = false
+        // A hidden screen cannot finish, so a dismissal received meanwhile must not close this launch
+        shouldFinish = false
         if (launchTrigger == AssistTrigger.ScreenUi || inputMode == AssistInputMode.BLOCKED) {
             replaceSession(serverId, pipelineId, startListening, launchTrigger)
             return

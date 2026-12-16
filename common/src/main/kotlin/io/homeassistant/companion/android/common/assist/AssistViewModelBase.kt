@@ -38,7 +38,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
@@ -269,21 +271,17 @@ abstract class AssistViewModelBase(
                 currentPathBeingPlayed = audioPath
                 stopPlayback()
                 currentPlayAudioJob = viewModelScope.launch {
-                    try {
-                        playAudio(audioPath, pipelineTimeout).collect { state ->
-                            when (state) {
-                                PlaybackState.PLAYING -> isPlayingAudio = true
-                                PlaybackState.STOP_PLAYING -> {
-                                    isPlayingAudio = false
-                                    onEvent(AssistEvent.PlaybackFinished)
-                                    notifyContinueConversationIfNeeded(onEvent)
-                                }
-                                PlaybackState.READY -> { /* No op */ }
-                            }
-                        }
+                    val finalState = try {
+                        // Not collecting anymore once played releases the player and its audio focus
+                        playAudio(audioPath, pipelineTimeout)
+                            .onEach { state -> if (state == PlaybackState.PLAYING) isPlayingAudio = true }
+                            .firstOrNull { state -> state == PlaybackState.STOP_PLAYING }
                     } finally {
                         isPlayingAudio = false
                     }
+                    if (finalState == null) return@launch
+                    onEvent(AssistEvent.PlaybackFinished)
+                    notifyContinueConversationIfNeeded(onEvent)
                 }
             }
         }
