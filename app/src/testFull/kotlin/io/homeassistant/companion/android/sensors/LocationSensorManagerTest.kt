@@ -1,8 +1,10 @@
 package io.homeassistant.companion.android.sensors
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import com.google.android.gms.location.LocationServices
 import io.homeassistant.companion.android.common.sensors.SensorManager.BasicSensor.Setting
 import io.homeassistant.companion.android.common.sensors.SensorRepository
 import io.homeassistant.companion.android.common.util.DisabledLocationHandler
@@ -19,8 +21,10 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.mockkStatic
 import io.mockk.runs
 import io.mockk.unmockkObject
+import io.mockk.unmockkStatic
 import io.mockk.verify
 import io.mockk.verifyOrder
 import kotlin.time.Duration.Companion.minutes
@@ -76,6 +80,7 @@ class LocationSensorManagerTest {
     @AfterEach
     fun tearDown() {
         unmockkObject(HighAccuracyLocationService.Companion, SensorReceiver.Companion, DisabledLocationHandler)
+        unmockkStatic(PendingIntent::class, LocationServices::class)
     }
 
     @Test
@@ -99,8 +104,7 @@ class LocationSensorManagerTest {
     @Test
     fun `Given location turned off when sensors update then service starts only once location is back on`() = runTest {
         mockHighAccuracyService(isLocationEnabled = false)
-        val clock = FakeClock()
-        val manager = createManagerWithHighAccuracyMode(clock)
+        val manager = createManagerWithHighAccuracyMode(FakeClock())
 
         manager.requestSensorUpdate()
 
@@ -112,7 +116,26 @@ class LocationSensorManagerTest {
         }
 
         every { DisabledLocationHandler.isLocationEnabled(any()) } returns true
-        clock.currentInstant += 2.minutes
+        manager.requestSensorUpdate()
+
+        verify(exactly = 1) { HighAccuracyLocationService.startService(any(), any()) }
+    }
+
+    @Test
+    fun `Given service just started when location is turned off and on then service follows without waiting`() = runTest {
+        mockHighAccuracyService(isLocationEnabled = true)
+        val manager = createManagerWithHighAccuracyMode(FakeClock())
+        manager.requestSensorUpdate()
+        clearMocks(HighAccuracyLocationService.Companion, SensorReceiver.Companion, answers = false)
+
+        every { DisabledLocationHandler.isLocationEnabled(any()) } returns false
+        repeat(2) { manager.requestSensorUpdate() }
+
+        verify(exactly = 1) { HighAccuracyLocationService.stopService(any()) }
+        // Sends the new state of the sensor, only when it changes
+        verify(exactly = 1) { SensorReceiver.updateAllSensors(any()) }
+
+        every { DisabledLocationHandler.isLocationEnabled(any()) } returns true
         manager.requestSensorUpdate()
 
         verify(exactly = 1) { HighAccuracyLocationService.startService(any(), any()) }
@@ -154,7 +177,7 @@ class LocationSensorManagerTest {
         val overlappingUpdate = launch { manager.requestSensorUpdate() }
         runCurrent()
 
-        // Checked first when starting the service
+        // Checked when deciding whether to start the service
         verify(exactly = 0) { DisabledLocationHandler.isLocationEnabled(any()) }
 
         finishStop.complete(Unit)
@@ -175,6 +198,10 @@ class LocationSensorManagerTest {
         every { HighAccuracyLocationService.restartService(any(), any()) } just runs
         every { SensorReceiver.updateAllSensors(any()) } just runs
         every { DisabledLocationHandler.isLocationEnabled(any()) } returns isLocationEnabled
+
+        mockkStatic(PendingIntent::class, LocationServices::class)
+        every { PendingIntent.getBroadcast(any(), any(), any(), any()) } returns mockk()
+        every { LocationServices.getFusedLocationProviderClient(any<Context>()) } returns mockk(relaxed = true)
     }
 
     private fun createManagerWithHighAccuracyMode(
