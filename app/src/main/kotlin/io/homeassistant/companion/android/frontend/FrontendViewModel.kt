@@ -1120,17 +1120,17 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         when (result) {
             is UrlLoadResult.Success -> {
                 pendingMoreInfoEntityId = result.moreInfoEntityId
+                val request = LoadRequest.Frontend(result.url)
                 _viewState.update {
-                    FrontendViewState.Loading(
-                        serverId = result.serverId,
-                        loadRequest = LoadRequest.Frontend(result.url),
-                        target = retryTarget,
-                    )
+                    FrontendViewState.Loading(serverId = result.serverId, loadRequest = request, target = retryTarget)
                 }
             }
 
             is UrlLoadResult.ServerNotFound -> {
-                onError(unreachableError(errorDetails = "Server not found", rawErrorType = "ServerNotFound"))
+                onError(
+                    unreachableError(errorDetails = "Server not found", rawErrorType = "ServerNotFound"),
+                    serverId = result.serverId,
+                )
             }
 
             is UrlLoadResult.SessionNotConnected -> {
@@ -1140,6 +1140,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
                         errorDetails = "Session not authenticated",
                         rawErrorType = "SessionNotConnected",
                     ),
+                    serverId = result.serverId,
                 )
             }
 
@@ -1158,7 +1159,10 @@ internal class FrontendViewModel @VisibleForTesting constructor(
             }
 
             is UrlLoadResult.NoUrlAvailable -> {
-                onError(unreachableError(errorDetails = "No URL available", rawErrorType = "NoUrlAvailable"))
+                onError(
+                    unreachableError(errorDetails = "No URL available", rawErrorType = "NoUrlAvailable"),
+                    serverId = result.serverId,
+                )
             }
 
             is UrlLoadResult.ExternalUrl -> {
@@ -1174,6 +1178,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
                     error = unreachableError(errorDetails = "Panels not available", rawErrorType = "PanelsUnavailable"),
                     url = result.url,
                     displayUrl = result.targetUrl,
+                    serverId = result.serverId,
                 )
             }
         }
@@ -1255,12 +1260,17 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         else -> this::class.simpleName.orEmpty()
     }
 
-    private fun onError(error: FrontendConnectionError, url: String? = null, displayUrl: String? = null) {
+    private fun onError(
+        error: FrontendConnectionError,
+        url: String? = null,
+        displayUrl: String? = null,
+        serverId: Int? = null,
+    ) {
         Timber.w("Frontend error: ${error::class.simpleName}")
         val actions = errorActions(error)
         _viewState.update { currentState ->
             FrontendViewState.Error(
-                serverId = currentState.serverId,
+                serverId = serverId ?: currentState.serverId,
                 loadRequest = url?.let { LoadRequest.Frontend(it) } ?: currentState.loadRequest,
                 error = error,
                 actions = actions,
