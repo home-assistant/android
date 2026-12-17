@@ -295,8 +295,8 @@ class ButtonWidgetConfigureActivity : BaseWidgetConfigureActivity<ButtonWidgetEn
                     var alertDialog: DialogFragment? = null
 
                     alertDialog = IconDialogFragment(
-                        callback = {
-                            onIconDialogIconsSelected(it)
+                        callback = { icon ->
+                            onIconDialogIconsSelected(icon)
                             alertDialog?.dismiss()
                         },
                     )

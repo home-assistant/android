@@ -53,6 +53,7 @@ import io.homeassistant.companion.android.frontend.navigation.FrontendRoute
 import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.frontend.permissions.PermissionManager
 import io.homeassistant.companion.android.frontend.url.FrontendUrlManager
+import io.homeassistant.companion.android.frontend.url.ServerPathType
 import io.homeassistant.companion.android.frontend.url.UrlLoadResult
 import io.homeassistant.companion.android.frontend.webrtc.FrontendWebRtcHandler
 import io.homeassistant.companion.android.themes.NightModeManager
@@ -297,7 +298,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
             onCrash = ::onRetry,
             onPageFinished = ::onPageFinished,
             onPageStarted = { onPageStarted() },
-            onUrlIntercepted = { uri, _ -> onUrlIntercepted(uri) },
+            onUrlIntercepted = { uri, _, isForMainFrame -> onUrlIntercepted(uri, isForMainFrame) },
             onReceivedHttpAuthRequest = { handler, host, resource, realm ->
                 viewModelScope.launch {
                     if (httpAuthHandler.handleAuthRequest(handler, host = host, resource = resource, realm = realm) ==
@@ -390,6 +391,9 @@ internal class FrontendViewModel @VisibleForTesting constructor(
 
     /** Job tracking the urlFlow collection - cancelled when switching servers. */
     private var urlFlowJob: Job? = null
+
+    /** Job classifying an intercepted navigation - cancelled by any newer navigation or load. */
+    private var interceptedNavigationJob: Job? = null
 
     /** Job relaunching the app once the displayed server is removed. */
     private var serverRemovalJob: Job? = null
@@ -922,6 +926,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
     }
 
     private fun startLoad(serverId: Int = _viewState.value.serverId, target: FrontendTarget = FrontendTarget.Default) {
+        interceptedNavigationJob?.cancel()
         _viewState.update { FrontendViewState.LoadServer(serverId = serverId, target = target) }
     }
 
@@ -1246,12 +1251,14 @@ internal class FrontendViewModel @VisibleForTesting constructor(
      * Handles a URL the WebView is about to load.
      *
      * Custom schemes (`app://`, `intent:`) and URLs that do not match the current server origin are
-     * routed to the host through [FrontendEvent]s, while same-origin URLs are left for the WebView.
-     * The origin comparison uses scheme, host and port (see [hasSameOrigin]).
+     * routed to the host through [FrontendEvent]s. Same-origin URLs are left for the WebView when
+     * they are loaded in an iframe, a main frame navigation is only left for it on the frontend
+     * (see [interceptServerNavigation]). The origin comparison uses scheme, host and port
+     * (see [hasSameOrigin]).
      *
      * @return `true` when the URL was intercepted (the host will handle it), `false` to let the WebView load it.
      */
-    private fun onUrlIntercepted(uri: Uri): Boolean {
+    private fun onUrlIntercepted(uri: Uri, isForMainFrame: Boolean): Boolean {
         val rawUrl = uri.toString()
         return when {
             rawUrl.startsWith(APP_PREFIX) -> {
@@ -1264,13 +1271,40 @@ internal class FrontendViewModel @VisibleForTesting constructor(
                 true
             }
 
-            uri.hasSameOrigin(webViewUrlFlow.value) -> false
+            uri.hasSameOrigin(webViewUrlFlow.value) -> isForMainFrame && interceptServerNavigation(uri)
 
             else -> {
                 _events.trySend(FrontendEvent.OpenExternalLink(uri))
                 true
             }
         }
+    }
+
+    /**
+     * Intercepts a main frame navigation to [uri], on the server origin, unless it targets the
+     * root, which is always the frontend.
+     *
+     * The page of the main frame has access to the JavaScript bridge, so any other path is
+     * classified first: what is not the frontend is opened outside of the WebView, the rest is
+     * loaded again as a frontend target.
+     */
+    private fun interceptServerNavigation(uri: Uri): Boolean {
+        interceptedNavigationJob?.cancel()
+        val url = uri.toString().toHttpUrlOrNull()
+        if (url == null || url.pathSegments.first().isEmpty()) return false
+
+        val serverId = _viewState.value.serverId
+        interceptedNavigationJob = viewModelScope.launch {
+            when (urlManager.classifyServerUrl(serverId = serverId, url = url)) {
+                ServerPathType.NotFrontend -> _events.send(FrontendEvent.OpenCustomTab(uri))
+
+                // The load classifies the target again and shows the error when the panels are unavailable
+                ServerPathType.Frontend, ServerPathType.Unknown, ServerPathType.PanelsUnavailable -> {
+                    startLoad(serverId = serverId, target = FrontendTarget.Path(uri.toString()))
+                }
+            }
+        }
+        return true
     }
 
     /** The URL shown to the user for this state. */
