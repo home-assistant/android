@@ -73,6 +73,7 @@ import kotlinx.serialization.json.contentOrNull
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.ResponseBody
+import retrofit2.HttpException
 import retrofit2.Response
 import timber.log.Timber
 
@@ -143,12 +144,20 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
             Timber.e("Unable to register device due to missing URL")
             return
         }
-        val response =
+        val response = try {
             integrationService.registerDevice(
                 url.newBuilder().addPathSegments("api/mobile_app/registrations").build(),
                 serverManager.authenticationRepository(serverId).buildBearerToken(),
                 request,
             )
+        } catch (e: HttpException) {
+            throw IntegrationException(
+                "Error registering device",
+                e.code(),
+                e.response()?.errorBody(),
+                e,
+            )
+        }
         try {
             persistDeviceRegistration(deviceRegistration)
             serverManager.updateServer(serverId) {

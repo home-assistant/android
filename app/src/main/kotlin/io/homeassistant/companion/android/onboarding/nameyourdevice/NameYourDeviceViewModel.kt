@@ -11,11 +11,13 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.authentication.ServerRegistrationRepository
 import io.homeassistant.companion.android.common.data.integration.DeviceRegistration
+import io.homeassistant.companion.android.common.data.integration.IntegrationException
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.util.AppVersion
 import io.homeassistant.companion.android.common.util.MessagingTokenProvider
 import io.homeassistant.companion.android.onboarding.nameyourdevice.navigation.NameYourDeviceRoute
 import io.homeassistant.companion.android.util.isPubliclyAccessible
+import java.net.HttpURLConnection.HTTP_NOT_FOUND
 import java.net.URL
 import javax.inject.Inject
 import javax.net.ssl.SSLException
@@ -27,7 +29,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import retrofit2.HttpException
 import timber.log.Timber
 
 internal sealed interface NameYourDeviceNavigationEvent {
@@ -114,7 +115,7 @@ internal class NameYourDeviceViewModel @VisibleForTesting constructor(
             } catch (e: Exception) {
                 Timber.e(e, "Error while adding server")
                 val messageRes = when (e) {
-                    is HttpException if e.code() == 404 -> commonR.string.error_with_registration
+                    is IntegrationException if e.httpCode == HTTP_NOT_FOUND -> commonR.string.error_with_registration
                     is SSLHandshakeException -> commonR.string.webview_error_FAILED_SSL_HANDSHAKE
                     is SSLException -> commonR.string.webview_error_SSL_INVALID
                     else -> commonR.string.webview_error

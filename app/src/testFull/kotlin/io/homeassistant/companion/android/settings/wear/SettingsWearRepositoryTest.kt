@@ -1,7 +1,7 @@
 package io.homeassistant.companion.android.settings.wear
 
 import io.homeassistant.companion.android.common.data.authentication.AuthorizationException
-import io.homeassistant.companion.android.common.data.authentication.impl.AuthenticationService
+import io.homeassistant.companion.android.common.data.authentication.ServerRegistrationRepository
 import io.homeassistant.companion.android.common.data.authentication.impl.entities.Token
 import io.homeassistant.companion.android.common.data.integration.IntegrationException
 import io.homeassistant.companion.android.common.data.integration.impl.IntegrationService
@@ -24,13 +24,12 @@ import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertNull
-import retrofit2.Response
 
 class SettingsWearRepositoryTest {
 
-    private val authenticationService: AuthenticationService = mockk()
+    private val serverRegistrationRepository: ServerRegistrationRepository = mockk()
     private val integrationService: IntegrationService = mockk()
-    private val repository = SettingsWearRepository({ authenticationService }, { integrationService })
+    private val repository = SettingsWearRepository(serverRegistrationRepository, { integrationService })
 
     private fun createWearServer(
         externalUrl: String = "https://ha.local:8123",
@@ -142,21 +141,16 @@ class SettingsWearRepositoryTest {
             val urlSlot = slot<HttpUrl>()
 
             coEvery {
-                authenticationService.refreshToken(capture(urlSlot), any(), any(), any())
-            } returns Response.success(Token(newAccessToken, 3600, refreshToken, "Bearer"))
+                serverRegistrationRepository.refreshToken(capture(urlSlot), any())
+            } returns Token(newAccessToken, 3600, refreshToken, "Bearer")
 
             val result = repository.registerRefreshToken(server, refreshToken)
 
             assertEquals(newAccessToken, result.accessToken)
             assertEquals(server.externalUrl, result.externalUrl)
-            assertTrue(urlSlot.captured.encodedPath.endsWith("/auth/token"))
+            assertEquals("https://ha.local:8123/".toHttpUrl(), urlSlot.captured)
             coVerify {
-                authenticationService.refreshToken(
-                    any(),
-                    AuthenticationService.GRANT_TYPE_REFRESH,
-                    refreshToken,
-                    AuthenticationService.CLIENT_ID,
-                )
+                serverRegistrationRepository.refreshToken(any(), refreshToken)
             }
         }
 
@@ -165,8 +159,8 @@ class SettingsWearRepositoryTest {
             val server = createWearServer()
 
             coEvery {
-                authenticationService.refreshToken(any(), any(), any(), any())
-            } returns Response.success(null)
+                serverRegistrationRepository.refreshToken(any(), any())
+            } throws AuthorizationException()
 
             try {
                 repository.registerRefreshToken(server, "refresh_token")
@@ -181,8 +175,8 @@ class SettingsWearRepositoryTest {
             val server = createWearServer()
 
             coEvery {
-                authenticationService.refreshToken(any(), any(), any(), any())
-            } returns Response.error(401, mockk(relaxed = true))
+                serverRegistrationRepository.refreshToken(any(), any())
+            } throws IntegrationException("Error calling refresh token", 401, null)
 
             try {
                 repository.registerRefreshToken(server, "refresh_token")

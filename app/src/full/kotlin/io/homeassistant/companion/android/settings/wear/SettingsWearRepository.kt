@@ -1,8 +1,6 @@
 package io.homeassistant.companion.android.settings.wear
 
-import io.homeassistant.companion.android.common.data.authentication.AuthorizationException
-import io.homeassistant.companion.android.common.data.authentication.impl.AuthenticationService
-import io.homeassistant.companion.android.common.data.authentication.impl.AuthenticationService.Companion.SEGMENT_AUTH_TOKEN
+import io.homeassistant.companion.android.common.data.authentication.ServerRegistrationRepository
 import io.homeassistant.companion.android.common.data.integration.Entity
 import io.homeassistant.companion.android.common.data.integration.IntegrationException
 import io.homeassistant.companion.android.common.data.integration.impl.IntegrationService
@@ -63,7 +61,7 @@ data class WearServer(
  * credentials without requiring a persisted server in the app's database.
  */
 class SettingsWearRepository @Inject constructor(
-    private val authenticationServiceProvider: SuspendProvider<AuthenticationService>,
+    private val serverRegistrationRepository: ServerRegistrationRepository,
     private val integrationServiceProvider: SuspendProvider<IntegrationService>,
 ) {
 
@@ -73,27 +71,12 @@ class SettingsWearRepository @Inject constructor(
      * @param server The server configuration containing the URLs to try.
      * @param refreshToken The OAuth refresh token to exchange.
      * @return A copy of [server] with the new access token populated.
-     * @throws AuthorizationException If the token response is empty.
-     * @throws IntegrationException If the refresh request fails.
+     * @throws IntegrationException If the refresh request fails across all URLs.
      */
     suspend fun registerRefreshToken(server: WearServer, refreshToken: String): WearServer {
         return tryOnUrls(server.getBaseUrls(), "refresh_token") {
-            val response = authenticationServiceProvider().refreshToken(
-                it.newBuilder().addPathSegments(SEGMENT_AUTH_TOKEN).build(),
-                AuthenticationService.GRANT_TYPE_REFRESH,
-                refreshToken,
-                AuthenticationService.CLIENT_ID,
-            )
-            if (response.isSuccessful) {
-                val refreshedToken = response.body() ?: throw AuthorizationException()
-                server.copy(accessToken = refreshedToken.accessToken)
-            } else {
-                throw IntegrationException(
-                    "Error calling refresh token",
-                    response.code(),
-                    response.errorBody(),
-                )
-            }
+            val refreshedToken = serverRegistrationRepository.refreshToken(it, refreshToken)
+            server.copy(accessToken = refreshedToken.accessToken)
         }
     }
 
