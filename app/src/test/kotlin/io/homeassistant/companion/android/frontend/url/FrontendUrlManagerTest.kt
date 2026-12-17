@@ -18,9 +18,13 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.runs
 import java.net.URL
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -35,11 +39,13 @@ class FrontendUrlManagerTest {
     private val serverManager: ServerManager = mockk()
     private val sessionManager: ServerSessionManager = mockk()
     private val connectionStateProvider: ServerConnectionStateProvider = mockk()
+    private val classifyServerPath: ClassifyServerPathUseCase = mockk()
     private lateinit var urlManager: FrontendUrlManager
 
     @BeforeEach
     fun setup() {
-        urlManager = FrontendUrlManager(serverManager, sessionManager)
+        coEvery { classifyServerPath(any(), any()) } returns ServerPathType.Frontend
+        urlManager = FrontendUrlManager(serverManager, sessionManager, classifyServerPath)
     }
 
     @Test
@@ -453,6 +459,100 @@ class FrontendUrlManagerTest {
                 awaitItem(),
             )
             awaitComplete()
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(
+        "/local/video.mp4, https://home.example.com/local/video.mp4",
+        "/media/local/video.mp4?authSig=abc, https://home.example.com/media/local/video.mp4?authSig=abc",
+        "https://home.example.com/local/page.html, https://home.example.com/local/page.html",
+        "homeassistant://navigate/local/page.html, https://home.example.com/local/page.html",
+    )
+    fun `Given target not served by the frontend when serverUrlFlow then returns NonFrontendUrl`(
+        target: String,
+        expectedUrl: String,
+    ) = runTest {
+        givenConnectedServer(baseUrl = URL("https://home.example.com"))
+        coEvery { classifyServerPath(1, expectedUrl.toHttpUrl()) } returns ServerPathType.NotFrontend
+
+        urlManager.serverUrlFlow(serverId = 1, target = FrontendTarget.Path(target)).test {
+            assertEquals(UrlLoadResult.NonFrontendUrl(url = expectedUrl, serverId = 1), awaitItem())
+            awaitComplete()
+        }
+    }
+
+    @Test
+    fun `Given target of unknown type when serverUrlFlow then loads the server URL without the path`() = runTest {
+        givenConnectedServer(baseUrl = URL("https://home.example.com"))
+        coEvery {
+            classifyServerPath(1, "https://home.example.com/config/automation".toHttpUrl())
+        } returns ServerPathType.Unknown
+
+        urlManager.serverUrlFlow(serverId = 1, target = FrontendTarget.Path("/config/automation")).test {
+            assertEquals(
+                UrlLoadResult.Success(url = "https://home.example.com/?external_auth=1", serverId = 1),
+                awaitItem(),
+            )
+            awaitComplete()
+        }
+    }
+
+    @Test
+    fun `Given panels unavailable when serverUrlFlow then returns PanelsUnavailable and keeps the target`() = runTest {
+        val server = createTestServer(id = 1, externalUrl = "https://home.example.com")
+        coEvery { serverManager.getServer(1) } returns server
+        coEvery { sessionManager.isSessionConnected(1) } returns true
+        coEvery { serverManager.activateServer(1) } just runs
+        coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
+        every { connectionStateProvider.urlFlow(null) } returns flowOf(
+            UrlState.HasUrl(URL("https://home.example.com")),
+            UrlState.HasUrl(URL("https://home.example.com")),
+        )
+        coEvery {
+            classifyServerPath(1, "https://home.example.com/dashboard".toHttpUrl())
+        } returnsMany listOf(ServerPathType.PanelsUnavailable, ServerPathType.Frontend)
+
+        urlManager.serverUrlFlow(serverId = 1, target = FrontendTarget.Path("/dashboard")).test {
+            assertEquals(
+                UrlLoadResult.PanelsUnavailable(
+                    url = "https://home.example.com/?external_auth=1",
+                    targetUrl = "https://home.example.com/dashboard",
+                    serverId = 1,
+                ),
+                awaitItem(),
+            )
+            assertEquals(
+                UrlLoadResult.Success(url = "https://home.example.com/dashboard?external_auth=1", serverId = 1),
+                awaitItem(),
+            )
+            awaitComplete()
+        }
+    }
+
+    @Test
+    fun `Given URL changes while classifying when serverUrlFlow then only the latest URL is returned with the target`() = runTest {
+        givenConnectedServer(baseUrl = null)
+        val urlStates = MutableStateFlow(UrlState.HasUrl(URL("https://external.example.com")))
+        every { connectionStateProvider.urlFlow(null) } returns urlStates
+        val staleClassification = CompletableDeferred<ServerPathType>()
+        coEvery {
+            classifyServerPath(1, "https://external.example.com/dashboard".toHttpUrl())
+        } coAnswers { staleClassification.await() }
+
+        urlManager.serverUrlFlow(serverId = 1, target = FrontendTarget.Path("/dashboard")).test {
+            runCurrent()
+            urlStates.value = UrlState.HasUrl(URL("https://internal.example.com"))
+            runCurrent()
+            staleClassification.complete(ServerPathType.Frontend)
+
+            assertEquals(
+                UrlLoadResult.Success(url = "https://internal.example.com/dashboard?external_auth=1", serverId = 1),
+                awaitItem(),
+            )
+            runCurrent()
+            expectNoEvents()
+            cancelAndIgnoreRemainingEvents()
         }
     }
 

@@ -20,12 +20,14 @@ import io.homeassistant.companion.android.database.server.TemporaryServer
 import io.homeassistant.companion.android.database.settings.SettingsDao
 import io.homeassistant.companion.android.di.qualifiers.NamedSessionStorage
 import javax.inject.Inject
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 private const val PREF_ACTIVE_SERVER = "active_server"
@@ -94,6 +96,9 @@ internal class ServerManagerImpl @Inject constructor(
     /** Serializes the read-modify-write of [updateServer]. */
     private val updateMutex = Mutex()
 
+    /** Serializes [removeServer] so that overlapping calls remove a server only once. */
+    private val removeMutex = Mutex()
+
     override suspend fun servers(): List<Server> {
         return serverDao.getAll()
     }
@@ -154,20 +159,30 @@ internal class ServerManagerImpl @Inject constructor(
     }
 
     override suspend fun removeServer(id: Int) = appLockChanges.changing {
-        authenticationRepository(id).deletePreferences()
-        integrationRepository(id).deletePreferences()
-        prefsRepository.removeServer(id)
-        authenticationRepos.remove(id)
-        integrationRepos.remove(id)
-        webSocketRepos[id]?.shutdown()
-        webSocketRepos.remove(id)
-        connectionStateProviders.remove(id)
+        removeMutex.withLock {
+            withContext(NonCancellable) {
+                val serverId = getServer(id)?.id
+                if (serverId == null) {
+                    Timber.w("No server to remove for ID ($id)")
+                    return@withContext
+                }
 
-        if (localStorage.getInt(PREF_ACTIVE_SERVER) == id) localStorage.remove(PREF_ACTIVE_SERVER)
-        settingsDao.delete(id)
-        sensorRepository.removeServer(id)
-        mediaControlsDao.deleteByServerId(id)
-        serverDao.delete(id)
+                authenticationRepository(serverId).deletePreferences()
+                integrationRepository(serverId).deletePreferences()
+                prefsRepository.removeServer(serverId)
+                authenticationRepos.remove(serverId)
+                integrationRepos.remove(serverId)
+                webSocketRepos[serverId]?.shutdown()
+                webSocketRepos.remove(serverId)
+                connectionStateProviders.remove(serverId)
+
+                if (localStorage.getInt(PREF_ACTIVE_SERVER) == serverId) localStorage.remove(PREF_ACTIVE_SERVER)
+                settingsDao.delete(serverId)
+                sensorRepository.removeServer(serverId)
+                mediaControlsDao.deleteByServerId(serverId)
+                serverDao.delete(serverId)
+            }
+        }
     }
 
     override suspend fun authenticationRepository(serverId: Int): AuthenticationRepository {
