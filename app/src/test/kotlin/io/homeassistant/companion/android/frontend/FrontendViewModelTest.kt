@@ -435,6 +435,23 @@ class FrontendViewModelTest {
         }
 
         @Test
+        fun `Given active server when panels are unavailable then error state has the resolved server id`() = runTest {
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                UrlLoadResult.PanelsUnavailable(
+                    url = "https://home.example.com/",
+                    targetUrl = "https://home.example.com/dashboard",
+                    serverId = serverId,
+                ),
+            )
+
+            val viewModel = createViewModel(serverId = ServerManager.SERVER_ID_ACTIVE)
+            advanceUntilIdle()
+
+            val state = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+            assertEquals(serverId, state.serverId)
+        }
+
+        @Test
         fun `Given panels unavailable when the WebView fails to load the server url then the target url is still shown`() = runTest {
             val serverRootUrl = "https://home.example.com/"
             val targetUrl = "https://home.example.com/dashboard"
@@ -3839,6 +3856,18 @@ class FrontendViewModelTest {
                 cancelAndIgnoreRemainingEvents()
             }
             coVerify { serverManager.removeServer(serverId) }
+        }
+
+        @Test
+        fun `Given active server without session when RemoveServerAndRelaunch then removes the resolved server`() = runTest {
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(UrlLoadResult.SessionNotConnected(serverId))
+            val viewModel = createViewModel(serverId = ServerManager.SERVER_ID_ACTIVE)
+
+            viewModel.onErrorAction(ErrorActionIntent.RemoveServerAndRelaunch)
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { serverManager.removeServer(serverId) }
+            coVerify(exactly = 0) { serverManager.removeServer(ServerManager.SERVER_ID_ACTIVE) }
         }
 
         @Test
