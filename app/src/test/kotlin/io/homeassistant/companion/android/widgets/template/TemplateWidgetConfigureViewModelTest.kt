@@ -17,6 +17,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.TestScope
@@ -341,6 +342,42 @@ class TemplateWidgetConfigureViewModelTest {
         assertEquals(WidgetTapAction.OPEN_DASHBOARD, viewModel.state.value.selectedTapAction)
         assertNull(viewModel.state.value.selectedDashboardUrlPath)
         assertFalse(viewModel.state.value.isActionEnabled)
+    }
+
+    @Test
+    fun `Given a widget opening a dashboard when its template renders before the dashboards load then the action is disabled`() = runTest {
+        val dashboardsLoaded = CompletableDeferred<List<Dashboard>?>()
+        coEvery { dao.get(widgetId) } returns createWidgetEntity()
+        coEvery { integrationRepository.renderTemplate(any(), emptyMap()) } returns "21.5"
+        coEvery { getDashboards(serverId) } coAnswers { dashboardsLoaded.await() }
+
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        assertEquals(TemplatePreview.Rendered("21.5"), viewModel.state.value.preview)
+        assertEquals(DashboardsState.Loading, viewModel.state.value.dashboards)
+        assertFalse(viewModel.state.value.isActionEnabled)
+        assertFalse(viewModel.updateWidgetConfiguration(widgetContext))
+
+        dashboardsLoaded.complete(dashboards)
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.isActionEnabled)
+    }
+
+    @Test
+    fun `Given a widget opening a dashboard when the dashboards cannot be loaded then the action is disabled`() = runTest {
+        coEvery { dao.get(widgetId) } returns createWidgetEntity()
+        coEvery { integrationRepository.renderTemplate(any(), emptyMap()) } returns "21.5"
+        coEvery { getDashboards(serverId) } returns null
+
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        assertEquals(DashboardsState.Error, viewModel.state.value.dashboards)
+        assertEquals(ENERGY_URL_PATH, viewModel.state.value.selectedDashboardUrlPath)
+        assertFalse(viewModel.state.value.isActionEnabled)
+        assertFalse(viewModel.updateWidgetConfiguration(widgetContext))
     }
 
     @Test

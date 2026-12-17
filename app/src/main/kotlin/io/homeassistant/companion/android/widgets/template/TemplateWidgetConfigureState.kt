@@ -55,13 +55,20 @@ internal data class TemplateWidgetConfigureState(
     @StringRes
     val textSizeError = commonR.string.widget_text_size_error.takeIf { validTextSize == null }
 
+    /**
+     * Opening a dashboard needs a dashboard that the server still has. A dashboard restored from an existing
+     * widget is only trusted once the dashboards have loaded and still include it.
+     */
+    private val isTapActionComplete =
+        selectedTapAction != WidgetTapAction.OPEN_DASHBOARD ||
+            (
+                dashboards is DashboardsState.Loaded &&
+                    dashboards.dashboards.any { it.urlPath == selectedDashboardUrlPath }
+                )
+
     // Guards against saving a template that hasn't been (re-)validated yet: without
     // `!isRenderingPreview`, editing an already-valid template would keep the action enabled
     // using the *previous* render's result while the new one is still in flight.
-    /** Opening a dashboard needs a dashboard to open. */
-    private val isTapActionComplete =
-        selectedTapAction != WidgetTapAction.OPEN_DASHBOARD || selectedDashboardUrlPath != null
-
     override val isActionEnabled =
         preview is TemplatePreview.Rendered && !isRenderingPreview && textSizeError == null && isTapActionComplete
 
