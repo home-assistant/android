@@ -27,11 +27,16 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.slot
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -362,7 +367,7 @@ class ServerManagerImplTest {
             var stored = createServer(id = 3)
             coEvery { serverDao.get(3) } coAnswers {
                 // Suspend after the read so a concurrent update would work on the same stale value.
-                stored.also { delay(1) }
+                stored.also { delay(1.milliseconds) }
             }
             coEvery { serverDao.update(any<Server>()) } answers { stored = firstArg() }
 
@@ -490,6 +495,85 @@ class ServerManagerImplTest {
 
             coVerify { webSocketRepo.shutdown() }
         }
+
+        @Test
+        fun `Given server already removed when removeServer then does nothing`() = runTest {
+            val serverId = 5
+            coEvery { serverDao.get(serverId) } returns null
+
+            serverManager.removeServer(serverId)
+
+            coVerify(exactly = 0) {
+                authenticationRepositoryFactory.create(any())
+                integrationRepositoryFactory.create(any())
+                serverDao.delete(any<Int>())
+            }
+        }
+
+        @Test
+        fun `Given removal in progress when caller is cancelled then server is still fully removed`() = runTest {
+            val serverId = 5
+            val authRepo: AuthenticationRepositoryImpl = mockk()
+            val integrationRepo: IntegrationRepositoryImpl = mockk()
+            val preferencesDeletion = CompletableDeferred<Unit>()
+
+            coEvery { serverDao.get(serverId) } returns createServer(id = serverId)
+            coEvery { authenticationRepositoryFactory.create(serverId) } returns authRepo
+            coEvery { integrationRepositoryFactory.create(serverId) } returns integrationRepo
+            coEvery { authRepo.deletePreferences() } coAnswers { preferencesDeletion.await() }
+            coEvery { integrationRepo.deletePreferences() } just Runs
+            coEvery { prefsRepository.removeServer(serverId) } just Runs
+            coEvery { localStorage.getInt("active_server") } returns null
+            coEvery { settingsDao.delete(serverId) } just Runs
+            coEvery { sensorRepository.removeServer(serverId) } just Runs
+            coEvery { mediaControlsDao.deleteByServerId(serverId) } just Runs
+            coEvery { serverDao.delete(serverId) } just Runs
+
+            val removal = launch { serverManager.removeServer(serverId) }
+            runCurrent()
+            coVerify { authRepo.deletePreferences() }
+
+            removal.cancel()
+            preferencesDeletion.complete(Unit)
+            removal.join()
+
+            coVerify {
+                integrationRepo.deletePreferences()
+                serverDao.delete(serverId)
+            }
+        }
+
+        @Test
+        fun `Given removal in progress when removing the same server again then removes it only once`() = runTest {
+            val serverId = 5
+            val authRepo: AuthenticationRepositoryImpl = mockk()
+            val integrationRepo: IntegrationRepositoryImpl = mockk()
+            val preferencesDeletion = CompletableDeferred<Unit>()
+
+            coEvery { serverDao.get(serverId) } returns createServer(id = serverId)
+            coEvery { authenticationRepositoryFactory.create(serverId) } returns authRepo
+            coEvery { integrationRepositoryFactory.create(serverId) } returns integrationRepo
+            coEvery { authRepo.deletePreferences() } coAnswers { preferencesDeletion.await() }
+            coEvery { integrationRepo.deletePreferences() } just Runs
+            coEvery { prefsRepository.removeServer(serverId) } just Runs
+            coEvery { localStorage.getInt("active_server") } returns null
+            coEvery { settingsDao.delete(serverId) } just Runs
+            coEvery { sensorRepository.removeServer(serverId) } just Runs
+            coEvery { mediaControlsDao.deleteByServerId(serverId) } just Runs
+            coEvery { serverDao.delete(serverId) } coAnswers {
+                coEvery { serverDao.get(serverId) } returns null
+            }
+
+            val removals = List(2) { launch { serverManager.removeServer(serverId) } }
+            runCurrent()
+            preferencesDeletion.complete(Unit)
+            removals.joinAll()
+
+            coVerify(exactly = 1) {
+                authRepo.deletePreferences()
+                serverDao.delete(serverId)
+            }
+        }
     }
 
     @Nested
@@ -527,7 +611,7 @@ class ServerManagerImplTest {
             try {
                 serverManager.authenticationRepository(99)
                 fail("Expected IllegalStateException")
-            } catch (e: IllegalStateException) {
+            } catch (_: IllegalStateException) {
                 // Expected
             }
         }
@@ -552,7 +636,7 @@ class ServerManagerImplTest {
             val authRepo: AuthenticationRepositoryImpl = mockk()
             coEvery { serverDao.get(serverId) } returns createServer(id = serverId)
             coEvery { authenticationRepositoryFactory.create(serverId) } coAnswers {
-                delay(10)
+                delay(10.milliseconds)
                 authRepo
             }
 
@@ -590,7 +674,7 @@ class ServerManagerImplTest {
             try {
                 serverManager.integrationRepository(99)
                 fail("Expected IllegalStateException")
-            } catch (e: IllegalStateException) {
+            } catch (_: IllegalStateException) {
                 // Expected
             }
         }
@@ -601,7 +685,7 @@ class ServerManagerImplTest {
             val integrationRepo: IntegrationRepositoryImpl = mockk()
             coEvery { serverDao.get(serverId) } returns createServer(id = serverId)
             coEvery { integrationRepositoryFactory.create(serverId) } coAnswers {
-                delay(10)
+                delay(10.milliseconds)
                 integrationRepo
             }
 
@@ -639,7 +723,7 @@ class ServerManagerImplTest {
             try {
                 serverManager.webSocketRepository(99)
                 fail("Expected IllegalStateException")
-            } catch (e: IllegalStateException) {
+            } catch (_: IllegalStateException) {
                 // Expected
             }
         }
@@ -650,7 +734,7 @@ class ServerManagerImplTest {
             val webSocketRepo: WebSocketRepository = mockk()
             coEvery { serverDao.get(serverId) } returns createServer(id = serverId)
             coEvery { webSocketRepositoryFactory.create(serverId) } coAnswers {
-                delay(10)
+                delay(10.milliseconds)
                 webSocketRepo
             }
 
@@ -688,7 +772,7 @@ class ServerManagerImplTest {
             try {
                 serverManager.connectionStateProvider(99)
                 fail("Expected IllegalStateException")
-            } catch (e: IllegalStateException) {
+            } catch (_: IllegalStateException) {
                 // Expected
             }
         }
@@ -699,7 +783,7 @@ class ServerManagerImplTest {
             val provider: ServerConnectionStateProviderImpl = mockk()
             coEvery { serverDao.get(serverId) } returns createServer(id = serverId)
             coEvery { serverConnectionStateProviderFactory.create(serverId) } coAnswers {
-                delay(10)
+                delay(10.milliseconds)
                 provider
             }
 
