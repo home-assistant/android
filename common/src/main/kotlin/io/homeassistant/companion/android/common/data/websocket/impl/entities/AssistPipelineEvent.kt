@@ -1,7 +1,5 @@
 package io.homeassistant.companion.android.common.data.websocket.impl.entities
 
-import io.homeassistant.companion.android.common.util.MapAnySerializer
-import kotlinx.serialization.Polymorphic
 import kotlinx.serialization.Serializable
 
 data class AssistPipelineEvent(val type: String, val data: AssistPipelineEventData?)
@@ -25,21 +23,21 @@ interface AssistPipelineEventData
 data class AssistPipelineRunStart(
     val pipeline: String,
     val language: String,
-    // TODO replace the map https://github.com/home-assistant/android/issues/5341
-    @Serializable(with = MapAnySerializer::class)
-    val runnerData: Map<String, @Polymorphic Any?>,
+    val runnerData: AssistPipelineRunnerData,
     val ttsOutput: StreamTtsOutputResponse? = null,
 ) : AssistPipelineEventData
+
+@Serializable
+data class AssistPipelineRunnerData(val sttBinaryHandlerId: Int? = null, val timeout: Double? = null)
 
 @Serializable
 data class StreamTtsOutputResponse(val mimeType: String, val url: String, val streamResponse: Boolean)
 
 @Serializable
-data class AssistPipelineSttEnd(
-    // TODO Replace the map https://github.com/home-assistant/android/issues/5341
-    @Serializable(with = MapAnySerializer::class)
-    val sttOutput: Map<String, @Polymorphic Any?>,
-) : AssistPipelineEventData
+data class AssistPipelineSttEnd(val sttOutput: AssistPipelineSttOutput) : AssistPipelineEventData
+
+@Serializable
+data class AssistPipelineSttOutput(val text: String? = null)
 
 @Serializable
 data class AssistPipelineIntentStart(val engine: String, val language: String, val intentInput: String) :

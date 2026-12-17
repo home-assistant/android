@@ -16,6 +16,7 @@ import io.homeassistant.companion.android.common.data.websocket.impl.entities.As
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineListResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineRunStart
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineRunnerData
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineTtsEnd
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.ConversationResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.ConversationSpeechPlainResponse
@@ -509,7 +510,7 @@ class AssistViewModelTest {
                     data = AssistPipelineRunStart(
                         pipeline = "test-pipeline",
                         language = "en",
-                        runnerData = mapOf("stt_binary_handler_id" to 42, "timeout" to 300),
+                        runnerData = AssistPipelineRunnerData(sttBinaryHandlerId = 42, timeout = 300.0),
                         ttsOutput = StreamTtsOutputResponse(
                             mimeType = "audio/mpeg",
                             url = "/api/tts_proxy/test.mp3",
