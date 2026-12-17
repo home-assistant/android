@@ -46,6 +46,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
@@ -386,6 +387,26 @@ class EntitiesForDisplayManagerTest {
             assertEquals(EntityDisplayState.Loading, awaitItem())
             assertEquals(EntityDisplayState.Error, awaitItem())
             awaitComplete()
+        }
+    }
+
+    @Test
+    fun `Given one of several entities changing when observing then only it is resolved again`() = runTest {
+        givenRegistryName("Bed")
+        val ids = listOf("light.bed", "switch.fan")
+        coEvery { integrationRepository.getEntities() } returns ids.map { entity(it) }
+        coEvery { integrationRepository.getEntityChanges(EntityFilter(entityIds = ids.toSet())) } returns entityChanges
+
+        manager.observe(serverId, EntityFilter(entityIds = ids.toSet())).test {
+            val initial = awaitInitialLoad()
+            entityChanges.awaitSubscribed()
+
+            entityChanges.emit(EntityChange.StateChanged(entity("light.bed").copy(state = "off")))
+
+            val updated = awaitLoaded()
+            assertEquals(listOf("off", "on"), updated.entities.map { it.rawState })
+            assertSame(initial.entity("switch.fan"), updated.entity("switch.fan"))
+            cancelAndIgnoreRemainingEvents()
         }
     }
 
@@ -1124,6 +1145,26 @@ class EntitiesForDisplayManagerTest {
                     entityChanges.emit(EntityChange.StateChanged(entity("light.bed", "Renamed Light")))
                     val updated = EntityDisplayState.Loaded(awaitLoaded().toList())
                     assertEquals("Renamed Light", updated.entities.single().name)
+                    cancelAndIgnoreRemainingEvents()
+                }
+            }
+
+            @Test
+            fun `Given one of several entities changing when observing then only it is resolved again`() = runTest {
+                coEvery { integrationRepository.getEntities() } returns listOf(
+                    entity("light.bed", "Bed Light"),
+                    entity("switch.fan", "Fan"),
+                )
+
+                manager.observeInContext(serverId).test {
+                    val initial = awaitInitialLoad()
+                    entityChanges.awaitSubscribed()
+
+                    entityChanges.emit(EntityChange.StateChanged(entity("light.bed", "Renamed Light")))
+
+                    val updated = awaitLoaded().toList()
+                    assertEquals(listOf("Renamed Light", "Fan"), updated.map { it.name })
+                    assertSame(initial[1], updated[1])
                     cancelAndIgnoreRemainingEvents()
                 }
             }
