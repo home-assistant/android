@@ -31,16 +31,48 @@ private const val KEY_ITEM = "item"
 /** What Home Assistant identifies an item by: its uid, or its summary when it has none. */
 private fun TodoItem.key(): String? = uid ?: summary
 
-private data class PendingItem(val entityId: String, val itemKey: String)
+private data class PendingItem(val serverId: Int, val entityId: String, val itemKey: String)
 
-private data class PendingStatus(val sequence: Long, val status: String)
+private data class PendingStatus(
+    val sequence: Long,
+    val status: String,
+    val previousStatus: String?,
+    val isAmbiguous: Boolean,
+)
 
 private fun List<TodoItem>.withPendingStatuses(
+    serverId: Int,
     entityId: String,
     pendingStatuses: Map<PendingItem, PendingStatus>,
-): List<TodoItem> = map { item ->
-    val pending = item.key()?.let { pendingStatuses[PendingItem(entityId, it)] }
-    if (pending != null) item.copy(status = pending.status) else item
+): List<TodoItem> {
+    val appliedAmbiguous = mutableSetOf<String>()
+    return map { item ->
+        val key = item.key() ?: return@map item
+        val pending = pendingStatuses[PendingItem(serverId, entityId, key)] ?: return@map item
+        val shouldApply = item.uid != null ||
+            !pending.isAmbiguous ||
+            (item.status == pending.previousStatus && appliedAmbiguous.add(key))
+        if (shouldApply) item.copy(status = pending.status) else item
+    }
+}
+
+private fun List<TodoItem>.withConfirmedStatus(
+    key: String,
+    previousStatus: String?,
+    status: String,
+    isAmbiguous: Boolean,
+): List<TodoItem> {
+    var updated = false
+    return map { current ->
+        val matches = current.key() == key &&
+            (current.uid != null || !isAmbiguous || (!updated && current.status == previousStatus))
+        if (matches) {
+            updated = true
+            current.copy(status = status)
+        } else {
+            current
+        }
+    }
 }
 
 /**
@@ -97,6 +129,11 @@ class TodoListViewModel @Inject constructor(
     /** Whether the watch should tick when an item is ticked off, the haptic feedback setting of the app. */
     val isHapticEnabled: StateFlow<Boolean> = _isHapticEnabled.asStateFlow()
 
+    private val _activeServerId = MutableStateFlow<Int?>(null)
+
+    /** The server whose lists and items are currently loaded, or null before observation starts. */
+    val activeServerId: StateFlow<Int?> = _activeServerId.asStateFlow()
+
     // The newest load of the open list, the answer of an older one may come after it. Only used on the main thread,
     // where the view model scope runs
     private var loadSequence = 0L
@@ -114,16 +151,27 @@ class TodoListViewModel @Inject constructor(
     private var changeSequence = 0L
 
     /**
-     * Keeps the lists up to date with the ones of the server until cancelled, see [retryLists]. Also reads the haptic
-     * feedback setting again each time it starts, as it may have changed in the meantime.
+     * Keeps the lists up to date with the ones of [serverId] until cancelled, see [retryLists]. Clears retained state
+     * if [serverId] changed since the last observation, and reads the haptic feedback setting again each time it
+     * starts.
      */
-    suspend fun observeLists() {
+    suspend fun observeLists(serverId: Int = ServerManager.SERVER_ID_ACTIVE) {
+        if (_activeServerId.value != null && _activeServerId.value != serverId) {
+            ++loadSequence
+            ++changeSequence
+            pendingStatuses.clear()
+            confirmedItems = emptyList()
+            _lists.value = emptyList()
+            _listsStatus.value = ListsStatus.Loading
+            _uiState.value = UiState()
+        }
+        _activeServerId.value = serverId
         _isHapticEnabled.value = wearPrefsRepository.getWearHapticFeedback()
         listsRetry.collectLatest { _ ->
             // Lists that are already known stay on the screen while the server is asked again or cannot be reached
             _listsStatus.value = ListsStatus.Loading
             entitiesForDisplayManager
-                .observeInContext(ServerManager.SERVER_ID_ACTIVE, EntityFilter(domains = setOf(TODO_DOMAIN)))
+                .observeInContext(serverId, EntityFilter(domains = setOf(TODO_DOMAIN)))
                 .collect { state ->
                     when (state) {
                         is EntityDisplayState.Loaded -> {
@@ -146,6 +194,7 @@ class TodoListViewModel @Inject constructor(
 
     /** Opens the list and loads its items from the server. */
     fun load(entityId: String) {
+        val serverId = _activeServerId.value ?: ServerManager.SERVER_ID_ACTIVE
         val current = _uiState.value
         if (current.entityId != entityId) {
             confirmedItems = emptyList()
@@ -155,7 +204,7 @@ class TodoListViewModel @Inject constructor(
         } else {
             _uiState.update { it.copy(hasActionError = false) }
         }
-        viewModelScope.launch { reload(entityId) }
+        viewModelScope.launch { reload(serverId, entityId) }
     }
 
     /**
@@ -164,59 +213,91 @@ class TodoListViewModel @Inject constructor(
      */
     fun setCompleted(entityId: String, item: TodoItem, completed: Boolean) {
         val key = item.key() ?: return
+        val serverId = _activeServerId.value ?: ServerManager.SERVER_ID_ACTIVE
         val status = if (completed) TodoItem.COMPLETED_STATUS else TodoItem.NEEDS_ACTION_STATUS
-        val pendingKey = PendingItem(entityId, key)
+        val isAmbiguous = item.uid == null && _uiState.value.items.count { it.key() == key } > 1
+        val pendingKey = PendingItem(serverId, entityId, key)
         val token = ++changeSequence
-        pendingStatuses[pendingKey] = PendingStatus(token, status)
+        pendingStatuses[pendingKey] = PendingStatus(
+            sequence = token,
+            status = status,
+            previousStatus = item.status,
+            isAmbiguous = isAmbiguous,
+        )
         _uiState.update { state ->
             if (state.entityId != entityId) {
                 state
             } else {
-                state.copy(items = state.items.withPendingStatuses(entityId, pendingStatuses))
+                state.copy(items = state.items.withPendingStatuses(serverId, entityId, pendingStatuses))
             }
         }
         change(
+            serverId = serverId,
             entityId = entityId,
             onSettled = { succeeded ->
-                if (succeeded && _uiState.value.entityId == entityId) {
-                    confirmedItems = confirmedItems.map { current ->
-                        if (current.key() == key) current.copy(status = status) else current
-                    }
+                val isCurrentServer = (_activeServerId.value ?: ServerManager.SERVER_ID_ACTIVE) == serverId
+                if (succeeded && isCurrentServer && _uiState.value.entityId == entityId) {
+                    confirmedItems = confirmedItems.withConfirmedStatus(
+                        key = key,
+                        previousStatus = item.status,
+                        status = status,
+                        isAmbiguous = isAmbiguous,
+                    )
                 }
                 if (pendingStatuses[pendingKey]?.sequence == token) {
                     pendingStatuses.remove(pendingKey)
                 }
             },
         ) {
-            serverManager.webSocketRepository().updateTodo(entityId, key, null, status)
+            serverManager.webSocketRepository(serverId).updateTodo(
+                entityId = entityId,
+                todoItem = key,
+                newName = null,
+                status = status,
+            )
         }
     }
 
     /** Adds an item with the given text to the list. */
     fun addItem(entityId: String, summary: String) {
         if (summary.isBlank()) return
+        val serverId = _activeServerId.value ?: ServerManager.SERVER_ID_ACTIVE
         val data = mapOf(KEY_ENTITY_ID to entityId, KEY_ITEM to summary.trim())
-        change(entityId) { callTodoAction(ADD_ITEM_ACTION, data) }
+        change(serverId, entityId) { callTodoAction(serverId, ADD_ITEM_ACTION, data) }
     }
 
     /** Removes the item from the list. */
     fun removeItem(entityId: String, item: TodoItem) {
         val key = item.key() ?: return
-        change(entityId) { callTodoAction(REMOVE_ITEM_ACTION, mapOf(KEY_ENTITY_ID to entityId, KEY_ITEM to key)) }
+        val serverId = _activeServerId.value ?: ServerManager.SERVER_ID_ACTIVE
+        change(serverId, entityId) {
+            callTodoAction(serverId, REMOVE_ITEM_ACTION, mapOf(KEY_ENTITY_ID to entityId, KEY_ITEM to key))
+        }
     }
 
     /** Removes the ticked items from the list. */
     fun clearCompleted(entityId: String) {
-        change(entityId) { callTodoAction(REMOVE_COMPLETED_ACTION, mapOf(KEY_ENTITY_ID to entityId)) }
+        val serverId = _activeServerId.value ?: ServerManager.SERVER_ID_ACTIVE
+        change(serverId, entityId) {
+            callTodoAction(serverId, REMOVE_COMPLETED_ACTION, mapOf(KEY_ENTITY_ID to entityId))
+        }
     }
 
     /** Makes the change on the server and loads the list again, which shows what the server has now. */
-    private fun change(entityId: String, onSettled: (Boolean) -> Unit = {}, send: suspend () -> Boolean) {
+    private fun change(
+        serverId: Int,
+        entityId: String,
+        onSettled: (Boolean) -> Unit = {},
+        send: suspend () -> Boolean,
+    ) {
         _uiState.update { if (it.entityId == entityId) it.copy(hasActionError = false) else it }
         viewModelScope.launch {
             var done = false
             try {
                 done = mutationMutex.withLock {
+                    if ((_activeServerId.value ?: ServerManager.SERVER_ID_ACTIVE) != serverId) {
+                        return@withLock false
+                    }
                     try {
                         send()
                     } catch (e: CancellationException) {
@@ -229,33 +310,43 @@ class TodoListViewModel @Inject constructor(
             } finally {
                 onSettled(done)
             }
+            if ((_activeServerId.value ?: ServerManager.SERVER_ID_ACTIVE) != serverId) return@launch
             if (!done) {
                 _uiState.update { state ->
                     if (state.entityId != entityId) {
                         state
                     } else {
                         state.copy(
-                            items = confirmedItems.withPendingStatuses(entityId, pendingStatuses),
+                            items = confirmedItems.withPendingStatuses(serverId, entityId, pendingStatuses),
                             hasActionError = true,
                         )
                     }
                 }
             }
-            reload(entityId)
+            reload(serverId, entityId)
         }
     }
 
-    private suspend fun callTodoAction(action: String, data: Map<String, Any>): Boolean {
-        serverManager.integrationRepository().callAction(TODO_DOMAIN, action, data)
+    private suspend fun callTodoAction(serverId: Int, action: String, data: Map<String, Any>): Boolean {
+        serverManager.integrationRepository(serverId).callAction(TODO_DOMAIN, action, data)
         return true
     }
 
-    private suspend fun reload(entityId: String) {
-        if (_uiState.value.entityId != entityId) return
+    private suspend fun reload(serverId: Int, entityId: String) {
+        if ((_activeServerId.value ?: ServerManager.SERVER_ID_ACTIVE) != serverId ||
+            _uiState.value.entityId != entityId
+        ) {
+            return
+        }
         val sequence = ++loadSequence
-        val items = fetchItems(entityId)
-        // Only the newest load of the open list counts, an older answer or one of another list is dropped
-        if (sequence != loadSequence || _uiState.value.entityId != entityId) return
+        val items = fetchItems(serverId, entityId)
+        // Only the newest load of the open list counts, an older answer or one of another list/server is dropped
+        if (sequence != loadSequence ||
+            (_activeServerId.value ?: ServerManager.SERVER_ID_ACTIVE) != serverId ||
+            _uiState.value.entityId != entityId
+        ) {
+            return
+        }
         if (items != null) {
             confirmedItems = items
         }
@@ -263,15 +354,15 @@ class TodoListViewModel @Inject constructor(
         _uiState.update {
             UiState(
                 entityId = entityId,
-                items = baseItems.withPendingStatuses(entityId, pendingStatuses),
+                items = baseItems.withPendingStatuses(serverId, entityId, pendingStatuses),
                 hasLoadError = items == null,
                 hasActionError = it.hasActionError,
             )
         }
     }
 
-    private suspend fun fetchItems(entityId: String): List<TodoItem>? = try {
-        serverManager.webSocketRepository().getTodos(entityId)?.response?.get(entityId)?.items
+    private suspend fun fetchItems(serverId: Int, entityId: String): List<TodoItem>? = try {
+        serverManager.webSocketRepository(serverId).getTodos(entityId)?.response?.get(entityId)?.items
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

@@ -5,12 +5,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -28,11 +29,14 @@ import io.homeassistant.companion.android.home.views.TodoListsView
 import io.homeassistant.companion.android.theme.WearAppTheme
 import javax.inject.Inject
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val ROUTE_LISTS = "lists"
 private const val ROUTE_LIST = "list"
 private const val ARG_ENTITY_ID = "entityId"
+private val NOW_REFRESH_INTERVAL = 1.minutes
 
 /**
  * A separate app (own launcher icon and task, like Assist) to view and modify the to-do lists of the server: all the
@@ -53,20 +57,31 @@ class TodoListActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         lifecycleScope.launch {
-            if (!serverManager.isRegistered()) {
-                startActivity(HomeActivity.newInstance(this@TodoListActivity))
-                finish()
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                val serverId = if (serverManager.isRegistered()) serverManager.getServer()?.id else null
+                if (serverId == null) {
+                    startActivity(HomeActivity.newInstance(this@TodoListActivity))
+                    finish()
+                    return@repeatOnLifecycle
+                }
+                viewModel.observeLists(serverId)
             }
-        }
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) { viewModel.observeLists() }
         }
 
         setContent {
             val lists by viewModel.lists.collectAsStateWithLifecycle()
             val listsStatus by viewModel.listsStatus.collectAsStateWithLifecycle()
             val state by viewModel.uiState.collectAsStateWithLifecycle()
+            val activeServerId by viewModel.activeServerId.collectAsStateWithLifecycle()
             val navController = rememberSwipeDismissableNavController()
+            var lastServerId by remember { mutableStateOf<Int?>(null) }
+
+            LaunchedEffect(activeServerId) {
+                if (lastServerId != null && activeServerId != null && lastServerId != activeServerId) {
+                    navController.popBackStack(ROUTE_LISTS, inclusive = false)
+                }
+                if (activeServerId != null) lastServerId = activeServerId
+            }
 
             WearAppTheme {
                 SwipeDismissableNavHost(navController = navController, startDestination = ROUTE_LISTS) {
@@ -100,11 +115,17 @@ private fun TodoListDestination(
     clock: Clock,
 ) {
     val isHapticEnabled by viewModel.isHapticEnabled.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
     var now by remember { mutableStateOf(clock.now()) }
-    LifecycleResumeEffect(entityId) {
-        now = clock.now()
-        viewModel.load(entityId)
-        onPauseOrDispose {}
+    LaunchedEffect(lifecycleOwner, entityId) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            now = clock.now()
+            viewModel.load(entityId)
+            while (true) {
+                delay(NOW_REFRESH_INTERVAL)
+                now = clock.now()
+            }
+        }
     }
     // The state is the one of the list opened last until the items of this one arrive, they are not for this list
     val shownState = if (state.entityId == entityId) {

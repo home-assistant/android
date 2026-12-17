@@ -626,4 +626,67 @@ class TodoListViewModelTest {
         assertTrue(viewModel.uiState.value.hasActionError)
         assertEquals(listOf(milk, breadCompleted), viewModel.uiState.value.items)
     }
+
+    @Test
+    fun `Given an active server when switching servers then retained state is cleared and stale requests are ignored`() = runTest {
+        val staleLoad = CompletableDeferred<GetTodosResponse?>()
+        val server1WebSocket: WebSocketRepository = mockk(relaxed = true)
+        val server2WebSocket: WebSocketRepository = mockk(relaxed = true)
+        coEvery { serverManager.webSocketRepository(1) } returns server1WebSocket
+        coEvery { serverManager.webSocketRepository(2) } returns server2WebSocket
+        coEvery { server1WebSocket.getTodos("todo.shopping") } coAnswers { staleLoad.await() }
+        every {
+            entitiesForDisplayManager.observeInContext(1, any<EntityFilter>())
+        } returns flow {
+            emit(EntityDisplayState.Loaded(listOf(fakeList("todo.shopping", "Shopping"))))
+            awaitCancellation()
+        }
+        every {
+            entitiesForDisplayManager.observeInContext(2, any<EntityFilter>())
+        } returns flow {
+            emit(EntityDisplayState.Loaded(listOf(fakeList("todo.work", "Work"))))
+            awaitCancellation()
+        }
+        val viewModel = createViewModel()
+
+        val firstObserver = backgroundScope.launch { viewModel.observeLists(serverId = 1) }
+        runCurrent()
+        viewModel.load("todo.shopping")
+        runCurrent()
+        assertEquals(listOf("Shopping"), viewModel.lists.value.map { it.name })
+
+        firstObserver.cancel()
+        backgroundScope.launch { viewModel.observeLists(serverId = 2) }
+        runCurrent()
+
+        assertEquals(2, viewModel.activeServerId.value)
+        assertEquals(listOf("Work"), viewModel.lists.value.map { it.name })
+        assertEquals(TodoListViewModel.UiState(), viewModel.uiState.value)
+
+        staleLoad.complete(serverItems("todo.shopping", milk))
+        advanceUntilIdle()
+
+        assertEquals(TodoListViewModel.UiState(), viewModel.uiState.value)
+    }
+
+    @Test
+    fun `Given duplicate UID-less items when toggling one and reload fails then only one item is marked completed`() = runTest {
+        val openMilk = TodoItem(uid = null, summary = "Milk", status = TodoItem.NEEDS_ACTION_STATUS)
+        val completedMilk = openMilk.copy(status = TodoItem.COMPLETED_STATUS)
+        coEvery { webSocket.getTodos("todo.shopping") } returnsMany listOf(
+            serverItems("todo.shopping", openMilk, openMilk),
+            null,
+        )
+        coEvery { webSocket.updateTodo("todo.shopping", "Milk", null, TodoItem.COMPLETED_STATUS) } returns true
+        val viewModel = createViewModel()
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+
+        viewModel.setCompleted("todo.shopping", openMilk, completed = true)
+        advanceUntilIdle()
+
+        assertEquals(listOf(completedMilk, openMilk), viewModel.uiState.value.items)
+        assertFalse(viewModel.uiState.value.hasActionError)
+        assertTrue(viewModel.uiState.value.hasLoadError)
+    }
 }

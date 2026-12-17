@@ -52,6 +52,7 @@ import io.homeassistant.companion.android.theme.getFilledTonalButtonColors
 import io.homeassistant.companion.android.views.ThemeLazyColumn
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.Locale
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -137,7 +138,7 @@ fun TodoListView(
     val moves = rememberItemMoves()
     val dotsScale = rememberPulse(moves.moved)
     val displayedItems = remember(state.items) { state.items.withUniqueKeys() }
-    LaunchedEffect(displayedItems) { moves.settle(displayedItems) }
+    LaunchedEffect(displayedItems, moves.tickSequence) { moves.settle(displayedItems) }
     val (open, completed) = displayedItems.partition { !moves.isOnCompletedPage(it) }
     var itemToRemove by remember { mutableStateOf<TodoItem?>(null) }
     val haptic = LocalHapticFeedback.current
@@ -163,21 +164,15 @@ fun TodoListView(
             listState = listState,
             dotsScale = { dotsScale.value },
             row = { entry ->
-                val item = entry.item
-                val checked = item.isCompleted()
-                val dueDate = remember(item.due, checked, now, locale, is24Hour) {
-                    TodoDueDateFormatter.format(item.due, checked, now, locale, is24Hour)
-                }
-                LeavingItem(leaving = moves.isLeaving(entry)) {
-                    TodoItemRow(
-                        item = item,
-                        checked = checked,
-                        onSetCompleted = { _, next -> setCompleted(entry, next) },
-                        onLongClick = { itemToRemove = it },
-                        modifier = rowModifier,
-                        dueDate = dueDate,
-                    )
-                }
+                TodoListEntryRow(
+                    entry = entry,
+                    isLeaving = moves.isLeaving(entry),
+                    now = now,
+                    locale = locale,
+                    is24Hour = is24Hour,
+                    onSetCompleted = { next -> setCompleted(entry, next) },
+                    onLongClick = { itemToRemove = it },
+                )
             },
             onAddItem = onAddItem,
             onClearCompleted = onClearCompleted,
@@ -190,6 +185,39 @@ fun TodoListView(
                 itemToRemove = null
             },
             onDismiss = { itemToRemove = null },
+        )
+    }
+}
+
+@Composable
+private fun TodoListEntryRow(
+    entry: DisplayedTodoItem,
+    isLeaving: Boolean,
+    now: Instant,
+    locale: Locale,
+    is24Hour: Boolean,
+    onSetCompleted: (Boolean) -> Unit,
+    onLongClick: (TodoItem) -> Unit,
+) {
+    val item = entry.item
+    val checked = item.isCompleted()
+    val dueDate = remember(item.due, checked, now, locale, is24Hour) {
+        TodoDueDateFormatter.format(
+            due = item.due,
+            isCompleted = checked,
+            now = now,
+            locale = locale,
+            is24Hour = is24Hour,
+        )
+    }
+    LeavingItem(leaving = isLeaving) {
+        TodoItemRow(
+            item = item,
+            checked = checked,
+            onSetCompleted = { _, next -> onSetCompleted(next) },
+            onLongClick = onLongClick,
+            modifier = rowModifier,
+            dueDate = dueDate,
         )
     }
 }

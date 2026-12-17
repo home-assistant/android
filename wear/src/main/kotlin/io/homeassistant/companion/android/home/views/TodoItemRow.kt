@@ -1,5 +1,6 @@
 package io.homeassistant.companion.android.home.views
 
+import androidx.annotation.VisibleForTesting
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.EnterTransition
@@ -59,7 +60,11 @@ import kotlinx.coroutines.launch
 // longer and slides out to the other page
 private const val CHECK_START_SCALE = 0.6f
 private const val STRIKE_MILLIS = 250
+
+@VisibleForTesting
 internal const val TICK_SHOWN_MILLIS = 600L
+
+@VisibleForTesting
 internal const val LEAVE_MILLIS = 300
 private const val COMPLETED_ALPHA = 0.7f
 private val DUE_DATE_ICON_SIZE = 12.dp
@@ -102,11 +107,15 @@ internal class ItemMoves(private val scope: CoroutineScope) {
     var moved by mutableIntStateOf(0)
         private set
 
+    var tickSequence by mutableIntStateOf(0)
+        private set
+
     fun isOnCompletedPage(entry: DisplayedTodoItem): Boolean = staying[entry.key] ?: entry.item.isCompleted()
 
     fun isLeaving(entry: DisplayedTodoItem): Boolean = entry.key in leaving
 
     fun ticked(entry: DisplayedTodoItem) {
+        tickSequence++
         val key = entry.key
         jobs.remove(key)?.cancel()
         leaving.remove(key)
