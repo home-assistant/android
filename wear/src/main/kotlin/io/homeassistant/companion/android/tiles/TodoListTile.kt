@@ -21,6 +21,7 @@ import androidx.wear.tiles.TileBuilders.Tile
 import androidx.wear.tiles.TileService
 import com.google.common.util.concurrent.ListenableFuture
 import dagger.hilt.android.AndroidEntryPoint
+import dagger.hilt.android.qualifiers.ApplicationContext
 import io.homeassistant.companion.android.R
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.compose.theme.DarkHAColorScheme
@@ -40,6 +41,7 @@ import io.homeassistant.companion.android.theme.wearColorScheme
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
+import javax.inject.Singleton
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
@@ -97,24 +99,18 @@ private const val TAP_ID_PARTS = 3
 private const val TAP_ID_LIST_INDEX = 1
 private const val TAP_ID_KEY_INDEX = 2
 
-// The last tap each tile acted on. The tile can be asked again with the same last tap, for example when it refreshes
-// on its own, and a tap must not be done twice. Kept for the process, not per service, as the system recreates it.
-private val handledTaps = ConcurrentHashMap<Int, String>()
-
-// The last tap each tile was asked about, so the watch only vibrates for a tap it did not see yet
-private val seenTaps = ConcurrentHashMap<Int, String>()
-
 // Together well under the 10 seconds a tile has to respond in
 private const val REFRESH_TIMEOUT_MS = 5_000L
 private const val NAME_TIMEOUT_MS = 2_000L
+
+// The resources are the refresh, checkbox, and clock icons, which never change
+private const val RESOURCES_VERSION = "3"
 
 /** A tile showing the open items of a Home Assistant to-do list, tap an item to complete it. */
 @AndroidEntryPoint
 class TodoListTile : TileService() {
 
     companion object {
-        // The resources are the refresh, checkbox, and clock icons, which never change
-        private const val RESOURCES_VERSION = "3"
         const val DEFAULT_REFRESH_INTERVAL = 600L
     }
 
@@ -129,65 +125,165 @@ class TodoListTile : TileService() {
     private var configWrite: Job = Job().apply { complete() }
 
     @Inject
-    lateinit var serverManager: ServerManager
-
-    @Inject
-    lateinit var wearPrefsRepository: WearPrefsRepository
-
-    @Inject
     lateinit var todoListTileDao: TodoListTileDao
 
     @Inject
-    lateinit var entitiesForDisplayManager: EntitiesForDisplayManager
-
-    @Inject
-    lateinit var clock: Clock
+    internal lateinit var requestHandler: TodoListTileRequestHandler
 
     override fun onTileRequest(requestParams: RequestBuilders.TileRequest): ListenableFuture<Tile> =
         serviceScope.future {
-            val tileId = requestParams.tileId
             configWrite.join()
-            val tileConfig = todoListTileDao.get(tileId)
-            val lastId = requestParams.currentState.lastClickableId
+            requestHandler.handleTileRequest(requestParams)
+        }
 
-            // Item taps carry a per-render id, so a repeated id is a replayed request. Refresh and
-            // retry taps share a fixed id and vibrate on every tap, like the other tiles.
-            val isNewTap = lastId.isNotEmpty() &&
-                (!lastId.startsWith(CLICK_COMPLETE_PREFIX) || seenTaps.put(tileId, lastId) != lastId)
-            if (isNewTap && wearPrefsRepository.getWearHapticFeedback()) hapticClick(applicationContext)
-
-            val entityId = tileConfig?.entityId
-            val timeline = when {
-                !serverManager.isRegistered() -> loggedOutTimeline(
-                    this@TodoListTile,
-                    requestParams,
-                    commonR.string.todo_list_tile,
-                    commonR.string.todo_list_tile_log_in,
+    override fun onTileResourcesRequest(requestParams: ResourcesRequest): ListenableFuture<Resources> =
+        serviceScope.future {
+            Resources.Builder()
+                .setVersion(requestParams.version)
+                .addIdToImageMapping(
+                    RESOURCE_REFRESH,
+                    ResourceBuilders.ImageResource.Builder()
+                        .setAndroidResourceByResId(
+                            ResourceBuilders.AndroidImageResourceByResId.Builder()
+                                .setResourceId(R.drawable.ic_refresh)
+                                .build(),
+                        ).build(),
                 )
-                entityId.isNullOrBlank() -> getNotConfiguredTimeline(
-                    this@TodoListTile,
-                    requestParams,
-                    commonR.string.todo_list_tile_no_entity_yet,
-                    HomeActivity.Companion.LaunchMode.TodoListTile,
+                .addIdToImageMapping(
+                    RESOURCE_CHECKBOX,
+                    ResourceBuilders.ImageResource.Builder()
+                        .setAndroidResourceByResId(
+                            ResourceBuilders.AndroidImageResourceByResId.Builder()
+                                .setResourceId(R.drawable.ic_checkbox_blank_circle_outline)
+                                .build(),
+                        ).build(),
                 )
-                else -> listTimeline(
-                    requestParams,
-                    entityId,
-                    lastId,
-                    showName = tileConfig.showListName != false,
-                    showDueDate = tileConfig.showDueDate != false,
+                .addIdToImageMapping(
+                    RESOURCE_CLOCK,
+                    ResourceBuilders.ImageResource.Builder()
+                        .setAndroidResourceByResId(
+                            ResourceBuilders.AndroidImageResourceByResId.Builder()
+                                .setResourceId(R.drawable.ic_clock)
+                                .build(),
+                        ).build(),
                 )
-            }
-
-            Tile.Builder()
-                .setResourcesVersion(RESOURCES_VERSION)
-                .setFreshnessIntervalMillis(TimeUnit.SECONDS.toMillis(freshnessSeconds(tileConfig)))
-                .setTileTimeline(timeline)
                 .build()
         }
 
+    override fun onTileAddEvent(requestParams: EventBuilders.TileAddEvent) {
+        // The settings may already have stored a configuration for this tile, which must be kept
+        writeConfig { todoListTileDao.addIfAbsent(TodoListTile(id = requestParams.tileId)) }
+    }
+
+    override fun onTileRemoveEvent(requestParams: EventBuilders.TileRemoveEvent) {
+        requestHandler.onTileRemoved(requestParams.tileId)
+        writeConfig { todoListTileDao.delete(requestParams.tileId) }
+    }
+
+    // The signature, Void included, is the one of TileService
+    @Suppress("ForbiddenVoid")
+    override fun onRecentInteractionEventsAsync(
+        events: List<EventBuilders.TileInteractionEvent>,
+    ): ListenableFuture<Void?> = serviceScope.future {
+        requestUpdateOnEnter(events) { tileId ->
+            configWrite.join()
+            todoListTileDao.get(tileId)?.refreshInterval == REFRESH_INTERVAL_ON_VIEWED.toLong()
+        }
+        null
+    }
+
+    private fun writeConfig(write: suspend () -> Unit) {
+        val previous = configWrite
+        configWrite = configScope.launch {
+            previous.join()
+            try {
+                write()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Unable to write the configuration of the to-do list tile")
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        serviceScope.cancel()
+    }
+}
+
+/**
+ * Handles tile requests for [TodoListTile], including deduplicated item completion and timeline rendering.
+ * Scoped as a singleton so handled and seen taps survive service recreation by the system.
+ */
+@Singleton
+internal class TodoListTileRequestHandler @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val serverManager: ServerManager,
+    private val wearPrefsRepository: WearPrefsRepository,
+    private val todoListTileDao: TodoListTileDao,
+    private val entitiesForDisplayManager: EntitiesForDisplayManager,
+    private val clock: Clock,
+) {
+    // The last tap each tile acted on. The tile can be asked again with the same last tap, for example when it
+    // refreshes on its own, and a tap must not be done twice.
+    private val handledTaps = ConcurrentHashMap<Int, String>()
+
+    // The last tap each tile was asked about, so the watch only vibrates for a tap it did not see yet
+    private val seenTaps = ConcurrentHashMap<Int, String>()
+
+    /** Builds the [Tile] for [requestParams], completing any newly tapped item first. */
+    suspend fun handleTileRequest(requestParams: RequestBuilders.TileRequest): Tile {
+        val tileId = requestParams.tileId
+        val tileConfig = todoListTileDao.get(tileId)
+        val lastId = requestParams.currentState.lastClickableId
+
+        // Item taps carry a per-render id, so a repeated id is a replayed request. Refresh and
+        // retry taps share a fixed id and vibrate on every tap, like the other tiles.
+        val isNewTap = lastId.isNotEmpty() &&
+            (!lastId.startsWith(CLICK_COMPLETE_PREFIX) || seenTaps.put(tileId, lastId) != lastId)
+        if (isNewTap && wearPrefsRepository.getWearHapticFeedback()) hapticClick(context)
+
+        val entityId = tileConfig?.entityId
+        val timeline = when {
+            !serverManager.isRegistered() -> loggedOutTimeline(
+                context,
+                requestParams,
+                commonR.string.todo_list_tile,
+                commonR.string.todo_list_tile_log_in,
+            )
+            entityId.isNullOrBlank() -> getNotConfiguredTimeline(
+                context,
+                requestParams,
+                commonR.string.todo_list_tile_no_entity_yet,
+                HomeActivity.Companion.LaunchMode.TodoListTile,
+            )
+            else -> listTimeline(
+                requestParams,
+                entityId,
+                lastId,
+                showName = tileConfig.showListName != false,
+                showDueDate = tileConfig.showDueDate != false,
+            )
+        }
+
+        return Tile.Builder()
+            .setResourcesVersion(RESOURCES_VERSION)
+            .setFreshnessIntervalMillis(TimeUnit.SECONDS.toMillis(freshnessSeconds(tileConfig)))
+            .setTileTimeline(timeline)
+            .build()
+    }
+
+    /** Clears per-tile tap tracking when the tile [tileId] is removed. */
+    fun onTileRemoved(tileId: Int) {
+        handledTaps.remove(tileId)
+        seenTaps.remove(tileId)
+    }
+
     private fun freshnessSeconds(tileConfig: TodoListTile?): Long {
-        val interval = tileConfig?.refreshInterval ?: DEFAULT_REFRESH_INTERVAL
+        val interval =
+            tileConfig?.refreshInterval
+                ?: io.homeassistant.companion.android.tiles.TodoListTile.DEFAULT_REFRESH_INTERVAL
         return if (interval <= 1) 0 else interval
     }
 
@@ -225,7 +321,7 @@ class TodoListTile : TileService() {
             }
             val now = clock.now()
             todoListTimeline(
-                this,
+                context,
                 TodoListContent(
                     entityId,
                     listName,
@@ -270,89 +366,13 @@ class TodoListTile : TileService() {
     }
 
     private fun loadFailedTimeline(requestParams: RequestBuilders.TileRequest): Timeline = primaryLayoutTimeline(
-        this,
+        context,
         requestParams,
         null,
         commonR.string.todo_list_load_failed,
         commonR.string.refresh,
         ActionBuilders.LoadAction.Builder().build(),
     )
-
-    override fun onTileResourcesRequest(requestParams: ResourcesRequest): ListenableFuture<Resources> =
-        serviceScope.future {
-            Resources.Builder()
-                .setVersion(requestParams.version)
-                .addIdToImageMapping(
-                    RESOURCE_REFRESH,
-                    ResourceBuilders.ImageResource.Builder()
-                        .setAndroidResourceByResId(
-                            ResourceBuilders.AndroidImageResourceByResId.Builder()
-                                .setResourceId(R.drawable.ic_refresh)
-                                .build(),
-                        ).build(),
-                )
-                .addIdToImageMapping(
-                    RESOURCE_CHECKBOX,
-                    ResourceBuilders.ImageResource.Builder()
-                        .setAndroidResourceByResId(
-                            ResourceBuilders.AndroidImageResourceByResId.Builder()
-                                .setResourceId(R.drawable.ic_checkbox_blank_circle_outline)
-                                .build(),
-                        ).build(),
-                )
-                .addIdToImageMapping(
-                    RESOURCE_CLOCK,
-                    ResourceBuilders.ImageResource.Builder()
-                        .setAndroidResourceByResId(
-                            ResourceBuilders.AndroidImageResourceByResId.Builder()
-                                .setResourceId(R.drawable.ic_clock)
-                                .build(),
-                        ).build(),
-                )
-                .build()
-        }
-
-    override fun onTileAddEvent(requestParams: EventBuilders.TileAddEvent) {
-        // The settings may already have stored a configuration for this tile, which must be kept
-        writeConfig { todoListTileDao.addIfAbsent(TodoListTile(id = requestParams.tileId)) }
-    }
-
-    override fun onTileRemoveEvent(requestParams: EventBuilders.TileRemoveEvent) {
-        handledTaps.remove(requestParams.tileId)
-        seenTaps.remove(requestParams.tileId)
-        writeConfig { todoListTileDao.delete(requestParams.tileId) }
-    }
-
-    // The signature, Void included, is the one of TileService
-    @Suppress("ForbiddenVoid")
-    override fun onRecentInteractionEventsAsync(
-        events: List<EventBuilders.TileInteractionEvent>,
-    ): ListenableFuture<Void?> = serviceScope.future {
-        requestUpdateOnEnter(events) { tileId ->
-            configWrite.join()
-            todoListTileDao.get(tileId)?.refreshInterval == REFRESH_INTERVAL_ON_VIEWED.toLong()
-        }
-        null
-    }
-
-    private fun writeConfig(write: suspend () -> Unit) {
-        val previous = configWrite
-        configWrite = configScope.launch {
-            previous.join()
-            try {
-                write()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Timber.e(e, "Unable to write the configuration of the to-do list tile")
-            }
-        }
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        serviceScope.cancel()
-    }
 }
 
 /**
