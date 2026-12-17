@@ -11,14 +11,4 @@ package io.homeassistant.companion.android
  *
  * Feature flags should be removed from this file once the feature is fully released and stable.
  */
-object WIPFeature {
-    /**
-     * Enables the new shortcuts v2 implementation.
-     *
-     * When true, the settings entry navigates to [io.homeassistant.companion.android.settings.shortcuts.ManageShortcutsSettingsFragment].
-     * When false, the settings entry navigates to [io.homeassistant.companion.android.settings.shortcuts.legacy.ManageShortcutsSettingsFragment].
-     *
-     * This flag is currently not enabled by default as the feature is on hold (no active contributor).
-     */
-    val USE_SHORTCUTS_V2: Boolean = false
-}
+object WIPFeature

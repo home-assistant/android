@@ -124,6 +124,17 @@ class WebSocketRepositoryImpl internal constructor(
         return mapResponse(socketResponse)
     }
 
+    override suspend fun getPanels(): List<PanelResponse>? {
+        val socketResponse = webSocketCore.sendMessage(
+            mapOf(
+                "type" to "get_panels",
+            ),
+        )
+
+        // The result is keyed by panel, each panel repeats its key as url_path
+        return mapResponse<Map<String, PanelResponse>>(socketResponse)?.values?.toList()
+    }
+
     override suspend fun getTodos(entityId: String): GetTodosResponse? {
         val response = webSocketCore.sendMessage(
             mapOf(
@@ -321,18 +332,6 @@ class WebSocketRepositoryImpl internal constructor(
         )
 
         return mapResponse(socketResponse)
-    }
-
-    override suspend fun getPanels(): List<PanelResponse>? {
-        val socketResponse = webSocketCore.sendMessage(
-            mapOf(
-                "type" to "get_panels",
-            ),
-        )
-        if (socketResponse?.success != true) return null
-
-        // The panels are keyed by their URL path
-        return mapResponse<Map<String, PanelResponse>>(socketResponse)?.values?.toList()
     }
 
     override suspend fun getAssistPipelines(): AssistPipelineListResponse? {

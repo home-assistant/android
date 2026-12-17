@@ -353,7 +353,8 @@ abstract class AssistViewModelBase(
      * Chunks queued while a send is in progress are batched into the next frame, so
      * throughput adapts to the connection instead of paying one round trip per chunk.
      *
-     * @param onError called when capturing or sending audio fails
+     * @param onError called on the main thread when capturing or sending audio fails. A recording
+     * that was stopped or replaced by a new one no longer reports its errors.
      * @param beforeRecording runs before audio capture starts. Stopping the recording cancels it.
      */
     @VisibleForTesting(otherwise = PROTECTED)
@@ -363,12 +364,16 @@ abstract class AssistViewModelBase(
         sttReady = sttReadyDeferred
         val serverId = selectedServerId
         val audioChannel = Channel<ByteArray>(Channel.UNLIMITED)
+        val reportError: (Throwable) -> Unit = { error ->
+            // Ignored once this recording was stopped or replaced by a new one
+            viewModelScope.launch { if (sttReady === sttReadyDeferred) onError(error) }
+        }
 
         producerJob = viewModelScope.launch(audioDispatcher) {
             beforeRecording()
             audioStrategy.audioData.catch {
                 Timber.e(it, "Error collecting audio data")
-                onError(it)
+                reportError(it)
             }.collect { samples ->
                 audioChannel.send(samples.toAudioBytes())
             }
@@ -389,7 +394,7 @@ abstract class AssistViewModelBase(
                 throw e
             } catch (e: Exception) {
                 Timber.e(e, "Error sending audio data to server")
-                onError(e)
+                reportError(e)
             }
         }
     }

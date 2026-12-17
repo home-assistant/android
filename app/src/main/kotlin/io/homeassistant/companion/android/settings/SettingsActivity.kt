@@ -7,7 +7,6 @@ import android.os.Parcelable
 import android.view.MenuItem
 import android.view.View
 import androidx.activity.viewModels
-import androidx.biometric.BiometricManager
 import androidx.core.content.IntentCompat
 import androidx.fragment.app.commit
 import androidx.lifecycle.lifecycleScope
@@ -51,7 +50,7 @@ class SettingsActivity : BaseActivity() {
 
     private val viewModel: SettingsViewModel by viewModels()
 
-    private lateinit var authenticator: Authenticator
+    private val authenticator = Authenticator(this, ::settingsActivityAuthenticationResult)
     private lateinit var blurView: BlurView
 
     private var authenticating = false
@@ -101,8 +100,6 @@ class SettingsActivity : BaseActivity() {
             .setFrameClearDrawable(window.decorView.background)
             .setBlurRadius(8f)
             .setBlurEnabled(false)
-
-        authenticator = Authenticator(this, ::settingsActivityAuthenticationResult)
 
         if (savedInstanceState == null) {
             val settingsNavigation = IntentCompat.getParcelableExtra(intent, EXTRA_FRAGMENT, Deeplink::class.java)
@@ -283,9 +280,7 @@ class SettingsActivity : BaseActivity() {
     }
 
     fun requestAuthentication(title: String, callback: (AuthenticationResult) -> Boolean): Boolean {
-        return if (BiometricManager.from(this).canAuthenticate(Authenticator.AUTH_TYPES) !=
-            BiometricManager.BIOMETRIC_SUCCESS
-        ) {
+        return if (!Authenticator.canAuthenticate(this)) {
             false
         } else {
             externalAuthCallback = callback

@@ -45,6 +45,14 @@ interface WebSocketRepository {
     suspend fun getConfig(): GetConfigResponse?
 
     /**
+     * Return the frontend panels the current user can access. Panels restricted to admins are
+     * left out for other users.
+     *
+     * @return the panels, or `null` if no response
+     */
+    suspend fun getPanels(): List<PanelResponse>?
+
+    /**
      * Current state of the entities selected by [filter], or of every entity when it is empty, as
      * the server treats an empty filter. The server only sends the selected states when it supports
      * it (2022.4 for entity ids, 2024.9 for domains), otherwise every state is fetched and filtered
@@ -54,11 +62,6 @@ interface WebSocketRepository {
     suspend fun getAreaRegistry(): List<AreaRegistryResponse>?
     suspend fun getDeviceRegistry(): List<DeviceRegistryResponse>?
     suspend fun getEntityRegistry(): List<EntityRegistryResponse>?
-
-    /**
-     * Returns the frontend panels the current user can access, or `null` when they could not be retrieved.
-     */
-    suspend fun getPanels(): List<PanelResponse>?
 
     /**
      * Return [EntityRegistryDisplayResponse], a bandwidth-efficient version of the entity registry

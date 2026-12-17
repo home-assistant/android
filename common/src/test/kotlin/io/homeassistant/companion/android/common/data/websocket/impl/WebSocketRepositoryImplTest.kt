@@ -790,20 +790,16 @@ class WebSocketRepositoryImplTest {
     inner class Panels {
 
         @Test
-        fun `Given a panels response When getting panels Then sends get_panels and decodes every panel`() = runTest {
+        fun `Given a panels response When getting panels Then sends get_panels and decodes the panels`() = runTest {
             val messageSlot = slot<Map<String, Any?>>()
             coEvery { webSocketCore.sendMessage(capture(messageSlot)) } returns MessageSocketResponse(
                 id = 1,
                 success = true,
                 result = kotlinJsonMapper.parseToJsonElement(
-                    """
-                    {
-                      "energy": {"component_name": "energy", "icon": "mdi:lightning-bolt", "title": "energy",
-                        "config": null, "url_path": "energy", "require_admin": false},
-                      "lovelace": {"component_name": "lovelace", "icon": null, "title": null,
-                        "config": {"mode": "storage"}, "url_path": "lovelace", "require_admin": false}
-                    }
-                    """.trimIndent(),
+                    """{
+                        "lovelace": {"component_name": "lovelace", "title": null, "url_path": "lovelace", "require_admin": false},
+                        "config": {"component_name": "config", "title": "config", "url_path": "config", "require_admin": true}
+                    }""",
                 ),
             )
 
@@ -812,20 +808,16 @@ class WebSocketRepositoryImplTest {
             assertEquals("get_panels", messageSlot.captured["type"])
             assertEquals(
                 listOf(
-                    PanelResponse(urlPath = "energy", componentName = "energy", title = "energy", icon = "mdi:lightning-bolt"),
-                    PanelResponse(urlPath = "lovelace", componentName = "lovelace", title = null, icon = null),
+                    PanelResponse(urlPath = "lovelace", componentName = "lovelace", title = null),
+                    PanelResponse(urlPath = "config", componentName = "config", title = "config"),
                 ),
                 panels,
             )
         }
 
         @Test
-        fun `Given a failed response When getting panels Then returns null`() = runTest {
-            coEvery { webSocketCore.sendMessage(any<Map<String, Any?>>()) } returns MessageSocketResponse(
-                id = 1,
-                success = false,
-                result = null,
-            )
+        fun `Given no response When getting panels Then returns null`() = runTest {
+            coEvery { webSocketCore.sendMessage(any<Map<String, Any?>>()) } returns null
 
             assertNull(repository.getPanels())
         }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import androidx.core.content.ContextCompat
+import app.cash.turbine.test
 import io.homeassistant.companion.android.common.data.network.NetworkChangeObserver
 import io.homeassistant.companion.android.common.data.network.NetworkHelper
 import io.homeassistant.companion.android.common.data.network.WifiHelper
@@ -20,12 +21,18 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.unmockkAll
+import java.net.URL
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
@@ -35,6 +42,7 @@ import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.NullAndEmptySource
 import org.junit.jupiter.params.provider.ValueSource
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ServerConnectionStateProviderImplTest {
     private val context: Context = mockk(relaxed = true)
     private val wifiHelper: WifiHelper = mockk()
@@ -834,6 +842,54 @@ class ServerConnectionStateProviderImplTest {
 
             assertTrue(result is UrlState.HasUrl)
             assertEquals("https://cloud.example.com/", (result as UrlState.HasUrl).url?.toString())
+        }
+
+        @Test
+        fun `Given server removed while collecting urlFlow when network changes then flow completes`() = runTest {
+            val provider = createServerConnectionStateProvider()
+            val networkChanges = MutableSharedFlow<Unit>()
+            every { networkChangeObserver.observerNetworkChange } returns networkChanges
+            every { serverDao.getFlow(serverId) } returns flowOf(null)
+
+            provider.urlFlow().test {
+                assertEquals(UrlState.HasUrl(URL("https://external.example.com/")), awaitItem())
+                // Ensures every source is observed before removing the server
+                advanceUntilIdle()
+
+                coEvery { serverManager.getServer(serverId) } returns null
+                networkChanges.emit(Unit)
+
+                awaitComplete()
+            }
+        }
+
+        @Test
+        fun `Given server removed while collecting urlFlow when nothing else changes then flow completes`() = runTest {
+            val provider = createServerConnectionStateProvider()
+            val storedServer = MutableStateFlow(serverManager.getServer(serverId))
+            every { serverDao.getFlow(serverId) } returns storedServer
+
+            provider.urlFlow().test {
+                assertEquals(UrlState.HasUrl(URL("https://external.example.com/")), awaitItem())
+                // Ensures every source is observed before removing the server
+                advanceUntilIdle()
+
+                coEvery { serverManager.getServer(serverId) } returns null
+                storedServer.value = null
+
+                awaitComplete()
+            }
+        }
+
+        @Test
+        fun `Given server already removed when collecting urlFlow then flow fails`() = runTest {
+            val provider = createServerConnectionStateProvider()
+            coEvery { serverManager.getServer(serverId) } returns null
+            every { serverDao.getFlow(serverId) } returns flowOf(null)
+
+            provider.urlFlow().test {
+                assertInstanceOf(IllegalStateException::class.java, awaitError())
+            }
         }
     }
 }
