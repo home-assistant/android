@@ -388,6 +388,9 @@ internal class FrontendViewModel @VisibleForTesting constructor(
     /** Job tracking the urlFlow collection - cancelled when switching servers. */
     private var urlFlowJob: Job? = null
 
+    /** Job classifying an intercepted navigation - cancelled by any newer navigation or load. */
+    private var interceptedNavigationJob: Job? = null
+
     /** Job tracking the zoom settings flow collection - restarted on each page load. */
     private var zoomObserverJob: Job? = null
 
@@ -913,6 +916,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
     }
 
     private fun startLoad(serverId: Int = _viewState.value.serverId, target: FrontendTarget = FrontendTarget.Default) {
+        interceptedNavigationJob?.cancel()
         _viewState.update { FrontendViewState.LoadServer(serverId = serverId, target = target) }
     }
 
@@ -1244,11 +1248,12 @@ internal class FrontendViewModel @VisibleForTesting constructor(
      * loaded again as a frontend target.
      */
     private fun interceptServerNavigation(uri: Uri): Boolean {
+        interceptedNavigationJob?.cancel()
         val url = uri.toString().toHttpUrlOrNull()
         if (url == null || url.pathSegments.first().isEmpty()) return false
 
         val serverId = _viewState.value.serverId
-        viewModelScope.launch {
+        interceptedNavigationJob = viewModelScope.launch {
             when (urlManager.classifyServerUrl(serverId = serverId, url = url)) {
                 ServerPathType.NotFrontend -> _events.send(FrontendEvent.OpenCustomTab(uri))
 

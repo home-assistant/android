@@ -394,6 +394,64 @@ class FrontendViewModelTest {
             }
         }
 
+        @Test
+        fun `Given frontend url being classified when switching server then stays on the new server`() = runTest {
+            assertClassificationIgnoredAfterSwitchingServer(ServerPathType.Frontend)
+        }
+
+        @Test
+        fun `Given non frontend url being classified when switching server then does not open it`() = runTest {
+            assertClassificationIgnoredAfterSwitchingServer(ServerPathType.NotFrontend)
+        }
+
+        private suspend fun TestScope.assertClassificationIgnoredAfterSwitchingServer(pathType: ServerPathType) {
+            withSameOrigin {
+                val newServerId = serverId + 1
+                val classification = CompletableDeferred<ServerPathType>()
+                coEvery { urlManager.classifyServerUrl(serverId, any()) } coAnswers { classification.await() }
+                val (viewModel, intercept) = createViewModelWithUrlInterceptCapture()
+                runCurrent()
+
+                viewModel.events.test {
+                    assertTrue(intercept(uri("https://example.com/lovelace/0")))
+                    runCurrent()
+                    viewModel.switchServer(newServerId)
+                    runCurrent()
+                    classification.complete(pathType)
+                    runCurrent()
+
+                    expectNoEvents()
+                }
+                assertEquals(newServerId, viewModel.viewState.value.serverId)
+            }
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @ValueSource(strings = ["https://example.com/", "https://example.com/lovelace/new"])
+        fun `Given frontend url being classified when another server url is intercepted then the first one is not loaded`(
+            newUrl: String,
+        ) = runTest {
+            withSameOrigin {
+                val staleUrl = "https://example.com/lovelace/old"
+                val staleClassification = CompletableDeferred<ServerPathType>()
+                coEvery { urlManager.classifyServerUrl(serverId, any()) } returns ServerPathType.Frontend
+                coEvery {
+                    urlManager.classifyServerUrl(serverId, staleUrl.toHttpUrl())
+                } coAnswers { staleClassification.await() }
+                val (_, intercept) = createViewModelWithUrlInterceptCapture()
+                runCurrent()
+
+                assertTrue(intercept(uri(staleUrl)))
+                runCurrent()
+                intercept(uri(newUrl))
+                runCurrent()
+                staleClassification.complete(ServerPathType.Frontend)
+                runCurrent()
+
+                verify(exactly = 0) { urlManager.serverUrlFlow(serverId, FrontendTarget.Path(staleUrl)) }
+            }
+        }
+
         private inline fun withSameOrigin(block: () -> Unit) {
             mockkStatic("io.homeassistant.companion.android.util.UrlUtilKt")
             try {
