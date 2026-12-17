@@ -1633,9 +1633,12 @@ internal fun Entity.getMediaPositionUpdatedAt(): Instant? {
     }
 }
 
-/** Returns the media duration, if available. */
-internal fun Entity.getMediaDuration(): Duration? =
-    if (domain == MEDIA_PLAYER_DOMAIN) attributes["media_duration"]?.toString()?.toDoubleOrNull()?.seconds else null
+/** Returns the media duration, or null when it is missing or negative. */
+internal fun Entity.getMediaDuration(): Duration? = if (domain == MEDIA_PLAYER_DOMAIN) {
+    attributes["media_duration"]?.toString()?.toDoubleOrNull()?.seconds?.takeUnless { it.isNegative() }
+} else {
+    null
+}
 
 /** Returns the playback state, [MediaPlaybackState.Off] for any state the app does not model. */
 internal fun Entity.getMediaPlaybackState(): MediaPlaybackState = when (state) {

@@ -10,8 +10,11 @@ import io.homeassistant.companion.android.util.compose.webview.EXTERNAL_AUTH_QUE
 import io.homeassistant.companion.android.util.hasSameOrigin
 import io.homeassistant.companion.android.util.sensitive
 import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.mapLatest
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import timber.log.Timber
@@ -33,6 +36,7 @@ private const val MORE_INFO_ENTITY_ID_QUERY_PARAM = "more-info-entity-id"
 class FrontendUrlManager @Inject constructor(
     private val serverManager: ServerManager,
     private val sessionManager: ServerSessionManager,
+    private val classifyServerPath: ClassifyServerPathUseCase,
 ) {
 
     /**
@@ -54,6 +58,7 @@ class FrontendUrlManager @Inject constructor(
      * @param target The frontend destination to open on the initial URL (e.g., a deep link)
      * @return Flow of [UrlLoadResult] that emits when URL state changes
      */
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun serverUrlFlow(serverId: Int, target: FrontendTarget): Flow<UrlLoadResult> = flow {
         val server = serverManager.getServer(serverId)
         if (server == null) {
@@ -72,7 +77,8 @@ class FrontendUrlManager @Inject constructor(
         serverManager.activateServer(actualServerId)
 
         var targetConsumed = false
-        serverManager.connectionStateProvider(actualServerId).urlFlow().collect { urlState ->
+        // A new URL cancels the handling of the previous one, which can be waiting for the server
+        val results = serverManager.connectionStateProvider(actualServerId).urlFlow().mapLatest { urlState ->
             val currentTarget = if (targetConsumed) FrontendTarget.Default else target
 
             val result = handleUrlState(
@@ -81,11 +87,12 @@ class FrontendUrlManager @Inject constructor(
                 target = currentTarget,
             )
             // Only consume the target when a URL was actually loaded with it
-            if (urlState is UrlState.HasUrl) {
+            if (urlState is UrlState.HasUrl && result !is UrlLoadResult.PanelsUnavailable) {
                 targetConsumed = true
             }
-            emit(result)
+            result
         }
+        emitAll(results)
     }
 
     private suspend fun handleUrlState(serverId: Int, urlState: UrlState, target: FrontendTarget): UrlLoadResult {
@@ -130,17 +137,62 @@ class FrontendUrlManager @Inject constructor(
                 UrlLoadResult.SecurityLevelRequired(serverId)
             }
 
-            else -> {
-                // Signal the frontend that authentication is provided through the JavaScript bridge
-                val urlWithAuth = url.newBuilder().addQueryParameter(EXTERNAL_AUTH_QUERY_PARAM, "1").build().toString()
-                Timber.d("Loading server URL: ${sensitive(urlWithAuth)}")
-                UrlLoadResult.Success(
-                    url = urlWithAuth,
+            else -> resultForSameOriginUrl(
+                baseUrl = baseUrl,
+                url = url,
+                serverId = serverId,
+                moreInfoEntityIdForJs = resolved.moreInfoEntityIdForJs,
+            )
+        }
+    }
+
+    /**
+     * Classifies the path of [url], which must be on the origin of the server [serverId], to tell
+     * whether the WebView can navigate to it.
+     */
+    suspend fun classifyServerUrl(serverId: Int, url: HttpUrl): ServerPathType =
+        classifyServerPath(serverId = serverId, url = url)
+
+    /**
+     * Builds the result for [url], which is on the server origin. The WebView gives the page
+     * access to the JavaScript bridge, so only the frontend can be loaded in it.
+     */
+    private suspend fun resultForSameOriginUrl(
+        baseUrl: HttpUrl,
+        url: HttpUrl,
+        serverId: Int,
+        moreInfoEntityIdForJs: String?,
+    ): UrlLoadResult {
+        return when (classifyServerPath(serverId = serverId, url = url)) {
+            ServerPathType.Frontend -> frontendUrl(url, serverId, moreInfoEntityIdForJs)
+
+            ServerPathType.NotFrontend -> {
+                Timber.w("Target ${sensitive(url.toString())} is not a frontend page, opening outside the WebView")
+                UrlLoadResult.NonFrontendUrl(url = url.toString(), serverId = serverId)
+            }
+
+            ServerPathType.Unknown -> {
+                Timber.w("Target ${sensitive(url.toString())} is not a known frontend page, loading the server URL")
+                frontendUrl(baseUrl, serverId, moreInfoEntityIdForJs)
+            }
+
+            ServerPathType.PanelsUnavailable -> {
+                Timber.w("Target ${sensitive(url.toString())} cannot be classified without the panels")
+                // The WebView loads the URL of the error state, only the server URL is known to be the frontend
+                UrlLoadResult.PanelsUnavailable(
+                    url = frontendUrl(baseUrl, serverId, moreInfoEntityId = null).url,
+                    targetUrl = url.toString(),
                     serverId = serverId,
-                    moreInfoEntityId = resolved.moreInfoEntityIdForJs,
                 )
             }
         }
+    }
+
+    private fun frontendUrl(url: HttpUrl, serverId: Int, moreInfoEntityId: String?): UrlLoadResult.Success {
+        // Signal the frontend that authentication is provided through the JavaScript bridge
+        val urlWithAuth = url.newBuilder().addQueryParameter(EXTERNAL_AUTH_QUERY_PARAM, "1").build().toString()
+        Timber.d("Loading server URL: ${sensitive(urlWithAuth)}")
+        return UrlLoadResult.Success(url = urlWithAuth, serverId = serverId, moreInfoEntityId = moreInfoEntityId)
     }
 
     /**

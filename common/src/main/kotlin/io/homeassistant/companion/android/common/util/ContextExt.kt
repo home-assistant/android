@@ -67,24 +67,20 @@ fun Context.maybeAskForIgnoringBatteryOptimizations() {
  * wait for the user to respond to the battery optimization dialog before proceeding.
  *
  * @return An [Intent] configured to request battery optimization exemption, or `null` if
- *         the app is already ignoring battery optimizations or the intent cannot be resolved
- *         (some OEM devices don't support this intent).
+ *         the app is already ignoring battery optimizations, the device is an Android Automotive
+ *         OS device, or the intent cannot be resolved.
  */
 // Suppressing QueryPermissionsNeeded: System Settings intents are always visible per Android's
 // package visibility documentation, and the app has QUERY_ALL_PACKAGES permission.
 @SuppressLint("BatteryLife", "QueryPermissionsNeeded")
 fun Context.createBatteryOptimizationIntent(): Intent? {
-    if (isIgnoringBatteryOptimizations()) return null
+    if (isAutomotive() || isIgnoringBatteryOptimizations()) return null
 
     val intent = Intent(
         Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
         "package:$packageName".toUri(),
     )
-    return if (intent.resolveActivity(packageManager) != null) {
-        intent
-    } else {
-        null
-    }
+    return intent.takeIf { it.resolveActivity(packageManager) != null }
 }
 
 /**
@@ -225,7 +221,7 @@ private fun Context.appOrStoreIntent(packageName: String): Intent {
  * Starts [intent], showing "no app available to open [target]" via [onShowSnackbar] when no activity can
  * handle it. [target] is the user-facing description of what we tried to open (a URI, package, or label).
  */
-private suspend fun Context.startActivityOrShowSnackbar(
+suspend fun Context.startActivityOrShowSnackbar(
     intent: Intent,
     target: String,
     onShowSnackbar: suspend (message: String, action: String?) -> Boolean,

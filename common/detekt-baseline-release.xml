@@ -44,7 +44,6 @@
     <ID>CyclomaticComplexMethod:WearPrefsRepositoryImpl.kt:WearLocalStorageWithMigration$private suspend fun checkMigration</ID>
     <ID>CyclomaticComplexMethod:WebSocketCoreImpl.kt:WebSocketCoreImpl$private fun handleEvent</ID>
     <ID>ForbiddenComment:WebSocketRepositoryImpl.kt:WebSocketRepositoryImpl$// TODO: Send default locale of device with request.</ID>
-    <ID>ImplicitDefaultLocale:StorageSensorManager.kt:StorageSensorManager$String.format("%,d", sizeLong)</ID>
     <ID>InjectDispatcher:BluetoothSensorManager.kt:BluetoothSensorManager$IO</ID>
     <ID>InjectDispatcher:ContextExt.kt:IO</ID>
     <ID>InjectDispatcher:DataModule.kt:DataModule.Companion$IO</ID>
@@ -68,7 +67,7 @@
     <ID>InjectDispatcher:TLSHelper.kt:TLSHelper$IO</ID>
     <ID>InjectDispatcher:UrlUtil.kt:IO</ID>
     <ID>InstanceOfCheckForException:SensorUpdater.kt:SensorUpdater$e is IntegrationException</ID>
-    <ID>LargeClass:WebSocketCoreImpl.kt:WebSocketCoreImpl : WebSocketListenerWebSocketCore</ID>
+    <ID>LargeClass:WebSocketCoreImpl.kt:WebSocketCoreImpl : WebSocketCore</ID>
     <ID>LongMethod:AssistViewModelBase.kt:AssistViewModelBase$protected fun runAssistPipelineInternal</ID>
     <ID>LongMethod:DatabaseMigration.kt:Migration16to17$override suspend fun migrate</ID>
     <ID>LongMethod:DatabaseMigration.kt:Migration37to38$private fun onPostMigrate</ID>
@@ -167,7 +166,6 @@
     <ID>MagicNumber:UpdateLocationRequest.kt:UpdateLocationRequestSerializer$7</ID>
     <ID>MagicNumber:VoiceAudioRecorder.kt:0xFF</ID>
     <ID>MagicNumber:VoiceAudioRecorder.kt:8</ID>
-    <ID>MagicNumber:WebSocketCoreImpl.kt:WebSocketCoreImpl$1001</ID>
     <ID>MatchingDeclarationName:DeviceCommands.kt:DeviceCommandData</ID>
     <ID>MatchingDeclarationName:HARadioGroup.kt:RadioOption&lt;T&gt;</ID>
     <ID>MatchingDeclarationName:NotificationFunctions.kt:NotificationData</ID>
@@ -186,18 +184,14 @@
     <ID>ReturnCount:SensorRepositoryImpl.kt:SensorRepositoryImpl$override suspend fun getFull: Map&lt;Sensor, List&lt;Attribute&gt;&gt;</ID>
     <ID>ReturnCount:SensorUpdater.kt:SensorUpdater$private suspend fun loadSensorReconcilingPermission: SensorWithAttributes?</ID>
     <ID>ReturnCount:ServerConnectionStateProviderImpl.kt:ServerConnectionStateProviderImpl$override suspend fun canSafelySendCredentials: Boolean</ID>
-    <ID>ReturnCount:ServerConnectionStateProviderImpl.kt:ServerConnectionStateProviderImpl$override suspend fun isInternal: Boolean</ID>
     <ID>ReturnCount:TLSHelper.kt:TLSHelper$private fun withUserInstalledCaFallback: X509TrustManager</ID>
     <ID>ReturnCount:WebSocketCoreImpl.kt:WebSocketCoreImpl$private fun handleEvent</ID>
-    <ID>ReturnCount:WebSocketCoreImpl.kt:WebSocketCoreImpl$private suspend fun attemptWebSocketConnection: ConnectionAttemptResult</ID>
     <ID>ReturnCount:WebSocketCoreImpl.kt:WebSocketCoreImpl$private suspend fun sendMessage: RawMessageSocketResponse?</ID>
     <ID>SpreadOperator:DatabaseModule.kt:DatabaseModule$(*migrationPath(context))</ID>
     <ID>StringShouldBeRawString:LocationHistoryItem.kt:LocationHistoryItem$"Created: $createdString\n" + "Trigger: $trigger\n" + "Result: $result\n" + "Data: $data\n\n" + "Location: ${locationName ?: "$latitude, $longitude"}\n" + zonesLine + "Accuracy: $accuracy\n" + "Server: ${if (serverId != null) serverName?.ifBlank { serverId } ?: serverId else "null"}"</ID>
     <ID>StringShouldBeRawString:NotificationFunctions.kt:"(\r\n|\r|\n)|(\\\\r\\\\n|\\\\r|\\\\n)"</ID>
     <ID>StringShouldBeRawString:NotificationManagerExtensions.kt:"Cancel group notification with tag \"$group\" and id \"$groupId\""</ID>
     <ID>StringShouldBeRawString:NotificationManagerExtensions.kt:"Cancel notification with tag \"$tag\" and id \"$id\""</ID>
-    <ID>SuspendFunWithFlowReturnType:AssistAudioStrategy.kt:AssistAudioStrategy$suspend</ID>
-    <ID>SuspendFunWithFlowReturnType:AssistAudioStrategy.kt:DefaultAssistAudioStrategy$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:AssistViewModelBase.kt:AssistViewModelBase$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:EntitiesForDisplayManager.kt:EntitiesForDisplayManager$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:IntegrationRepository.kt:IntegrationRepository$suspend</ID>
@@ -206,7 +200,6 @@
     <ID>SuspendFunWithFlowReturnType:LocalStorageImpl.kt:LocalStorageImpl$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:PrefsRepository.kt:PrefsRepository$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:PrefsRepositoryImpl.kt:PrefsRepositoryImpl$suspend</ID>
-    <ID>SuspendFunWithFlowReturnType:VoiceAudioRecorder.kt:VoiceAudioRecorder$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:WebSocketRepository.kt:WebSocketRepository$suspend</ID>
     <ID>SuspendFunWithFlowReturnType:WebSocketRepositoryImpl.kt:WebSocketRepositoryImpl$suspend</ID>
     <ID>SwallowedException:HomeAssistantApis.kt:HomeAssistantApis$e: Exception</ID>
@@ -247,15 +240,13 @@
     <ID>TooManyFunctions:ServerManagerImpl.kt:ServerManagerImpl : ServerManager</ID>
     <ID>TooManyFunctions:WearPrefsRepository.kt:WearPrefsRepository</ID>
     <ID>TooManyFunctions:WearPrefsRepositoryImpl.kt:WearPrefsRepositoryImpl : WearPrefsRepository</ID>
-    <ID>TooManyFunctions:WebSocketCoreImpl.kt:WebSocketCoreImpl : WebSocketListenerWebSocketCore</ID>
+    <ID>TooManyFunctions:WebSocketCoreImpl.kt:WebSocketCoreImpl : WebSocketCore</ID>
     <ID>TooManyFunctions:WebSocketRepository.kt:WebSocketRepository</ID>
     <ID>TooManyFunctions:WebSocketRepositoryImpl.kt:WebSocketRepositoryImpl : WebSocketListenerWebSocketRepository</ID>
     <ID>UnsafeCallOnNullableType:AppSensorManagerBase.kt:AppSensorManagerBase$applicationContext.getSystemService&lt;ActivityManager&gt;()!!</ID>
     <ID>UnsafeCallOnNullableType:AppSensorManagerBase.kt:AppSensorManagerBase$applicationContext.getSystemService&lt;UsageStatsManager&gt;()!!</ID>
     <ID>UnsafeCallOnNullableType:AssistAudioFocus.kt:AssistAudioFocusImpl$focusRequest!!</ID>
     <ID>UnsafeCallOnNullableType:AudioSensorManager.kt:AudioSensorManager$applicationContext.getSystemService&lt;AudioManager&gt;()!!</ID>
-    <ID>UnsafeCallOnNullableType:AuthenticationRepositoryImpl.kt:AuthenticationRepositoryImpl$server().session.accessToken!!</ID>
-    <ID>UnsafeCallOnNullableType:AuthenticationRepositoryImpl.kt:AuthenticationRepositoryImpl$server.session.refreshToken!!</ID>
     <ID>UnsafeCallOnNullableType:BluetoothUtils.kt:BluetoothUtils$context.applicationContext.getSystemService&lt;BluetoothManager&gt;()!!</ID>
     <ID>UnsafeCallOnNullableType:DeviceCommands.kt:data[DeviceCommandData.BLE_MEASURED_POWER]?.toInt()!!</ID>
     <ID>UnsafeCallOnNullableType:KeyguardSensorManager.kt:KeyguardSensorManager$applicationContext.getSystemService&lt;KeyguardManager&gt;()!!</ID>

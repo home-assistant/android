@@ -4,6 +4,7 @@
   <CurrentIssues>
     <ID>LongMethod:AndroidApplicationDependenciesConventionPlugin.kt:AndroidApplicationDependenciesConventionPlugin$override fun apply</ID>
     <ID>LongMethod:AndroidCommonConventionPlugin.kt:AndroidCommonConventionPlugin$override fun apply</ID>
-    <ID>MagicNumber:AndroidComposeConventionPlugin.kt:AndroidComposeConventionPlugin$0.00025f</ID>
+    <ID>SwallowedException:EntrypointForConventions.kt:ConventionsModelObjectInputStream$e: ClassNotFoundException</ID>
+    <ID>SwallowedException:EntrypointForLibs.kt:LibsModelObjectInputStream$e: ClassNotFoundException</ID>
   </CurrentIssues>
 </SmellBaseline>

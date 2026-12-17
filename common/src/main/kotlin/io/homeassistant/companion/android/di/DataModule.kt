@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
-import androidx.media3.datasource.DataSource
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -29,6 +28,7 @@ import io.homeassistant.companion.android.common.data.prefs.WearPrefsRepository
 import io.homeassistant.companion.android.common.data.prefs.WearPrefsRepositoryImpl
 import io.homeassistant.companion.android.common.util.MtlsAwareDataSourceFactory
 import io.homeassistant.companion.android.common.util.SdkVersion
+import io.homeassistant.companion.android.common.util.di.MediaDataSourceFactoryProvider
 import io.homeassistant.companion.android.common.util.di.SuspendProvider
 import io.homeassistant.companion.android.common.util.getSharedPreferencesSuspend
 import io.homeassistant.companion.android.common.util.tts.AndroidTextToSpeechEngine
@@ -70,16 +70,17 @@ internal abstract class DataModule {
 
         @Provides
         @Singleton
-        fun providesRealDataSourceFactory(
+        fun providesMediaDataSourceFactoryProvider(
             @ApplicationContext appContext: Context,
             okHttpClientProvider: SuspendProvider<OkHttpClient>,
             clientCertificateManager: ClientCertificateManager,
-        ): SuspendProvider<DataSource.Factory> = SuspendProvider {
+        ): MediaDataSourceFactoryProvider = MediaDataSourceFactoryProvider { timeout ->
             val clientCert = clientCertificateManager.getClientCertProvider()
             MtlsAwareDataSourceFactory(
                 context = appContext,
                 okHttpClient = okHttpClientProvider(),
                 usesMtls = { clientCert.certificate != null },
+                timeout = timeout,
             )
         }
 

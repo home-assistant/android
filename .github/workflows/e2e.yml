@@ -46,7 +46,7 @@ jobs:
       E2E_MTLS_URL: https://homeassistant.internal:8443
       E2E_MTLS_P12_PASSWORD: e2ep12pass
       E2E_MTLS_CERT_ALIAS: e2eclient
-      MAESTRO_VERSION: 2.13.0
+      MAESTRO_VERSION: 2.14.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -157,13 +157,13 @@ jobs:
             --resolve "$RESOLVE" \
             "$E2E_MTLS_URL/manifest.json" | jq -e '.name == "Home Assistant"' >/dev/null
 
-      - uses: emulator-wtf/actions/configure-credentials@0d2c74736a40b078ff88fabb2bf76f0ab8c5d18c # v1.2.6
+      - uses: emulator-wtf/actions/configure-credentials@761b2b1f718a16473e01b0bcf0e7a7bc96d73905 # v1.2.7
         with:
           oidc-configuration-id: ${{ vars.EMULATOR_WTF_OIDC_CONFIGURATION_ID }}
 
       - name: Start emulators
         id: emulator
-        uses: emulator-wtf/actions/use-emulator@0d2c74736a40b078ff88fabb2bf76f0ab8c5d18c # v1.2.6
+        uses: emulator-wtf/actions/use-emulator@761b2b1f718a16473e01b0bcf0e7a7bc96d73905 # v1.2.7
         with:
           devices: ${{ steps.devices.outputs.list }}
           egress-tunnel: true
