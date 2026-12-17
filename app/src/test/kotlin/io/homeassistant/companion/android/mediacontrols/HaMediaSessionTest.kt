@@ -5,6 +5,11 @@ import androidx.media3.common.Player
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.test.core.app.ApplicationProvider
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.annotation.DelicateCoilApi
+import coil3.request.ErrorResult
+import coil3.request.ImageRequest
 import dagger.hilt.android.testing.HiltTestApplication
 import io.homeassistant.companion.android.common.data.integration.EntityFilter
 import io.homeassistant.companion.android.common.data.integration.IntegrationDomains.MEDIA_PLAYER_DOMAIN
@@ -16,6 +21,7 @@ import io.homeassistant.companion.android.common.data.integration.display.Entity
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayWithoutContext
 import io.homeassistant.companion.android.common.data.mediacontrols.MediaControlsEntityConfig
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.servers.UrlState
 import io.homeassistant.companion.android.testing.unit.FakeClock
 import io.homeassistant.companion.android.util.loadedState
 import io.homeassistant.companion.android.util.mediaDisplayItem
@@ -24,8 +30,10 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -33,13 +41,16 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.assertNotNull
 import org.junit.jupiter.api.assertNull
@@ -260,6 +271,70 @@ class HaMediaSessionTest {
         job.cancel()
     }
 
+    @Test
+    fun `Given an artwork URL that is not HTTP when the state updates then the session keeps updating without artwork`() {
+        givenServerUrl("http://homeassistant.local:8123")
+        val stateFlow = MutableSharedFlow<EntityDisplayState<EntityDisplayWithoutContext>>(replay = 1)
+        stateFlow.tryEmit(loadedState(createState(entityPictureUrl = "content://media/artwork/1", title = "Track 1")))
+        every { entitiesForDisplayManager.observe(SERVER_ID, EntityFilter(entityIds = setOf(config.entityId))) } returns stateFlow
+
+        val session = buildSession()
+        var capturedSession: MediaSession? = null
+        val job = testScope.launch {
+            session.observe { capturedSession = it }
+        }
+        idleMainLooper()
+
+        stateFlow.tryEmit(loadedState(createState(entityPictureUrl = "content://media/artwork/2", title = "Track 2")))
+        idleMainLooper()
+
+        val player = capturedSession?.player
+        assertNull(player?.mediaMetadata?.artworkData)
+        assertEquals("Track 2", player?.mediaMetadata?.title?.toString())
+
+        job.cancel()
+    }
+
+    @OptIn(DelicateCoilApi::class)
+    @Test
+    fun `Given a relative artwork URL when the state updates then the artwork is loaded from the server`() {
+        givenServerUrl("http://homeassistant.local:8123")
+        val requestedUrl = CompletableDeferred<Any>()
+        val imageLoader = mockk<ImageLoader> {
+            coEvery { execute(any()) } answers {
+                val request = firstArg<ImageRequest>()
+                requestedUrl.complete(request.data)
+                ErrorResult(image = null, request = request, throwable = IllegalStateException("No artwork"))
+            }
+        }
+        SingletonImageLoader.setUnsafe(imageLoader)
+        try {
+            every {
+                entitiesForDisplayManager.observe(SERVER_ID, EntityFilter(entityIds = setOf(config.entityId)))
+            } returns MutableSharedFlow<EntityDisplayState<EntityDisplayWithoutContext>>(replay = 1).apply {
+                tryEmit(loadedState(createState(entityPictureUrl = "/api/media_player_proxy/tv?token=abc&cache=1")))
+            }
+
+            val job = testScope.launch { buildSession().observe { } }
+            idleMainLooper()
+
+            assertEquals(
+                "http://homeassistant.local:8123/api/media_player_proxy/tv?token=abc&cache=1",
+                runBlocking { withTimeout(5.seconds) { requestedUrl.await() } },
+            )
+
+            job.cancel()
+        } finally {
+            SingletonImageLoader.reset()
+        }
+    }
+
+    private fun givenServerUrl(url: String) {
+        coEvery { serverManager.connectionStateProvider(SERVER_ID) } returns mockk {
+            every { urlFlow(any()) } returns flowOf(UrlState.HasUrl(URL(url)))
+        }
+    }
+
     // -- callMediaAction tests --
 
     @Test
@@ -397,6 +472,26 @@ class HaMediaSessionTest {
         assertSame(session.mediaSession, capturedSession)
 
         job.cancel()
+    }
+
+    @Test
+    fun `Given released session replaced by a new one when its coroutine ends then the new session keeps its ID`() {
+        every { entitiesForDisplayManager.observe(SERVER_ID, EntityFilter(entityIds = setOf(config.entityId))) } returns MutableSharedFlow()
+        val releasedSession = buildSession()
+        val releasedJob = testScope.launch { releasedSession.observe {} }
+        idleMainLooper()
+        releasedSession.release()
+        var newSession: MediaSession? = null
+        testScope.launch { buildSession().observe { newSession = it } }
+        idleMainLooper()
+
+        releasedJob.cancel()
+        idleMainLooper()
+
+        val player = checkNotNull(newSession).player
+        assertThrows(IllegalStateException::class.java) {
+            MediaSession.Builder(ApplicationProvider.getApplicationContext(), player).setId(config.id).build()
+        }
     }
 
     // -- Media button preferences tests --

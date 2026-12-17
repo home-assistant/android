@@ -18,8 +18,11 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.runs
 import java.net.URL
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -513,7 +516,7 @@ class FrontendUrlManagerTest {
         urlManager.serverUrlFlow(serverId = 1, target = FrontendTarget.Path("/dashboard")).test {
             assertEquals(
                 UrlLoadResult.PanelsUnavailable(
-                    url = "https://home.example.com/",
+                    url = "https://home.example.com/?external_auth=1",
                     targetUrl = "https://home.example.com/dashboard",
                     serverId = 1,
                 ),
@@ -524,6 +527,32 @@ class FrontendUrlManagerTest {
                 awaitItem(),
             )
             awaitComplete()
+        }
+    }
+
+    @Test
+    fun `Given URL changes while classifying when serverUrlFlow then only the latest URL is returned with the target`() = runTest {
+        givenConnectedServer(baseUrl = null)
+        val urlStates = MutableStateFlow(UrlState.HasUrl(URL("https://external.example.com")))
+        every { connectionStateProvider.urlFlow(null) } returns urlStates
+        val staleClassification = CompletableDeferred<ServerPathType>()
+        coEvery {
+            classifyServerPath(1, "https://external.example.com/dashboard".toHttpUrl())
+        } coAnswers { staleClassification.await() }
+
+        urlManager.serverUrlFlow(serverId = 1, target = FrontendTarget.Path("/dashboard")).test {
+            runCurrent()
+            urlStates.value = UrlState.HasUrl(URL("https://internal.example.com"))
+            runCurrent()
+            staleClassification.complete(ServerPathType.Frontend)
+
+            assertEquals(
+                UrlLoadResult.Success(url = "https://internal.example.com/dashboard?external_auth=1", serverId = 1),
+                awaitItem(),
+            )
+            runCurrent()
+            expectNoEvents()
+            cancelAndIgnoreRemainingEvents()
         }
     }
 

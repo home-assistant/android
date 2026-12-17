@@ -399,7 +399,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
     private var pendingMoreInfoEntityId: String? = null
 
     /**
-     * Target of the load in progress, opened again when the user retries after an error.
+     * Target of the load in progress, opened again when the load is retried or restarted.
      * [FrontendTarget.Default] once the content is shown.
      */
     private var retryTarget: FrontendTarget = FrontendTarget.Default
@@ -668,7 +668,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
 
             ErrorActionIntent.Wait -> _viewState.update { state ->
                 if (state is FrontendViewState.Error) {
-                    FrontendViewState.Loading(serverId = state.serverId, url = state.url)
+                    FrontendViewState.Loading(serverId = state.serverId, url = state.url, target = retryTarget)
                 } else {
                     state
                 }
@@ -1116,12 +1116,8 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         when (result) {
             is UrlLoadResult.Success -> {
                 pendingMoreInfoEntityId = result.moreInfoEntityId
-                _viewState.update { currentState ->
-                    FrontendViewState.Loading(
-                        serverId = result.serverId,
-                        url = result.url,
-                        target = currentState.pendingTarget,
-                    )
+                _viewState.update {
+                    FrontendViewState.Loading(serverId = result.serverId, url = result.url, target = retryTarget)
                 }
             }
 
@@ -1265,17 +1261,6 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         return true
     }
 
-    /**
-     * The frontend page the current load was started for, [FrontendTarget.Default] once the
-     * content is shown.
-     */
-    private val FrontendViewState.pendingTarget: FrontendTarget
-        get() = when (this) {
-            is FrontendViewState.LoadServer -> target
-            is FrontendViewState.Loading -> target
-            else -> FrontendTarget.Default
-        }
-
     /** The URL shown to the user for this state. */
     private val FrontendViewState.shownUrl: String
         get() = (this as? FrontendViewState.Error)?.displayUrl ?: url
@@ -1299,7 +1284,8 @@ internal class FrontendViewModel @VisibleForTesting constructor(
                 url = url ?: currentState.url,
                 error = error,
                 actions = actions,
-                displayUrl = displayUrl,
+                // The WebView can fail in turn on the URL loaded behind the error
+                displayUrl = displayUrl ?: (currentState as? FrontendViewState.Error)?.displayUrl,
             )
         }
         // Automatically run connectivity checks when an error occurs
@@ -1443,7 +1429,8 @@ internal class FrontendViewModel @VisibleForTesting constructor(
                 currentState
             }
         }
-        if (wasAwaitingConnection) {
+        // A new load can have started during the server lookups above, leaving the content not shown
+        if (wasAwaitingConnection && _viewState.value is FrontendViewState.Content) {
             retryTarget = FrontendTarget.Default
             // Remove any previous navigation
             _webViewActions.emit(WebViewAction.ClearHistory())
