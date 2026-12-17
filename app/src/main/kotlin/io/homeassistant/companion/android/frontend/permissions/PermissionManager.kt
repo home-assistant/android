@@ -78,12 +78,13 @@ internal class PermissionManager @Inject constructor(
      *   to configure websocket-based notification fallback.
      *
      * If the user dismisses the request without explicitly answering, no preference is persisted.
+     * Nothing is asked once the server has been removed.
      *
      * @param serverId The server to check notification preferences for
      */
     suspend fun checkNotificationPermission(serverId: Int) {
         if (!SdkVersion.isAtLeast(Build.VERSION_CODES.TIRAMISU)) return
-        if (!shouldAskNotificationPermission(serverId)) return
+        if (serverManager.getServer(serverId) == null || !shouldAskNotificationPermission(serverId)) return
 
         val granted: Boolean? = queue.awaitResult { resolve ->
             PermissionRequest.Notification(
@@ -293,18 +294,21 @@ internal class PermissionManager @Inject constructor(
     /**
      * Persists the notification permission result.
      *
-     * When granted on the minimal flavor (no FCM), enables websocket-based notifications.
+     * On the minimal flavor (no FCM), the persistent connection is the only way to receive
+     * notifications and is on by default, so the answer is stored explicitly: granted enables it,
+     * denied disables it.
      * Always marks the prompt as answered so it is not shown again for this server.
      */
     private suspend fun onNotificationPermissionResult(serverId: Int, granted: Boolean) {
-        if (granted && !fcmSupport) {
-            settingsDao.insert(
-                Setting(
+        if (!fcmSupport) {
+            val websocketSetting = if (granted) WebsocketSetting.ALWAYS else WebsocketSetting.NEVER
+            val setting = settingsDao.get(serverId)?.copy(websocketSetting = websocketSetting)
+                ?: Setting(
                     id = serverId,
-                    websocketSetting = WebsocketSetting.ALWAYS,
+                    websocketSetting = websocketSetting,
                     sensorUpdateFrequency = SensorUpdateFrequencySetting.NORMAL,
-                ),
-            )
+                )
+            settingsDao.insert(setting)
         }
         serverManager.integrationRepository(serverId).setAskNotificationPermission(false)
     }

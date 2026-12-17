@@ -66,8 +66,10 @@ class AndroidApplicationDependenciesConventionPlugin : Plugin<Project> {
                     "fullImplementation"(libs.wear.remote.interactions)
 
                     "implementation"(libs.biometric)
+                    "implementation"(libs.biometric.compose)
                     "implementation"(libs.webkit)
                     "implementation"(libs.androidx.window)
+                    "implementation"(libs.androidx.browser)
 
                     "implementation"(libs.bundles.media3)
                     "fullImplementation"(libs.media3.datasource.cronet)
