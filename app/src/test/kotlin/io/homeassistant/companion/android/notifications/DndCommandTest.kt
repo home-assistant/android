@@ -8,7 +8,9 @@ import android.os.Looper
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import dagger.hilt.android.testing.HiltTestApplication
+import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.servers.UrlState
 import io.homeassistant.companion.android.common.modes.HomeAssistantModeManager
 import io.homeassistant.companion.android.common.notifications.NotificationData
 import io.homeassistant.companion.android.database.notification.NotificationDao
@@ -19,6 +21,7 @@ import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.flow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -47,7 +50,7 @@ class DndCommandTest {
     private val notificationManager = context.getSystemService(NotificationManager::class.java)
 
     private val serverManager: ServerManager = mockk(relaxed = true) {
-        coEvery { getServer(any<Int>()) } returns mockk(relaxed = true)
+        coEvery { getServer(any<Int>()) } returns mockk(relaxed = true) { every { id } returns 1 }
         coEvery { integrationRepository(any()).isTrusted() } returns true
     }
     private val notificationDao: NotificationDao = mockk(relaxed = true)
@@ -56,7 +59,9 @@ class DndCommandTest {
         coEvery { setActive(any()) } returns HomeAssistantModeManager.ChangeResult.Applied
     }
 
-    private val messagingManager = MessagingManager(
+    private val messagingManager = createMessagingManager()
+
+    private fun createMessagingManager() = MessagingManager(
         context = context,
         okHttpClientProvider = mockk(relaxed = true),
         serverManager = serverManager,
@@ -96,8 +101,8 @@ class DndCommandTest {
      */
     private fun postsNotification(): Boolean = notificationManager.notificationChannels.isNotEmpty()
 
-    private fun receive(command: String) {
-        messagingManager.handleMessage(
+    private fun receive(command: String, manager: MessagingManager = messagingManager) {
+        manager.handleMessage(
             mapOf(NotificationData.MESSAGE to COMMAND_DND, NotificationData.COMMAND to command),
             SOURCE,
         )
@@ -124,22 +129,126 @@ class DndCommandTest {
     }
 
     @Test
-    fun `Given mode_on awaits confirmation when mode_off arrives then the mode ends off`() {
+    fun `Given a pending mode_on confirmation when mode_off arrives then both commands apply before the response`() {
         val confirmation = CompletableDeferred<Unit>()
-        coEvery { serverManager.integrationRepository(any()).fireEvent(any(), any()) } coAnswers { confirmation.await() }
-
-        messagingManager.handleMessage(
-            mapOf(NotificationData.MESSAGE to COMMAND_DND, NotificationData.COMMAND to MODE_ON, "confirmation" to "true"),
-            SOURCE,
+        val repository = mockk<IntegrationRepository> {
+            coEvery { isTrusted() } returns true
+            coEvery { fireEvent(any(), any()) } coAnswers { confirmation.await() }
+        }
+        coEvery { serverManager.integrationRepository(1) } returns repository
+        val data = mapOf(
+            NotificationData.MESSAGE to COMMAND_DND,
+            NotificationData.COMMAND to MODE_ON,
+            "confirmation" to "true",
         )
-        receive(MODE_OFF)
-        confirmation.complete(Unit)
-        shadowOf(Looper.getMainLooper()).idle()
+
+        try {
+            messagingManager.handleMessage(data, SOURCE)
+            shadowOf(Looper.getMainLooper()).idle()
+            // The confirmation is already waiting for the server when mode_off arrives
+            coVerify(exactly = 1) { repository.fireEvent("mobile_app_notification_received", data) }
+            receive(MODE_OFF)
+
+            coVerifyOrder {
+                homeAssistantModeManager.setActive(true)
+                homeAssistantModeManager.setActive(false)
+            }
+        } finally {
+            confirmation.complete(Unit)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        coVerify(exactly = 2) { homeAssistantModeManager.setActive(any()) }
+    }
+
+    @Test
+    fun `Given a delayed mode_on history write when mode_off arrives then the commands apply in order`() {
+        val write = CompletableDeferred<Long>()
+        coEvery { notificationDao.add(any()) } coAnswers { write.await() } andThen 2L
+
+        try {
+            // Inside the try: the first command holds the process-wide command lock until the write completes
+            receive(MODE_ON)
+            receive(MODE_OFF, createMessagingManager())
+            coVerify(exactly = 0) { homeAssistantModeManager.setActive(any()) }
+        } finally {
+            write.complete(1L)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
 
         coVerifyOrder {
             homeAssistantModeManager.setActive(true)
             homeAssistantModeManager.setActive(false)
         }
+    }
+
+    @Test
+    fun `Given a mode command without a webhook ID when the active server changes trust then the sender decides`() {
+        coEvery { serverManager.integrationRepository(1) } returns mockk(relaxed = true) {
+            coEvery { isTrusted() } returns false
+        }
+        coEvery { serverManager.integrationRepository(ServerManager.SERVER_ID_ACTIVE) } returns mockk(relaxed = true) {
+            coEvery { isTrusted() } returns true
+        }
+
+        receive(MODE_ON)
+
+        coVerify(exactly = 0) { homeAssistantModeManager.setActive(any()) }
+        coVerify(exactly = 0) { serverManager.integrationRepository(ServerManager.SERVER_ID_ACTIVE) }
+    }
+
+    @Test
+    fun `Given an untrusted mode command loading an icon when a trusted command arrives then only the latter applies immediately`() {
+        val loading = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        coEvery { serverManager.getServer(webhookId = "untrusted") } returns mockk { every { id } returns 2 }
+        coEvery { serverManager.getServer(2) } returns mockk { every { id } returns 2 }
+        coEvery { serverManager.integrationRepository(2) } returns mockk { coEvery { isTrusted() } returns false }
+        coEvery { serverManager.connectionStateProvider(any()) } returns mockk {
+            every { urlFlow() } returns flow {
+                loading.complete(Unit)
+                release.await()
+                emit(UrlState.InsecureState)
+            }
+        }
+        try {
+            messagingManager.handleMessage(
+                mapOf(
+                    NotificationData.MESSAGE to COMMAND_DND,
+                    NotificationData.COMMAND to MODE_ON,
+                    NotificationData.WEBHOOK_ID to "untrusted",
+                    "icon_url" to "/local/icon.png",
+                ),
+                SOURCE,
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+            // The icon is already loading when the trusted command arrives
+            assertTrue(loading.isCompleted)
+            receive(MODE_OFF)
+
+            coVerify(exactly = 1) { homeAssistantModeManager.setActive(false) }
+        } finally {
+            release.complete(Unit)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        coVerify(exactly = 0) { homeAssistantModeManager.setActive(true) }
+    }
+
+    @Test
+    fun `Given an unknown webhook when a mode or notification requests confirmation then no server receives it`() {
+        coEvery { serverManager.getServer(webhookId = "removed") } returns null
+        val data = mapOf(
+            NotificationData.MESSAGE to COMMAND_DND,
+            NotificationData.COMMAND to MODE_ON,
+            NotificationData.WEBHOOK_ID to "removed",
+            "confirmation" to "true",
+        )
+
+        messagingManager.handleMessage(data, SOURCE)
+        messagingManager.handleMessage(data + (NotificationData.MESSAGE to "hello"), SOURCE)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        coVerify(exactly = 0) { serverManager.integrationRepository(any()) }
+        coVerify(exactly = 0) { homeAssistantModeManager.setActive(any()) }
     }
 
     @Test

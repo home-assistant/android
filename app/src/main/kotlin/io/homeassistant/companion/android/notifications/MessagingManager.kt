@@ -385,10 +385,10 @@ class MessagingManager @Inject constructor(
 
     private val mainScope: CoroutineScope = CoroutineScope(Dispatchers.Main + Job())
 
-    // Only mode commands need to wait for each other's database writes and optional confirmation webhooks.
-    private fun launchMessage(data: Map<String, String>, handle: suspend () -> Unit) {
+    // Preserve arrival order across suspending history writes and trust checks.
+    private fun launchMessage(isModeCommand: Boolean, handle: suspend CoroutineScope.() -> Unit) {
         mainScope.launch {
-            if (data[NotificationData.MESSAGE] == COMMAND_DND && data[NotificationData.COMMAND] in DND_MODE_COMMANDS) {
+            if (isModeCommand) {
                 modeCommandMutex.withLock { handle() }
             } else {
                 handle()
@@ -396,8 +396,21 @@ class MessagingManager @Inject constructor(
         }
     }
 
+    private suspend fun confirmReceipt(serverId: Int, data: Map<String, String>) {
+        try {
+            serverManager.integrationRepository(serverId).fireEvent("mobile_app_notification_received", data)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e(e, "Unable to send notification received event")
+        }
+    }
+
+    /** Record an incoming notification and dispatch its command or display it to the user. */
     fun handleMessage(notificationData: Map<String, String>, source: String) {
-        launchMessage(notificationData) {
+        val isModeCommand = notificationData[NotificationData.MESSAGE] == COMMAND_DND &&
+            notificationData[NotificationData.COMMAND] in DND_MODE_COMMANDS
+        launchMessage(isModeCommand) {
             var now = System.currentTimeMillis()
             var jsonData = notificationData
             val notificationId: Long
@@ -425,16 +438,6 @@ class MessagingManager @Inject constructor(
                         receivedServerId,
                     )
                 notificationId = notificationDao.add(notificationRow)
-
-                val confirmation = jsonData[CONFIRMATION]?.toBoolean() ?: false
-                if (confirmation) {
-                    try {
-                        serverManager.integrationRepository(receivedServerId ?: ServerManager.SERVER_ID_ACTIVE)
-                            .fireEvent("mobile_app_notification_received", jsonData)
-                    } catch (e: Exception) {
-                        Timber.e(e, "Unable to send notification received event")
-                    }
-                }
             }
 
             val webhookServerId = jsonData[NotificationData.WEBHOOK_ID]?.let { webhookId ->
@@ -453,15 +456,25 @@ class MessagingManager @Inject constructor(
                 serverForWebhook.id
             } ?: ServerManager.SERVER_ID_ACTIVE
 
-            if (serverManager.getServer(webhookServerId) == null) {
+            val confirm = !source.startsWith(SOURCE_REPLY) && notificationData[CONFIRMATION].toBoolean()
+            // Other notifications still wait for confirmation before checking that the server is available.
+            if (confirm && !isModeCommand) confirmReceipt(webhookServerId, notificationData)
+
+            val sender = serverManager.getServer(webhookServerId)
+            if (sender == null) {
                 Timber.w("Received notification but no server available, ignoring")
                 return@launchMessage
             }
 
-            jsonData =
-                jsonData + mutableMapOf<String, String>().apply { put(THIS_SERVER_ID, webhookServerId.toString()) }
+            if (confirm && isModeCommand) {
+                // Keep the receipt tied to this sender without holding up the next mode change.
+                launch { confirmReceipt(sender.id, notificationData) }
+            }
 
-            val allowCommands = serverManager.integrationRepository(webhookServerId).isTrusted()
+            val serverId = if (isModeCommand) sender.id else webhookServerId
+            jsonData = jsonData + (THIS_SERVER_ID to serverId.toString())
+
+            val allowCommands = serverManager.integrationRepository(serverId).isTrusted()
             when {
                 jsonData[NotificationData.MESSAGE] == REQUEST_LOCATION_UPDATE && allowCommands -> {
                     Timber.d("Request location update")
@@ -749,7 +762,12 @@ class MessagingManager @Inject constructor(
 
                 else -> {
                     Timber.d("Creating notification with following data: ${sensitive { jsonData.toString() }}")
-                    sendNotification(jsonData, notificationId, now)
+                    if (isModeCommand) {
+                        // An untrusted command is displayed as a notification. Its media can take time to load.
+                        launch { sendNotification(jsonData, notificationId, now) }
+                    } else {
+                        sendNotification(jsonData, notificationId, now)
+                    }
                 }
             }
         }
