@@ -62,6 +62,7 @@ import io.homeassistant.companion.android.frontend.navigation.FrontendEvent
 import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.frontend.permissions.PermissionManager
 import io.homeassistant.companion.android.frontend.url.FrontendUrlManager
+import io.homeassistant.companion.android.frontend.url.ServerPathType
 import io.homeassistant.companion.android.frontend.url.UrlLoadResult
 import io.homeassistant.companion.android.frontend.webrtc.FrontendWebRtcHandler
 import io.homeassistant.companion.android.testing.unit.FakeClock
@@ -100,6 +101,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -221,14 +223,17 @@ class FrontendViewModelTest {
 
         /**
          * Captures the `onUrlIntercepted` callback the ViewModel wires into the WebView client and returns a
-         * lambda that drives it (the `false` TLS-client-auth flag is irrelevant to scheme handling).
+         * lambda that drives it as a main frame navigation unless told otherwise (the `false`
+         * TLS-client-auth flag is irrelevant to scheme handling).
          *
          * The external/same-origin branch relies on [hasSameOrigin], which parses URLs via real
          * `android.net.Uri` (unavailable on the plain JVM these tests run on); tests covering that branch
          * mock [hasSameOrigin] directly. The origin parsing itself is covered by `UrlUtilTest`.
          */
-        private suspend fun createViewModelWithUrlInterceptCapture(): Pair<FrontendViewModel, (Uri) -> Boolean> {
-            var capturedCallback: ((Uri, Boolean) -> Boolean)? = null
+        private suspend fun createViewModelWithUrlInterceptCapture(
+            isForMainFrame: Boolean = true,
+        ): Pair<FrontendViewModel, (Uri) -> Boolean> {
+            var capturedCallback: ((Uri, Boolean, Boolean) -> Boolean)? = null
             coEvery {
                 webViewClientFactory.create(
                     currentUrlFlow = any(),
@@ -252,7 +257,7 @@ class FrontendViewModelTest {
             return viewModel to { uri ->
                 val callback = capturedCallback
                 assertNotNull(callback)
-                callback.invoke(uri, false)
+                callback.invoke(uri, false, isForMainFrame)
             }
         }
 
@@ -307,20 +312,151 @@ class FrontendViewModelTest {
             }
         }
 
-        @Test
-        fun `Given url matching server origin when intercepted then sends no event and lets WebView load`() = runTest {
-            mockkStatic("io.homeassistant.companion.android.util.UrlUtilKt")
-            try {
-                every { any<Uri>().hasSameOrigin(any<String>()) } returns true
+        @ParameterizedTest(name = "{0}")
+        @ValueSource(strings = ["https://example.com", "https://example.com/", "https://example.com/?external_auth=1"])
+        fun `Given root url of the server when intercepted then lets WebView load without classifying`(
+            url: String,
+        ) = runTest {
+            withSameOrigin {
                 val (viewModel, intercept) = createViewModelWithUrlInterceptCapture()
 
                 viewModel.events.test {
-                    val handled = intercept(uri("https://example.com/lovelace/0"))
-
-                    assertFalse(handled)
+                    assertFalse(intercept(uri(url)))
+                    advanceUntilIdle()
                     expectNoEvents()
-                    cancelAndIgnoreRemainingEvents()
                 }
+                coVerify(exactly = 0) { urlManager.classifyServerUrl(any(), any()) }
+            }
+        }
+
+        @Test
+        fun `Given server url loaded in an iframe when intercepted then lets WebView load without classifying`() = runTest {
+            withSameOrigin {
+                val (viewModel, intercept) = createViewModelWithUrlInterceptCapture(isForMainFrame = false)
+
+                viewModel.events.test {
+                    assertFalse(intercept(uri("https://example.com/local/page.html")))
+                    advanceUntilIdle()
+                    expectNoEvents()
+                }
+                coVerify(exactly = 0) { urlManager.classifyServerUrl(any(), any()) }
+            }
+        }
+
+        @Test
+        fun `Given server url not served by the frontend when intercepted then opens it in a custom tab and keeps the page`() = runTest {
+            withSameOrigin {
+                val fileUri = uri("https://example.com/local/page.html")
+                coEvery { urlManager.classifyServerUrl(serverId, any()) } returns ServerPathType.NotFrontend
+                val (viewModel, intercept) = createViewModelWithUrlInterceptCapture()
+                advanceUntilIdle()
+                val stateBefore = viewModel.viewState.value
+
+                viewModel.events.test {
+                    assertTrue(intercept(fileUri))
+
+                    assertEquals(FrontendEvent.OpenCustomTab(fileUri), awaitItem())
+                    expectNoEvents()
+                }
+                assertEquals(stateBefore, viewModel.viewState.value)
+                coVerify { urlManager.classifyServerUrl(serverId, "https://example.com/local/page.html".toHttpUrl()) }
+            }
+        }
+
+        @Test
+        fun `Given frontend server url when intercepted then loads it as a frontend target`() = runTest {
+            assertLoadedAsFrontendTarget(ServerPathType.Frontend)
+        }
+
+        @Test
+        fun `Given unknown server url when intercepted then loads it as a frontend target`() = runTest {
+            assertLoadedAsFrontendTarget(ServerPathType.Unknown)
+        }
+
+        @Test
+        fun `Given server url with panels unavailable when intercepted then loads it as a frontend target`() = runTest {
+            assertLoadedAsFrontendTarget(ServerPathType.PanelsUnavailable)
+        }
+
+        private suspend fun TestScope.assertLoadedAsFrontendTarget(pathType: ServerPathType) {
+            withSameOrigin {
+                val panelUrl = "https://example.com/lovelace/0"
+                coEvery { urlManager.classifyServerUrl(serverId, any()) } returns pathType
+                val (viewModel, intercept) = createViewModelWithUrlInterceptCapture()
+                advanceUntilIdle()
+
+                viewModel.events.test {
+                    assertTrue(intercept(uri(panelUrl)))
+                    advanceUntilIdle()
+                    expectNoEvents()
+                }
+                verify { urlManager.serverUrlFlow(serverId, FrontendTarget.Path(panelUrl)) }
+            }
+        }
+
+        @Test
+        fun `Given frontend url being classified when switching server then stays on the new server`() = runTest {
+            assertClassificationIgnoredAfterSwitchingServer(ServerPathType.Frontend)
+        }
+
+        @Test
+        fun `Given non frontend url being classified when switching server then does not open it`() = runTest {
+            assertClassificationIgnoredAfterSwitchingServer(ServerPathType.NotFrontend)
+        }
+
+        private suspend fun TestScope.assertClassificationIgnoredAfterSwitchingServer(pathType: ServerPathType) {
+            withSameOrigin {
+                val newServerId = serverId + 1
+                val classification = CompletableDeferred<ServerPathType>()
+                coEvery { urlManager.classifyServerUrl(serverId, any()) } coAnswers { classification.await() }
+                val (viewModel, intercept) = createViewModelWithUrlInterceptCapture()
+                runCurrent()
+
+                viewModel.events.test {
+                    assertTrue(intercept(uri("https://example.com/lovelace/0")))
+                    runCurrent()
+                    viewModel.switchServer(newServerId)
+                    runCurrent()
+                    classification.complete(pathType)
+                    runCurrent()
+
+                    expectNoEvents()
+                }
+                assertEquals(newServerId, viewModel.viewState.value.serverId)
+            }
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @ValueSource(strings = ["https://example.com/", "https://example.com/lovelace/new"])
+        fun `Given frontend url being classified when another server url is intercepted then the first one is not loaded`(
+            newUrl: String,
+        ) = runTest {
+            withSameOrigin {
+                val staleUrl = "https://example.com/lovelace/old"
+                val staleClassification = CompletableDeferred<ServerPathType>()
+                coEvery { urlManager.classifyServerUrl(serverId, any()) } returns ServerPathType.Frontend
+                coEvery {
+                    urlManager.classifyServerUrl(serverId, staleUrl.toHttpUrl())
+                } coAnswers { staleClassification.await() }
+                val (_, intercept) = createViewModelWithUrlInterceptCapture()
+                runCurrent()
+
+                assertTrue(intercept(uri(staleUrl)))
+                runCurrent()
+                intercept(uri(newUrl))
+                runCurrent()
+                staleClassification.complete(ServerPathType.Frontend)
+                runCurrent()
+
+                verify(exactly = 0) { urlManager.serverUrlFlow(serverId, FrontendTarget.Path(staleUrl)) }
+            }
+        }
+
+        private inline fun withSameOrigin(block: () -> Unit) {
+            mockkStatic("io.homeassistant.companion.android.util.UrlUtilKt")
+            try {
+                every { any<Uri>().hasSameOrigin(any<String>()) } returns true
+                block()
             } finally {
                 unmockkStatic("io.homeassistant.companion.android.util.UrlUtilKt")
             }
