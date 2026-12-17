@@ -77,6 +77,11 @@ class PermissionManagerTest {
         )
     }
 
+    private fun mockServerRemoved() {
+        coEvery { serverManager.getServer(serverId) } returns null
+        coEvery { serverManager.integrationRepository(serverId) } throws IllegalStateException("No server")
+    }
+
     private fun mockPermissionRequest(vararg resources: String): WebViewPermissionRequest {
         return mockk(relaxed = true) {
             every { getResources() } returns resources.toList().toTypedArray()
@@ -132,6 +137,16 @@ class PermissionManagerTest {
             manager.checkNotificationPermission(serverId)
 
             coVerify { integrationRepository.setAskNotificationPermission(false) }
+        }
+
+        @Test
+        fun `Given server removed then does not ask`() = runTest {
+            mockServerRemoved()
+            val manager = createManager(sdkInt = Build.VERSION_CODES.TIRAMISU)
+
+            manager.checkNotificationPermission(serverId)
+
+            assertNull(manager.pendingPermissionRequest.value)
         }
 
         @Test

@@ -22,6 +22,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -74,6 +76,8 @@ class HaMediaSessionServiceTest {
     // MediaSession.release() auto-removes the session from getSessions(), so we need it alive.
     private val entityStateFlow = MutableSharedFlow<EntityDisplayState<EntityDisplayWithoutContext>>(replay = 0)
 
+    private val createdSessions = mutableListOf<HaMediaSession>()
+
     private lateinit var observationScope: CoroutineScope
     private lateinit var service: HaMediaSessionService
 
@@ -92,13 +96,15 @@ class HaMediaSessionServiceTest {
                 entitiesForDisplayManager = entitiesForDisplayManager,
                 serverManager = serverManager,
                 clock = fakeClock,
-            )
+            ).also { createdSessions += it }
         }
 
-        val instance = HaMediaSessionService(observationScope)
-        service = ServiceController.of(instance, null).get()
-        service.mediaControlsRepository = mediaControlsRepository
-        service.haMediaSessionFactory = haMediaSessionFactory
+        service = createService(observationScope)
+    }
+
+    private fun createService(scope: CoroutineScope): HaMediaSessionService = ServiceController.of(HaMediaSessionService(scope), null).get().also {
+        it.mediaControlsRepository = mediaControlsRepository
+        it.haMediaSessionFactory = haMediaSessionFactory
     }
 
     @After
@@ -118,6 +124,30 @@ class HaMediaSessionServiceTest {
      */
     private fun idleMainLooper() {
         shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    /** Runs the main looper one task at a time, stopping as soon as [condition] is met. */
+    private fun runMainLooperUntil(condition: () -> Boolean) {
+        val mainLooper = shadowOf(Looper.getMainLooper())
+        while (!condition()) {
+            check(!mainLooper.isIdle) { "The main looper is idle but the condition is not met" }
+            mainLooper.runOneTask()
+        }
+    }
+
+    /** Starts a new service while the main looper still holds the pending work of the destroyed one. */
+    private fun assertRestartedServiceAddsSessions(vararg configs: MediaControlsEntityConfig) {
+        val restartedScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher())
+        try {
+            val restartedService = createService(restartedScope)
+            restartedService.startObservingEntities()
+            idleMainLooper()
+
+            assertEquals(configs.map { it.id }.toSet(), restartedService.sessions.map { it.id }.toSet())
+        } finally {
+            restartedScope.cancel()
+            idleMainLooper()
+        }
     }
 
     private fun uniqueConfig(): MediaControlsEntityConfig {
@@ -203,6 +233,20 @@ class HaMediaSessionServiceTest {
         assertTrue(Shadows.shadowOf(service).isStoppedBySelf)
     }
 
+    @Test
+    fun `Given a session just built when its entity is removed from config then the other entities are still reconciled`() {
+        val configA = uniqueConfig()
+        val configB = uniqueConfig()
+        configuredEntitiesFlow.tryEmit(listOf(configA))
+        startObserving()
+        // Queues the removal before the session is built, so it runs right after the build
+        runMainLooperUntil { createdSessions.isNotEmpty() }
+        configuredEntitiesFlow.tryEmit(listOf(configB))
+        idleMainLooper()
+
+        assertEquals(listOf(configB.id), service.sessions.map { it.id })
+    }
+
     // -- onTaskRemoved --
 
     @Test
@@ -259,5 +303,60 @@ class HaMediaSessionServiceTest {
         idleMainLooper()
 
         assertTrue(service.sessions.isEmpty())
+    }
+
+    @Test
+    fun `Given a session just built when onDestroy then a restarted service can add it`() {
+        val config = uniqueConfig()
+        configuredEntitiesFlow.tryEmit(listOf(config))
+        startObserving()
+        runMainLooperUntil { createdSessions.firstOrNull()?.mediaSession != null }
+
+        service.onDestroy()
+
+        assertRestartedServiceAddsSessions(config)
+    }
+
+    @Test
+    fun `Given an active session when onDestroy then a service restarted before its coroutines end can add it`() {
+        val config = uniqueConfig()
+        configuredEntitiesFlow.tryEmit(listOf(config))
+        // Unlike the unconfined dispatcher, the coroutines only progress when the scheduler runs
+        val scheduler = TestCoroutineScheduler()
+        val destroyedService = createService(CoroutineScope(SupervisorJob() + StandardTestDispatcher(scheduler)))
+        destroyedService.startObservingEntities()
+        while (destroyedService.sessions.isEmpty()) {
+            scheduler.advanceUntilIdle()
+            idleMainLooper()
+        }
+
+        destroyedService.onDestroy()
+
+        assertRestartedServiceAddsSessions(config)
+        scheduler.advanceUntilIdle()
+    }
+
+    @Test
+    fun `Given entities being removed from config when onDestroy then a restarted service can add them`() {
+        val configA = uniqueConfig()
+        val configB = uniqueConfig()
+        configuredEntitiesFlow.tryEmit(listOf(configA, configB))
+        val scheduler = TestCoroutineScheduler()
+        val destroyedService = createService(CoroutineScope(SupervisorJob() + StandardTestDispatcher(scheduler)))
+        destroyedService.startObservingEntities()
+        while (destroyedService.sessions.size < 2) {
+            scheduler.advanceUntilIdle()
+            idleMainLooper()
+        }
+        configuredEntitiesFlow.tryEmit(listOf(uniqueConfig()))
+        scheduler.advanceUntilIdle()
+        // The coroutines of the removed sessions can't end, since the scheduler doesn't run anymore
+        runMainLooperUntil { destroyedService.sessions.size < 2 }
+
+        destroyedService.onDestroy()
+
+        configuredEntitiesFlow.tryEmit(listOf(configA, configB))
+        assertRestartedServiceAddsSessions(configA, configB)
+        scheduler.advanceUntilIdle()
     }
 }
