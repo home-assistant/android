@@ -14,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 
 /**
@@ -62,13 +61,11 @@ fun HATheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () 
  */
 @Composable
 fun HAThemeForPreview(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
-    CompositionLocalProvider(LocalLayoutDirection provides previewLayoutDirection()) {
-        HATheme {
-            Box(
-                modifier = modifier.background(LocalHAColorScheme.current.colorSurfaceDefault),
-                content = content,
-            )
-        }
+    HATheme {
+        Box(
+            modifier = modifier.background(LocalHAColorScheme.current.colorSurfaceDefault),
+            content = content,
+        )
     }
 }
 
