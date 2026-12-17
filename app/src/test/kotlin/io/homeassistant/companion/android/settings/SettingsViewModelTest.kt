@@ -2,7 +2,6 @@ package io.homeassistant.companion.android.settings
 
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
-import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.cash.turbine.test
@@ -22,7 +21,6 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -30,6 +28,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @ExtendWith(MainDispatcherJUnit5Extension::class)
@@ -157,7 +157,7 @@ class SettingsViewModelTest {
         viewModel.refreshAppLockState { true }
         viewModel.onAppPaused()
         every { appLockStateManager.changes } returns mockk { every { current } returns 1L }
-        viewModel.onAppStarted()
+        viewModel.invalidateStaleLock()
         assertEquals(AppLockUiState.Unknown, viewModel.appLockState.value)
 
         viewModel.onLockEnabled(3)
@@ -193,6 +193,20 @@ class SettingsViewModelTest {
         assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
         assertTrue(viewModel.requiresAppLockProtection.value)
         coVerify(exactly = 0) { appLockStateManager.setSessions(any(), match { it.isNotEmpty() }) }
+    }
+
+    @Test
+    fun `Given a locked window without focus when a check finds it unlocked with app lock still on then it no longer asks to unlock`() = runTest {
+        coEvery { appLockStateManager.isAppLockEnabled(2) } returns true
+        coEvery { appLockStateManager.isAppLocked(2) } returns true
+        viewModel = SettingsViewModel(appLockStateManager)
+        viewModel.refreshAppLockState { false }
+        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+
+        coEvery { appLockStateManager.isAppLocked(2) } returns false
+        viewModel.refreshAppLockState { false }
+
+        assertEquals(AppLockUiState.Unknown, viewModel.appLockState.value)
     }
 
     @Test
@@ -268,8 +282,9 @@ class SettingsViewModelTest {
         assertEquals(listOf(true, false), written)
     }
 
-    @Test
-    fun `Given settings close during activation then another screen waits for the final pause`() = runTest {
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `Given settings close during activation then another screen waits for the final pause`(pauseFirst: Boolean) = runTest {
         val servers = mockk<ServerManager>()
         val repository = mockk<IntegrationRepository>()
         coEvery { servers.getServer(any<Int>()) } returns mockk { every { id } returns 1 }
@@ -282,10 +297,12 @@ class SettingsViewModelTest {
         }
         coEvery { repository.isAppLocked() } answers { written.lastOrNull() == false }
         val manager = AppLockStateManager(servers, AppLockChanges())
-        viewModel = SettingsViewModel(manager)
+        val store = ViewModelStore()
+        val factory = viewModelFactory { initializer { SettingsViewModel(manager) } }
+        viewModel = ViewModelProvider.create(store, factory)[SettingsViewModel::class]
         viewModel.openServerSettings(1)
-        viewModel.onAppPaused()
-        viewModel.viewModelScope.cancel()
+        if (pauseFirst) viewModel.onAppPaused()
+        store.clear()
         val locked = async { manager.isAppLocked() }
         advanceUntilIdle()
         assertFalse(locked.isCompleted)

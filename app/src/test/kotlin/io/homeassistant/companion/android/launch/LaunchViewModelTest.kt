@@ -2,6 +2,10 @@ package io.homeassistant.companion.android.launch
 
 import android.graphics.Rect
 import android.util.Rational
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.work.OneTimeWorkRequest
 import androidx.work.WorkManager
 import io.homeassistant.companion.android.applock.AppLockStateManager
@@ -739,6 +743,35 @@ class LaunchViewModelTest {
         pause.complete(Unit)
         advanceUntilIdle()
         assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+    }
+
+    @Test
+    fun `Given a pending activation when cleared without pausing then Launch closes the session after the write`() = runTest {
+        val server = mockk<Server> { every { id } returns 1 }
+        val repository = mockk<IntegrationRepository>()
+        coEvery { serverManager.getServer(any<Int>()) } returns server
+        coEvery { serverManager.integrationRepository(1) } returns repository
+        every { serverManager.activeServerIdFlow } returns MutableStateFlow(1)
+        coEvery { serverManager.authenticationRepository(1).lockEnabledRawFlow() } returns MutableStateFlow(true)
+        val activation = CompletableDeferred<Unit>()
+        coEvery { repository.setAppActive(any()) } coAnswers {
+            if (firstArg<Boolean>()) activation.await()
+        }
+        createViewModel(lockManager = AppLockStateManager(serverManager, AppLockChanges()))
+        val store = ViewModelStore()
+        val factory = viewModelFactory { initializer { viewModel } }
+        val window = ViewModelProvider.create(store, factory)[LaunchViewModel::class]
+
+        window.onAuthenticated()
+        advanceUntilIdle()
+        store.clear()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { repository.setAppActive(true) }
+        coVerify(exactly = 0) { repository.setAppActive(false) }
+
+        activation.complete(Unit)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { repository.setAppActive(false) }
     }
 
     @Test

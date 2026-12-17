@@ -70,9 +70,9 @@ class SettingsViewModel @Inject constructor(private val appLockStateManager: App
         addCloseable { setForegroundServers(emptySet()) }
     }
 
-    /** A stopped window may resume before a changed preference reaches its observer. */
+    /** Cover a returning window before a changed preference reaches its observer. */
     @MainThread
-    internal fun onAppStarted() {
+    internal fun invalidateStaleLock() {
         if (revision == null || revision != appLockStateManager.changes.current) invalidateLock()
     }
 
@@ -82,7 +82,12 @@ class SettingsViewModel @Inject constructor(private val appLockStateManager: App
         _appLockState.value = AppLockUiState.Unknown
     }
 
-    /** Check the preferences and sessions against the same revision, including changes during a suspended read. */
+    /**
+     * Check the preferences and sessions against the same revision, including changes during a suspended read.
+     *
+     * Like the rest of the app, a focused Settings window holds a session for its servers even while app lock is off.
+     * App lock turned on while Settings are open therefore applies once they have been left for the session timeout.
+     */
     @MainThread
     internal suspend fun refreshAppLockState(canActivate: () -> Boolean) {
         while (true) {
@@ -101,11 +106,11 @@ class SettingsViewModel @Inject constructor(private val appLockStateManager: App
             revision = version
             checkedLock = settings
             _requiresAppLockProtection.value = settings.enabled
-            when {
-                locked -> _appLockState.value = AppLockUiState.Locked
-                !activate && !settings.enabled -> _appLockState.value = AppLockUiState.Unlocked
+            if (!activate) {
+                _appLockState.value = _appLockState.value.afterCheck(locked, settings.enabled)
+                return
             }
-            if (!activate || onAuthenticated()) return
+            if (onAuthenticated()) return
         }
     }
 
@@ -177,4 +182,13 @@ private fun SettingsLock.needsCover(previous: SettingsLock?, foregroundServers: 
     val activeIncreased = activeEnabled && !previous.activeEnabled && !activeSwitch
     val visibleIncreased = visibleEnabled && !previous.visibleEnabled && !visibleSession
     return activeId != previous.activeId || activeIncreased || visibleIncreased
+}
+
+/** The state after a check that cannot open a session yet. */
+private fun AppLockUiState.afterCheck(locked: Boolean, enabled: Boolean): AppLockUiState = when {
+    locked -> AppLockUiState.Locked
+    !enabled -> AppLockUiState.Unlocked
+    // No prompt is needed any more, but opening a session waits for the window focus.
+    this is AppLockUiState.Locked -> AppLockUiState.Unknown
+    else -> this
 }

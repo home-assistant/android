@@ -13,6 +13,7 @@ import io.homeassistant.companion.android.applock.AppLockUiState
 import io.homeassistant.companion.android.settings.server.ServerChooserFragment
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 
 /** Dialog windows receive input independently of the activity's covered content. */
@@ -27,12 +28,11 @@ internal class SettingsDialogs(stateProvider: () -> StateFlow<AppLockUiState>) :
         f.lifecycleScope.launch {
             f.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 val dialog = f.dialog ?: return@repeatOnLifecycle
-                // A restored editor can start before the first check. Preserve its draft if lock is off.
-                if (state.value is AppLockUiState.Unknown) {
-                    dialog.hide()
-                    if (state.first { it !is AppLockUiState.Unknown } is AppLockUiState.Unlocked) dialog.show()
+                // A pause or recreation can temporarily cover an unlocked editor. Keep its draft
+                // hidden until the check finishes, and discard it only on a confirmed lock.
+                state.takeWhile { it !is AppLockUiState.Locked }.collect { lock ->
+                    if (lock.isCovered) dialog.hide() else dialog.show()
                 }
-                state.first { it.isCovered }
                 f.dismissAllowingStateLoss()
             }
         }

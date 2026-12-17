@@ -33,7 +33,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
@@ -46,6 +49,7 @@ import dagger.hilt.android.testing.HiltTestApplication
 import io.homeassistant.companion.android.R
 import io.homeassistant.companion.android.applock.AppLockStateManager
 import io.homeassistant.companion.android.applock.SettingsLock
+import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.authentication.AppLockChanges
 import io.homeassistant.companion.android.testing.unit.seedFakeAndroidId
 import io.mockk.clearMocks
@@ -65,6 +69,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -673,6 +678,28 @@ class SettingsActivityTest {
     }
 
     @Test
+    fun `Given the unlock prompt on top when app lock is turned off then cancelling it keeps Settings open`() {
+        val settings = launch()
+        val main = shadowOf(Looper.getMainLooper())
+        main.idle()
+        checkNotNull(ShadowBiometricPrompt.getCurrentPrompt())
+        settings.windowFocusChanged(false)
+
+        appLockEnabled = false
+        assertTrue(policies.tryEmit(SettingsLock(1, null, activeEnabled = false, visibleEnabled = false)))
+        main.idle()
+        ShadowBiometricPrompt.getCurrentPrompt()?.let {
+            ShadowBiometricPrompt.authenticateCurrentSessionWithError(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, "No")
+        }
+        main.idle()
+
+        assertFalse(settings.get().isFinishing)
+        settings.windowFocusChanged(true)
+        main.idle()
+        assertTrue(touchReachesSettings(settings.get()))
+    }
+
+    @Test
     @Config(shadows = [DelayedCancellationPrompt::class])
     fun `Given an interrupted prompt that never calls back then recovery remains available`() {
         val settings = launch()
@@ -991,18 +1018,30 @@ class SettingsActivityTest {
     @Test
     @Config(sdk = [Build.VERSION_CODES.S])
     fun `Given lock enabled while stopped when the preference read is pending then settings stay protected`() {
+        verifyProtectionBeforePreferenceRead(stop = true)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.S])
+    fun `Given lock enabled during a pause without stopping when resuming before the observer then settings stay protected`() {
+        verifyProtectionBeforePreferenceRead(stop = false)
+    }
+
+    private fun verifyProtectionBeforePreferenceRead(stop: Boolean) {
         appLockEnabled = false
         appLocked = false
         val settings = launch()
         val activity = settings.get()
         assertTrue(touchReachesSettings(activity))
-        settings.windowFocusChanged(false).pause().stop()
+        settings.windowFocusChanged(false).pause()
+        if (stop) settings.stop()
         appLockEnabled = true
         revision++
         appLocked = true
         val read = CompletableDeferred<Boolean>()
         coEvery { appLockStateManager.isAppLockEnabled(any()) } coAnswers { read.await() }
-        settings.restart().resume().windowFocusChanged(true)
+        if (stop) settings.restart()
+        settings.resume().windowFocusChanged(true)
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse(touchReachesSettings(activity))
         assertFalse(accessibilityReachesSettings(activity))
@@ -1065,6 +1104,59 @@ class SettingsActivityTest {
         assertTrue(ShadowDialog.getLatestDialog().isShowing)
         assertFalse(settings.get().isFinishing)
         assertFalse(touchReachesSettings(settings.get()))
+    }
+
+    @Test
+    @Config(shadows = [DelayedCancellationPrompt::class])
+    fun `Given an abandoned prompt when tapping retry then a fresh challenge unlocks the same window`() {
+        withRecovery { activity ->
+            val old = checkNotNull(ShadowBiometricPrompt.getCurrentPrompt())
+            compose.onNodeWithText(activity.getString(commonR.string.retry)).performClick()
+            compose.waitForIdle()
+            assertNotSame(old, checkNotNull(ShadowBiometricPrompt.getCurrentPrompt()))
+            ShadowBiometricPrompt.authenticateCurrentSessionSuccessfully()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(activity.isFinishing)
+            coVerify { appLockStateManager.setSessions(any(), setOf(1)) }
+        }
+    }
+
+    @Test
+    @Config(shadows = [DelayedCancellationPrompt::class])
+    fun `Given the retry dialog when the newly active server is not locked then the dialog closes and Settings open`() {
+        withRecovery { activity ->
+            val settings = activities.single()
+            // On a device the dialog's own window takes the focus
+            settings.windowFocusChanged(false)
+            coEvery { appLockStateManager.activeServerId() } returns 2
+            appLocked = false
+            assertTrue(policies.tryEmit(SettingsLock(2, null, activeEnabled = true, visibleEnabled = false)))
+            shadowOf(Looper.getMainLooper()).idle()
+
+            compose.onNodeWithText(activity.getString(commonR.string.biometric_title)).assertDoesNotExist()
+            settings.windowFocusChanged(true)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(activity.isFinishing)
+            assertTrue(touchReachesSettings(activity))
+        }
+    }
+
+    @Test
+    @Config(shadows = [DelayedCancellationPrompt::class])
+    fun `Given an abandoned prompt when tapping cancel then Settings finish without opening a session`() {
+        withRecovery { activity ->
+            compose.onNodeWithText(activity.getString(commonR.string.cancel)).performClick()
+            assertTrue(activity.isFinishing)
+            coVerify(exactly = 0) { appLockStateManager.setSessions(any(), any()) }
+        }
+    }
+
+    private fun withRecovery(check: (SettingsActivity) -> Unit) {
+        val settings = launch()
+        shadowOf(Looper.getMainLooper()).idle()
+        settings.windowFocusChanged(false).pause().stop().restart().resume().windowFocusChanged(true)
+        compose.onNodeWithText(settings.get().getString(commonR.string.biometric_title)).assertIsDisplayed()
+        check(settings.get())
     }
 
     private fun verifyRetry(earlyFocus: Boolean) {

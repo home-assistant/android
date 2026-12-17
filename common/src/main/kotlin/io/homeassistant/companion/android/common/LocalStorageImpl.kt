@@ -8,9 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -112,7 +111,10 @@ class LocalStorageImpl(sharedPreferences: suspend () -> SharedPreferences) : Loc
         withContext(Dispatchers.IO) { sharedPreferences().edit { remove(key) } }
     }
 
-    override fun observeChanges(vararg keys: String): Flow<String> = callbackFlow {
+    override fun observeChanges(vararg keys: String): Flow<String> =
+        preferenceChanges(keys, emitInitial = false).filterNotNull()
+
+    private fun preferenceChanges(keys: Array<out String>, emitInitial: Boolean): Flow<String?> = callbackFlow {
         val prefs = sharedPreferences()
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, changedKey ->
             if (changedKey != null && changedKey in keys) {
@@ -120,14 +122,14 @@ class LocalStorageImpl(sharedPreferences: suspend () -> SharedPreferences) : Loc
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
+        // A change between the initial read and listener registration would otherwise be lost.
+        if (emitInitial) trySend(null)
         awaitClose {
             prefs.unregisterOnSharedPreferenceChangeListener(listener)
         }
     }
 
     override suspend fun <T> observeChanges(vararg keys: String, mapper: suspend () -> T): Flow<T> {
-        // Seed an initial emission so collectors read the current value immediately
-        return merge(observeChanges(*keys), flowOf(""))
-            .map { mapper() }
+        return preferenceChanges(keys, emitInitial = true).map { mapper() }
     }
 }

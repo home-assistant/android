@@ -250,7 +250,7 @@ class SettingsActivity : BaseActivity() {
     private val appLockLifecycle = object : DefaultLifecycleObserver {
         override fun onStart(owner: LifecycleOwner) {
             lockCheck?.cancel()
-            viewModel.onAppStarted()
+            viewModel.invalidateStaleLock()
         }
 
         override fun onPause(owner: LifecycleOwner) {
@@ -280,6 +280,8 @@ class SettingsActivity : BaseActivity() {
         }
 
         override fun onResume(owner: LifecycleOwner) {
+            // A translucent activity can pause Settings without another onStart on return.
+            viewModel.invalidateStaleLock()
             if (pendingAuthenticationSuccess) {
                 pendingAuthenticationSuccess = false
                 settingsActivityAuthenticationResult(AuthenticationResult.SUCCESS)
@@ -297,6 +299,15 @@ class SettingsActivity : BaseActivity() {
         lockCheck?.cancel()
         lockCheck = lifecycleScope.launch {
             viewModel.refreshAppLockState { canActivate }
+            if (viewModel.appLockState.value !is AppLockUiState.Locked) {
+                // The lock went away under an open prompt or retry dialog. Cancelling either must not close the app,
+                // and the dialog would keep the focus this window needs to open its session.
+                recovery.dismiss()
+                if (unlockPrompt == UnlockPrompt.Showing) {
+                    unlockPrompt = null
+                    authenticator.cancel()
+                }
+            }
             if (!canActivate) return@launch
             val locked = viewModel.appLockState.value is AppLockUiState.Locked
             val abandoned = externalAuthCallback != null || !locked

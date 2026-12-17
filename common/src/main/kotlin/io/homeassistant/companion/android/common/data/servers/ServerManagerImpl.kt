@@ -24,7 +24,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -96,8 +97,8 @@ internal class ServerManagerImpl @Inject constructor(
     /** Serializes the read-modify-write of [updateServer]. */
     private val updateMutex = Mutex()
 
-    /** Serializes [removeServer] so that overlapping calls remove a server only once. */
-    private val removeMutex = Mutex()
+    /** Serializes selection and removal: none compares against a pending write, and no server is removed twice. */
+    private val selectionMutex = Mutex()
 
     override suspend fun servers(): List<Server> {
         return serverDao.getAll()
@@ -109,7 +110,7 @@ internal class ServerManagerImpl @Inject constructor(
     override val activeServerIdFlow: Flow<Int?>
         get() = combine(
             serversFlow,
-            localStorage.observeChanges(PREF_ACTIVE_SERVER).onStart { emit(PREF_ACTIVE_SERVER) },
+            flow { emitAll(localStorage.observeChanges(PREF_ACTIVE_SERVER) { Unit }) },
         ) { _, _ -> getServer()?.id }.distinctUntilChanged()
 
     override suspend fun isRegistered(): Boolean {
@@ -142,8 +143,12 @@ internal class ServerManagerImpl @Inject constructor(
     override suspend fun activateServer(id: Int) {
         if (id == SERVER_ID_ACTIVE) {
             Timber.w("Activate with SERVER_ID_ACTIVE is not doing anything")
-        } else if (localStorage.getInt(PREF_ACTIVE_SERVER) != id) {
-            appLockChanges.changing { localStorage.putInt(PREF_ACTIVE_SERVER, id) }
+            return
+        }
+        selectionMutex.withLock {
+            if (localStorage.getInt(PREF_ACTIVE_SERVER) != id && serverDao.get(id) != null) {
+                appLockChanges.changing { localStorage.putInt(PREF_ACTIVE_SERVER, id) }
+            }
         }
     }
 
@@ -159,7 +164,8 @@ internal class ServerManagerImpl @Inject constructor(
     }
 
     override suspend fun removeServer(id: Int) = appLockChanges.changing {
-        removeMutex.withLock {
+        // From the first deleted preference on, an activation of this server must wait and then find it gone.
+        selectionMutex.withLock {
             withContext(NonCancellable) {
                 val serverId = getServer(id)?.id
                 if (serverId == null) {

@@ -24,6 +24,10 @@ import timber.log.Timber
  *
  * Settings and Launch share one session lock. Acquire it before any server lookup
  * so a late activation cannot overtake a pause, and a new screen cannot read a half-written session.
+ *
+ * Both ViewModels start session updates with CoroutineStart.UNDISPATCHED so even a cleared
+ * viewModelScope enters the manager. NonCancellable lets the final release wait for a pending
+ * write and finish after that scope has been cancelled.
  */
 @Singleton
 class AppLockStateManager @Inject constructor(

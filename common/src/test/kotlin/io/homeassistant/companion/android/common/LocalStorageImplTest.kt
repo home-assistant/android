@@ -6,6 +6,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -43,6 +44,26 @@ class LocalStorageImplTest {
             cancelAndIgnoreRemainingEvents()
         }
         verify { sharedPreferences.unregisterOnSharedPreferenceChangeListener(any()) }
+    }
+
+    @Test
+    fun `Given delayed listener registration when the preference changes then the initial read sees the new value`() = runTest {
+        val ready = CompletableDeferred<Unit>()
+        val storage = LocalStorageImpl {
+            ready.await()
+            sharedPreferences
+        }
+        var selected = 1
+        storage.observeChanges("active_server") { selected }.test {
+            expectNoEvents()
+            selected = 2
+            ready.complete(Unit)
+            assertEquals(2, awaitItem())
+            selected = 3
+            listenerSlot.captured.onSharedPreferenceChanged(sharedPreferences, "active_server")
+            assertEquals(3, awaitItem())
+        }
+        verify { sharedPreferences.unregisterOnSharedPreferenceChangeListener(listenerSlot.captured) }
     }
 
     @Test
