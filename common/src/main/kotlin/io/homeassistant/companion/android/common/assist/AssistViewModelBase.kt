@@ -1,5 +1,6 @@
 package io.homeassistant.companion.android.common.assist
 
+import android.annotation.SuppressLint
 import android.app.Application
 import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
@@ -74,6 +75,8 @@ sealed interface AssistEvent {
 internal const val MAX_AUDIO_FRAME_BYTES = VOICE_SAMPLE_RATE * 2
 
 /** Input devices that can record a voice, unlike e.g. an HDMI input or a TV tuner. */
+// The constants are only compared, older devices never report the newer types
+@SuppressLint("InlinedApi")
 private val MICROPHONE_DEVICE_TYPES = setOf(
     AudioDeviceInfo.TYPE_BUILTIN_MIC,
     AudioDeviceInfo.TYPE_WIRED_HEADSET,
