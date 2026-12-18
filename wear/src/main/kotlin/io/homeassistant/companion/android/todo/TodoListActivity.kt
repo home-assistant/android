@@ -9,6 +9,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -74,7 +75,7 @@ class TodoListActivity : ComponentActivity() {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
             val activeServerId by viewModel.activeServerId.collectAsStateWithLifecycle()
             val navController = rememberSwipeDismissableNavController()
-            var lastServerId by remember { mutableStateOf<Int?>(null) }
+            var lastServerId by rememberSaveable { mutableStateOf<Int?>(null) }
 
             LaunchedEffect(activeServerId) {
                 if (lastServerId != null && activeServerId != null && lastServerId != activeServerId) {
@@ -98,7 +99,8 @@ class TodoListActivity : ComponentActivity() {
                         arguments = listOf(navArgument(ARG_ENTITY_ID) { type = NavType.StringType }),
                     ) { backStackEntry ->
                         val entityId = backStackEntry.arguments?.getString(ARG_ENTITY_ID) ?: return@composable
-                        TodoListDestination(entityId, activeServerId, state, viewModel, clock)
+                        val matchedServerId = activeServerId?.takeIf { lastServerId == it }
+                        TodoListDestination(entityId, matchedServerId, state, viewModel, clock)
                     }
                 }
             }
