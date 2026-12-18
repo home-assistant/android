@@ -68,6 +68,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -84,13 +85,16 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.lastOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -398,6 +402,9 @@ internal class FrontendViewModel @VisibleForTesting constructor(
     /** Job classifying an intercepted navigation - cancelled by any newer navigation or load. */
     private var interceptedNavigationJob: Job? = null
 
+    /** Job relaunching the app once the displayed server is removed. */
+    private var serverRemovalJob: Job? = null
+
     /** Job tracking the zoom settings flow collection - restarted on each page load. */
     private var zoomObserverJob: Job? = null
 
@@ -542,6 +549,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         }
 
         collectMatterThreadEvents()
+        relaunchWhenServerRemoved()
         retryOnActiveNetworkChange()
     }
 
@@ -691,6 +699,8 @@ internal class FrontendViewModel @VisibleForTesting constructor(
     fun onErrorAction(intent: ErrorActionIntent) {
         when (intent) {
             ErrorActionIntent.RemoveServerAndRelaunch -> viewModelScope.launch {
+                // we can relaunch right away no need of the serverRemovalJob
+                serverRemovalJob?.cancel()
                 serverManager.removeServer(_viewState.value.serverId)
                 _events.send(FrontendEvent.Relaunch)
             }
@@ -969,6 +979,29 @@ internal class FrontendViewModel @VisibleForTesting constructor(
             urlManager.serverUrlFlow(serverId = serverId, target = target).collect { result ->
                 handleUrlResult(result)
             }
+        }
+    }
+
+    /**
+     * Relaunches the app when the displayed server gets removed, for instance from the settings.
+     * Waits for the screen to be started to not take the user out of the screen covering this one.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun relaunchWhenServerRemoved() {
+        serverRemovalJob = viewModelScope.launch {
+            val isServerRemoved = _viewState.map { it.serverId }
+                .distinctUntilChanged()
+                .flatMapLatest { serverId ->
+                    serverManager.serversFlow
+                        .map { servers -> servers.none { it.id == serverId } }
+                        // A server that never existed is reported by the URL loading
+                        .dropWhile { isMissing -> isMissing }
+                        .onStart { emit(false) }
+                }
+
+            combine(isServerRemoved, isScreenStarted) { removed, started -> removed && started }.first { it }
+            Timber.i("Displayed server has been removed, relaunching")
+            _events.send(FrontendEvent.Relaunch)
         }
     }
 
