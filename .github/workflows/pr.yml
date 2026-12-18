@@ -362,10 +362,12 @@ jobs:
         # Only run expected tests to minimize CI usage. `automotive` shares the same sourceSet as `app`.
         # No minimal flavor specific tests currently exist, but minimal is compiled to avoid breaking
         # it silently.
-        run: |
-          ./gradlew test \
-            -x :automotive:test \
-            -x :app:testMinimalDebugUnitTest \
+        uses: $/.github/actions/monitor-resources
+        with:
+          run: >-
+            ./gradlew test
+            -x :automotive:test
+            -x :app:testMinimalDebugUnitTest
             :app:compileMinimalDebugUnitTestKotlin
 
       - uses: $/.github/actions/upload-test-results

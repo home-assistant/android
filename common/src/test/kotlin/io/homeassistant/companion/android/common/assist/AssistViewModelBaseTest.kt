@@ -3,14 +3,21 @@ package io.homeassistant.companion.android.common.assist
 import android.app.Application
 import android.content.pm.PackageManager
 import io.homeassistant.companion.android.common.R
+import io.homeassistant.companion.android.common.data.servers.ServerConnectionStateProvider
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.servers.UrlState
 import io.homeassistant.companion.android.common.data.websocket.WebSocketRepository
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineError
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineEvent
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineEventType
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineRunStart
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineRunnerData
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineSttEnd
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineSttOutput
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.StreamTtsOutputResponse
 import io.homeassistant.companion.android.common.util.AudioUrlPlayer
+import io.homeassistant.companion.android.common.util.PlaybackState
 import io.homeassistant.companion.android.common.util.VoiceAudioRecorder
 import io.homeassistant.companion.android.common.util.toAudioBytes
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
@@ -20,6 +27,10 @@ import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.unmockkAll
+import io.mockk.verify
+import java.net.URL
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -40,6 +51,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @ExtendWith(MainDispatcherJUnit5Extension::class)
@@ -582,13 +595,116 @@ class AssistViewModelBaseTest {
         assertEquals("WebSocket disconnected", viewModel.receivedErrors.first().message)
     }
 
+    @Test
+    fun `Given STT_END with transcribed text When event received Then Message Input event is emitted`() = runTest {
+        val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(testScheduler))
+
+        viewModel.runVoicePipeline()
+        advanceUntilIdle()
+
+        pipelineEventsFlow.emit(
+            createSttEndEvent(
+                data = AssistPipelineSttEnd(
+                    sttOutput = AssistPipelineSttOutput(text = "Turn off bedroom lamp"),
+                ),
+            ),
+        )
+        advanceUntilIdle()
+
+        val inputEvents = viewModel.receivedEvents.filterIsInstance<AssistEvent.Message.Input>()
+        assertEquals(listOf("Turn off bedroom lamp"), inputEvents.map { it.message })
+    }
+
+    @Test
+    fun `Given STT_END with null text When event received Then no Message Input event is emitted`() = runTest {
+        val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(testScheduler))
+
+        viewModel.runVoicePipeline()
+        advanceUntilIdle()
+
+        pipelineEventsFlow.emit(
+            createSttEndEvent(
+                data = AssistPipelineSttEnd(
+                    sttOutput = AssistPipelineSttOutput(text = null),
+                ),
+            ),
+        )
+        advanceUntilIdle()
+
+        assertTrue(viewModel.receivedEvents.none { it is AssistEvent.Message.Input })
+    }
+
+    @Test
+    fun `Given RUN_START with fractional timeout When streaming TTS plays Then audioUrlPlayer receives fractional Duration`() = runTest {
+        setupStreamingTtsPlayback()
+        val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(testScheduler))
+
+        viewModel.runVoicePipeline()
+        advanceUntilIdle()
+
+        pipelineEventsFlow.emit(createRunStartWithTtsEvent(timeout = 30.5.seconds))
+        advanceUntilIdle()
+
+        verify {
+            audioUrlPlayer.playAudio(
+                "http://test-ha.local/api/tts_proxy/test.mp3",
+                timeout = 30.5.seconds,
+            )
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = [0.0, -5.0, Double.POSITIVE_INFINITY])
+    fun `Given RUN_START with invalid timeout When streaming TTS plays Then audioUrlPlayer receives null timeout`(
+        timeout: Double,
+    ) = runTest {
+        setupStreamingTtsPlayback()
+        val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(testScheduler))
+
+        viewModel.runVoicePipeline()
+        advanceUntilIdle()
+
+        pipelineEventsFlow.emit(createRunStartWithTtsEvent(timeout = timeout.seconds))
+        advanceUntilIdle()
+
+        verify {
+            audioUrlPlayer.playAudio(
+                "http://test-ha.local/api/tts_proxy/test.mp3",
+                timeout = null,
+            )
+        }
+    }
+
+    private fun setupStreamingTtsPlayback() {
+        val connectionStateProvider = mockk<ServerConnectionStateProvider>()
+        coEvery { serverManager.connectionStateProvider(any()) } returns connectionStateProvider
+        every { connectionStateProvider.urlFlow() } returns flowOf(UrlState.HasUrl(URL("http://test-ha.local")))
+        every { audioUrlPlayer.playAudio(any(), any(), any()) } returns flowOf(PlaybackState.STOP_PLAYING)
+    }
+
+    private fun createRunStartWithTtsEvent(timeout: Duration?): AssistPipelineEvent {
+        return AssistPipelineEvent(
+            type = AssistPipelineEventType.RUN_START,
+            data = AssistPipelineRunStart(
+                pipeline = "test-pipeline",
+                language = "en",
+                runnerData = AssistPipelineRunnerData(sttBinaryHandlerId = 1, timeout = timeout),
+                ttsOutput = StreamTtsOutputResponse(
+                    mimeType = "audio/mpeg",
+                    url = "/api/tts_proxy/test.mp3",
+                    streamResponse = true,
+                ),
+            ),
+        )
+    }
+
     private fun createRunStartEvent(handlerId: Int): AssistPipelineEvent {
         return AssistPipelineEvent(
             type = AssistPipelineEventType.RUN_START,
             data = AssistPipelineRunStart(
                 pipeline = "test-pipeline",
                 language = "en",
-                runnerData = mapOf("stt_binary_handler_id" to handlerId),
+                runnerData = AssistPipelineRunnerData(sttBinaryHandlerId = handlerId),
             ),
         )
     }
@@ -600,10 +716,10 @@ class AssistViewModelBaseTest {
         )
     }
 
-    private fun createSttEndEvent(): AssistPipelineEvent {
+    private fun createSttEndEvent(data: AssistPipelineSttEnd? = null): AssistPipelineEvent {
         return AssistPipelineEvent(
             type = AssistPipelineEventType.STT_END,
-            data = null,
+            data = data,
         )
     }
 

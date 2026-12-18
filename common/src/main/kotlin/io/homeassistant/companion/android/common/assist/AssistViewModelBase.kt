@@ -24,7 +24,6 @@ import io.homeassistant.companion.android.common.util.toAudioBytes
 import io.homeassistant.companion.android.util.UrlUtil
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -270,7 +269,7 @@ abstract class AssistViewModelBase(
             }
         }
 
-        binaryHandlerId = data?.runnerData?.get("stt_binary_handler_id") as? Int
+        binaryHandlerId = data?.runnerData?.sttBinaryHandlerId
     }
 
     private fun handleSttStart() {
@@ -282,8 +281,8 @@ abstract class AssistViewModelBase(
     private fun handleSttEnd(data: AssistPipelineSttEnd?, onEvent: (AssistEvent) -> Unit) {
         // The server has finished transcribing: anything still queued is useless to it
         stopRecording(sendRecorded = false)
-        data?.sttOutput?.get("text")?.let { text ->
-            onEvent(AssistEvent.Message.Input(text as String))
+        data?.sttOutput?.text?.let { text ->
+            onEvent(AssistEvent.Message.Input(text))
         }
     }
 
@@ -442,8 +441,7 @@ abstract class AssistViewModelBase(
      * to complete within it.
      */
     private fun AssistPipelineRunStart?.mediaTimeout(): Duration? {
-        val timeoutSeconds = (this?.runnerData?.get("timeout") as? Number)?.toInt()
-        return timeoutSeconds?.takeIf { it > 0 }?.seconds
+        return this?.runnerData?.timeout?.takeIf { it.isFinite() && it.isPositive() }
     }
 
     protected fun stopRecording(sendRecorded: Boolean = true) {
