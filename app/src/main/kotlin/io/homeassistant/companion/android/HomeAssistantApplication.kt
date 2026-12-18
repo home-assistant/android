@@ -24,6 +24,7 @@ import coil3.network.NetworkResponse
 import coil3.network.okhttp.asNetworkClient
 import dagger.hilt.android.HiltAndroidApp
 import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
+import io.homeassistant.companion.android.common.modes.HomeAssistantModeManager
 import io.homeassistant.companion.android.common.sensors.AudioSensorManager
 import io.homeassistant.companion.android.common.sensors.LastUpdateManager
 import io.homeassistant.companion.android.common.sensors.SensorRepository
@@ -34,6 +35,7 @@ import io.homeassistant.companion.android.common.util.di.SuspendProvider
 import io.homeassistant.companion.android.common.util.isAutomotive
 import io.homeassistant.companion.android.database.settings.SensorUpdateFrequencySetting
 import io.homeassistant.companion.android.database.settings.SettingsDao
+import io.homeassistant.companion.android.modes.updateModeSettingsActivity
 import io.homeassistant.companion.android.sensors.FoldableSensorManager
 import io.homeassistant.companion.android.sensors.SensorReceiver
 import io.homeassistant.companion.android.settings.language.LanguagesManager
@@ -88,6 +90,9 @@ open class HomeAssistantApplication : Application() {
     @Inject
     internal lateinit var foldableSensorManager: FoldableSensorManager
 
+    @Inject
+    lateinit var homeAssistantModeManager: HomeAssistantModeManager
+
     override fun onCreate() {
         // We should initialize the logger as early as possible in the lifecycle of the application
         Timber.plant(Timber.DebugTree())
@@ -112,6 +117,12 @@ open class HomeAssistantApplication : Application() {
         Timber.i("Running ${BuildConfig.VERSION_NAME} on SDK $SdkVersion")
 
         registerActivityLifecycleCallbacks(LifecycleHandler)
+
+        if (SdkVersion.isAtLeast(Build.VERSION_CODES.VANILLA_ICE_CREAM)) {
+            ioScope.launch {
+                if (!isAutomotive()) updateModeSettingsActivity(homeAssistantModeManager.isSupported())
+            }
+        }
 
         ioScope.launch {
             initCrashReporting(

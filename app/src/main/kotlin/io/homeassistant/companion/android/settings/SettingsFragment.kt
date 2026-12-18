@@ -29,6 +29,7 @@ import io.homeassistant.companion.android.R
 import io.homeassistant.companion.android.authenticator.Authenticator.Companion.AuthenticationResult
 import io.homeassistant.companion.android.changelog.ChangelogFragment
 import io.homeassistant.companion.android.common.R as commonR
+import io.homeassistant.companion.android.common.modes.HomeAssistantModeManager
 import io.homeassistant.companion.android.common.util.SdkVersion
 import io.homeassistant.companion.android.common.util.isAutomotive
 import io.homeassistant.companion.android.common.util.isIgnoringBatteryOptimizations
@@ -37,6 +38,7 @@ import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.launch.intentLaunchOnboarding
 import io.homeassistant.companion.android.launch.intentLaunchWithNavigateTo
+import io.homeassistant.companion.android.modes.HomeAssistantModeFragment
 import io.homeassistant.companion.android.nfc.NfcSetupActivity
 import io.homeassistant.companion.android.settings.assist.AssistSettingsFragment
 import io.homeassistant.companion.android.settings.assist.DefaultAssistantManager
@@ -69,10 +71,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
 
+private const val PREF_CATEGORY_HOME_ASSISTANT_MODE = "home_assistant_mode_category"
+private const val PREF_HOME_ASSISTANT_MODE = "home_assistant_mode"
+
 class SettingsFragment(
     private val presenter: SettingsPresenter,
     private val langProvider: LanguagesProvider,
     private val defaultAssistantManager: DefaultAssistantManager,
+    private val homeAssistantModeManager: HomeAssistantModeManager,
 ) : PreferenceFragmentCompat(),
     SettingsView {
 
@@ -261,6 +267,8 @@ class SettingsFragment(
                 }
             }
         }
+
+        setupHomeAssistantModePref()
 
         findPreference<PreferenceCategory>("notifications")?.let {
             it.isVisible = true
@@ -543,6 +551,21 @@ class SettingsFragment(
                 notificationsEnabled &&
                 SdkVersion.isAtLeast(Build.VERSION_CODES.O) &&
                 uiManager?.currentModeType != Configuration.UI_MODE_TYPE_TELEVISION
+        }
+    }
+
+    private fun setupHomeAssistantModePref() {
+        findPreference<PreferenceCategory>(PREF_CATEGORY_HOME_ASSISTANT_MODE)?.isVisible =
+            homeAssistantModeManager.isSupported()
+        findPreference<Preference>(PREF_HOME_ASSISTANT_MODE)?.setOnPreferenceClickListener {
+            if (activityViewModel.unlockedInForeground.value) {
+                parentFragmentManager.commit {
+                    setReorderingAllowed(true)
+                    replace(R.id.content, HomeAssistantModeFragment::class.java, null)
+                    addToBackStack(getString(commonR.string.home_assistant_mode_category))
+                }
+            }
+            true
         }
     }
 
