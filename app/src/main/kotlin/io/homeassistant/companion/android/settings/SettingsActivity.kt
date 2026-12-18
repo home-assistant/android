@@ -349,9 +349,9 @@ class SettingsActivity : BaseActivity() {
         }
 
         if (result == AuthenticationResult.SUCCESS && (!resumed || isFinishing)) {
-            // The screen that confirms a device credential covers the settings on older versions of Android, and its
-            // result can arrive before they are resumed again: it is applied then, unless they stop first
-            if (isFinishing) {
+            // A PIN can return between start and resume. Never carry a success received while stopped
+            // into a later visit to Settings.
+            if (isFinishing || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                 unlockPrompt = null
                 externalAuthCallback = null
             } else {

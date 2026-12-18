@@ -42,6 +42,24 @@ class SettingsViewModelTest {
     private lateinit var viewModel: SettingsViewModel
 
     @Test
+    fun `Given a server lock enabled during selection when the old check returns then authentication is required`() = runTest {
+        var revision = 0L
+        val changes = mockk<AppLockChanges> {
+            every { current } answers { revision }
+            coEvery { awaitStable() } answers { revision }
+        }
+        every { appLockStateManager.changes } returns changes
+        coEvery { appLockStateManager.isAppLocked(1) } answers {
+            val locked = revision != 0L
+            revision = 1L
+            locked
+        }
+        viewModel = SettingsViewModel(appLockStateManager)
+
+        assertTrue(viewModel.isAppLocked(1))
+    }
+
+    @Test
     fun `Given app lock off when opening a locked server then settings are covered before its check`() = runTest {
         coEvery { appLockStateManager.isAppLockEnabled(2) } returns false
         coEvery { appLockStateManager.isAppLockEnabled(1) } returns true

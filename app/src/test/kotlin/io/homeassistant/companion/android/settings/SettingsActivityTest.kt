@@ -711,6 +711,22 @@ class SettingsActivityTest {
     }
 
     @Test
+    fun `Given stopped settings when biometric success arrives before restart then a session is not opened`() {
+        val settings = launch()
+        val main = shadowOf(Looper.getMainLooper())
+        main.idle()
+        settings.windowFocusChanged(false).pause().stop()
+        ShadowBiometricPrompt.authenticateCurrentSessionSuccessfully()
+        main.idle()
+
+        settings.restart().resume().windowFocusChanged(true)
+        main.idle()
+
+        coVerify(exactly = 0) { appLockStateManager.setSessions(any(), setOf(1)) }
+        assertFalse(touchReachesSettings(settings.get()))
+    }
+
+    @Test
     fun `Given a stopped biometric prompt when locked settings return then the user can authenticate again`() {
         val settings = launch()
         shadowOf(Looper.getMainLooper()).idle()
@@ -748,7 +764,13 @@ class SettingsActivityTest {
 
     @Test
     @Config(sdk = [Build.VERSION_CODES.P])
-    fun `Given device credentials confirmed during the return when settings resume then the session opens`() {
+    fun `Given device credentials confirmed during the return when settings resume then the session opens`() = verifyCredentialReturn(resultBeforeRestart = false)
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.O_MR1])
+    fun `Given a PIN result queued before restart when settings resume then the session opens`() = verifyCredentialReturn(resultBeforeRestart = true)
+
+    private fun verifyCredentialReturn(resultBeforeRestart: Boolean) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         shadowOf(context.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
         coEvery { appLockStateManager.setSessions(any(), setOf(1)) } answers { appLocked = false }
@@ -756,9 +778,11 @@ class SettingsActivityTest {
         shadowOf(Looper.getMainLooper()).idle()
         val activity = shadowOf(settings.get())
         val credential = activity.nextStartedActivityForResult.intent
-        settings.pause().stop().restart()
+        settings.pause().stop()
+        if (!resultBeforeRestart) settings.restart()
         activity.receiveResult(credential, Activity.RESULT_OK, Intent())
         shadowOf(Looper.getMainLooper()).idle()
+        if (resultBeforeRestart) settings.restart()
         coVerify(exactly = 0) { appLockStateManager.setSessions(any(), setOf(1)) }
 
         settings.resume()

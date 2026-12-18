@@ -103,7 +103,7 @@ class SettingsViewModel @Inject constructor(private val appLockStateManager: App
                     _appLockState.value = AppLockUiState.Unknown
                 }
             }
-            val locked = settings.enabled && settings.serverIds.any { isAppLocked(it) }
+            val locked = settings.enabled && settings.serverIds.any { appLockStateManager.isAppLocked(it) }
             currentCoroutineContext().ensureActive()
             // Check after the focus callback too. A write to an unrelated server need not emit a new policy.
             val activate = !locked && canActivate()
@@ -169,8 +169,16 @@ class SettingsViewModel @Inject constructor(private val appLockStateManager: App
         }
     }
 
-    /** Checks the session after previous transitions, including writes from other screens. */
-    suspend fun isAppLocked(serverId: Int): Boolean = appLockStateManager.isAppLocked(serverId)
+    /** Retry a server selection if its lock could have changed during the session check. */
+    suspend fun isAppLocked(serverId: Int): Boolean {
+        val changes = appLockStateManager.changes
+        while (true) {
+            val version = changes.awaitStable()
+            val locked = appLockStateManager.isAppLocked(serverId)
+            currentCoroutineContext().ensureActive()
+            if (version == changes.current) return locked
+        }
+    }
 }
 
 private suspend fun AppLockStateManager.readSettingsLock(visible: Int?): SettingsLock {
