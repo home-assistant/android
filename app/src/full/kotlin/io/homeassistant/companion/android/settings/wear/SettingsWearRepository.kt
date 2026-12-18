@@ -1,6 +1,6 @@
 package io.homeassistant.companion.android.settings.wear
 
-import io.homeassistant.companion.android.common.data.authentication.ServerRegistrationRepository
+import io.homeassistant.companion.android.common.data.authentication.AuthenticationDataSource
 import io.homeassistant.companion.android.common.data.integration.Entity
 import io.homeassistant.companion.android.common.data.integration.IntegrationException
 import io.homeassistant.companion.android.common.data.integration.impl.IntegrationService
@@ -61,7 +61,7 @@ data class WearServer(
  * credentials without requiring a persisted server in the app's database.
  */
 class SettingsWearRepository @Inject constructor(
-    private val serverRegistrationRepository: ServerRegistrationRepository,
+    private val authenticationDataSource: AuthenticationDataSource,
     private val integrationServiceProvider: SuspendProvider<IntegrationService>,
 ) {
 
@@ -75,7 +75,7 @@ class SettingsWearRepository @Inject constructor(
      */
     suspend fun registerRefreshToken(server: WearServer, refreshToken: String): WearServer {
         return tryOnUrls(server.getBaseUrls(), "refresh_token") {
-            val refreshedToken = serverRegistrationRepository.refreshToken(it, refreshToken)
+            val refreshedToken = authenticationDataSource.refreshToken(it, refreshToken)
             server.copy(accessToken = refreshedToken.accessToken)
         }
     }
