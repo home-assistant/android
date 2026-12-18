@@ -6,6 +6,7 @@ import android.os.Build
 import android.webkit.CookieManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.homeassistant.companion.android.common.BuildConfig
+import io.homeassistant.companion.android.common.data.integration.impl.WebhookEncryptionInterceptor
 import io.homeassistant.companion.android.common.util.kotlinJsonMapper
 import io.homeassistant.companion.android.di.OkHttpConfigurator
 import java.util.concurrent.TimeUnit
@@ -83,6 +84,7 @@ class HomeAssistantApis @Inject constructor(
                 },
             )
         }
+        builder.addInterceptor(WebhookEncryptionInterceptor())
         builder.addNetworkInterceptor {
             it.proceed(
                 it.request()

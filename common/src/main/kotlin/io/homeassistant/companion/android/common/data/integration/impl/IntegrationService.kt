@@ -16,6 +16,7 @@ import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.POST
+import retrofit2.http.Tag
 import retrofit2.http.Url
 
 interface IntegrationService {
@@ -33,21 +34,43 @@ interface IntegrationService {
     @GET
     suspend fun getStates(@Url url: HttpUrl, @Header("Authorization") auth: String): List<EntityResponse>
 
-    @POST
-    suspend fun callWebhook(@Url url: HttpUrl, @Body request: IntegrationRequest): Response<ResponseBody>
+    // The webhook calls take the secret of a registration that encrypts its webhooks, null otherwise
 
     @POST
-    suspend fun getTemplate(@Url url: HttpUrl, @Body request: IntegrationRequest): JsonObject
+    suspend fun callWebhook(
+        @Url url: HttpUrl,
+        @Body request: IntegrationRequest,
+        @Tag secret: WebhookSecret?,
+    ): Response<ResponseBody>
 
     @POST
-    suspend fun getZones(@Url url: HttpUrl, @Body request: IntegrationRequest): List<EntityResponse>
+    suspend fun getTemplate(
+        @Url url: HttpUrl,
+        @Body request: IntegrationRequest,
+        @Tag secret: WebhookSecret?,
+    ): JsonObject
 
     @POST
-    suspend fun getConfig(@Url url: HttpUrl, @Body request: IntegrationRequest): GetConfigResponse
+    suspend fun getZones(
+        @Url url: HttpUrl,
+        @Body request: IntegrationRequest,
+        @Tag secret: WebhookSecret?,
+    ): List<EntityResponse>
+
+    @POST
+    suspend fun getConfig(
+        @Url url: HttpUrl,
+        @Body request: IntegrationRequest,
+        @Tag secret: WebhookSecret?,
+    ): GetConfigResponse
 
     @POST
     suspend fun getRateLimit(@Url url: String, @Body request: RateLimitRequest): CheckRateLimits
 
     @POST
-    suspend fun updateSensors(@Url url: HttpUrl, @Body request: IntegrationRequest): Map<String, UpdateSensorResponse>
+    suspend fun updateSensors(
+        @Url url: HttpUrl,
+        @Body request: IntegrationRequest,
+        @Tag secret: WebhookSecret?,
+    ): Map<String, UpdateSensorResponse>
 }

@@ -1,19 +1,24 @@
 package io.homeassistant.companion.android.common.util
 
 import android.content.Context
+import androidx.work.ExistingWorkPolicy
 import androidx.work.ListenableWorker
+import androidx.work.OneTimeWorkRequest
+import androidx.work.WorkManager
 import dagger.hilt.EntryPoints
 import io.homeassistant.companion.android.common.data.integration.DeviceRegistration
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.websocket.WebSocketRepository
 import io.homeassistant.companion.android.common.util.ResyncRegistrationWorker.Companion.ResyncRegistrationWorkerEntryPoint
+import io.homeassistant.companion.android.common.util.ResyncRegistrationWorker.Companion.enqueueResyncRegistration
 import io.homeassistant.companion.android.database.server.Server
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
+import io.mockk.verify
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
@@ -160,6 +165,15 @@ class ResyncRegistrationWorkerTest {
             integrationRepository.getConfig()
             webSocketRepository.getCurrentUser()
         }
+    }
+
+    @Test
+    fun `Given a resync already enqueued when enqueuing a resync then the one already enqueued is kept`() {
+        val workManager = mockk<WorkManager>(relaxed = true)
+
+        workManager.enqueueResyncRegistration()
+
+        verify { workManager.enqueueUniqueWork(any<String>(), ExistingWorkPolicy.KEEP, any<OneTimeWorkRequest>()) }
     }
 
     private fun mockEntryPoints(pushWebsocketSupport: Boolean = false) {
