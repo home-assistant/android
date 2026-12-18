@@ -7,12 +7,16 @@ import android.content.Context
 import androidx.core.content.getSystemService
 import io.homeassistant.companion.android.common.sensors.BluetoothSensorManager
 import java.util.UUID
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import org.altbeacon.beacon.Beacon
 import org.altbeacon.beacon.BeaconParser
 import org.altbeacon.beacon.BeaconTransmitter
 
 object TransmitterManager {
+    private val ADVERTISE_START_TIMEOUT = 10.seconds
+
     private lateinit var physicalTransmitter: BeaconTransmitter
     private lateinit var beacon: Beacon
 
@@ -65,22 +69,38 @@ object TransmitterManager {
      *
      * Returns true if advertising started (or was already started), false otherwise. When the
      * transmitter is already started and no restart is required, or Bluetooth is off, there is
-     * no new advertising request to wait for and this returns immediately. The Android BLE API
-     * guarantees the [AdvertiseCallback] is invoked once per [BeaconTransmitter.startAdvertising]
-     * call, so the suspension always completes.
+     * no new advertising request to wait for and this returns immediately. AltBeacon can return
+     * from [BeaconTransmitter.startAdvertising] without ever invoking the [AdvertiseCallback]
+     * when the BLE advertiser is unavailable, so the wait is bounded: on timeout the transmitter
+     * is cleaned up, marked as unable to transmit, and this returns false instead of suspending
+     * indefinitely while the caller holds its restart lock.
      */
     suspend fun startTransmittingAndAwait(context: Context, haTransmitter: IBeaconTransmitter): Boolean {
-        return suspendCancellableCoroutine { continuation ->
-            val submitted = startTransmitting(context, haTransmitter) { success ->
-                if (continuation.isActive) {
-                    continuation.resume(success, null)
+        val result = withTimeoutOrNull(ADVERTISE_START_TIMEOUT) {
+            suspendCancellableCoroutine { continuation ->
+                val submitted = startTransmitting(context, haTransmitter) { success ->
+                    if (continuation.isActive) {
+                        continuation.resume(success, null)
+                    }
+                }
+                if (!submitted && continuation.isActive) {
+                    // Already transmitting or Bluetooth off: no callback will fire.
+                    continuation.resume(haTransmitter.transmitting, null)
                 }
             }
-            if (!submitted && continuation.isActive) {
-                // Already transmitting or Bluetooth off: no callback will fire.
-                continuation.resume(haTransmitter.transmitting, null)
-            }
         }
+        if (result != null) {
+            return result
+        }
+        // The advertising callback never fired. Stop any advertising that did start
+        // (stopTransmitting() only stops when the transmitter is marked as transmitting,
+        // which it is not yet) and report a failed start.
+        if (this::physicalTransmitter.isInitialized && physicalTransmitter.isStarted) {
+            physicalTransmitter.stopAdvertising()
+        }
+        haTransmitter.transmitting = false
+        haTransmitter.state = "Unable to transmit"
+        return false
     }
 
     /**

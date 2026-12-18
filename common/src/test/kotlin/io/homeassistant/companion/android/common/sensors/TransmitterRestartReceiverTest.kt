@@ -20,6 +20,8 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -131,13 +133,21 @@ class TransmitterRestartReceiverTest {
             // virtual time past the broadcast timeout (advanceUntilIdle would fire it).
             runCurrent()
 
-            // The restart was invoked and is still suspended: the receiver's coroutine
-            // (and therefore the broadcast pending result) must not have finished yet.
+            // The restart was invoked and is still suspended: the receiver must have gone
+            // async and its broadcast pending result must not have finished yet. A
+            // fire-and-forget launch would finish (or never take) the pending result here.
             withTimeout(10.seconds) { restartStarted.await() }
+            val shadowReceiver = shadowOf(receiver)
+            assertTrue(shadowReceiver.wentAsync())
+            val pendingResult = checkNotNull(shadowReceiver.originalPendingResult) {
+                "Receiver went async but no pending result was captured"
+            }
+            assertFalse(shadowOf(pendingResult).future.isDone)
 
-            // Now let the restart complete and confirm it finishes.
+            // Now let the restart complete and confirm the pending result finishes.
             restartGate.complete(Unit)
             advanceUntilIdle()
+            assertTrue(shadowOf(pendingResult).future.isDone)
 
             coVerify(exactly = 1) { bluetoothSensorManager.restartTransmitterIfNeeded() }
         } finally {
@@ -146,8 +156,8 @@ class TransmitterRestartReceiverTest {
     }
 
     @Test
-    fun `Given an unrelated broadcast when received then the transmitter is not restarted`() {
-        val receiver = TransmitterRestartReceiver(StandardTestDispatcher())
+    fun `Given an unrelated broadcast when received then the transmitter is not restarted`() = runTest {
+        val receiver = TransmitterRestartReceiver(StandardTestDispatcher(testScheduler))
         ContextCompat.registerReceiver(
             context,
             receiver,
@@ -157,6 +167,9 @@ class TransmitterRestartReceiverTest {
         try {
             context.sendBroadcast(Intent(Intent.ACTION_TIME_TICK))
             shadowOf(getMainLooper()).idle()
+            // Drain the receiver's queued work so a missing action guard would actually
+            // invoke the restart before the zero-call verification below.
+            advanceUntilIdle()
 
             coVerify(exactly = 0) { bluetoothSensorManager.restartTransmitterIfNeeded() }
         } finally {
