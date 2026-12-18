@@ -2,6 +2,8 @@ package io.homeassistant.companion.android.assist
 
 import android.app.Application
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import app.cash.turbine.test
 import io.homeassistant.companion.android.assist.service.WakeWordCommand
 import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
@@ -68,6 +70,8 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 
 private const val CHIME = "chime"
 private const val CAPTURE = "capture"
@@ -79,6 +83,8 @@ class AssistViewModelTest {
     private val serverManager: ServerManager = mockk(relaxed = true)
     private val audioUrlPlayer: AudioUrlPlayer = mockk(relaxed = true)
     private val application: Application = mockk(relaxed = true)
+    private val packageManager: PackageManager = mockk()
+    private val audioManager: AudioManager = mockk()
     private val webSocketRepository: WebSocketRepository = mockk(relaxed = true)
     private val integrationRepository: IntegrationRepository = mockk(relaxed = true)
     private val chimeUseCase: AssistChimeUseCase = mockk(relaxed = true)
@@ -88,9 +94,10 @@ class AssistViewModelTest {
 
     @BeforeEach
     fun setUp() {
-        val packageManager = mockk<PackageManager>()
         every { application.packageManager } returns packageManager
         every { packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE) } returns true
+        every { application.getSystemService(AudioManager::class.java) } returns audioManager
+        every { audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS) } returns emptyArray()
 
         coEvery { serverManager.isRegistered() } returns true
         coEvery { serverManager.webSocketRepository(any()) } returns webSocketRepository
@@ -1146,6 +1153,112 @@ class AssistViewModelTest {
             runCurrent()
 
             assertFalse(viewModel.shouldFinish)
+        }
+    }
+
+    @Nested
+    inner class MicrophoneDetectionTest {
+
+        private fun givenNoMicrophoneFeature(vararg inputDeviceTypes: Int) {
+            every { packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE) } returns false
+            every { audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS) } returns inputDeviceTypes
+                .map { type -> mockk<AudioDeviceInfo> { every { this@mockk.type } returns type } }
+                .toTypedArray()
+        }
+
+        private fun TestScope.launch(startedWithWakeWord: Boolean) {
+            coEvery {
+                webSocketRepository.runAssistPipelineForVoice(any(), any(), anyNullable(), anyNullable(), anyNullable())
+            } returns MutableSharedFlow()
+            viewModel = createAndInitialize(
+                hasPermission = true,
+                startedWithWakeWord = startedWithWakeWord,
+                fromSystemAssistant = !startedWithWakeWord,
+            )
+            runCurrent()
+        }
+
+        @ParameterizedTest
+        @ValueSource(
+            ints = [
+                AudioDeviceInfo.TYPE_BUILTIN_MIC,
+                AudioDeviceInfo.TYPE_USB_DEVICE,
+                AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            ],
+        )
+        fun `Given no microphone feature but a microphone input device when launched then it listens`(type: Int) = runTest {
+            givenNoMicrophoneFeature(type)
+
+            launch(startedWithWakeWord = false)
+
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_ACTIVE, viewModel.inputMode)
+        }
+
+        @ParameterizedTest
+        @ValueSource(ints = [AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_TV_TUNER])
+        fun `Given no microphone feature and an input device that is not a microphone when launched then it is text only`(
+            type: Int,
+        ) = runTest {
+            givenNoMicrophoneFeature(type)
+
+            launch(startedWithWakeWord = false)
+
+            assertEquals(AssistViewModelBase.AssistInputMode.TEXT_ONLY, viewModel.inputMode)
+        }
+
+        @Test
+        fun `Given no microphone feature and no input device when launched by the wake word then it listens`() = runTest {
+            givenNoMicrophoneFeature()
+
+            launch(startedWithWakeWord = true)
+
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_ACTIVE, viewModel.inputMode)
+        }
+
+        @Test
+        fun `Given a text only session without a known microphone when the wake word launches it again then it listens`() = runTest {
+            givenNoMicrophoneFeature()
+            launch(startedWithWakeWord = false)
+            assertEquals(AssistViewModelBase.AssistInputMode.TEXT_ONLY, viewModel.inputMode)
+
+            viewModel.onNewIntent(
+                clearConversation = false,
+                serverId = null,
+                pipelineId = null,
+                startListening = null,
+                launchTrigger = AssistTrigger.WakeWord("Okay Nabu"),
+            )
+            runCurrent()
+
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_ACTIVE, viewModel.inputMode)
+        }
+
+        @Test
+        fun `Given a text only session for a pipeline that cannot listen when the wake word launches it again then it stays text only`() = runTest {
+            coEvery { webSocketRepository.getAssistPipeline(anyNullable()) } returns AssistPipelineResponse(
+                id = "test-pipeline",
+                name = "Test Pipeline",
+                language = "en",
+                conversationEngine = "conversation",
+                conversationLanguage = "en",
+                sttEngine = null,
+                sttLanguage = null,
+                ttsEngine = null,
+                ttsLanguage = null,
+                ttsVoice = null,
+            )
+            launch(startedWithWakeWord = false)
+
+            viewModel.onNewIntent(
+                clearConversation = false,
+                serverId = null,
+                pipelineId = null,
+                startListening = null,
+                launchTrigger = AssistTrigger.WakeWord("Okay Nabu"),
+            )
+            runCurrent()
+
+            assertEquals(AssistViewModelBase.AssistInputMode.TEXT_ONLY, viewModel.inputMode)
         }
     }
 

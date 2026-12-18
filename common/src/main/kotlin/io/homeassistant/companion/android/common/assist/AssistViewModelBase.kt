@@ -2,6 +2,8 @@ package io.homeassistant.companion.android.common.assist
 
 import android.app.Application
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import androidx.annotation.VisibleForTesting
 import androidx.annotation.VisibleForTesting.Companion.PROTECTED
 import androidx.lifecycle.AndroidViewModel
@@ -71,6 +73,16 @@ sealed interface AssistEvent {
 @VisibleForTesting
 internal const val MAX_AUDIO_FRAME_BYTES = VOICE_SAMPLE_RATE * 2
 
+/** Input devices that can record a voice, unlike e.g. an HDMI input or a TV tuner. */
+private val MICROPHONE_DEVICE_TYPES = setOf(
+    AudioDeviceInfo.TYPE_BUILTIN_MIC,
+    AudioDeviceInfo.TYPE_WIRED_HEADSET,
+    AudioDeviceInfo.TYPE_USB_DEVICE,
+    AudioDeviceInfo.TYPE_USB_HEADSET,
+    AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+    AudioDeviceInfo.TYPE_BLE_HEADSET,
+)
+
 abstract class AssistViewModelBase(
     protected val serverManager: ServerManager,
     protected val audioStrategy: AssistAudioStrategy,
@@ -121,7 +133,17 @@ abstract class AssistViewModelBase(
 
     /** Sends what is left of a stopped recording, until a new run replaces the one it belongs to. */
     private var finalizeJob: Job? = null
-    protected val hasMicrophone = app.packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)
+
+    /**
+     * Whether the device can record a voice. Some devices, like TVs, do not declare
+     * [PackageManager.FEATURE_MICROPHONE] while they have a microphone, or get one plugged in later.
+     */
+    protected val hasMicrophone: Boolean
+        get() = app.packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE) ||
+            app.getSystemService(AudioManager::class.java)
+                ?.getDevices(AudioManager.GET_DEVICES_INPUTS)
+                .orEmpty()
+                .any { it.type in MICROPHONE_DEVICE_TYPES }
     protected var hasPermission = false
 
     @VisibleForTesting
