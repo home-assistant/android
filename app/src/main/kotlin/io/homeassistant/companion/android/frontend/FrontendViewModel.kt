@@ -680,8 +680,13 @@ internal class FrontendViewModel @VisibleForTesting constructor(
             ErrorActionIntent.RefreshWhenReachable -> refreshWhenReachable()
 
             ErrorActionIntent.Wait -> _viewState.update { state ->
-                if (state is FrontendViewState.Error) {
-                    FrontendViewState.Loading(serverId = state.serverId, url = state.url, target = retryTarget)
+                val loadRequest = state.loadRequest
+                if (state is FrontendViewState.Error && loadRequest is LoadRequest.Frontend) {
+                    FrontendViewState.Loading(
+                        serverId = state.serverId,
+                        loadRequest = loadRequest,
+                        target = retryTarget,
+                    )
                 } else {
                     state
                 }
@@ -1153,8 +1158,9 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         when (result) {
             is UrlLoadResult.Success -> {
                 pendingMoreInfoEntityId = result.moreInfoEntityId
+                val request = LoadRequest.Frontend(result.url)
                 _viewState.update {
-                    FrontendViewState.Loading(serverId = result.serverId, url = result.url, target = retryTarget)
+                    FrontendViewState.Loading(serverId = result.serverId, loadRequest = request, target = retryTarget)
                 }
             }
 
@@ -1332,7 +1338,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         _viewState.update { currentState ->
             FrontendViewState.Error(
                 serverId = serverId ?: currentState.serverId,
-                url = url ?: currentState.url,
+                loadRequest = url?.let { LoadRequest.Frontend(it) } ?: currentState.loadRequest,
                 error = error,
                 actions = actions,
                 // The WebView can fail in turn on the URL loaded behind the error
@@ -1469,10 +1475,11 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         val serverHandleInsets = serverHandlesInsets(_viewState.value.serverId)
         val serverHandleTopInsets = serverHandlesTopInsets(_viewState.value.serverId)
         _viewState.update { currentState ->
-            if (currentState.isAwaitingConnection()) {
+            val loadRequest = currentState.loadRequest
+            if (currentState.isAwaitingConnection() && loadRequest is LoadRequest.Frontend) {
                 FrontendViewState.Content(
                     serverId = currentState.serverId,
-                    url = currentState.url,
+                    loadRequest = loadRequest,
                     serverHandleInsets = serverHandleInsets,
                     serverHandleTopInsets = serverHandleTopInsets,
                 )

@@ -111,11 +111,37 @@ class FrontendScreenTest {
     fun `Given Loading state then loading indicator and webview are displayed`() {
         composeTestRule.apply {
             setFrontendScreen(
-                viewState = FrontendViewState.Loading(serverId = 1, url = "https://example.com"),
+                viewState = FrontendViewState.Loading(serverId = 1, loadRequest = LoadRequest.Frontend("https://example.com")),
             )
 
             assertIsLoading(true)
             onNodeWithTag(HA_WEBVIEW_TAG).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `Given a displayed page when the load request changes then only a new request reloads the same URL`() {
+        val firstLoad = FrontendViewState.Loading(
+            serverId = 1,
+            loadRequest = LoadRequest.Frontend("https://example.com/"),
+        )
+        val otherPage = "https://example.com/other"
+        val state = mutableStateOf<FrontendViewState>(firstLoad)
+        composeTestRule.apply {
+            setFrontendScreen(viewState = firstLoad, currentState = { state.value })
+            val webView = runOnIdle { findWebView() }
+            val retry = firstLoad.copy(loadRequest = LoadRequest.Frontend(firstLoad.url))
+            runOnIdle {
+                assertEquals(firstLoad.url, webView.url)
+                webView.loadUrl(otherPage)
+                state.value = retry
+            }
+            runOnIdle {
+                assertEquals(firstLoad.url, webView.url)
+                webView.loadUrl(otherPage)
+                state.value = FrontendViewState.Content(serverId = 1, loadRequest = retry.loadRequest)
+            }
+            runOnIdle { assertEquals(otherPage, webView.url) }
         }
     }
 
@@ -141,7 +167,7 @@ class FrontendScreenTest {
             setFrontendScreen(
                 viewState = FrontendViewState.Error(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                     error = error,
                     actions = errorActions(error),
                 ),
@@ -165,7 +191,7 @@ class FrontendScreenTest {
     fun `Given Content state then webview is displayed`() {
         composeTestRule.apply {
             setFrontendScreen(
-                viewState = FrontendViewState.Content(serverId = 1, url = "https://example.com"),
+                viewState = FrontendViewState.Content(serverId = 1, loadRequest = LoadRequest.Frontend("https://example.com")),
             )
 
             assertIsLoading(false)
@@ -301,7 +327,7 @@ class FrontendScreenTest {
     fun `Given Content with null Improv state then Improv sheet is not displayed`() {
         composeTestRule.apply {
             setFrontendScreen(
-                viewState = FrontendViewState.Content(serverId = 1, url = "https://example.com"),
+                viewState = FrontendViewState.Content(serverId = 1, loadRequest = LoadRequest.Frontend("https://example.com")),
             )
 
             onNodeWithText(stringResource(commonR.string.improv_wifi_title)).assertDoesNotExist()
@@ -315,7 +341,7 @@ class FrontendScreenTest {
             setFrontendScreen(
                 viewState = FrontendViewState.Content(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                     improvUiState = ImprovUIState.SearchingDevice(deviceName = "Smart Plug"),
                 ),
             )
@@ -331,7 +357,7 @@ class FrontendScreenTest {
             setFrontendScreen(
                 viewState = FrontendViewState.Content(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                     improvUiState = ImprovUIState.ConfiguringDevice(
                         deviceName = "Smart Plug",
                         deviceAddress = "AA:BB",
@@ -356,7 +382,7 @@ class FrontendScreenTest {
             setFrontendScreen(
                 viewState = FrontendViewState.Content(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                     improvUiState = ImprovUIState.Errored(
                         deviceName = "Smart Plug",
                         deviceAddress = "AA:BB",
@@ -380,7 +406,7 @@ class FrontendScreenTest {
             setFrontendScreen(
                 viewState = FrontendViewState.Content(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                     improvUiState = ImprovUIState.Provisioned(domain = "acme"),
                 ),
                 onImprovDismiss = { dismissCalled = true },
@@ -397,7 +423,7 @@ class FrontendScreenTest {
     fun `Given no pending notification permission then notification prompt is not displayed`() {
         composeTestRule.apply {
             setFrontendScreen(
-                viewState = FrontendViewState.Content(serverId = 1, url = "https://example.com"),
+                viewState = FrontendViewState.Content(serverId = 1, loadRequest = LoadRequest.Frontend("https://example.com")),
             )
 
             onNodeWithText(stringResource(commonR.string.notification_permission_dialog_title)).assertDoesNotExist()
@@ -442,7 +468,7 @@ class FrontendScreenTest {
 
         composeTestRule.apply {
             setFrontendScreen(
-                viewState = FrontendViewState.Content(serverId = 1, url = "https://example.com"),
+                viewState = FrontendViewState.Content(serverId = 1, loadRequest = LoadRequest.Frontend("https://example.com")),
                 pendingPermissionRequest = PermissionRequest.Notification(
                     serverId = 1,
                     onResult = { granted -> persistedResult = granted },
@@ -478,7 +504,7 @@ class FrontendScreenTest {
 
         composeTestRule.apply {
             setFrontendScreen(
-                viewState = FrontendViewState.Content(serverId = 1, url = "https://example.com"),
+                viewState = FrontendViewState.Content(serverId = 1, loadRequest = LoadRequest.Frontend("https://example.com")),
                 pendingPermissionRequest = permissionManager.pendingPermissionRequest.value,
                 registry = registry,
             )
@@ -504,7 +530,7 @@ class FrontendScreenTest {
 
         composeTestRule.apply {
             setFrontendScreen(
-                viewState = FrontendViewState.Content(serverId = 1, url = "https://example.com"),
+                viewState = FrontendViewState.Content(serverId = 1, loadRequest = LoadRequest.Frontend("https://example.com")),
                 pendingPermissionRequest = permissionManager.pendingPermissionRequest.value,
                 registry = registry,
             )
@@ -559,7 +585,7 @@ class FrontendScreenTest {
                 onCanGoBackChanged = {},
             )
             val viewState = mutableStateOf<FrontendViewState>(
-                FrontendViewState.Content(serverId = 1, url = firstUrl),
+                FrontendViewState.Content(serverId = 1, loadRequest = LoadRequest.Frontend(firstUrl)),
             )
             composeTestRule.setContent {
                 FrontendScreenContent(
@@ -586,7 +612,7 @@ class FrontendScreenTest {
                 assertEquals(firstUrl, shadowOf(webView).lastLoadedUrl)
             }
 
-            viewState.value = FrontendViewState.Content(serverId = 1, url = secondUrl)
+            viewState.value = FrontendViewState.Content(serverId = 1, loadRequest = LoadRequest.Frontend(secondUrl))
 
             composeTestRule.runOnIdle {
                 assertEquals(secondUrl, shadowOf(webView).lastLoadedUrl)
@@ -722,9 +748,11 @@ class FrontendScreenTest {
         autoPlayVideoEnabled: () -> Boolean?,
         prepareUrlLoad: suspend (String) -> Unit = {},
     ) {
+        // Created outside the composition, a new request on recomposition would load the page again.
+        val viewState = FrontendViewState.Content(serverId = 1, loadRequest = LoadRequest.Frontend(url))
         composeTestRule.setContent {
             FrontendScreenContent(
-                viewState = FrontendViewState.Content(serverId = 1, url = url),
+                viewState = viewState,
                 getWebViewClient = { WebViewClient() },
                 webChromeClient = WebChromeClient(),
                 frontendJsCallback = FrontendJsBridge.noOp,
@@ -769,11 +797,12 @@ class FrontendScreenTest {
         onImprovRestart: () -> Unit = {},
         onImprovDismiss: () -> Unit = {},
         registry: ActivityResultRegistry? = null,
+        currentState: () -> FrontendViewState = { viewState },
     ) {
         setContent {
             val content: @Composable () -> Unit = {
                 FrontendScreenContent(
-                    viewState = viewState,
+                    viewState = currentState(),
                     getWebViewClient = { WebViewClient() },
                     webChromeClient = WebChromeClient(),
                     frontendJsCallback = FrontendJsBridge.noOp,
@@ -827,7 +856,7 @@ class FrontendScreenTest {
                 FrontendScreenContent(
                     viewState = FrontendViewState.Content(
                         serverId = 1,
-                        url = "https://example.com",
+                        loadRequest = LoadRequest.Frontend("https://example.com"),
                         barcodeScanner = barcodeScanner,
                     ),
                     pendingDialog = pendingDialog,
@@ -938,7 +967,7 @@ class FrontendScreenTest {
                 FrontendScreenContent(
                     viewState = FrontendViewState.Error(
                         serverId = 1,
-                        url = "https://example.com",
+                        loadRequest = LoadRequest.Frontend("https://example.com"),
                         error = error,
                         actions = errorActions(error),
                     ),
@@ -985,7 +1014,7 @@ class FrontendScreenTest {
             FrontendScreenContent(
                 viewState = FrontendViewState.Content(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                 ),
                 customView = View(context),
                 getWebViewClient = { WebViewClient() },
@@ -1013,7 +1042,7 @@ class FrontendScreenTest {
             setFrontendScreen(
                 viewState = FrontendViewState.Content(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                 ),
             )
             onNodeWithTag(CUSTOM_VIEW_OVERLAY_TAG).assertDoesNotExist()
@@ -1029,7 +1058,7 @@ class FrontendScreenTest {
             FrontendScreenContent(
                 viewState = FrontendViewState.Content(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                 ),
                 customView = View(context),
                 getWebViewClient = { WebViewClient() },
@@ -1062,7 +1091,7 @@ class FrontendScreenTest {
             FrontendScreenContent(
                 viewState = FrontendViewState.Content(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                 ),
                 getWebViewClient = { WebViewClient() },
                 webChromeClient = WebChromeClient(),
@@ -1092,7 +1121,7 @@ class FrontendScreenTest {
         val orientationState = mutableStateOf(ScreenOrientation.SYSTEM)
         composeTestRule.setContent {
             FrontendScreenContent(
-                viewState = FrontendViewState.Content(serverId = 1, url = "https://example.com"),
+                viewState = FrontendViewState.Content(serverId = 1, loadRequest = LoadRequest.Frontend("https://example.com")),
                 getWebViewClient = { WebViewClient() },
                 webChromeClient = WebChromeClient(),
                 frontendJsCallback = FrontendJsBridge.noOp,
@@ -1137,7 +1166,7 @@ class FrontendScreenTest {
         composeTestRule.setContent {
             if (visible.value) {
                 FrontendScreenContent(
-                    viewState = FrontendViewState.Content(serverId = 1, url = "https://example.com"),
+                    viewState = FrontendViewState.Content(serverId = 1, loadRequest = LoadRequest.Frontend("https://example.com")),
                     getWebViewClient = { WebViewClient() },
                     webChromeClient = WebChromeClient(),
                     frontendJsCallback = FrontendJsBridge.noOp,
@@ -1176,7 +1205,7 @@ class FrontendScreenTest {
         composeTestRule.setContent {
             capturedView = LocalView.current
             FrontendScreenContent(
-                viewState = FrontendViewState.Content(serverId = 1, url = "https://example.com"),
+                viewState = FrontendViewState.Content(serverId = 1, loadRequest = LoadRequest.Frontend("https://example.com")),
                 getWebViewClient = { WebViewClient() },
                 webChromeClient = WebChromeClient(),
                 frontendJsCallback = FrontendJsBridge.noOp,
@@ -1205,7 +1234,7 @@ class FrontendScreenTest {
         composeTestRule.setContent {
             capturedView = LocalView.current
             FrontendScreenContent(
-                viewState = FrontendViewState.Content(serverId = 1, url = "https://example.com"),
+                viewState = FrontendViewState.Content(serverId = 1, loadRequest = LoadRequest.Frontend("https://example.com")),
                 getWebViewClient = { WebViewClient() },
                 webChromeClient = WebChromeClient(),
                 frontendJsCallback = FrontendJsBridge.noOp,
@@ -1238,7 +1267,7 @@ class FrontendScreenTest {
         composeTestRule.setContent {
             capturedView = LocalView.current
             FrontendScreenContent(
-                viewState = FrontendViewState.Content(serverId = 1, url = "https://example.com"),
+                viewState = FrontendViewState.Content(serverId = 1, loadRequest = LoadRequest.Frontend("https://example.com")),
                 getWebViewClient = { WebViewClient() },
                 webChromeClient = WebChromeClient(),
                 frontendJsCallback = FrontendJsBridge.noOp,
@@ -1273,7 +1302,7 @@ class FrontendScreenTest {
             capturedView = LocalView.current
             if (visible.value) {
                 FrontendScreenContent(
-                    viewState = FrontendViewState.Content(serverId = 1, url = "https://example.com"),
+                    viewState = FrontendViewState.Content(serverId = 1, loadRequest = LoadRequest.Frontend("https://example.com")),
                     getWebViewClient = { WebViewClient() },
                     webChromeClient = WebChromeClient(),
                     frontendJsCallback = FrontendJsBridge.noOp,
@@ -1343,7 +1372,7 @@ class FrontendScreenTest {
     @Test
     fun `Given loading with system bars present when content of a server handling top insets is shown then top inset is reported`() {
         val viewState = mutableStateOf<FrontendViewState>(
-            FrontendViewState.Loading(serverId = 1, url = "https://example.com"),
+            FrontendViewState.Loading(serverId = 1, loadRequest = LoadRequest.Frontend("https://example.com")),
         )
         val reportedInsets = mutableListOf<SafeAreaInsets>()
         composeTestRule.apply {
@@ -1404,7 +1433,7 @@ class FrontendScreenTest {
 
     private fun contentState(serverHandleTopInsets: Boolean) = FrontendViewState.Content(
         serverId = 1,
-        url = "https://example.com",
+        loadRequest = LoadRequest.Frontend("https://example.com"),
         serverHandleInsets = true,
         serverHandleTopInsets = serverHandleTopInsets,
     )

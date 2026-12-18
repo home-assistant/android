@@ -7,7 +7,6 @@ import io.homeassistant.companion.android.frontend.error.FrontendConnectionError
 import io.homeassistant.companion.android.frontend.exoplayer.ExoPlayerUiState
 import io.homeassistant.companion.android.frontend.improv.ImprovUIState
 import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
-import io.homeassistant.companion.android.util.compose.webview.BLANK_URL
 
 /**
  * Represents the persistent UI state of the frontend screen.
@@ -26,10 +25,13 @@ sealed interface FrontendViewState {
     val serverId: Int
 
     /**
-     * The URL being loaded or displayed, or about:blank to clear the WebView of any previously
-     * loaded URL in the states not displaying a page.
+     * What the WebView loads in this state. Pass the same instance along to keep the current page,
+     * or a new one to load again.
      */
-    val url: String
+    val loadRequest: LoadRequest
+
+    /** The URL of [loadRequest]. */
+    val url: String get() = loadRequest.url
 
     /**
      * Initial state before the URL is determined.
@@ -41,7 +43,7 @@ sealed interface FrontendViewState {
      */
     data class LoadServer(override val serverId: Int, val target: FrontendTarget = FrontendTarget.Default) :
         FrontendViewState {
-        override val url: String = BLANK_URL
+        override val loadRequest: LoadRequest.Blank = LoadRequest.Blank
     }
 
     /**
@@ -56,7 +58,7 @@ sealed interface FrontendViewState {
      */
     data class Loading(
         override val serverId: Int,
-        override val url: String,
+        override val loadRequest: LoadRequest.Frontend,
         val target: FrontendTarget = FrontendTarget.Default,
         val connected: Boolean = false,
     ) : FrontendViewState
@@ -68,7 +70,7 @@ sealed interface FrontendViewState {
      */
     data class Content(
         override val serverId: Int,
-        override val url: String,
+        override val loadRequest: LoadRequest.Frontend,
         val serverHandleInsets: Boolean = false,
         val serverHandleTopInsets: Boolean = false,
         val statusBarColor: Color? = null,
@@ -87,7 +89,7 @@ sealed interface FrontendViewState {
      */
     data class Error(
         override val serverId: Int,
-        override val url: String,
+        override val loadRequest: LoadRequest,
         val error: FrontendConnectionError,
         val actions: List<ErrorAction> = emptyList(),
         val displayUrl: String? = null,
@@ -109,7 +111,7 @@ sealed interface FrontendViewState {
         val missingHomeSetup: Boolean = true,
         val missingLocation: Boolean = true,
     ) : FrontendViewState {
-        override val url: String = BLANK_URL
+        override val loadRequest: LoadRequest.Blank = LoadRequest.Blank
     }
 
     /**
@@ -120,6 +122,6 @@ sealed interface FrontendViewState {
      * setting before the frontend can load.
      */
     data class SecurityLevelRequired(override val serverId: Int) : FrontendViewState {
-        override val url: String = BLANK_URL
+        override val loadRequest: LoadRequest.Blank = LoadRequest.Blank
     }
 }
