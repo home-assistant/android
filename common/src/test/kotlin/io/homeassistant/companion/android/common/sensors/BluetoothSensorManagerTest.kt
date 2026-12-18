@@ -12,6 +12,10 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -20,22 +24,18 @@ import org.junit.jupiter.api.Test
 
 private const val ANDROID_12_SDK = 31
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class BluetoothSensorManagerTest {
 
     private val context = mockk<Context>(relaxed = true) {
         every { checkPermission(any(), any(), any()) } returns PackageManager.PERMISSION_DENIED
     }
     private val sensorRepository = mockk<SensorRepository>(relaxed = true)
-    private val manager = BluetoothSensorManager(
-        context,
-        sensorRepository,
-        mockk<ServerManager>(relaxed = true),
-        mockk<Lazy<SensorUpdater>>(relaxed = true),
-    )
 
     @Test
     fun `Given no Bluetooth UUID when updating twice then generated UUID is persisted once and reused`() = runTest {
         SdkVersion.sdkInt = ANDROID_12_SDK
+        val manager = createManager(StandardTestDispatcher(testScheduler))
         var persistedUuid = ""
         coEvery { sensorRepository.getSettings(BluetoothSensorManager.bleTransmitter.id) } answers {
             BluetoothSensorManager.bleTransmitter.settings.map { setting ->
@@ -66,6 +66,7 @@ class BluetoothSensorManagerTest {
 
         manager.requestSensorUpdate()
         manager.requestSensorUpdate()
+        advanceUntilIdle()
 
         assertTrue(runCatching { java.util.UUID.fromString(persistedUuid) }.isSuccess)
         coVerify(exactly = 1) {
@@ -79,6 +80,7 @@ class BluetoothSensorManagerTest {
 
     @Test
     fun `Given a stored number when reading it as a number then returns the stored value`() = runTest {
+        val manager = createManager(StandardTestDispatcher(testScheduler))
         storedSetting(BluetoothSensorManager.SETTING_BLE_MEASURED_POWER, "-70")
 
         assertEquals(
@@ -92,6 +94,7 @@ class BluetoothSensorManagerTest {
 
     @Test
     fun `Given an unparsable number when reading it as a number then returns the declared default`() = runTest {
+        val manager = createManager(StandardTestDispatcher(testScheduler))
         storedSetting(BluetoothSensorManager.SETTING_BLE_MEASURED_POWER, "")
 
         assertEquals(
@@ -105,6 +108,7 @@ class BluetoothSensorManagerTest {
 
     @Test
     fun `Given a toggle setting when reading it as a number then fails fast`() = runTest {
+        val manager = createManager(StandardTestDispatcher(testScheduler))
         var throwableCaptured: Throwable? = null
         FailFast.setHandler { throwable, _ -> throwableCaptured = throwable }
         storedSetting(BluetoothSensorManager.SETTING_BLE_HOME_WIFI_ONLY, "true")
@@ -127,6 +131,14 @@ class BluetoothSensorManagerTest {
         assertEquals(1.05, decimals.single().default)
         assertEquals(SensorSettingType.NUMBER, decimals.single().type)
     }
+
+    private fun createManager(ioDispatcher: CoroutineDispatcher) = BluetoothSensorManager(
+        applicationContext = context,
+        sensorRepository = sensorRepository,
+        serverManager = mockk<ServerManager>(relaxed = true),
+        sensorUpdater = mockk<Lazy<SensorUpdater>>(relaxed = true),
+        ioDispatcher = ioDispatcher,
+    )
 
     private fun storedSetting(name: String, value: String) {
         coEvery { sensorRepository.getSettings(BluetoothSensorManager.bleTransmitter.id) } returns
