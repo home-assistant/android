@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
+import androidx.annotation.VisibleForTesting
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.timoptr.mdiicons.Mdi
@@ -27,6 +28,7 @@ import io.homeassistant.companion.android.common.util.SdkVersion
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -34,13 +36,29 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 @Singleton
-class BluetoothSensorManager @Inject constructor(
-    @ApplicationContext override val applicationContext: Context,
+class BluetoothSensorManager @VisibleForTesting internal constructor(
+    override val applicationContext: Context,
     override val sensorRepository: SensorRepository,
     override val serverManager: ServerManager,
     // Lazy to break the dependency cycle: SensorUpdater injects the Set<SensorManager> that contains this manager.
     private val sensorUpdater: Lazy<SensorUpdater>,
+    ioDispatcher: CoroutineDispatcher,
 ) : SensorManager {
+
+    @Inject
+    constructor(
+        @ApplicationContext applicationContext: Context,
+        sensorRepository: SensorRepository,
+        serverManager: ServerManager,
+        sensorUpdater: Lazy<SensorUpdater>,
+    ) : this(
+        applicationContext = applicationContext,
+        sensorRepository = sensorRepository,
+        serverManager = serverManager,
+        sensorUpdater = sensorUpdater,
+        ioDispatcher = Dispatchers.IO,
+    )
+
     companion object {
 
         const val SETTING_BLE_ID1 = "ble_uuid"
@@ -183,7 +201,7 @@ class BluetoothSensorManager @Inject constructor(
         )
     }
 
-    private val ioScope: CoroutineScope = CoroutineScope(Dispatchers.IO)
+    private val ioScope: CoroutineScope = CoroutineScope(ioDispatcher)
     private val bleUuidMutex = Mutex()
 
     override fun docsLink(): String {
