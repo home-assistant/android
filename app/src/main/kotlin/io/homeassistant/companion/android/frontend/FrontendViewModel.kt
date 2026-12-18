@@ -15,6 +15,7 @@ import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.connectivity.ConnectivityCheckRepository
 import io.homeassistant.companion.android.common.data.connectivity.ConnectivityCheckState
 import io.homeassistant.companion.android.common.data.keychain.KeyChainRepository
+import io.homeassistant.companion.android.common.data.network.NetworkChangeObserver
 import io.homeassistant.companion.android.common.data.prefs.NightModeTheme
 import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.data.prefs.ScreenOrientation
@@ -82,6 +83,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -99,6 +101,8 @@ import timber.log.Timber
 /** Maximum time to wait for the frontend to load before showing a timeout error. */
 @VisibleForTesting
 val CONNECTION_TIMEOUT = 10.seconds
+
+private val NETWORK_CHANGE_SETTLE_DELAY = 2.seconds
 
 private const val APP_PREFIX = "app://"
 private const val INTENT_PREFIX = "intent:"
@@ -146,6 +150,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
     private val webRtcHandler: FrontendWebRtcHandler,
     private val keyChainRepository: KeyChainRepository,
     nightModeManager: NightModeManager,
+    private val networkChangeObserver: NetworkChangeObserver,
 ) : ViewModel(),
     FrontendConnectionErrorStateProvider {
 
@@ -173,6 +178,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         webRtcHandler: FrontendWebRtcHandler,
         keyChainRepository: KeyChainRepository,
         nightModeManager: NightModeManager,
+        networkChangeObserver: NetworkChangeObserver,
     ) : this(
         initialServerId = savedStateHandle.toRoute<FrontendRoute>().serverId,
         initialTarget = savedStateHandle.toRoute<FrontendRoute>().target,
@@ -197,6 +203,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         webRtcHandler = webRtcHandler,
         keyChainRepository = keyChainRepository,
         nightModeManager = nightModeManager,
+        networkChangeObserver = networkChangeObserver,
     )
 
     /**
@@ -535,6 +542,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         }
 
         collectMatterThreadEvents()
+        retryOnActiveNetworkChange()
     }
 
     override fun onCleared() {
@@ -625,7 +633,40 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         Timber.d("Frontend screen started: $started")
         val resumed = started && !isScreenStarted.value
         isScreenStarted.value = started
-        if (resumed) restartInterruptedLoad()
+        if (resumed) {
+            restartInterruptedLoad()
+            retryNetworkError()
+        }
+    }
+
+    private fun retryOnActiveNetworkChange() {
+        viewModelScope.launch {
+            networkChangeObserver.activeNetworkChange
+                .drop(1)
+                .collectLatest { network ->
+                    if (network.handle == null) return@collectLatest
+                    delay(NETWORK_CHANGE_SETTLE_DELAY)
+                    if (!isScreenStarted.value) return@collectLatest
+                    Timber.d("Active network changed (validated=${network.isValidated})")
+                    restartInterruptedLoad()
+                    retryNetworkError()
+                }
+        }
+    }
+
+    private fun retryNetworkError() {
+        val error = (_viewState.value as? FrontendViewState.Error)?.error ?: return
+        val isNetworkError = when (error) {
+            is FrontendConnectionError.Unreachable,
+            is FrontendConnectionError.Timeout,
+            FrontendConnectionError.ExternalBusTimeout,
+            is FrontendConnectionError.Unknown,
+            -> true
+            else -> false
+        }
+        if (!isNetworkError) return
+        Timber.i("Retrying after a network change: ${error::class.simpleName}")
+        refreshWhenReachable()
     }
 
     /**
