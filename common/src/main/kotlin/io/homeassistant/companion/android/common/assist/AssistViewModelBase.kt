@@ -24,7 +24,6 @@ import io.homeassistant.companion.android.common.util.toAudioBytes
 import io.homeassistant.companion.android.util.UrlUtil
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -442,7 +441,7 @@ abstract class AssistViewModelBase(
      * to complete within it.
      */
     private fun AssistPipelineRunStart?.mediaTimeout(): Duration? {
-        return this?.runnerData?.timeout?.takeIf { it.isFinite() && it > 0.0 }?.seconds
+        return this?.runnerData?.timeout?.takeIf { it.isFinite() && it.isPositive() }
     }
 
     protected fun stopRecording(sendRecorded: Boolean = true) {

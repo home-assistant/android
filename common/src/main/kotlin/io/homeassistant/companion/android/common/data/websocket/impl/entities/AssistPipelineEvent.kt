@@ -1,5 +1,7 @@
 package io.homeassistant.companion.android.common.data.websocket.impl.entities
 
+import io.homeassistant.companion.android.common.util.DurationSecondsSerializer
+import kotlin.time.Duration
 import kotlinx.serialization.Serializable
 
 data class AssistPipelineEvent(val type: String, val data: AssistPipelineEventData?)
@@ -27,8 +29,18 @@ data class AssistPipelineRunStart(
     val ttsOutput: StreamTtsOutputResponse? = null,
 ) : AssistPipelineEventData
 
+/**
+ * The `runner_data` of a `run-start` event, see the
+ * [Assist pipeline events](https://contributors.home-assistant.io/core/internals/assist-pipelines/#events).
+ *
+ * @property timeout time within which the whole pipeline is expected to complete
+ */
 @Serializable
-data class AssistPipelineRunnerData(val sttBinaryHandlerId: Int? = null, val timeout: Double? = null)
+data class AssistPipelineRunnerData(
+    val sttBinaryHandlerId: Int? = null,
+    @Serializable(with = DurationSecondsSerializer::class)
+    val timeout: Duration? = null,
+)
 
 @Serializable
 data class StreamTtsOutputResponse(val mimeType: String, val url: String, val streamResponse: Boolean)

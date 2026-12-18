@@ -29,6 +29,7 @@ import io.mockk.mockk
 import io.mockk.unmockkAll
 import io.mockk.verify
 import java.net.URL
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -641,7 +642,7 @@ class AssistViewModelBaseTest {
         viewModel.runVoicePipeline()
         advanceUntilIdle()
 
-        pipelineEventsFlow.emit(createRunStartWithTtsEvent(timeout = 30.5))
+        pipelineEventsFlow.emit(createRunStartWithTtsEvent(timeout = 30.5.seconds))
         advanceUntilIdle()
 
         verify {
@@ -653,7 +654,7 @@ class AssistViewModelBaseTest {
     }
 
     @ParameterizedTest
-    @ValueSource(doubles = [0.0, -5.0, Double.NaN, Double.POSITIVE_INFINITY])
+    @ValueSource(doubles = [0.0, -5.0, Double.POSITIVE_INFINITY])
     fun `Given RUN_START with invalid timeout When streaming TTS plays Then audioUrlPlayer receives null timeout`(
         timeout: Double,
     ) = runTest {
@@ -663,7 +664,7 @@ class AssistViewModelBaseTest {
         viewModel.runVoicePipeline()
         advanceUntilIdle()
 
-        pipelineEventsFlow.emit(createRunStartWithTtsEvent(timeout = timeout))
+        pipelineEventsFlow.emit(createRunStartWithTtsEvent(timeout = timeout.seconds))
         advanceUntilIdle()
 
         verify {
@@ -681,7 +682,7 @@ class AssistViewModelBaseTest {
         every { audioUrlPlayer.playAudio(any(), any(), any()) } returns flowOf(PlaybackState.STOP_PLAYING)
     }
 
-    private fun createRunStartWithTtsEvent(timeout: Double?): AssistPipelineEvent {
+    private fun createRunStartWithTtsEvent(timeout: Duration?): AssistPipelineEvent {
         return AssistPipelineEvent(
             type = AssistPipelineEventType.RUN_START,
             data = AssistPipelineRunStart(

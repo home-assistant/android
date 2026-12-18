@@ -1,6 +1,7 @@
 package io.homeassistant.companion.android.common.data.websocket.impl.entities
 
 import io.homeassistant.companion.android.common.util.kotlinJsonMapper
+import kotlin.time.Duration.Companion.seconds
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
@@ -30,7 +31,7 @@ class AssistPipelineEventTest {
             language = "en",
             runnerData = AssistPipelineRunnerData(
                 sttBinaryHandlerId = 7,
-                timeout = 300.0,
+                timeout = 300.seconds,
             ),
             ttsOutput = StreamTtsOutputResponse(
                 mimeType = "audio/mpeg",
@@ -60,7 +61,7 @@ class AssistPipelineEventTest {
             language = "en",
             runnerData = AssistPipelineRunnerData(
                 sttBinaryHandlerId = 2,
-                timeout = 30.5,
+                timeout = 30.5.seconds,
             ),
             ttsOutput = null,
         )
