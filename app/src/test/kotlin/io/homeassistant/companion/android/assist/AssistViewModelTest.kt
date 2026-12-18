@@ -33,7 +33,6 @@ import io.mockk.mockk
 import io.mockk.unmockkAll
 import io.mockk.verify
 import java.net.URL
-import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -511,7 +510,7 @@ class AssistViewModelTest {
                     data = AssistPipelineRunStart(
                         pipeline = "test-pipeline",
                         language = "en",
-                        runnerData = AssistPipelineRunnerData(sttBinaryHandlerId = 42, timeout = 5.minutes),
+                        runnerData = AssistPipelineRunnerData(sttBinaryHandlerId = 42, timeout = 300.seconds),
                         ttsOutput = StreamTtsOutputResponse(
                             mimeType = "audio/mpeg",
                             url = "/api/tts_proxy/test.mp3",
