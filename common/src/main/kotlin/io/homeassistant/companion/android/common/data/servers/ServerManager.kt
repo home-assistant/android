@@ -60,6 +60,7 @@ interface ServerManager {
     /**
      * Marks the server for the provided ID as 'active'. The active server is used as the default
      * when [SERVER_ID_ACTIVE] is passed to other methods. This setting persists across app restarts.
+     * Does nothing for an ID without a server, or for the server that is already active.
      *
      * @param id the server ID to activate
      */

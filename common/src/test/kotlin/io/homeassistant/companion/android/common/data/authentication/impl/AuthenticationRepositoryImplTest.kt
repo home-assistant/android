@@ -49,6 +49,7 @@ private const val INSTALL_ID = "install-id"
 private const val SERVER_URL = "http://homeassistant:8123"
 private const val CURRENT_REFRESH_TOKEN = "old-refresh"
 private const val LOCK_ENABLED_KEY = "${SERVER_ID}_biometric_enabled"
+private const val LOCK_HOME_BYPASS_KEY = "${SERVER_ID}_biometric_home_bypass_enabled"
 
 class AuthenticationRepositoryImplTest {
 
@@ -93,6 +94,16 @@ class AuthenticationRepositoryImplTest {
         finish.complete(Unit)
         write.join()
         assertTrue(next.await() != before)
+    }
+
+    @Test
+    fun `Given a home bypass command when it is written then a lock check from before it is invalid`() = runTest {
+        val before = changes.current
+        coEvery { localStorage.putBoolean(LOCK_HOME_BYPASS_KEY, false) } just Runs
+
+        repository.setLockHomeBypassEnabled(false)
+
+        assertTrue(changes.current != before)
     }
 
     @Nested

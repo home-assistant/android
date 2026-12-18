@@ -100,7 +100,7 @@ class AppLockStateManager @Inject constructor(
 
     /**
      * Emits whether app lock is enabled for the active server, re-emitting whenever that setting or
-     * the registered servers change, and emitting the current value immediately on collection.
+     * the selected server changes, and emitting the current value immediately on collection.
      *
      * Emits `false` while no server can be resolved.
      */

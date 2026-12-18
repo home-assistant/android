@@ -30,7 +30,10 @@ internal class SettingsDialogs(stateProvider: () -> StateFlow<AppLockUiState>) :
                 val dialog = f.dialog ?: return@repeatOnLifecycle
                 // A pause or recreation can temporarily cover an unlocked editor. Keep its draft
                 // hidden until the check finishes, and discard it only on a confirmed lock.
-                state.takeWhile { it !is AppLockUiState.Locked }.collect { lock ->
+                // The chooser keeps no draft, and its sheet is a window that hiding this dialog leaves usable.
+                val keepWhileCovered = f is PreferenceDialogFragmentCompat
+                val open = state.takeWhile { it !is AppLockUiState.Locked && (keepWhileCovered || !it.isCovered) }
+                open.collect { lock ->
                     if (lock.isCovered) dialog.hide() else dialog.show()
                 }
                 f.dismissAllowingStateLoss()
@@ -51,10 +54,25 @@ internal class SettingsDialogs(stateProvider: () -> StateFlow<AppLockUiState>) :
         dialog.setOnDismissListener { watcher.cancel() }
         dialog.show()
     }
+
+    /** Show a result as soon as its window is in reach, for example after the check that follows a return. */
+    fun showWhenInReach(fragment: Fragment, dialog: Dialog) {
+        val owner = fragment.viewLifecycleOwnerLiveData.value ?: return
+        owner.lifecycleScope.launch {
+            state.first { !it.isCovered }
+            show(fragment, dialog)
+        }
+    }
 }
 
 /** Keep the host activity's lock policy for confirmations launched from reusable fragments. */
 internal fun Fragment.showSettingsDialog(dialog: Dialog) {
     val host = activity ?: return
     if (host is SettingsActivity) host.settingsDialogs.show(this, dialog) else dialog.show()
+}
+
+/** Like [showSettingsDialog], but wait for covered Settings to become usable instead of dropping the dialog. */
+internal fun Fragment.showSettingsResult(dialog: Dialog) {
+    val host = activity ?: return
+    if (host is SettingsActivity) host.settingsDialogs.showWhenInReach(this, dialog) else dialog.show()
 }

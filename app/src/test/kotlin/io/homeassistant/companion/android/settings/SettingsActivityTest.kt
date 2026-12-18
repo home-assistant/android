@@ -734,6 +734,8 @@ class SettingsActivityTest {
         main.idle()
         val activity = shadowOf(settings.get())
         val credential = activity.nextStartedActivityForResult.intent
+        // An unrelated lock write while the PIN screen is open must not lose the locked state
+        revision++
         settings.windowFocusChanged(false).pause().stop().restart()
         activity.receiveResult(credential, Activity.RESULT_CANCELED, Intent())
         main.idle()
@@ -959,6 +961,22 @@ class SettingsActivityTest {
     }
 
     @Test
+    @Config(sdk = [Build.VERSION_CODES.S])
+    fun `Given app lock off when a lock write lands just before leaving then Settings stay in reach but out of Recents`() {
+        appLockEnabled = false
+        val settings = launch()
+        assertTrue(touchReachesSettings(settings.get()))
+
+        revision++
+        settings.pause()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(settings.get().window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+        // The write may concern another server: only its observer can tell, and it covers Settings when needed
+        assertTrue(accessibilityReachesSettings(settings.get()))
+    }
+
+    @Test
     fun `Given a stale disabled read when the preference changes then its late result cannot uncover settings`() {
         appLockEnabled = false
         val settings = launch()
@@ -1078,10 +1096,17 @@ class SettingsActivityTest {
 
     @Test
     @Config(shadows = [DelayedCancellationPrompt::class])
-    fun `Given a user cancellation between pause and stop then Settings offer recovery on return`() {
+    fun `Given a user cancellation between pause and stop then Settings offer recovery on return`() = verifyRecoveryAfterPauseCancellation(lockWrite = false)
+
+    @Test
+    @Config(shadows = [DelayedCancellationPrompt::class])
+    fun `Given an unrelated lock write and a cancellation between pause and stop then Settings offer recovery on return`() = verifyRecoveryAfterPauseCancellation(lockWrite = true)
+
+    private fun verifyRecoveryAfterPauseCancellation(lockWrite: Boolean) {
         val settings = launch()
         val main = shadowOf(Looper.getMainLooper())
         main.idle()
+        if (lockWrite) revision++
         settings.windowFocusChanged(false).pause()
         ShadowBiometricPrompt.authenticateCurrentSessionWithError(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, "Home")
         main.idle()
@@ -1102,6 +1127,29 @@ class SettingsActivityTest {
         ShadowBiometricPrompt.authenticateCurrentSessionWithError(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, "Late")
         main.idleFor(Duration.ofMillis(100))
         assertTrue(ShadowDialog.getLatestDialog().isShowing)
+        assertFalse(settings.get().isFinishing)
+        assertFalse(touchReachesSettings(settings.get()))
+    }
+
+    @Test
+    @Config(shadows = [DelayedCancellationPrompt::class])
+    fun `Given a lock write during the prompt when its late cancellation arrives during the next check then recovery is offered`() {
+        val settings = launch()
+        val main = shadowOf(Looper.getMainLooper())
+        main.idle()
+        revision++
+        settings.windowFocusChanged(false).pause().stop().restart()
+        val check = CompletableDeferred<Boolean>()
+        coEvery { appLockStateManager.isAppLocked(any()) } coAnswers { check.await() }
+        settings.resume().windowFocusChanged(true)
+        main.idle()
+
+        ShadowBiometricPrompt.authenticateCurrentSessionWithError(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, "Late")
+        main.idle()
+        check.complete(true)
+        main.idleFor(Duration.ofMillis(100))
+
+        assertTrue(ShadowDialog.getLatestDialog()?.isShowing == true)
         assertFalse(settings.get().isFinishing)
         assertFalse(touchReachesSettings(settings.get()))
     }

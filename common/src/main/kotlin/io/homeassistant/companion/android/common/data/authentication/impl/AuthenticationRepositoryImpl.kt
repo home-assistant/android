@@ -171,8 +171,10 @@ class AuthenticationRepositoryImpl internal constructor(
         localStorage.putBoolean("${serverId}_$PREF_BIOMETRIC_ENABLED", enabled)
     }
 
-    override suspend fun setLockHomeBypassEnabled(enabled: Boolean) =
+    // A lock check reads the bypass too, so a check that overlaps this write must start again.
+    override suspend fun setLockHomeBypassEnabled(enabled: Boolean) = appLockChanges.changing {
         localStorage.putBoolean("${serverId}_$PREF_BIOMETRIC_HOME_BYPASS_ENABLED", enabled)
+    }
 
     override suspend fun isLockEnabledRaw(): Boolean = localStorage.getBoolean("${serverId}_$PREF_BIOMETRIC_ENABLED")
 

@@ -22,7 +22,9 @@ import io.homeassistant.companion.android.R
 import io.homeassistant.companion.android.applock.AppLockStateManager
 import io.homeassistant.companion.android.common.data.authentication.AppLockChanges
 import io.homeassistant.companion.android.database.server.Server
+import io.homeassistant.companion.android.settings.developer.DeveloperSettingsFragment
 import io.homeassistant.companion.android.settings.developer.DeveloperSettingsPresenter
+import io.homeassistant.companion.android.settings.server.ServerChooserFragment
 import io.homeassistant.companion.android.settings.server.ServerSettingsFragment
 import io.homeassistant.companion.android.settings.server.ServerSettingsPresenter
 import io.homeassistant.companion.android.testing.unit.seedFakeAndroidId
@@ -38,6 +40,8 @@ import kotlinx.coroutines.flow.flowOf
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -179,6 +183,49 @@ class SettingsServerLockTest {
             // A hidden dialog still reports isShowing.
             assertTrue(dialog.isShowing)
             assertEquals(View.VISIBLE, dialog.window!!.decorView.visibility)
+        }
+    }
+
+    @Test
+    fun `Given Settings covered when a Thread debug result arrives then it is shown only once they are in reach`() {
+        withDeveloperSettings { developer, settings ->
+            settings.windowFocusChanged(false).pause()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            developer.onThreadDebugResult("Thread details", true)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(ShadowDialog.getLatestDialog()?.isShowing == true)
+
+            settings.resume().windowFocusChanged(true)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(ShadowDialog.getLatestDialog()?.isShowing == true)
+        }
+    }
+
+    @Test
+    fun `Given the server chooser when Settings are covered then it closes`() {
+        withDeveloperSettings { _, settings ->
+            val fragments = settings.get().supportFragmentManager
+            ServerChooserFragment().show(fragments, ServerChooserFragment.TAG)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertNotNull(fragments.findFragmentByTag(ServerChooserFragment.TAG))
+
+            settings.windowFocusChanged(false).pause()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertNull(fragments.findFragmentByTag(ServerChooserFragment.TAG))
+        }
+    }
+
+    private fun withDeveloperSettings(check: (DeveloperSettingsFragment, ActivityController<SettingsActivity>) -> Unit) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.seedFakeAndroidId()
+        val main = shadowOf(Looper.getMainLooper())
+        val intent = SettingsActivity.newInstance(context, SettingsActivity.Deeplink.Developer)
+        Robolectric.buildActivity(SettingsActivity::class.java, intent).use { settings ->
+            settings.setup().windowFocusChanged(true)
+            main.idle()
+            check(settings.get().supportFragmentManager.findFragmentById(R.id.content) as DeveloperSettingsFragment, settings)
         }
     }
 

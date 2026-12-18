@@ -73,13 +73,14 @@ class SettingsViewModel @Inject constructor(private val appLockStateManager: App
     /** Cover a returning window before a changed preference reaches its observer. */
     @MainThread
     internal fun invalidateStaleLock() {
-        if (revision == null || revision != appLockStateManager.changes.current) invalidateLock()
+        // A locked window stays locked, so a prompt cancelled meanwhile still offers the retry dialog.
+        if (revision == null || revision != appLockStateManager.changes.current) invalidateLock(keepLocked = true)
     }
 
-    private fun invalidateLock() {
+    private fun invalidateLock(keepLocked: Boolean = false) {
         checkedLock = null
         _requiresAppLockProtection.value = true
-        _appLockState.value = AppLockUiState.Unknown
+        if (!keepLocked || _appLockState.value !is AppLockUiState.Locked) _appLockState.value = AppLockUiState.Unknown
     }
 
     /**
@@ -96,7 +97,11 @@ class SettingsViewModel @Inject constructor(private val appLockStateManager: App
             currentCoroutineContext().ensureActive()
             if (settings.enabled) {
                 _requiresAppLockProtection.value = true
-                if (settings.needsCover(checkedLock, foregroundServers)) _appLockState.value = AppLockUiState.Unknown
+                // A locked window stays locked while it is checked again, see invalidateStaleLock.
+                val wasLocked = _appLockState.value is AppLockUiState.Locked
+                if (!wasLocked && settings.needsCover(checkedLock, foregroundServers)) {
+                    _appLockState.value = AppLockUiState.Unknown
+                }
             }
             val locked = settings.enabled && settings.serverIds.any { isAppLocked(it) }
             currentCoroutineContext().ensureActive()
@@ -121,6 +126,9 @@ class SettingsViewModel @Inject constructor(private val appLockStateManager: App
         if (requiresAppLockProtection.value && appLockState.value is AppLockUiState.Unlocked) {
             _appLockState.value = AppLockUiState.Unknown
         }
+        // A lock write whose observer has not run yet must still keep the window out of Recents.
+        // It is not covered for that alone: the write can be unrelated, and the observer covers it if needed.
+        if (revision != appLockStateManager.changes.current) _requiresAppLockProtection.value = true
         setForegroundServers(emptySet())
     }
 

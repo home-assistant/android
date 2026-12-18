@@ -193,7 +193,7 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     }
 
     /**
-     * Mark the app as inactive for the active server.
+     * End the sessions this Launch window holds, also after a server switch. Another window can keep a server active.
      */
     fun onAppPaused() {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
