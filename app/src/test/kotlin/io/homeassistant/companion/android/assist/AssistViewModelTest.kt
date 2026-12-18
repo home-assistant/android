@@ -1617,6 +1617,36 @@ class AssistViewModelTest {
         }
 
         @Test
+        fun `Given a wake word launch without a known microphone when another pipeline is selected then it still listens`() = runTest {
+            givenNoMicrophoneFeature()
+            launch(startedWithWakeWord = true)
+
+            viewModel.changePipeline(serverId = 1, id = "other")
+            runCurrent()
+
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_ACTIVE, viewModel.inputMode)
+        }
+
+        @Test
+        fun `Given a text only session when a microphone is connected and the system assistant launches it again then it listens`() = runTest {
+            givenNoMicrophoneFeature()
+            launch(startedWithWakeWord = false)
+            assertEquals(AssistViewModelBase.AssistInputMode.TEXT_ONLY, viewModel.inputMode)
+            givenNoMicrophoneFeature(AudioDeviceInfo.TYPE_USB_DEVICE)
+
+            viewModel.onNewIntent(
+                clearConversation = false,
+                serverId = null,
+                pipelineId = null,
+                startListening = null,
+                launchTrigger = AssistTrigger.SystemAssistant,
+            )
+            runCurrent()
+
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_ACTIVE, viewModel.inputMode)
+        }
+
+        @Test
         fun `Given a text only session for a pipeline that cannot listen when the wake word launches it again then it stays text only`() = runTest {
             coEvery { webSocketRepository.getAssistPipeline(anyNullable()) } returns AssistPipelineResponse(
                 id = "test-pipeline",
