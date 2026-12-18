@@ -1,10 +1,14 @@
 package io.homeassistant.companion.android.settings.assist
 
 import android.content.Context
+import android.net.Uri
 import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
+import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordImportResult
+import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordModelStore
 import io.homeassistant.companion.android.assist.wakeword.MicroWakeWordModelConfig
 import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.util.FailFast
+import io.homeassistant.companion.android.util.customMicroWakeWordModelConfig
 import io.homeassistant.companion.android.util.microWakeWordModelConfigs
 import io.mockk.Runs
 import io.mockk.coEvery
@@ -30,6 +34,7 @@ class AssistConfigManagerTest {
     private val context: Context = mockk(relaxed = true)
     private val prefsRepository: PrefsRepository = mockk(relaxed = true)
     private val wakeWordListeningUseCase: WakeWordListeningUseCase = mockk(relaxed = true)
+    private val customWakeWordModelStore: CustomWakeWordModelStore = mockk(relaxed = true)
     private lateinit var manager: AssistConfigManagerImpl
 
     @BeforeEach
@@ -37,14 +42,17 @@ class AssistConfigManagerTest {
         mockkObject(MicroWakeWordModelConfig.Companion)
 
         coEvery { MicroWakeWordModelConfig.loadAvailableModels(any()) } returns microWakeWordModelConfigs
+        coEvery { customWakeWordModelStore.getModels() } returns emptyList()
 
-        manager = AssistConfigManagerImpl(context, prefsRepository, wakeWordListeningUseCase)
+        manager = createManager()
     }
 
     @AfterEach
     fun tearDown() {
         unmockkAll()
     }
+
+    private fun createManager() = AssistConfigManagerImpl(context, prefsRepository, wakeWordListeningUseCase, customWakeWordModelStore)
 
     @Nested
     inner class GetAvailableModelsTest {
@@ -64,6 +72,124 @@ class AssistConfigManagerTest {
             manager.getAvailableModels()
 
             coVerify(exactly = 1) { MicroWakeWordModelConfig.loadAvailableModels(any()) }
+        }
+
+        @Test
+        fun `Given custom models imported when getAvailableModels then return bundled models followed by custom models sorted by name`() = runTest {
+            val zuluModel = customMicroWakeWordModelConfig.copy(wakeWord = "Zulu")
+            coEvery { customWakeWordModelStore.getModels() } returns listOf(zuluModel, customMicroWakeWordModelConfig)
+
+            val result = manager.getAvailableModels()
+
+            assertEquals(
+                listOf("Okay Nabu", "Hey Jarvis", "Hey Custom", "Zulu"),
+                result.map { it.wakeWord },
+            )
+        }
+
+        @Test
+        fun `Given a custom model selected when getSelectedWakeWordModel then return the custom model`() = runTest {
+            coEvery { customWakeWordModelStore.getModels() } returns listOf(customMicroWakeWordModelConfig)
+            coEvery { prefsRepository.getSelectedWakeWord() } returns "Hey Custom"
+
+            assertEquals(customMicroWakeWordModelConfig, manager.getSelectedWakeWordModel())
+        }
+    }
+
+    @Nested
+    inner class ImportCustomWakeWordModelTest {
+
+        @Test
+        fun `Given selected files when importCustomWakeWordModel then import with the names of all available models`() = runTest {
+            val uris = listOf(mockk<Uri>(), mockk<Uri>())
+            val expected = CustomWakeWordImportResult.Success(customMicroWakeWordModelConfig)
+            coEvery { customWakeWordModelStore.import(uris, any()) } returns expected
+
+            val result = manager.importCustomWakeWordModel(uris)
+
+            assertEquals(expected, result)
+            coVerify { customWakeWordModelStore.import(uris, setOf("Okay Nabu", "Hey Jarvis")) }
+        }
+
+        @Test
+        fun `Given store failure when importCustomWakeWordModel then return the failure without changing the selection`() = runTest {
+            coEvery { customWakeWordModelStore.import(any(), any()) } returns CustomWakeWordImportResult.InvalidConfig
+
+            val result = manager.importCustomWakeWordModel(listOf(mockk()))
+
+            assertEquals(CustomWakeWordImportResult.InvalidConfig, result)
+            coVerify(exactly = 0) { prefsRepository.setSelectedWakeWord(any()) }
+            coVerify(exactly = 0) { wakeWordListeningUseCase.startListening() }
+        }
+    }
+
+    @Nested
+    inner class DeleteCustomWakeWordModelTest {
+
+        @BeforeEach
+        fun setUpCustomModel() {
+            coEvery { customWakeWordModelStore.getModels() } returns listOf(customMicroWakeWordModelConfig)
+            coEvery { customWakeWordModelStore.delete(any()) } answers {
+                coEvery { customWakeWordModelStore.getModels() } returns emptyList()
+                true
+            }
+        }
+
+        @Test
+        fun `Given the selected custom model and wake word enabled when deleted then select the default model and restart listening`() = runTest {
+            coEvery { prefsRepository.getSelectedWakeWord() } returns "Hey Custom"
+            coEvery { prefsRepository.isWakeWordEnabled() } returns true
+
+            val deleted = manager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig)
+
+            assertTrue(deleted)
+            coVerify { customWakeWordModelStore.delete(customMicroWakeWordModelConfig) }
+            coVerify { prefsRepository.setSelectedWakeWord("Okay Nabu") }
+            coVerify { wakeWordListeningUseCase.startListening() }
+        }
+
+        @Test
+        fun `Given the selected custom model and wake word disabled when deleted then select the default model without listening`() = runTest {
+            coEvery { prefsRepository.getSelectedWakeWord() } returns "Hey Custom"
+            coEvery { prefsRepository.isWakeWordEnabled() } returns false
+
+            manager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig)
+
+            coVerify { prefsRepository.setSelectedWakeWord("Okay Nabu") }
+            coVerify(exactly = 0) { wakeWordListeningUseCase.startListening() }
+        }
+
+        @Test
+        fun `Given another model selected when a custom model is deleted then keep the selection`() = runTest {
+            coEvery { prefsRepository.getSelectedWakeWord() } returns "Hey Jarvis"
+            coEvery { prefsRepository.isWakeWordEnabled() } returns true
+
+            manager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig)
+
+            coVerify { customWakeWordModelStore.delete(customMicroWakeWordModelConfig) }
+            coVerify(exactly = 0) { prefsRepository.setSelectedWakeWord(any()) }
+            coVerify(exactly = 0) { wakeWordListeningUseCase.startListening() }
+        }
+
+        @Test
+        fun `Given a bundled model when deleteCustomWakeWordModel then nothing is deleted`() = runTest {
+            val deleted = manager.deleteCustomWakeWordModel(microWakeWordModelConfigs[0])
+
+            assertFalse(deleted)
+            coVerify(exactly = 0) { customWakeWordModelStore.delete(any()) }
+            coVerify(exactly = 0) { prefsRepository.setSelectedWakeWord(any()) }
+        }
+
+        @Test
+        fun `Given the store cannot delete the model when deleteCustomWakeWordModel then keep the selection`() = runTest {
+            coEvery { customWakeWordModelStore.delete(any()) } returns false
+            coEvery { prefsRepository.getSelectedWakeWord() } returns "Hey Custom"
+
+            val deleted = manager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig)
+
+            assertFalse(deleted)
+            coVerify(exactly = 0) { prefsRepository.setSelectedWakeWord(any()) }
+            coVerify(exactly = 0) { wakeWordListeningUseCase.startListening() }
         }
     }
 
@@ -142,7 +268,7 @@ class AssistConfigManagerTest {
         fun `Given no model selected and Okay Nabu unavailable when enabling then auto-select first available model`() = runTest {
             val modelsWithoutOkayNabu = microWakeWordModelConfigs.filter { it.wakeWord != "Okay Nabu" }
             coEvery { MicroWakeWordModelConfig.loadAvailableModels(any()) } returns modelsWithoutOkayNabu
-            manager = AssistConfigManagerImpl(context, prefsRepository, wakeWordListeningUseCase)
+            manager = createManager()
 
             coEvery { prefsRepository.setWakeWordEnabled(any()) } just Runs
             coEvery { prefsRepository.getSelectedWakeWord() } returns null
@@ -157,7 +283,7 @@ class AssistConfigManagerTest {
         @Test
         fun `Given no model selected and no models available when enabling then does not start listening`() = runTest {
             coEvery { MicroWakeWordModelConfig.loadAvailableModels(any()) } returns emptyList()
-            manager = AssistConfigManagerImpl(context, prefsRepository, wakeWordListeningUseCase)
+            manager = createManager()
 
             coEvery { prefsRepository.setWakeWordEnabled(any()) } just Runs
             coEvery { prefsRepository.getSelectedWakeWord() } returns null

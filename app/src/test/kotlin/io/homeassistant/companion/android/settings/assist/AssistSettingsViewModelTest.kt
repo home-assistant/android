@@ -1,8 +1,12 @@
 package io.homeassistant.companion.android.settings.assist
 
 import android.content.Intent
+import android.net.Uri
+import app.cash.turbine.test
 import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
+import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordImportResult
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
+import io.homeassistant.companion.android.util.customMicroWakeWordModelConfig
 import io.homeassistant.companion.android.util.microWakeWordModelConfigs
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -327,6 +331,117 @@ class AssistSettingsViewModelTest {
             runCurrent()
 
             assertFalse(viewModel.uiState.value.wakeWordDetected)
+        }
+    }
+
+    @Nested
+    inner class CustomWakeWordTest {
+
+        private val uris = listOf(mockk<Uri>(), mockk<Uri>())
+
+        @Test
+        fun `Given an imported model when onImportCustomWakeWord then select it, refresh the models and notify`() = runTest {
+            val modelsAfterImport = microWakeWordModelConfigs + customMicroWakeWordModelConfig
+            coEvery { assistConfigManager.importCustomWakeWordModel(uris) } returns
+                CustomWakeWordImportResult.Success(customMicroWakeWordModelConfig)
+            viewModel = createViewModel()
+            runCurrent()
+            coEvery { assistConfigManager.getAvailableModels() } returns modelsAfterImport
+
+            viewModel.events.test {
+                viewModel.onImportCustomWakeWord(uris)
+                runCurrent()
+
+                assertEquals(
+                    AssistSettingsEvent.CustomWakeWordImported("Hey Custom"),
+                    awaitItem(),
+                )
+            }
+            coVerify { assistConfigManager.setSelectedWakeWordModel(customMicroWakeWordModelConfig) }
+            val state = viewModel.uiState.value
+            assertEquals(customMicroWakeWordModelConfig, state.selectedWakeWordModel)
+            assertEquals(modelsAfterImport, state.availableModels)
+            assertFalse(state.isImportingWakeWord)
+        }
+
+        @Test
+        fun `Given an invalid model when onImportCustomWakeWord then keep the selection and notify the failure`() = runTest {
+            coEvery { assistConfigManager.importCustomWakeWordModel(uris) } returns
+                CustomWakeWordImportResult.IncompatibleModel
+            viewModel = createViewModel()
+            runCurrent()
+
+            viewModel.events.test {
+                viewModel.onImportCustomWakeWord(uris)
+                runCurrent()
+
+                assertEquals(
+                    AssistSettingsEvent.CustomWakeWordImportFailed(CustomWakeWordImportResult.IncompatibleModel),
+                    awaitItem(),
+                )
+            }
+            coVerify(exactly = 0) { assistConfigManager.setSelectedWakeWordModel(any()) }
+            assertEquals(microWakeWordModelConfigs[0], viewModel.uiState.value.selectedWakeWordModel)
+            assertFalse(viewModel.uiState.value.isImportingWakeWord)
+        }
+
+        @Test
+        fun `Given the picker was cancelled when onImportCustomWakeWord then nothing is imported`() = runTest {
+            viewModel = createViewModel()
+            runCurrent()
+
+            viewModel.events.test {
+                viewModel.onImportCustomWakeWord(emptyList())
+                runCurrent()
+
+                expectNoEvents()
+            }
+            coVerify(exactly = 0) { assistConfigManager.importCustomWakeWordModel(any()) }
+        }
+
+        @Test
+        fun `Given the selected custom model when onDeleteCustomWakeWord then show the new selection and notify`() = runTest {
+            coEvery { assistConfigManager.getSelectedWakeWordModel() } returns customMicroWakeWordModelConfig
+            viewModel = createViewModel()
+            runCurrent()
+            coEvery { assistConfigManager.getSelectedWakeWordModel() } returns microWakeWordModelConfigs[0]
+            coEvery { assistConfigManager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig) } returns true
+
+            viewModel.events.test {
+                viewModel.onDeleteCustomWakeWord(customMicroWakeWordModelConfig)
+                runCurrent()
+
+                assertEquals(AssistSettingsEvent.CustomWakeWordDeleted("Hey Custom"), awaitItem())
+            }
+            coVerify { assistConfigManager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig) }
+            assertEquals(microWakeWordModelConfigs[0], viewModel.uiState.value.selectedWakeWordModel)
+        }
+
+        @Test
+        fun `Given deleting fails when onDeleteCustomWakeWord then keep the selection and notify the failure`() = runTest {
+            coEvery { assistConfigManager.getSelectedWakeWordModel() } returns customMicroWakeWordModelConfig
+            coEvery { assistConfigManager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig) } returns false
+            viewModel = createViewModel()
+            runCurrent()
+
+            viewModel.events.test {
+                viewModel.onDeleteCustomWakeWord(customMicroWakeWordModelConfig)
+                runCurrent()
+
+                assertEquals(AssistSettingsEvent.CustomWakeWordDeleteFailed("Hey Custom"), awaitItem())
+            }
+            assertEquals(customMicroWakeWordModelConfig, viewModel.uiState.value.selectedWakeWordModel)
+        }
+
+        @Test
+        fun `Given a bundled model when onDeleteCustomWakeWord then nothing is deleted`() = runTest {
+            viewModel = createViewModel()
+            runCurrent()
+
+            viewModel.onDeleteCustomWakeWord(microWakeWordModelConfigs[0])
+            runCurrent()
+
+            coVerify(exactly = 0) { assistConfigManager.deleteCustomWakeWordModel(any()) }
         }
     }
 }

@@ -59,6 +59,8 @@ class AssistSettingsScreenScreenshotTest {
                 onSelectWakeWord = {},
                 onStartTestWakeWord = {},
                 onStopTestWakeWord = {},
+                onImportCustomWakeWord = {},
+                onDeleteCustomWakeWord = {},
             )
         }
     }
@@ -85,6 +87,48 @@ class AssistSettingsScreenScreenshotTest {
                 onSelectWakeWord = {},
                 onStartTestWakeWord = {},
                 onStopTestWakeWord = {},
+                onImportCustomWakeWord = {},
+                onDeleteCustomWakeWord = {},
+            )
+        }
+    }
+
+    @PreviewTest
+    @HAPreviews
+    @Composable
+    fun `Assist settings with a custom wake word selected`() {
+        val customModel = MicroWakeWordModelConfig(
+            wakeWord = "Hey Custom",
+            author = "test",
+            website = "https://test.com",
+            model = "hey_custom.tflite",
+            trainedLanguages = listOf("en"),
+            version = 2,
+            micro = MicroWakeWordModelConfig.MicroFrontendConfig(
+                probabilityCutoff = 0.75f,
+                featureStepSize = 10,
+                slidingWindowSize = 5,
+            ),
+            customModelFilePath = "/data/custom_wake_words/1/model.tflite",
+        )
+        HAThemeForPreview {
+            AssistSettingsContent(
+                uiState = AssistSettingsUiState(
+                    isLoading = false,
+                    isDefaultAssistant = true,
+                    isWakeWordEnabled = true,
+                    selectedWakeWordModel = customModel,
+                    availableModels = testModels + customModel,
+                ),
+                hasAudioPermission = true,
+                onSetDefaultAssistant = {},
+                onToggleListeningChime = {},
+                onToggleWakeWord = {},
+                onSelectWakeWord = {},
+                onStartTestWakeWord = {},
+                onStopTestWakeWord = {},
+                onImportCustomWakeWord = {},
+                onDeleteCustomWakeWord = {},
             )
         }
     }
@@ -110,6 +154,8 @@ class AssistSettingsScreenScreenshotTest {
                 onSelectWakeWord = {},
                 onStartTestWakeWord = {},
                 onStopTestWakeWord = {},
+                onImportCustomWakeWord = {},
+                onDeleteCustomWakeWord = {},
             )
         }
     }
@@ -136,6 +182,8 @@ class AssistSettingsScreenScreenshotTest {
                 onSelectWakeWord = {},
                 onStartTestWakeWord = {},
                 onStopTestWakeWord = {},
+                onImportCustomWakeWord = {},
+                onDeleteCustomWakeWord = {},
             )
         }
     }
@@ -162,6 +210,8 @@ class AssistSettingsScreenScreenshotTest {
                 onSelectWakeWord = {},
                 onStartTestWakeWord = {},
                 onStopTestWakeWord = {},
+                onImportCustomWakeWord = {},
+                onDeleteCustomWakeWord = {},
             )
         }
     }
