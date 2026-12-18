@@ -32,14 +32,7 @@ object TransmitterManager {
             physicalTransmitter = value
         }
 
-    // Advertising callbacks arrive on binder threads and can fire long after the attempt
-    // that submitted them timed out, was cancelled, or was stopped. Each submitted attempt
-    // gets a generation; invalidating an attempt raises invalidatedThroughGeneration so its
-    // late callback is recognised as stale and cannot resurrect transmitter state (or stop
-    // a newer attempt's advertising). Guarded by this object's monitor: every access is
-    // from a @Synchronized function.
-    private var submittedGeneration = 0
-    private var invalidatedThroughGeneration = 0
+    private val attempts = AdvertiseAttemptCoordinator()
 
     private fun buildBeacon(haTransmitterI: IBeaconTransmitter): Beacon {
         val builder = Beacon.Builder()
@@ -115,7 +108,7 @@ object TransmitterManager {
                     }
                 } else {
                     continuation.invokeOnCancellation {
-                        invalidateAttempt(submitted, haTransmitter)
+                        attempts.invalidate(submitted) { discardTransmitter(haTransmitter) }
                     }
                 }
             }
@@ -126,95 +119,30 @@ object TransmitterManager {
         // The advertising callback never fired. Invalidate the attempt so a late callback
         // cannot resurrect the transmitter, clean up any advertising that did start, and
         // report a failed start.
-        generation?.let { failAttempt(it, haTransmitter) }
-        return false
-    }
-
-    /**
-     * Invalidates the attempt with [generation] so its callback, if it ever arrives, is
-     * ignored. Stops advertising only when no newer attempt has been submitted since, so a
-     * newer attempt is never stopped. [stopTransmitting] only stops when the transmitter is
-     * marked as transmitting, which a not-yet-started attempt is not, so stop directly here.
-     */
-    @Synchronized
-    private fun invalidateAttempt(generation: Int, haTransmitter: IBeaconTransmitter) {
-        invalidateAttemptLocked(generation, haTransmitter)
-    }
-
-    /**
-     * Timeout cleanup, under the same monitor as the advertising callbacks so the state
-     * write cannot interleave with a callback or clobber a newer attempt: the failed
-     * state is only written when no newer attempt has been submitted since.
-     */
-    @Synchronized
-    private fun failAttempt(generation: Int, haTransmitter: IBeaconTransmitter) {
-        invalidateAttemptLocked(generation, haTransmitter)
-        if (generation == submittedGeneration) {
-            haTransmitter.transmitting = false
-            haTransmitter.state = "Unable to transmit"
-        }
-    }
-
-    private fun invalidateAttemptLocked(generation: Int, haTransmitter: IBeaconTransmitter) {
-        if (generation > invalidatedThroughGeneration) {
-            invalidatedThroughGeneration = generation
-        }
-        if (generation == submittedGeneration && physicalTransmitter?.isStarted == true) {
-            physicalTransmitter?.stopAdvertising()
-            haTransmitter.transmitting = false
-        }
-    }
-
-    /**
-     * Advertising success callback, serialized with timeout/cancellation/stop cleanup on
-     * this object's monitor: the generation check and the state update are atomic, so a
-     * callback that was current when checked cannot write state after cleanup ran. A
-     * stale callback (its attempt timed out, was cancelled, or was stopped) changes no
-     * state; it only cleans up advertising when no newer attempt has superseded it.
-     */
-    @Synchronized
-    private fun onAdvertiseStartSuccess(
-        generation: Int,
-        haTransmitter: IBeaconTransmitter,
-        onResult: ((Boolean) -> Unit)?,
-    ) {
-        if (!isCurrentAttemptLocked(generation)) return
-        haTransmitter.transmitting = true
-        haTransmitter.state = "Transmitting"
-        onResult?.invoke(true)
-    }
-
-    /** Advertising failure callback; serialized like [onAdvertiseStartSuccess]. */
-    @Synchronized
-    private fun onAdvertiseStartFailure(
-        generation: Int,
-        errorCode: Int,
-        haTransmitter: IBeaconTransmitter,
-        onResult: ((Boolean) -> Unit)?,
-    ) {
-        if (!isCurrentAttemptLocked(generation)) return
-        if (errorCode != AdvertiseCallback.ADVERTISE_FAILED_ALREADY_STARTED) {
-            haTransmitter.uuid = ""
-            haTransmitter.major = ""
-            haTransmitter.minor = ""
-            haTransmitter.state = "Unable to transmit"
-            haTransmitter.transmitting = false
-            onResult?.invoke(false)
-        } else {
-            haTransmitter.transmitting = true
-            haTransmitter.state = "Transmitting"
-            onResult?.invoke(true)
-        }
-    }
-
-    private fun isCurrentAttemptLocked(generation: Int): Boolean {
-        if (generation > invalidatedThroughGeneration) {
-            return true
-        }
-        if (generation == submittedGeneration && physicalTransmitter?.isStarted == true) {
-            physicalTransmitter?.stopAdvertising()
+        generation?.let {
+            attempts.invalidate(it) {
+                discardTransmitter(haTransmitter)
+                haTransmitter.state = "Unable to transmit"
+            }
         }
         return false
+    }
+
+    /**
+     * Stops and drops the physical transmitter after an attempt is invalidated.
+     * AltBeacon forwards advertising results through a reused internal callback to the
+     * latest client callback registered on the same [BeaconTransmitter] instance, so
+     * reusing the instance for a retry could deliver the invalidated attempt's late
+     * result to the retry, tagged with the retry's generation. Dropping the instance
+     * keeps each attempt's callback identity separate: a late result stays on the old
+     * instance and reaches only the invalidated attempt's callback.
+     */
+    private fun discardTransmitter(haTransmitter: IBeaconTransmitter) {
+        if (physicalTransmitter?.isStarted == true) {
+            physicalTransmitter?.stopAdvertising()
+        }
+        physicalTransmitter = null
+        haTransmitter.transmitting = false
     }
 
     /**
@@ -245,16 +173,20 @@ object TransmitterManager {
             val beacon = buildBeacon(haTransmitter)
             transmitter.advertiseTxPowerLevel = getPowerLevel(haTransmitter)
             transmitter.advertiseMode = getAdvertiseMode(haTransmitter)
-            val generation = ++submittedGeneration
+            val generation = attempts.nextGeneration()
             transmitter.startAdvertising(
                 beacon,
                 object : AdvertiseCallback() {
                     override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
-                        onAdvertiseStartSuccess(generation, haTransmitter, onResult)
+                        attempts.onStartSuccess(generation, haTransmitter, onResult) {
+                            discardTransmitter(haTransmitter)
+                        }
                     }
 
                     override fun onStartFailure(errorCode: Int) {
-                        onAdvertiseStartFailure(generation, errorCode, haTransmitter, onResult)
+                        attempts.onStartFailure(generation, errorCode, haTransmitter, onResult) {
+                            discardTransmitter(haTransmitter)
+                        }
                     }
                 },
             )
@@ -285,12 +217,10 @@ object TransmitterManager {
     @Synchronized
     fun stopTransmitting(haTransmitter: IBeaconTransmitter) {
         // Invalidate any in-flight attempt so its late callback cannot resurrect state
-        // after this stop.
-        invalidatedThroughGeneration = submittedGeneration
-        if (haTransmitter.transmitting && physicalTransmitter?.isStarted == true) {
-            physicalTransmitter?.stopAdvertising()
-        }
-        haTransmitter.transmitting = false
+        // after this stop, and drop the instance so a later start cannot receive that
+        // attempt's late result through AltBeacon's reused callback.
+        attempts.invalidateAll()
+        discardTransmitter(haTransmitter)
         haTransmitter.state = "Stopped"
     }
 }

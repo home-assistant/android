@@ -15,6 +15,8 @@ import kotlinx.coroutines.test.runTest
 import org.altbeacon.beacon.BeaconTransmitter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class TransmitterManagerTest {
@@ -85,6 +87,9 @@ class TransmitterManagerTest {
         val executor = Executors.newFixedThreadPool(2)
         try {
             repeat(50) {
+                // Stopping drops the physical transmitter instance, so reinstall the
+                // mock for each iteration.
+                TransmitterManager.physicalTransmitterForTesting = physicalTransmitter
                 val haTransmitter = IBeaconTransmitter(
                     uuid = "123e4567-e89b-12d3-a456-426614174000",
                     major = "1",
@@ -118,6 +123,62 @@ class TransmitterManagerTest {
             }
         } finally {
             executor.shutdownNow()
+            TransmitterManager.physicalTransmitterForTesting = original
+        }
+    }
+    @Test
+    fun `Given a timed out start when a retry is submitted then the late result is ignored`() = runTest {
+        val firstCallbackSlot = slot<AdvertiseCallback>()
+        val firstTransmitter = mockk<BeaconTransmitter>(relaxed = true) {
+            every { isStarted } returns false
+            every { startAdvertising(any(), capture(firstCallbackSlot)) } just Runs
+        }
+        val retryCallbackSlot = slot<AdvertiseCallback>()
+        val retryTransmitter = mockk<BeaconTransmitter>(relaxed = true) {
+            every { isStarted } returns false
+            every { startAdvertising(any(), capture(retryCallbackSlot)) } just Runs
+        }
+        val context = mockk<Context>(relaxed = true) {
+            every { getSystemService(BluetoothManager::class.java) } returns mockk<BluetoothManager> {
+                every { adapter } returns mockk<BluetoothAdapter> {
+                    every { isEnabled } returns true
+                }
+            }
+        }
+        val haTransmitter = IBeaconTransmitter(
+            uuid = "123e4567-e89b-12d3-a456-426614174000",
+            major = "1",
+            minor = "2",
+            state = "",
+            transmitPowerSetting = "low",
+            measuredPowerSetting = -59,
+            advertiseModeSetting = "lowPower",
+        )
+
+        val original = TransmitterManager.physicalTransmitterForTesting
+        TransmitterManager.physicalTransmitterForTesting = firstTransmitter
+        try {
+            // First attempt times out without a callback. The physical transmitter
+            // instance must be dropped so AltBeacon cannot forward its late result
+            // to a retry submitted on the same instance.
+            assertFalse(TransmitterManager.startTransmittingAndAwait(context, haTransmitter))
+            assertNull(TransmitterManager.physicalTransmitterForTesting)
+
+            // Retry on a fresh instance (installed here through the test seam), then
+            // the timed-out attempt's success finally arrives on its own callback.
+            TransmitterManager.physicalTransmitterForTesting = retryTransmitter
+            TransmitterManager.startTransmitting(context, haTransmitter)
+            firstCallbackSlot.captured.onStartSuccess(mockk(relaxed = true))
+
+            assertFalse(haTransmitter.transmitting)
+            assertEquals("Unable to transmit", haTransmitter.state)
+
+            // The retry's own success still applies.
+            retryCallbackSlot.captured.onStartSuccess(mockk(relaxed = true))
+
+            assertTrue(haTransmitter.transmitting)
+            assertEquals("Transmitting", haTransmitter.state)
+        } finally {
             TransmitterManager.physicalTransmitterForTesting = original
         }
     }
