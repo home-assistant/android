@@ -149,12 +149,12 @@ jobs:
             echo 'DEVICES_EOF'
           } >> "$GITHUB_OUTPUT"
 
-      - uses: emulator-wtf/actions/configure-credentials@761b2b1f718a16473e01b0bcf0e7a7bc96d73905 # v1.2.7
+      - uses: emulator-wtf/actions/configure-credentials@4d70e10afc72efbf6d7c68ed1d0a7480a0069f21 # v1.3.0
         with:
           oidc-configuration-id: ${{ vars.EMULATOR_WTF_OIDC_CONFIGURATION_ID }}
 
       - name: Run tests full
-        uses: emulator-wtf/actions/run-tests@761b2b1f718a16473e01b0bcf0e7a7bc96d73905 # v1.2.7
+        uses: emulator-wtf/actions/run-tests@4d70e10afc72efbf6d7c68ed1d0a7480a0069f21 # v1.3.0
         with:
           devices: ${{ steps.devices.outputs.list }}
           app: emulator-wtf-inputs/app/build/outputs/apk/full/debug/app-full-debug.apk
@@ -162,7 +162,7 @@ jobs:
           outputs-dir: build/test-results/full
 
       - name: Run tests minimal
-        uses: emulator-wtf/actions/run-tests@761b2b1f718a16473e01b0bcf0e7a7bc96d73905 # v1.2.7
+        uses: emulator-wtf/actions/run-tests@4d70e10afc72efbf6d7c68ed1d0a7480a0069f21 # v1.3.0
         with:
           devices: ${{ steps.devices.outputs.list }}
           app: emulator-wtf-inputs/app/build/outputs/apk/minimal/debug/app-minimal-debug.apk
