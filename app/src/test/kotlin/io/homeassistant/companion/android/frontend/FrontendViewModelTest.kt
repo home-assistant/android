@@ -101,6 +101,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -3975,6 +3976,105 @@ class FrontendViewModelTest {
             advanceUntilIdle()
 
             coVerify { matterThreadHandler.onMatterThreadIntentResult(result) }
+        }
+    }
+
+    @Nested
+    inner class ServerRemoval {
+        private val otherServerId = 2
+        private val serversFlow = MutableStateFlow(listOf(server(serverId), server(otherServerId)))
+
+        private fun server(id: Int): Server = mockk { every { this@mockk.id } returns id }
+
+        @BeforeEach
+        fun setUp() {
+            every { serverManager.serversFlow } returns serversFlow
+            every { urlManager.serverUrlFlow(any(), any()) } answers {
+                flowOf(UrlLoadResult.Success(url = testUrlWithAuth, serverId = firstArg()))
+            }
+        }
+
+        @Test
+        fun `Given displayed server when it is removed then sends Relaunch`() = runTest {
+            val viewModel = createViewModel()
+
+            viewModel.events.test {
+                serversFlow.value = listOf(server(otherServerId))
+
+                assertEquals(FrontendEvent.Relaunch, awaitItem())
+                expectNoEvents()
+            }
+        }
+
+        @Test
+        fun `Given screen stopped when displayed server is removed then sends Relaunch once screen starts`() = runTest {
+            val viewModel = createViewModel()
+            viewModel.onScreenStartedChanged(started = false)
+
+            viewModel.events.test {
+                serversFlow.value = listOf(server(otherServerId))
+                advanceUntilIdle()
+                expectNoEvents()
+
+                viewModel.onScreenStartedChanged(started = true)
+                assertEquals(FrontendEvent.Relaunch, awaitItem())
+            }
+        }
+
+        @Test
+        fun `Given server switched when previous server is removed then only relaunches for the displayed one`() = runTest {
+            val viewModel = createViewModel()
+            viewModel.switchServer(otherServerId)
+
+            viewModel.events.test {
+                serversFlow.value = listOf(server(otherServerId))
+                advanceUntilIdle()
+                expectNoEvents()
+
+                serversFlow.value = emptyList()
+                assertEquals(FrontendEvent.Relaunch, awaitItem())
+            }
+        }
+
+        @Test
+        fun `Given server that never existed when servers change then does not relaunch`() = runTest {
+            val viewModel = createViewModel(serverId = 42)
+
+            viewModel.events.test {
+                serversFlow.value = listOf(server(serverId))
+                advanceUntilIdle()
+                expectNoEvents()
+            }
+        }
+
+        @Test
+        fun `Given active server failing to load when it is removed then sends Relaunch`() = runTest {
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(UrlLoadResult.NoUrlAvailable(serverId))
+            val viewModel = createViewModel(serverId = ServerManager.SERVER_ID_ACTIVE)
+
+            viewModel.events.test {
+                serversFlow.value = listOf(server(otherServerId))
+
+                assertEquals(FrontendEvent.Relaunch, awaitItem())
+            }
+        }
+
+        @Test
+        fun `Given displayed server when RemoveServerAndRelaunch then sends Relaunch only once`() = runTest {
+            coEvery { serverManager.removeServer(serverId) } coAnswers {
+                serversFlow.value = listOf(server(otherServerId))
+                // Lets observers react to the removal before the caller resumes
+                yield()
+            }
+            val viewModel = createViewModel()
+
+            viewModel.events.test {
+                viewModel.onErrorAction(ErrorActionIntent.RemoveServerAndRelaunch)
+
+                assertEquals(FrontendEvent.Relaunch, awaitItem())
+                advanceUntilIdle()
+                expectNoEvents()
+            }
         }
     }
 
