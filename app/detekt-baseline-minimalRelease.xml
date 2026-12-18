@@ -67,7 +67,6 @@
     <ID>EmptyFunctionBlock:ThreadManagerImpl.kt:ThreadManagerImpl${}</ID>
     <ID>FunctionOnlyReturningConstant:ApplicationModule.kt:ApplicationModule$@Provides @Singleton @PushWebsocketSupport fun providesPushWebsocketSupport: Boolean</ID>
     <ID>FunctionOnlyReturningConstant:SettingsWearDetection.kt:SettingsWearDetection$@Suppress("RedundantSuspendModifier") suspend fun hasAnyNodes: Boolean</ID>
-    <ID>InjectDispatcher:AndroidAutoFavoritesView.kt:IO</ID>
     <ID>InjectDispatcher:BaseGlanceEntityWidgetReceiver.kt:Default</ID>
     <ID>InjectDispatcher:BaseWidgetProvider.kt:BaseWidgetProvider.Companion$Default</ID>
     <ID>InjectDispatcher:ButtonWidget.kt:ButtonWidget.Companion$Default</ID>
@@ -105,7 +104,6 @@
     <ID>LargeClass:HealthConnectSensorManager.kt:HealthConnectSensorManager : SensorManager</ID>
     <ID>LargeClass:MediaPlayerControlsWidget.kt:MediaPlayerControlsWidget : BaseWidgetProvider</ID>
     <ID>LargeClass:MessagingManager.kt:MessagingManager</ID>
-    <ID>LongMethod:AndroidAutoFavoritesView.kt:@RequiresApi(Build.VERSION_CODES.O) @Composable fun AndroidAutoFavoritesSettings</ID>
     <ID>LongMethod:AssistActivity.kt:AssistActivity$@OptIn(ExperimentalMaterial3Api::class) override fun onCreate</ID>
     <ID>LongMethod:AssistSheet.kt:@Composable private fun AssistPipelineSelector</ID>
     <ID>LongMethod:AssistSheet.kt:@Composable private fun SpeechBubble</ID>

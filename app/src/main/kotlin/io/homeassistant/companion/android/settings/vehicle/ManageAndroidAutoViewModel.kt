@@ -31,6 +31,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @RequiresApi(Build.VERSION_CODES.O)
 @HiltViewModel
@@ -104,6 +105,20 @@ class ManageAndroidAutoViewModel @VisibleForTesting constructor(
 
     fun loadEntities(serverId: Int) {
         displayEntities = displayEntitiesByServer[serverId] ?: EntityDisplayState.Loading
+    }
+
+    /** Returns the state of the loaded entities, without the ones already in the favorites of [serverId]. */
+    suspend fun getAvailableEntities(serverId: Int): EntityDisplayState<EntityDisplayWithContext> {
+        val favorites = favoritesList.toSet()
+        return when (val state = displayEntities) {
+            is EntityDisplayState.Loaded -> withContext(backgroundDispatcher) {
+                EntityDisplayState.Loaded(
+                    state.entities.filter { AutoFavorite(serverId, it.entityId) !in favorites },
+                )
+            }
+
+            EntityDisplayState.Loading, EntityDisplayState.Error -> state
+        }
     }
 
     fun onEntitySelected(checked: Boolean, entityId: String, serverId: Int) {
