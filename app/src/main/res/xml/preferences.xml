@@ -147,6 +147,16 @@
             android:summary="@string/open_with_headphone_button_summary" />
     </PreferenceCategory>
     <PreferenceCategory
+        android:title="@string/calendar_intent_category"
+        android:key="calendar_category"
+        app:isPreferenceVisible="false">
+        <SwitchPreference
+            android:key="calendar_insert_intent"
+            android:icon="@drawable/ic_calendar"
+            android:title="@string/calendar_intent_setting_title"
+            android:summary="@string/calendar_intent_setting_summary" />
+    </PreferenceCategory>
+    <PreferenceCategory
         android:title="@string/basic_sensor_name_android_auto"
         android:key="android_auto">
         <Preference
