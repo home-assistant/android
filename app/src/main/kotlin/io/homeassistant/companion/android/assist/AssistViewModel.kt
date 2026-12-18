@@ -254,14 +254,9 @@ class AssistViewModel @VisibleForTesting internal constructor(
      * until the server confirms the wake word.
      */
     private suspend fun startProactiveRecording(pipelineId: String?, awaitConfirmation: Boolean) {
-        if (
-            pipelineId == PIPELINE_LAST_USED &&
-            recorderAutoStart &&
-            hasPermission &&
-            hasMicrophone &&
-            serverManager.getServer(selectedServerId) != null &&
-            serverManager.integrationRepository(selectedServerId).getLastUsedPipelineSttSupport()
-        ) {
+        val asksToListen = pipelineId == PIPELINE_LAST_USED && recorderAutoStart
+        val canListen = hasPermission && canRecord(sessionTrigger)
+        if (asksToListen && canListen && lastUsedPipelineSupportsStt()) {
             // The checks above suspend, the screen can be hidden by now
             if (!isHidden) {
                 pendingWakeWordConfirmation = awaitConfirmation
@@ -269,6 +264,9 @@ class AssistViewModel @VisibleForTesting internal constructor(
             }
         }
     }
+
+    private suspend fun lastUsedPipelineSupportsStt(): Boolean = serverManager.getServer(selectedServerId) != null &&
+        serverManager.integrationRepository(selectedServerId).getLastUsedPipelineSttSupport()
 
     /** Resolves the pipeline asked by a launch to the ID of a pipeline, `null` for the preferred one. */
     private suspend fun resolvePipelineId(pipelineId: String?): String? = when {
@@ -326,7 +324,13 @@ class AssistViewModel @VisibleForTesting internal constructor(
         }
         // The wake word and the system assistant ask to listen, even if the keyboard was used last.
         // Without the permission nothing can listen, so the keyboard is kept.
-        if (inputMode == AssistInputMode.TEXT && hasPermission) inputMode = AssistInputMode.VOICE_INACTIVE
+        val canListen = when (inputMode) {
+            AssistInputMode.TEXT -> true
+            // Text only for lack of a known microphone, which the wake word proves wrong
+            AssistInputMode.TEXT_ONLY -> trigger is AssistTrigger.WakeWord && selectedPipeline?.sttEngine != null
+            else -> false
+        }
+        if (canListen && hasPermission) inputMode = AssistInputMode.VOICE_INACTIVE
         if (inputMode == AssistInputMode.VOICE_ACTIVE || inputMode == AssistInputMode.VOICE_INACTIVE) {
             sessionTrigger = trigger
             if (trigger is AssistTrigger.WakeWord && inputMode == AssistInputMode.VOICE_INACTIVE) {
@@ -336,6 +340,9 @@ class AssistViewModel @VisibleForTesting internal constructor(
             onMicrophoneInput(trigger = trigger)
         }
     }
+
+    /** A wake word was recorded on this device, whatever it declares about its microphone. */
+    private fun canRecord(trigger: AssistTrigger): Boolean = hasMicrophone || trigger is AssistTrigger.WakeWord
 
     /** Listens after the screen itself heard the wake word, unless it is already listening. */
     private fun onWakeWordDetected(phrase: String) {
@@ -526,7 +533,7 @@ class AssistViewModel @VisibleForTesting internal constructor(
             }
 
             resetConversation()
-            if (hasMicrophone && it.sttEngine != null) {
+            if (canRecord(trigger) && it.sttEngine != null) {
                 if (recorderAutoStart && (hasPermission || requestSilently)) {
                     inputMode = AssistInputMode.VOICE_INACTIVE
                     if (isHidden) {
