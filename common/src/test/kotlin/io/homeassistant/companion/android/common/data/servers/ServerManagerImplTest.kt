@@ -1,8 +1,6 @@
 package io.homeassistant.companion.android.common.data.servers
 
-import app.cash.turbine.test
 import io.homeassistant.companion.android.common.data.LocalStorage
-import io.homeassistant.companion.android.common.data.authentication.AppLockChanges
 import io.homeassistant.companion.android.common.data.authentication.AuthenticationRepositoryFactory
 import io.homeassistant.companion.android.common.data.authentication.SessionState
 import io.homeassistant.companion.android.common.data.authentication.impl.AuthenticationRepositoryImpl
@@ -35,7 +33,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -65,7 +62,6 @@ class ServerManagerImplTest {
     private val mediaControlsDao: MediaControlsDao = mockk()
     private val localStorage: LocalStorage = mockk()
 
-    private val lockChanges = AppLockChanges()
     private lateinit var serverManager: ServerManagerImpl
 
     private fun createServer(
@@ -94,28 +90,7 @@ class ServerManagerImplTest {
             settingsDao = settingsDao,
             mediaControlsDao = mediaControlsDao,
             localStorage = localStorage,
-            appLockChanges = lockChanges,
         )
-    }
-
-    @Test
-    fun `Given a pending server switch when switching back then the last selection wins`() = runTest {
-        var id = 1
-        coEvery { serverDao.get(any<Int>()) } answers { createServer(firstArg<Int>()) }
-        val release = CompletableDeferred<Unit>()
-        coEvery { localStorage.getInt("active_server") } answers { id }
-        coEvery { localStorage.putInt("active_server", any()) } coAnswers {
-            if (secondArg<Int>() == 2) release.await()
-            id = secondArg<Int>()
-        }
-        val first = launch { serverManager.activateServer(2) }
-        runCurrent()
-        val last = launch { serverManager.activateServer(1) }
-        runCurrent()
-        release.complete(Unit)
-        first.join()
-        last.join()
-        assertEquals(1, id)
     }
 
     @Nested
@@ -143,26 +118,6 @@ class ServerManagerImplTest {
 
     @Nested
     inner class ServersFlowTest {
-
-        @Test
-        fun `Given the same registered servers when selection changes then active server ID is updated`() = runTest {
-            val changes = MutableSharedFlow<Unit>()
-            val servers = listOf(createServer(1), createServer(2))
-            every { serverDao.getAllFlow() } returns flowOf(servers)
-            coEvery { localStorage.observeChanges<Unit>("active_server", mapper = any()) } returns changes
-            var activeId = 1
-            coEvery { localStorage.getInt("active_server") } answers { activeId }
-            coEvery { serverDao.get(any<Int>()) } answers { servers.first { it.id == firstArg<Int>() } }
-
-            serverManager.activeServerIdFlow.test {
-                expectNoEvents()
-                changes.emit(Unit)
-                assertEquals(1, awaitItem())
-                activeId = 2
-                changes.emit(Unit)
-                assertEquals(2, awaitItem())
-            }
-        }
 
         @Test
         fun `Given serversFlow then returns flow from DAO`() {
@@ -254,9 +209,7 @@ class ServerManagerImplTest {
             val serverSlot = slot<Server>()
             coEvery { serverDao.add(capture(serverSlot)) } returns 42L
 
-            val before = lockChanges.current!!
             val result = serverManager.addServer(temporaryServer)
-            assertEquals(before + 1, lockChanges.current)
 
             assertEquals(42, result)
             assertEquals("https://home.example.com", serverSlot.captured.connection.externalUrl)
@@ -349,22 +302,11 @@ class ServerManagerImplTest {
 
         @Test
         fun `Given valid id when activateServer then stores in localStorage`() = runTest {
-            coEvery { localStorage.getInt("active_server") } returns null
-            coEvery { serverDao.get(5) } returns createServer(5)
             coEvery { localStorage.putInt("active_server", 5) } just Runs
 
             serverManager.activateServer(5)
 
             coVerify { localStorage.putInt("active_server", 5) }
-        }
-
-        @Test
-        fun `Given the current server when the frontend loads again then the selection is not rewritten`() = runTest {
-            coEvery { localStorage.getInt("active_server") } returns 5
-            val before = lockChanges.current
-            serverManager.activateServer(5)
-            assertEquals(before, lockChanges.current)
-            coVerify(exactly = 0) { localStorage.putInt(any(), any()) }
         }
 
         @Test
@@ -480,83 +422,27 @@ class ServerManagerImplTest {
         }
 
         @Test
-        fun `Given an active server being removed when a late activation arrives then the deleted server stays deselected`() = runTest {
+        fun `Given active server when removeServer then clears active server from localStorage`() = runTest {
             val serverId = 5
             val authRepo: AuthenticationRepositoryImpl = mockk()
             val integrationRepo: IntegrationRepositoryImpl = mockk()
 
-            var registered: Server? = createServer(id = serverId)
-            var selected: Int? = serverId
-            val deleting = CompletableDeferred<Unit>()
-            val release = CompletableDeferred<Unit>()
-            coEvery { serverDao.get(serverId) } answers { registered }
+            coEvery { serverDao.get(serverId) } returns createServer(id = serverId)
             coEvery { authenticationRepositoryFactory.create(serverId) } returns authRepo
             coEvery { integrationRepositoryFactory.create(serverId) } returns integrationRepo
             coEvery { authRepo.deletePreferences() } just Runs
             coEvery { integrationRepo.deletePreferences() } just Runs
             coEvery { prefsRepository.removeServer(serverId) } just Runs
-            coEvery { localStorage.getInt("active_server") } answers { selected }
-            coEvery { localStorage.remove("active_server") } answers { selected = null }
-            coEvery { localStorage.putInt("active_server", serverId) } answers { selected = serverId }
+            coEvery { localStorage.getInt("active_server") } returns serverId
+            coEvery { localStorage.remove("active_server") } just Runs
             coEvery { settingsDao.delete(serverId) } just Runs
             coEvery { sensorRepository.removeServer(serverId) } just Runs
             coEvery { mediaControlsDao.deleteByServerId(serverId) } just Runs
-            coEvery { serverDao.delete(serverId) } coAnswers {
-                deleting.complete(Unit)
-                release.await()
-                registered = null
-            }
+            coEvery { serverDao.delete(serverId) } just Runs
 
-            val before = checkNotNull(lockChanges.current)
-            val removal = launch { serverManager.removeServer(serverId) }
-            deleting.await()
-            val activation = launch { serverManager.activateServer(serverId) }
-            runCurrent()
-            release.complete(Unit)
-            removal.join()
-            activation.join()
+            serverManager.removeServer(serverId)
 
-            assertNull(selected)
-            assertEquals(before + 1, lockChanges.current)
-        }
-
-        @Test
-        fun `Given a server whose preferences are being deleted when it is activated then the selection stays unchanged`() = runTest {
-            val serverId = 5
-            val authRepo: AuthenticationRepositoryImpl = mockk()
-            val integrationRepo: IntegrationRepositoryImpl = mockk()
-
-            var registered: Server? = createServer(id = serverId)
-            var selected: Int? = 1
-            val deleting = CompletableDeferred<Unit>()
-            val release = CompletableDeferred<Unit>()
-            coEvery { serverDao.get(serverId) } answers { registered }
-            coEvery { authenticationRepositoryFactory.create(serverId) } returns authRepo
-            coEvery { integrationRepositoryFactory.create(serverId) } returns integrationRepo
-            coEvery { authRepo.deletePreferences() } just Runs
-            coEvery { integrationRepo.deletePreferences() } just Runs
-            coEvery { prefsRepository.removeServer(serverId) } coAnswers {
-                deleting.complete(Unit)
-                release.await()
-            }
-            coEvery { localStorage.getInt("active_server") } answers { selected }
-            coEvery { localStorage.remove("active_server") } answers { selected = null }
-            coEvery { localStorage.putInt("active_server", any()) } answers { selected = secondArg() }
-            coEvery { settingsDao.delete(serverId) } just Runs
-            coEvery { sensorRepository.removeServer(serverId) } just Runs
-            coEvery { mediaControlsDao.deleteByServerId(serverId) } just Runs
-            coEvery { serverDao.delete(serverId) } answers { registered = null }
-
-            val removal = launch { serverManager.removeServer(serverId) }
-            deleting.await()
-            val activation = launch { serverManager.activateServer(serverId) }
-            runCurrent()
-            release.complete(Unit)
-            removal.join()
-            activation.join()
-
-            assertEquals(1, selected)
-            coVerify(exactly = 0) { localStorage.putInt("active_server", serverId) }
+            coVerify { localStorage.remove("active_server") }
         }
 
         @Test

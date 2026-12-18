@@ -2,7 +2,6 @@ package io.homeassistant.companion.android.common.data.authentication.impl
 
 import app.cash.turbine.test
 import io.homeassistant.companion.android.common.data.LocalStorage
-import io.homeassistant.companion.android.common.data.authentication.AppLockChanges
 import io.homeassistant.companion.android.common.data.authentication.AuthorizationException
 import io.homeassistant.companion.android.common.data.authentication.SessionState
 import io.homeassistant.companion.android.common.data.authentication.impl.entities.Token
@@ -49,7 +48,6 @@ private const val INSTALL_ID = "install-id"
 private const val SERVER_URL = "http://homeassistant:8123"
 private const val CURRENT_REFRESH_TOKEN = "old-refresh"
 private const val LOCK_ENABLED_KEY = "${SERVER_ID}_biometric_enabled"
-private const val LOCK_HOME_BYPASS_KEY = "${SERVER_ID}_biometric_home_bypass_enabled"
 
 class AuthenticationRepositoryImplTest {
 
@@ -66,45 +64,13 @@ class AuthenticationRepositoryImplTest {
 
     private val authenticationService = mockk<AuthenticationService>()
     private val serverManager = mockk<ServerManager>(relaxed = true)
-    private val changes = AppLockChanges()
     private val repository = AuthenticationRepositoryImpl(
         authenticationService = authenticationService,
         serverManager = serverManager,
         serverId = SERVER_ID,
         localStorage = localStorage,
         installId = INSTALL_ID,
-        appLockChanges = changes,
     )
-
-    @Test
-    fun `Given a lock command when its write overlaps a returning window then the old snapshot is invalid`() = runTest {
-        val before = changes.current
-        val started = CompletableDeferred<Unit>()
-        val finish = CompletableDeferred<Unit>()
-        coEvery { localStorage.putBoolean(LOCK_ENABLED_KEY, true) } coAnswers {
-            started.complete(Unit)
-            finish.await()
-        }
-        val write = launch { repository.setLockEnabled(true) }
-        started.await()
-        assertNull(changes.current)
-        val next = async { changes.awaitStable() }
-        yield()
-        assertFalse(next.isCompleted)
-        finish.complete(Unit)
-        write.join()
-        assertTrue(next.await() != before)
-    }
-
-    @Test
-    fun `Given a home bypass command when it is written then a lock check from before it is invalid`() = runTest {
-        val before = changes.current
-        coEvery { localStorage.putBoolean(LOCK_HOME_BYPASS_KEY, false) } just Runs
-
-        repository.setLockHomeBypassEnabled(false)
-
-        assertTrue(changes.current != before)
-    }
 
     @Nested
     inner class LockEnabledRawFlow {

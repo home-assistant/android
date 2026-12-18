@@ -32,7 +32,6 @@ import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.util.SdkVersion
 import io.homeassistant.companion.android.settings.addHelpMenuProvider
-import io.homeassistant.companion.android.settings.showSettingsDialog
 import io.homeassistant.companion.android.util.LogcatReader
 import io.homeassistant.companion.android.util.applyBottomSafeDrawingInsets
 import io.homeassistant.companion.android.util.fileProviderAuthority
@@ -153,7 +152,7 @@ class LogFragment : Fragment() {
     }
 
     private fun shareLog() {
-        val confirmation = AlertDialog.Builder(requireActivity())
+        AlertDialog.Builder(requireActivity())
             .setTitle(getString(commonR.string.share_logs))
             .setMessage(getString(commonR.string.share_logs_sens_message))
             .setPositiveButton(commonR.string.confirm_positive) { _, _ ->
@@ -225,8 +224,7 @@ class LogFragment : Fragment() {
             .setNegativeButton(commonR.string.confirm_negative) { _, _ ->
                 Timber.w("User don't want to share the log")
                 // Do nothing
-            }.create()
-        showSettingsDialog(confirmation)
+            }.show()
     }
 
     override fun onResume() {

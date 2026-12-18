@@ -26,6 +26,7 @@ import androidx.preference.SwitchPreference
 import com.google.android.material.snackbar.Snackbar
 import io.homeassistant.companion.android.BuildConfig
 import io.homeassistant.companion.android.R
+import io.homeassistant.companion.android.authenticator.Authenticator
 import io.homeassistant.companion.android.authenticator.Authenticator.Companion.AuthenticationResult
 import io.homeassistant.companion.android.changelog.ChangelogFragment
 import io.homeassistant.companion.android.common.R as commonR
@@ -82,6 +83,7 @@ class SettingsFragment(
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             updateNotificationChannelPrefs()
         }
+    private var serverAuth: Int? = null
     private val serverMutex = Mutex()
 
     private var snackbar: Snackbar? = null
@@ -506,27 +508,18 @@ class SettingsFragment(
                 Timber.e(e, "Unable to set the server icon")
             }
             serverPreference.setOnPreferenceClickListener {
+                serverAuth = server.id
                 val settingsActivity = requireActivity() as SettingsActivity
-                viewLifecycleOwner.lifecycleScope.launch {
+                lifecycleScope.launch {
                     val needsAuth = activityViewModel.isAppLocked(server.id)
-                    if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
-                    if (activityViewModel.appLockState.value.isCovered) return@launch
-                    if (!needsAuth) {
-                        onServerLockResult(server.id, AuthenticationResult.SUCCESS)
+                    if (!isResumed || activityViewModel.appLockState.value.isCovered) return@launch
+                    if (!needsAuth || !Authenticator.canAuthenticate(settingsActivity)) {
+                        onServerLockResult(AuthenticationResult.SUCCESS)
                     } else {
                         settingsActivity.requestAuthentication(
                             getString(commonR.string.biometric_set_title),
-                            onUnavailable = {
-                                // Restore a device credential before opening a locked server or changing its lock.
-                                Snackbar.make(
-                                    requireView(),
-                                    commonR.string.set_lock_message,
-                                    Snackbar.LENGTH_LONG,
-                                ).show()
-                            },
-                        ) {
-                            onServerLockResult(server.id, it)
-                        }
+                            ::onServerLockResult,
+                        )
                     }
                 }
                 return@setOnPreferenceClickListener true
@@ -552,22 +545,20 @@ class SettingsFragment(
         }
     }
 
-    private fun onServerLockResult(serverId: Int, result: AuthenticationResult) {
-        if (!isAdded || parentFragmentManager.isStateSaved) return
-        // A PIN can succeed before the returning window has finished checking the active server.
-        // Opening this server does not remove that cover.
-        if (result == AuthenticationResult.SUCCESS) {
-            activityViewModel.openServerSettings(serverId)
+    private fun onServerLockResult(result: AuthenticationResult): Boolean {
+        if (result == AuthenticationResult.SUCCESS && serverAuth != null) {
+            activityViewModel.setAppActive(serverAuth, true)
             parentFragmentManager.commit {
                 replace(
                     R.id.content,
                     ServerSettingsFragment::class.java,
-                    Bundle().apply { putInt(ServerSettingsFragment.EXTRA_SERVER, serverId) },
+                    Bundle().apply { putInt(ServerSettingsFragment.EXTRA_SERVER, serverAuth!!) },
                     ServerSettingsFragment.TAG,
                 )
                 addToBackStack(getString(commonR.string.server_settings))
             }
         }
+        return true
     }
 
     private fun openNotificationSettings() {

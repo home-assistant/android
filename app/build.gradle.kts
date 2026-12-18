@@ -8,9 +8,6 @@ plugins {
 android {
     useLibrary("android.car")
 
-    // The full app suite loads several Robolectric SDKs and exceeds the default 1 GiB worker heap.
-    testOptions.unitTests.all { it.maxHeapSize = "1280m" }
-
     defaultConfig {
         manifestPlaceholders["sentryRelease"] = "$applicationId@$versionName"
         manifestPlaceholders["sentryDsn"] = System.getenv("SENTRY_DSN") ?: ""

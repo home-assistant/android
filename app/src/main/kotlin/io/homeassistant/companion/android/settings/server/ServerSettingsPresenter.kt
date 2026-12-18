@@ -14,6 +14,8 @@ interface ServerSettingsPresenter {
     fun hasWifi(): Boolean
     fun clearSsids()
 
+    fun setAppActive(active: Boolean)
+
     suspend fun serverURL(): String?
 
     suspend fun getAllowInsecureConnection(): Boolean?

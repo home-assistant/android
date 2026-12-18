@@ -6,205 +6,184 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.homeassistant.companion.android.applock.AppLockStateManager
 import io.homeassistant.companion.android.applock.AppLockUiState
-import io.homeassistant.companion.android.applock.SettingsLock
+import io.homeassistant.companion.android.common.data.servers.ServerManager
 import javax.inject.Inject
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/** Coordinates app lock for Settings and its currently visible server. */
+/**
+ * ViewModel shared between [SettingsActivity] and its fragments to drive app lock state.
+ *
+ * The fire-and-forget [setAppActive] uses [viewModelScope] so the write completes even
+ * when the calling Activity/Fragment lifecycle scope is cancelled (e.g. on pause/stop),
+ * which is critical to ensure the next launch sees the correct lock state. A started write
+ * also finishes if this ViewModel is cleared when Settings closes.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class SettingsViewModel @Inject constructor(private val appLockStateManager: AppLockStateManager) : ViewModel() {
-    private val visibleServerId = MutableStateFlow<Int?>(null)
-    private var checkedLock: SettingsLock? = null
-    private val owner = AppLockStateManager.Owner()
-    private var revision: Long? = null
-    private var pendingServerId: Int? = null
-    private var foregroundServers = emptySet<Int>()
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    internal val lockSettings = visibleServerId.flatMapLatest(appLockStateManager::settingsLockFlow)
+    private var activeWrite: Job? = null
+    private val visibleServerId = MutableStateFlow<Int?>(null)
+    private var paused = false
+    private var activeRefreshCount = 0
+    private var lockSettingRevision = 0
 
     private val _appLockState = MutableStateFlow<AppLockUiState>(AppLockUiState.Unknown)
     internal val appLockState: StateFlow<AppLockUiState> = _appLockState.asStateFlow()
 
-    private val _requiresAppLockProtection = MutableStateFlow(true)
-    internal val requiresAppLockProtection: StateFlow<Boolean> = _requiresAppLockProtection.asStateFlow()
-
-    /** Preserve focus when navigating between screens that have already passed the server check. */
-    @MainThread
-    internal fun updateVisibleServer(serverId: Int?): Boolean {
-        if (visibleServerId.value == serverId) return false
-        pendingServerId = null
-        visibleServerId.value = serverId
-        val previous = checkedLock
-        val retained = foregroundServers.intersect(setOfNotNull(previous?.activeId, serverId))
-        setForegroundServers(retained)
-        if (previous == null || serverId != null && serverId !in retained) {
-            invalidateLock()
-        } else {
-            checkedLock = previous.copy(visibleId = serverId, visibleEnabled = false)
-            _requiresAppLockProtection.value =
-                previous.activeEnabled ||
-                serverId != null &&
-                serverId != previous.activeId
-        }
-        return true
-    }
-
-    /** Keep focus when protection decreases. An observer alone must never unlock a covered screen. */
-    @MainThread
-    internal fun onLockSettingsChanged(settings: SettingsLock): Boolean {
-        if (settings.visibleId != visibleServerId.value || settings == checkedLock) return false
-        if (settings.needsCover(checkedLock, foregroundServers)) invalidateLock()
-        return true
-    }
+    // Protect Recents until app lock is known to be off for both the active and visible servers.
+    private val _isAppLockEnabled = MutableStateFlow(true)
+    internal val isAppLockEnabled: StateFlow<Boolean> = _isAppLockEnabled.asStateFlow()
 
     init {
-        addCloseable { setForegroundServers(emptySet()) }
-    }
-
-    /** Cover a returning window before a changed preference reaches its observer. */
-    @MainThread
-    internal fun invalidateStaleLock() {
-        // A locked window stays locked, so a prompt cancelled meanwhile still offers the retry dialog.
-        if (revision == null || revision != appLockStateManager.changes.current) invalidateLock(keepLocked = true)
-    }
-
-    private fun invalidateLock(keepLocked: Boolean = false) {
-        checkedLock = null
-        _requiresAppLockProtection.value = true
-        if (!keepLocked || _appLockState.value !is AppLockUiState.Locked) _appLockState.value = AppLockUiState.Unknown
+        viewModelScope.launch {
+            combine(
+                appLockStateManager.isAppLockEnabledFlow(),
+                visibleServerId.flatMapLatest { serverId ->
+                    if (serverId == null) flowOf(false) else appLockStateManager.isAppLockEnabledFlow(serverId)
+                },
+            ) { activeEnabled, visibleEnabled ->
+                activeEnabled || visibleEnabled
+            }.onEach {
+                lockSettingRevision++
+            }.distinctUntilChanged().collect { enabled ->
+                _isAppLockEnabled.value = enabled
+                if (enabled && (paused || activeRefreshCount > 0)) {
+                    coverIfUnlocked()
+                }
+            }
+        }
     }
 
     /**
-     * Check the preferences and sessions against the same revision, including changes during a suspended read.
-     *
-     * Like the rest of the app, a focused Settings window holds a session for its servers even while app lock is off.
-     * App lock turned on while Settings are open therefore applies once they have been left for the session timeout.
+     * Records the server currently shown in [io.homeassistant.companion.android.settings.server.ServerSettingsFragment]
+     * and returns whether the target server changed, requiring a new lock check.
      */
     @MainThread
-    internal suspend fun refreshAppLockState(canActivate: () -> Boolean) {
-        while (true) {
-            val version = appLockStateManager.changes.awaitStable()
-            val settings = appLockStateManager.readSettingsLock(visibleServerId.value)
-            currentCoroutineContext().ensureActive()
-            if (settings.enabled) {
-                _requiresAppLockProtection.value = true
-                // A locked window stays locked while it is checked again, see invalidateStaleLock.
-                val wasLocked = _appLockState.value is AppLockUiState.Locked
-                if (!wasLocked && settings.needsCover(checkedLock, foregroundServers)) {
-                    _appLockState.value = AppLockUiState.Unknown
-                }
-            }
-            val locked = settings.enabled && settings.serverIds.any { appLockStateManager.isAppLocked(it) }
-            currentCoroutineContext().ensureActive()
-            // Check after the focus callback too. A write to an unrelated server need not emit a new policy.
-            val activate = !locked && canActivate()
-            if (version != appLockStateManager.changes.current) continue
-            revision = version
-            checkedLock = settings
-            _requiresAppLockProtection.value = settings.enabled
-            if (!activate) {
-                _appLockState.value = _appLockState.value.afterCheck(locked, settings.enabled)
-                return
-            }
-            if (onAuthenticated()) return
-        }
-    }
-
-    /** Close exactly the sessions this window opened. */
-    @MainThread
-    internal fun onAppPaused() {
-        pendingServerId = null
-        if (requiresAppLockProtection.value && appLockState.value is AppLockUiState.Unlocked) {
-            _appLockState.value = AppLockUiState.Unknown
-        }
-        // A lock write whose observer has not run yet must still keep the window out of Recents.
-        // It is not covered for that alone: the write can be unrelated, and the observer covers it if needed.
-        if (revision != appLockStateManager.changes.current) _requiresAppLockProtection.value = true
-        setForegroundServers(emptySet())
-    }
-
-    /** Only accept a prompt for the policy and servers it was shown for. */
-    @MainThread
-    internal fun onAuthenticated(expected: SettingsLock? = checkedLock): Boolean {
-        val settings = checkedLock
-        if (settings == null || settings != expected || revision != appLockStateManager.changes.current) return false
-        setForegroundServers(settings.serverIds + setOfNotNull(pendingServerId))
-        _appLockState.value = AppLockUiState.Unlocked
+    internal fun updateVisibleServer(serverId: Int?, onServerDeparted: (Int) -> Unit = {}): Boolean {
+        val previous = visibleServerId.value
+        if (previous == serverId) return false
+        visibleServerId.value = serverId
+        if (previous != null) onServerDeparted(previous)
+        _isAppLockEnabled.value = true
+        _appLockState.value = AppLockUiState.Unknown
         return true
     }
 
-    internal val promptTarget: SettingsLock? get() = checkedLock
-
-    /** The user just authenticated the server before enabling its switch. */
+    /**
+     * Refreshes [isAppLockEnabled] and [appLockState] for both the active and visible servers.
+     * Window focus can change while the reads suspend, so [canActivate] is queried once they complete.
+     */
     @MainThread
-    internal fun onLockEnabled(serverId: Int) {
-        // A full-screen PIN challenge can outlive the last check, but not the server it was shown for.
-        if (serverId != visibleServerId.value) return
-        setForegroundServers(foregroundServers + serverId)
-        _requiresAppLockProtection.value = true
-    }
+    internal suspend fun refreshAppLockState(canActivate: () -> Boolean) {
+        paused = false
+        if (_isAppLockEnabled.value) coverIfUnlocked()
+        activeRefreshCount++
+        try {
+            var enabled = false
+            var locked = false
+            do {
+                val revision = lockSettingRevision
+                val targets = listOfNotNull(visibleServerId.value, ServerManager.SERVER_ID_ACTIVE)
+                enabled = targets.any { isAppLockEnabled(it) }
+                currentCoroutineContext().ensureActive()
+                if (revision != lockSettingRevision) continue
+                if (enabled) coverIfUnlocked()
+                _isAppLockEnabled.value = enabled
 
-    /** Include a newly authenticated server even if Settings pauses before its fragment is attached. */
-    @MainThread
-    internal fun openServerSettings(serverId: Int) {
-        // A focus refresh can run before FragmentManager commits the new back stack entry.
-        pendingServerId = serverId
-        setForegroundServers(foregroundServers + serverId)
-    }
+                locked = targets.any { isAppLocked(it) }
+                currentCoroutineContext().ensureActive()
+                if (locked) {
+                    enabled = true
+                    _isAppLockEnabled.value = true
+                }
+            } while (revision != lockSettingRevision)
 
-    private fun setForegroundServers(servers: Set<Int>) {
-        if (foregroundServers == servers) return
-        foregroundServers = servers
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            appLockStateManager.setSessions(owner, servers)
+            when {
+                locked -> _appLockState.value = AppLockUiState.Locked
+                canActivate() -> onAuthenticated()
+                !enabled -> _appLockState.value = AppLockUiState.Unlocked
+                _appLockState.value is AppLockUiState.Locked -> _appLockState.value = AppLockUiState.Unknown
+            }
+        } finally {
+            activeRefreshCount--
         }
     }
 
-    /** Retry a server selection if its lock could have changed during the session check. */
-    suspend fun isAppLocked(serverId: Int): Boolean {
-        val changes = appLockStateManager.changes
-        while (true) {
-            val version = changes.awaitStable()
-            val locked = appLockStateManager.isAppLocked(serverId)
-            currentCoroutineContext().ensureActive()
-            if (version == changes.current) return locked
+    /** Marks both servers inactive and covers Settings on return unless app lock is known to be off. */
+    @MainThread
+    internal fun onAppPaused() {
+        paused = true
+        if (_isAppLockEnabled.value) coverIfUnlocked()
+        setServersActive(active = false)
+    }
+
+    private fun coverIfUnlocked() {
+        if (_appLockState.value is AppLockUiState.Unlocked) {
+            _appLockState.value = AppLockUiState.Unknown
         }
     }
-}
 
-private suspend fun AppLockStateManager.readSettingsLock(visible: Int?): SettingsLock {
-    val active = activeServerId()
-    return SettingsLock(
-        activeId = active,
-        visibleId = visible,
-        activeEnabled = active != null && isAppLockEnabled(active),
-        visibleEnabled = visible != null && visible != active && isAppLockEnabled(visible),
-    )
-}
+    /** Marks both servers active and uncovers Settings after authentication or an unlocked focused check. */
+    @MainThread
+    internal fun onAuthenticated() {
+        paused = false
+        setServersActive(active = true)
+        _appLockState.value = AppLockUiState.Unlocked
+    }
 
-private fun SettingsLock.needsCover(previous: SettingsLock?, foregroundServers: Set<Int>): Boolean {
-    if (previous == null) return true
-    val visibleSession = visibleId in foregroundServers
-    val activeSwitch = activeId == visibleId && visibleSession
-    val activeIncreased = activeEnabled && !previous.activeEnabled && !activeSwitch
-    val visibleIncreased = visibleEnabled && !previous.visibleEnabled && !visibleSession
-    return activeId != previous.activeId || activeIncreased || visibleIncreased
-}
+    /** Deactivates a departing secondary server strictly after any pending activation writes complete. */
+    @MainThread
+    internal fun deactivateIfNotActive(serverId: Int, isSecondary: suspend () -> Boolean) {
+        val previousWrite = activeWrite
+        activeWrite = viewModelScope.launch {
+            withContext(NonCancellable) {
+                previousWrite?.join()
+                if (isSecondary()) {
+                    appLockStateManager.setAppActive(serverId, active = false)
+                }
+            }
+        }
+    }
 
-/** The state after a check that cannot open a session yet. */
-private fun AppLockUiState.afterCheck(locked: Boolean, enabled: Boolean): AppLockUiState = when {
-    locked -> AppLockUiState.Locked
-    !enabled -> AppLockUiState.Unlocked
-    // No prompt is needed any more, but opening a session waits for the window focus.
-    this is AppLockUiState.Locked -> AppLockUiState.Unknown
-    else -> this
+    private fun setServersActive(active: Boolean) {
+        visibleServerId.value?.let { setAppActive(it, active) }
+        setAppActive(ServerManager.SERVER_ID_ACTIVE, active)
+    }
+
+    /** Applies foreground transitions in call order without dropping an in-flight write on clearance. */
+    @MainThread
+    fun setAppActive(serverId: Int?, active: Boolean) {
+        val previousWrite = activeWrite
+        activeWrite = viewModelScope.launch {
+            withContext(NonCancellable) {
+                previousWrite?.join()
+                appLockStateManager.setAppActive(serverId, active)
+            }
+        }
+    }
+
+    /** Returns whether [serverId] is locked after any pending foreground transition finishes. */
+    @MainThread
+    suspend fun isAppLocked(serverId: Int?): Boolean {
+        activeWrite?.join()
+        return appLockStateManager.isAppLocked(serverId)
+    }
+
+    /** Returns whether app lock is enabled for [serverId]. */
+    suspend fun isAppLockEnabled(serverId: Int?): Boolean = appLockStateManager.isAppLockEnabled(serverId)
 }

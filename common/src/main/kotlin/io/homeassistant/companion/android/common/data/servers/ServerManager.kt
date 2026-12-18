@@ -25,9 +25,6 @@ interface ServerManager {
      */
     val serversFlow: Flow<List<Server>>
 
-    /** Emits the selected server ID, including changes that do not modify the server list. */
-    val activeServerIdFlow: Flow<Int?>
-
     /**
      * @return `true` if the app is registered with any server
      */
@@ -60,7 +57,6 @@ interface ServerManager {
     /**
      * Marks the server for the provided ID as 'active'. The active server is used as the default
      * when [SERVER_ID_ACTIVE] is passed to other methods. This setting persists across app restarts.
-     * Does nothing for an ID without a server, or for the server that is already active.
      *
      * @param id the server ID to activate
      */

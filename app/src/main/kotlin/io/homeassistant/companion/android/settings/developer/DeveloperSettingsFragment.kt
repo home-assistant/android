@@ -19,8 +19,6 @@ import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.settings.developer.location.LocationTrackingFragment
 import io.homeassistant.companion.android.settings.log.LogFragment
 import io.homeassistant.companion.android.settings.server.ServerChooserFragment
-import io.homeassistant.companion.android.settings.showSettingsDialog
-import io.homeassistant.companion.android.settings.showSettingsResult
 import io.homeassistant.companion.android.util.applyBottomSafeDrawingInsets
 import javax.inject.Inject
 import kotlinx.coroutines.delay
@@ -102,7 +100,7 @@ class DeveloperSettingsFragment :
                     .setMessage(commonR.string.clear_webview_cache_active)
                     .setCancelable(false)
                     .create()
-                    .also(::showSettingsDialog)
+                activeTaskDialog?.show()
                 presenter.clearWebViewCache()
                 return@setOnPreferenceClickListener true
             }
@@ -131,7 +129,7 @@ class DeveloperSettingsFragment :
             .setMessage(commonR.string.thread_debug_active)
             .setCancelable(false)
             .create()
-            .also(::showSettingsDialog)
+        activeTaskDialog?.show()
     }
 
     override fun onThreadPermissionRequest(intent: IntentSender, serverId: Int, isDeviceOnly: Boolean) {
@@ -156,8 +154,7 @@ class DeveloperSettingsFragment :
                 }\n\n$result",
             )
             .setPositiveButton(commonR.string.ok, null)
-            .create()
-            .let(::showSettingsResult)
+            .show()
     }
 
     override fun onWebViewClearCacheResult(success: Boolean) {

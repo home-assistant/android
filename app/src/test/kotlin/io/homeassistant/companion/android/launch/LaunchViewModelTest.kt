@@ -2,18 +2,12 @@ package io.homeassistant.companion.android.launch
 
 import android.graphics.Rect
 import android.util.Rational
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.ViewModelStore
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.work.OneTimeWorkRequest
 import androidx.work.WorkManager
 import io.homeassistant.companion.android.applock.AppLockStateManager
 import io.homeassistant.companion.android.applock.AppLockUiState
 import io.homeassistant.companion.android.automotive.navigation.AutomotiveRoute
-import io.homeassistant.companion.android.common.data.authentication.AppLockChanges
 import io.homeassistant.companion.android.common.data.authentication.SessionState
-import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.network.NetworkState
 import io.homeassistant.companion.android.common.data.network.NetworkStatusMonitor
 import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
@@ -26,7 +20,6 @@ import io.homeassistant.companion.android.frontend.navigation.FrontendRoute
 import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.onboarding.OnboardingRoute
 import io.homeassistant.companion.android.onboarding.WearOnboardingRoute
-import io.homeassistant.companion.android.settings.SettingsViewModel
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -72,7 +65,6 @@ class LaunchViewModelTest {
         hasLocationTrackingSupport: Boolean = false,
         isAutomotive: Boolean = false,
         isFullFlavor: Boolean = true,
-        lockManager: AppLockStateManager = appLockStateManager,
     ) {
         viewModel = LaunchViewModel(
             initialDeepLink,
@@ -80,7 +72,7 @@ class LaunchViewModelTest {
             serverManager,
             networkStatusMonitor,
             prefsRepository,
-            lockManager,
+            appLockStateManager,
             hasLocationTrackingSupport,
             isAutomotive,
             isFullFlavor,
@@ -716,72 +708,13 @@ class LaunchViewModelTest {
     }
 
     @Test
-    fun `Given a pending Settings pause when Launch starts then the lock read waits for expiry to be written`() = runTest {
-        val server = mockk<Server> { every { id } returns 1 }
-        val repository = mockk<IntegrationRepository>()
-        coEvery { serverManager.getServer(any<Int>()) } returns server
-        coEvery { serverManager.integrationRepository(1) } returns repository
-        every { serverManager.activeServerIdFlow } returns MutableStateFlow(1)
-        coEvery { serverManager.authenticationRepository(1).lockEnabledRawFlow() } returns MutableStateFlow(true)
-        val pause = CompletableDeferred<Unit>()
-        var active = false
-        coEvery { repository.setAppActive(any()) } coAnswers {
-            if (!firstArg<Boolean>()) pause.await()
-            active = firstArg<Boolean>()
-        }
-        coEvery { repository.isAppLocked() } answers { !active }
-        val manager = AppLockStateManager(serverManager, AppLockChanges())
-        val settings = SettingsViewModel(manager)
-        settings.openServerSettings(1)
-        settings.onAppPaused()
-        createViewModel(lockManager = manager)
-        viewModel.refreshAppLockState()
-        advanceUntilIdle()
-
-        assertEquals(AppLockUiState.Unknown, viewModel.appLockState.value)
-        coVerify(exactly = 0) { repository.isAppLocked() }
-        pause.complete(Unit)
-        advanceUntilIdle()
-        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
-    }
-
-    @Test
-    fun `Given a pending activation when cleared without pausing then Launch closes the session after the write`() = runTest {
-        val server = mockk<Server> { every { id } returns 1 }
-        val repository = mockk<IntegrationRepository>()
-        coEvery { serverManager.getServer(any<Int>()) } returns server
-        coEvery { serverManager.integrationRepository(1) } returns repository
-        every { serverManager.activeServerIdFlow } returns MutableStateFlow(1)
-        coEvery { serverManager.authenticationRepository(1).lockEnabledRawFlow() } returns MutableStateFlow(true)
-        val activation = CompletableDeferred<Unit>()
-        coEvery { repository.setAppActive(any()) } coAnswers {
-            if (firstArg<Boolean>()) activation.await()
-        }
-        createViewModel(lockManager = AppLockStateManager(serverManager, AppLockChanges()))
-        val store = ViewModelStore()
-        val factory = viewModelFactory { initializer { viewModel } }
-        val window = ViewModelProvider.create(store, factory)[LaunchViewModel::class]
-
-        window.onAuthenticated()
-        advanceUntilIdle()
-        store.clear()
-        advanceUntilIdle()
-        coVerify(exactly = 1) { repository.setAppActive(true) }
-        coVerify(exactly = 0) { repository.setAppActive(false) }
-
-        activation.complete(Unit)
-        advanceUntilIdle()
-        coVerify(exactly = 1) { repository.setAppActive(false) }
-    }
-
-    @Test
     fun `Given onAppPaused when invoked then manager is told app is inactive`() = runTest {
         createViewModel()
 
         viewModel.onAppPaused()
         advanceUntilIdle()
 
-        coVerify { appLockStateManager.setActiveServerSession(any(), active = false) }
+        coVerify { appLockStateManager.setAppActive(active = false) }
     }
 
     @Test
@@ -795,7 +728,7 @@ class LaunchViewModelTest {
         viewModel.onAuthenticated()
         advanceUntilIdle()
 
-        coVerify { appLockStateManager.setActiveServerSession(any(), active = true) }
+        coVerify { appLockStateManager.setAppActive(active = true) }
         assertEquals(AppLockUiState.Unlocked, viewModel.appLockState.value)
     }
 

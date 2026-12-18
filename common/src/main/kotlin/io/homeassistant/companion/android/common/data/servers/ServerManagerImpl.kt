@@ -1,7 +1,6 @@
 package io.homeassistant.companion.android.common.data.servers
 
 import io.homeassistant.companion.android.common.data.LocalStorage
-import io.homeassistant.companion.android.common.data.authentication.AppLockChanges
 import io.homeassistant.companion.android.common.data.authentication.AuthenticationRepository
 import io.homeassistant.companion.android.common.data.authentication.AuthenticationRepositoryFactory
 import io.homeassistant.companion.android.common.data.authentication.SessionState
@@ -22,10 +21,6 @@ import io.homeassistant.companion.android.di.qualifiers.NamedSessionStorage
 import javax.inject.Inject
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -85,7 +80,6 @@ internal class ServerManagerImpl @Inject constructor(
     private val settingsDao: SettingsDao,
     private val mediaControlsDao: MediaControlsDao,
     @NamedSessionStorage private val localStorage: LocalStorage,
-    private val appLockChanges: AppLockChanges,
 ) : ServerManager {
 
     private val authenticationRepos = ServerMap<AuthenticationRepository>(authenticationRepositoryFactory::create)
@@ -97,8 +91,8 @@ internal class ServerManagerImpl @Inject constructor(
     /** Serializes the read-modify-write of [updateServer]. */
     private val updateMutex = Mutex()
 
-    /** Serializes selection and removal: none compares against a pending write, and no server is removed twice. */
-    private val selectionMutex = Mutex()
+    /** Serializes [removeServer] so that overlapping calls remove a server only once. */
+    private val removeMutex = Mutex()
 
     override suspend fun servers(): List<Server> {
         return serverDao.getAll()
@@ -106,12 +100,6 @@ internal class ServerManagerImpl @Inject constructor(
 
     override val serversFlow: Flow<List<Server>>
         get() = serverDao.getAllFlow()
-
-    override val activeServerIdFlow: Flow<Int?>
-        get() = combine(
-            serversFlow,
-            flow { emitAll(localStorage.observeChanges(PREF_ACTIVE_SERVER) { Unit }) },
-        ) { _, _ -> getServer()?.id }.distinctUntilChanged()
 
     override suspend fun isRegistered(): Boolean {
         return serverDao.getAll().any {
@@ -125,8 +113,8 @@ internal class ServerManagerImpl @Inject constructor(
         }
     }
 
-    override suspend fun addServer(server: TemporaryServer): Int = appLockChanges.changing {
-        serverDao.add(Server.fromTemporaryServer(server)).toInt()
+    override suspend fun addServer(server: TemporaryServer): Int {
+        return serverDao.add(Server.fromTemporaryServer(server)).toInt()
     }
 
     override suspend fun getServer(id: Int): Server? {
@@ -141,14 +129,10 @@ internal class ServerManagerImpl @Inject constructor(
     }
 
     override suspend fun activateServer(id: Int) {
-        if (id == SERVER_ID_ACTIVE) {
+        if (id != SERVER_ID_ACTIVE) {
+            localStorage.putInt(PREF_ACTIVE_SERVER, id)
+        } else {
             Timber.w("Activate with SERVER_ID_ACTIVE is not doing anything")
-            return
-        }
-        selectionMutex.withLock {
-            if (localStorage.getInt(PREF_ACTIVE_SERVER) != id && serverDao.get(id) != null) {
-                appLockChanges.changing { localStorage.putInt(PREF_ACTIVE_SERVER, id) }
-            }
         }
     }
 
@@ -163,31 +147,28 @@ internal class ServerManagerImpl @Inject constructor(
         }
     }
 
-    override suspend fun removeServer(id: Int) = appLockChanges.changing {
-        // From the first deleted preference on, an activation of this server must wait and then find it gone.
-        selectionMutex.withLock {
-            withContext(NonCancellable) {
-                val serverId = getServer(id)?.id
-                if (serverId == null) {
-                    Timber.w("No server to remove for ID ($id)")
-                    return@withContext
-                }
-
-                authenticationRepository(serverId).deletePreferences()
-                integrationRepository(serverId).deletePreferences()
-                prefsRepository.removeServer(serverId)
-                authenticationRepos.remove(serverId)
-                integrationRepos.remove(serverId)
-                webSocketRepos[serverId]?.shutdown()
-                webSocketRepos.remove(serverId)
-                connectionStateProviders.remove(serverId)
-
-                if (localStorage.getInt(PREF_ACTIVE_SERVER) == serverId) localStorage.remove(PREF_ACTIVE_SERVER)
-                settingsDao.delete(serverId)
-                sensorRepository.removeServer(serverId)
-                mediaControlsDao.deleteByServerId(serverId)
-                serverDao.delete(serverId)
+    override suspend fun removeServer(id: Int) = removeMutex.withLock {
+        withContext(NonCancellable) {
+            val serverId = getServer(id)?.id
+            if (serverId == null) {
+                Timber.w("No server to remove for ID ($id)")
+                return@withContext
             }
+
+            authenticationRepository(serverId).deletePreferences()
+            integrationRepository(serverId).deletePreferences()
+            prefsRepository.removeServer(serverId)
+            authenticationRepos.remove(serverId)
+            integrationRepos.remove(serverId)
+            webSocketRepos[serverId]?.shutdown()
+            webSocketRepos.remove(serverId)
+            connectionStateProviders.remove(serverId)
+
+            if (localStorage.getInt(PREF_ACTIVE_SERVER) == serverId) localStorage.remove(PREF_ACTIVE_SERVER)
+            settingsDao.delete(serverId)
+            sensorRepository.removeServer(serverId)
+            mediaControlsDao.deleteByServerId(serverId)
+            serverDao.delete(serverId)
         }
     }
 

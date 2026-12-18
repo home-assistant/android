@@ -19,7 +19,6 @@ import io.homeassistant.companion.android.R
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.database.notification.NotificationDao
 import io.homeassistant.companion.android.database.notification.NotificationItem
-import io.homeassistant.companion.android.settings.showSettingsDialog
 import io.homeassistant.companion.android.util.applyBottomSafeDrawingInsets
 import java.util.Calendar
 import java.util.GregorianCalendar
@@ -163,7 +162,8 @@ class NotificationHistoryFragment : PreferenceFragmentCompat() {
             dialog.dismiss()
         }
 
-        showSettingsDialog(builder.create())
+        val alert: AlertDialog? = builder.create()
+        alert?.show()
     }
 
     private fun reloadNotifications(notificationList: Array<NotificationItem>, prefCategory: PreferenceCategory?) {

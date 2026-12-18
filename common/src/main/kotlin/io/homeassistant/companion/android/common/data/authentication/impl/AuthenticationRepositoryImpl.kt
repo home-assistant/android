@@ -2,7 +2,6 @@ package io.homeassistant.companion.android.common.data.authentication.impl
 
 import androidx.annotation.GuardedBy
 import io.homeassistant.companion.android.common.data.LocalStorage
-import io.homeassistant.companion.android.common.data.authentication.AppLockChanges
 import io.homeassistant.companion.android.common.data.authentication.AuthenticationRepository
 import io.homeassistant.companion.android.common.data.authentication.AuthorizationException
 import io.homeassistant.companion.android.common.data.authentication.SessionState
@@ -29,7 +28,6 @@ class AuthenticationRepositoryImpl internal constructor(
     private val serverId: Int,
     private val localStorage: LocalStorage,
     private val installId: String,
-    private val appLockChanges: AppLockChanges,
 ) : AuthenticationRepository {
 
     companion object {
@@ -167,14 +165,11 @@ class AuthenticationRepositoryImpl internal constructor(
         }
     }
 
-    override suspend fun setLockEnabled(enabled: Boolean) = appLockChanges.changing {
+    override suspend fun setLockEnabled(enabled: Boolean) =
         localStorage.putBoolean("${serverId}_$PREF_BIOMETRIC_ENABLED", enabled)
-    }
 
-    // A lock check reads the bypass too, so a check that overlaps this write must start again.
-    override suspend fun setLockHomeBypassEnabled(enabled: Boolean) = appLockChanges.changing {
+    override suspend fun setLockHomeBypassEnabled(enabled: Boolean) =
         localStorage.putBoolean("${serverId}_$PREF_BIOMETRIC_HOME_BYPASS_ENABLED", enabled)
-    }
 
     override suspend fun isLockEnabledRaw(): Boolean = localStorage.getBoolean("${serverId}_$PREF_BIOMETRIC_ENABLED")
 
