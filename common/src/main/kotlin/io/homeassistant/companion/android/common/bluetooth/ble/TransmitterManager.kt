@@ -4,6 +4,7 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.le.AdvertiseCallback
 import android.bluetooth.le.AdvertiseSettings
 import android.content.Context
+import androidx.annotation.VisibleForTesting
 import androidx.core.content.getSystemService
 import io.homeassistant.companion.android.common.sensors.BluetoothSensorManager
 import java.util.UUID
@@ -17,8 +18,19 @@ import org.altbeacon.beacon.BeaconTransmitter
 object TransmitterManager {
     private val ADVERTISE_START_TIMEOUT = 10.seconds
 
-    private lateinit var physicalTransmitter: BeaconTransmitter
+    private var physicalTransmitter: BeaconTransmitter? = null
     private lateinit var beacon: Beacon
+
+    /**
+     * Test seam for the singleton's physical transmitter: lets tests install a fake
+     * [BeaconTransmitter] and restore the previous one afterwards.
+     */
+    @VisibleForTesting
+    internal var physicalTransmitterForTesting: BeaconTransmitter?
+        get() = physicalTransmitter
+        set(value) {
+            physicalTransmitter = value
+        }
 
     // Advertising callbacks arrive on binder threads and can fire long after the attempt
     // that submitted them timed out, was cancelled, or was stopped. Each submitted attempt
@@ -43,8 +55,7 @@ object TransmitterManager {
     private fun shouldStartTransmitting(haTransmitter: IBeaconTransmitter): Boolean {
         return validateInputs(haTransmitter) &&
             (
-                !this::physicalTransmitter.isInitialized ||
-                    !physicalTransmitter.isStarted ||
+                physicalTransmitter?.isStarted != true ||
                     haTransmitter.restartRequired
                 )
     }
@@ -115,9 +126,7 @@ object TransmitterManager {
         // The advertising callback never fired. Invalidate the attempt so a late callback
         // cannot resurrect the transmitter, clean up any advertising that did start, and
         // report a failed start.
-        generation?.let { invalidateAttempt(it, haTransmitter) }
-        haTransmitter.transmitting = false
-        haTransmitter.state = "Unable to transmit"
+        generation?.let { failAttempt(it, haTransmitter) }
         return false
     }
 
@@ -129,34 +138,81 @@ object TransmitterManager {
      */
     @Synchronized
     private fun invalidateAttempt(generation: Int, haTransmitter: IBeaconTransmitter) {
+        invalidateAttemptLocked(generation, haTransmitter)
+    }
+
+    /**
+     * Timeout cleanup, under the same monitor as the advertising callbacks so the state
+     * write cannot interleave with a callback or clobber a newer attempt: the failed
+     * state is only written when no newer attempt has been submitted since.
+     */
+    @Synchronized
+    private fun failAttempt(generation: Int, haTransmitter: IBeaconTransmitter) {
+        invalidateAttemptLocked(generation, haTransmitter)
+        if (generation == submittedGeneration) {
+            haTransmitter.transmitting = false
+            haTransmitter.state = "Unable to transmit"
+        }
+    }
+
+    private fun invalidateAttemptLocked(generation: Int, haTransmitter: IBeaconTransmitter) {
         if (generation > invalidatedThroughGeneration) {
             invalidatedThroughGeneration = generation
         }
-        if (generation == submittedGeneration &&
-            this::physicalTransmitter.isInitialized &&
-            physicalTransmitter.isStarted
-        ) {
-            physicalTransmitter.stopAdvertising()
+        if (generation == submittedGeneration && physicalTransmitter?.isStarted == true) {
+            physicalTransmitter?.stopAdvertising()
             haTransmitter.transmitting = false
         }
     }
 
     /**
-     * Checks whether the advertising callback for the attempt with [generation] is still
-     * current. A stale callback (its attempt timed out, was cancelled, or was stopped) must
-     * not change transmitter state; it only cleans up advertising when no newer attempt has
-     * superseded it.
+     * Advertising success callback, serialized with timeout/cancellation/stop cleanup on
+     * this object's monitor: the generation check and the state update are atomic, so a
+     * callback that was current when checked cannot write state after cleanup ran. A
+     * stale callback (its attempt timed out, was cancelled, or was stopped) changes no
+     * state; it only cleans up advertising when no newer attempt has superseded it.
      */
     @Synchronized
-    private fun isCurrentAttempt(generation: Int): Boolean {
+    private fun onAdvertiseStartSuccess(
+        generation: Int,
+        haTransmitter: IBeaconTransmitter,
+        onResult: ((Boolean) -> Unit)?,
+    ) {
+        if (!isCurrentAttemptLocked(generation)) return
+        haTransmitter.transmitting = true
+        haTransmitter.state = "Transmitting"
+        onResult?.invoke(true)
+    }
+
+    /** Advertising failure callback; serialized like [onAdvertiseStartSuccess]. */
+    @Synchronized
+    private fun onAdvertiseStartFailure(
+        generation: Int,
+        errorCode: Int,
+        haTransmitter: IBeaconTransmitter,
+        onResult: ((Boolean) -> Unit)?,
+    ) {
+        if (!isCurrentAttemptLocked(generation)) return
+        if (errorCode != AdvertiseCallback.ADVERTISE_FAILED_ALREADY_STARTED) {
+            haTransmitter.uuid = ""
+            haTransmitter.major = ""
+            haTransmitter.minor = ""
+            haTransmitter.state = "Unable to transmit"
+            haTransmitter.transmitting = false
+            onResult?.invoke(false)
+        } else {
+            haTransmitter.transmitting = true
+            haTransmitter.state = "Transmitting"
+            onResult?.invoke(true)
+        }
+    }
+
+    private fun isCurrentAttemptLocked(generation: Int): Boolean {
         if (generation > invalidatedThroughGeneration) {
             return true
         }
-        if (generation == submittedGeneration &&
-            this::physicalTransmitter.isInitialized &&
-            physicalTransmitter.isStarted
-        ) {
-            physicalTransmitter.stopAdvertising()
+        if (generation == submittedGeneration && physicalTransmitter?.isStarted == true) {
+            physicalTransmitter?.stopAdvertising()
         }
         return false
     }
@@ -176,44 +232,29 @@ object TransmitterManager {
         if (!shouldStartTransmitting(haTransmitter)) {
             return null
         }
-        if (haTransmitter.restartRequired && this::physicalTransmitter.isInitialized) {
+        if (haTransmitter.restartRequired && physicalTransmitter != null) {
             stopTransmitting(haTransmitter)
         }
-        if (!this::physicalTransmitter.isInitialized) {
+        val transmitter = physicalTransmitter ?: run {
             val parser = BeaconParser().setBeaconLayout(haTransmitter.beaconLayout)
-            physicalTransmitter = BeaconTransmitter(context, parser)
+            BeaconTransmitter(context, parser).also { physicalTransmitter = it }
         }
         val bluetoothAdapter = context.getSystemService<BluetoothManager>()?.adapter
         val bluetoothOn = bluetoothAdapter?.isEnabled == true
-        return if (bluetoothOn && !physicalTransmitter.isStarted) {
+        return if (bluetoothOn && !transmitter.isStarted) {
             val beacon = buildBeacon(haTransmitter)
-            physicalTransmitter.advertiseTxPowerLevel = getPowerLevel(haTransmitter)
-            physicalTransmitter.advertiseMode = getAdvertiseMode(haTransmitter)
+            transmitter.advertiseTxPowerLevel = getPowerLevel(haTransmitter)
+            transmitter.advertiseMode = getAdvertiseMode(haTransmitter)
             val generation = ++submittedGeneration
-            physicalTransmitter.startAdvertising(
+            transmitter.startAdvertising(
                 beacon,
                 object : AdvertiseCallback() {
                     override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
-                        if (!isCurrentAttempt(generation)) return
-                        haTransmitter.transmitting = true
-                        haTransmitter.state = "Transmitting"
-                        onResult?.invoke(true)
+                        onAdvertiseStartSuccess(generation, haTransmitter, onResult)
                     }
 
                     override fun onStartFailure(errorCode: Int) {
-                        if (!isCurrentAttempt(generation)) return
-                        if (errorCode != ADVERTISE_FAILED_ALREADY_STARTED) {
-                            haTransmitter.uuid = ""
-                            haTransmitter.major = ""
-                            haTransmitter.minor = ""
-                            haTransmitter.state = "Unable to transmit"
-                            haTransmitter.transmitting = false
-                            onResult?.invoke(false)
-                        } else {
-                            haTransmitter.transmitting = true
-                            haTransmitter.state = "Transmitting"
-                            onResult?.invoke(true)
-                        }
+                        onAdvertiseStartFailure(generation, errorCode, haTransmitter, onResult)
                     }
                 },
             )
@@ -246,10 +287,8 @@ object TransmitterManager {
         // Invalidate any in-flight attempt so its late callback cannot resurrect state
         // after this stop.
         invalidatedThroughGeneration = submittedGeneration
-        if (haTransmitter.transmitting && this::physicalTransmitter.isInitialized) {
-            if (physicalTransmitter.isStarted) {
-                physicalTransmitter.stopAdvertising()
-            }
+        if (haTransmitter.transmitting && physicalTransmitter?.isStarted == true) {
+            physicalTransmitter?.stopAdvertising()
         }
         haTransmitter.transmitting = false
         haTransmitter.state = "Stopped"

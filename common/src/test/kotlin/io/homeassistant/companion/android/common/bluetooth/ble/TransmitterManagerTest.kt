@@ -9,6 +9,8 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.slot
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import kotlinx.coroutines.test.runTest
 import org.altbeacon.beacon.BeaconTransmitter
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -41,12 +43,8 @@ class TransmitterManagerTest {
             advertiseModeSetting = "lowPower",
         )
 
-        // TransmitterManager is a singleton with a lateinit physical transmitter; swap in
-        // the mock for this test and restore whatever was there afterwards.
-        val field = TransmitterManager::class.java.getDeclaredField("physicalTransmitter")
-        field.isAccessible = true
-        val original = field.get(TransmitterManager)
-        field.set(TransmitterManager, physicalTransmitter)
+        val original = TransmitterManager.physicalTransmitterForTesting
+        TransmitterManager.physicalTransmitterForTesting = physicalTransmitter
         try {
             // The advertising callback is never delivered, so the bounded wait times out
             // (runTest advances virtual time past the timeout).
@@ -64,7 +62,63 @@ class TransmitterManagerTest {
             assertFalse(haTransmitter.transmitting)
             assertEquals("Stopped", haTransmitter.state)
         } finally {
-            field.set(TransmitterManager, original)
+            TransmitterManager.physicalTransmitterForTesting = original
+        }
+    }
+
+    @Test
+    fun `Given a success callback racing a stop then state is never half-updated`() {
+        val callbackSlot = slot<AdvertiseCallback>()
+        val physicalTransmitter = mockk<BeaconTransmitter>(relaxed = true) {
+            every { isStarted } returns false
+            every { startAdvertising(any(), capture(callbackSlot)) } just Runs
+        }
+        val context = mockk<Context>(relaxed = true) {
+            every { getSystemService(BluetoothManager::class.java) } returns mockk<BluetoothManager> {
+                every { adapter } returns mockk<BluetoothAdapter> {
+                    every { isEnabled } returns true
+                }
+            }
+        }
+        val original = TransmitterManager.physicalTransmitterForTesting
+        TransmitterManager.physicalTransmitterForTesting = physicalTransmitter
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            repeat(50) {
+                val haTransmitter = IBeaconTransmitter(
+                    uuid = "123e4567-e89b-12d3-a456-426614174000",
+                    major = "1",
+                    minor = "2",
+                    state = "",
+                    transmitPowerSetting = "low",
+                    measuredPowerSetting = -59,
+                    advertiseModeSetting = "lowPower",
+                )
+                TransmitterManager.startTransmitting(context, haTransmitter)
+                val callback = callbackSlot.captured
+
+                // Release the advertising success callback and a stop at the same time.
+                // Whichever wins, the generation check and the state update must be
+                // atomic with the stop cleanup: never transmitting-but-Stopped or
+                // stopped-but-Transmitting.
+                val gate = CountDownLatch(1)
+                val success = executor.submit {
+                    gate.await()
+                    callback.onStartSuccess(mockk(relaxed = true))
+                }
+                val stop = executor.submit {
+                    gate.await()
+                    TransmitterManager.stopTransmitting(haTransmitter)
+                }
+                gate.countDown()
+                success.get()
+                stop.get()
+
+                assertEquals(haTransmitter.transmitting, haTransmitter.state == "Transmitting")
+            }
+        } finally {
+            executor.shutdownNow()
+            TransmitterManager.physicalTransmitterForTesting = original
         }
     }
 }
