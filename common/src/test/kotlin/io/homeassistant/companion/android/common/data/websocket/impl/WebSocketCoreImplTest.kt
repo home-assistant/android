@@ -85,6 +85,8 @@ import org.junit.jupiter.params.provider.ValueSource
  * suspend if the core waited for the collector.
  */
 private const val MANY_EVENTS = 400
+private const val WIFI_NETWORK = 100L
+private const val MOBILE_NETWORK = 101L
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class WebSocketCoreImplTest {
@@ -110,6 +112,7 @@ class WebSocketCoreImplTest {
         url: String = "https://io.ha",
         backgroundScope: CoroutineScope = this.backgroundScope,
         urlFlow: Flow<UrlState>? = null,
+        activeNetworks: Flow<Long> = emptyFlow(),
     ) {
         mockOkHttpClient = mockk<OkHttpClient>(relaxed = true)
         val mockServerManager = mockk<ServerManager>(relaxed = true)
@@ -143,6 +146,7 @@ class WebSocketCoreImplTest {
             testServerId,
             this,
             backgroundScope,
+            activeNetworks = activeNetworks,
         )
         every { mockOkHttpClient.newWebSocket(any(), any()) } answers { newConnection() }
     }
@@ -429,6 +433,38 @@ class WebSocketCoreImplTest {
             assertEquals(WebSocketState.Active, webSocketCore.getConnectionState())
 
             // Clean up by closing the connection to stop the URL observer
+            closeConnection()
+            advanceUntilIdle()
+        }
+
+        @Test
+        fun `Given an Active connection When the active network switches Then it cancels the connection`() = runTest {
+            val activeNetworks = MutableStateFlow(WIFI_NETWORK)
+            setupServer(backgroundScope = backgroundScope, activeNetworks = activeNetworks)
+            prepareAuthenticationAnswer()
+            mockCancelTriggersOnFailure()
+
+            assertTrue(webSocketCore.connect())
+            assertEquals(WebSocketState.Active, webSocketCore.getConnectionState())
+
+            activeNetworks.value = MOBILE_NETWORK
+            runCurrent()
+
+            verify { mockConnection.cancel() }
+            assertEquals(WebSocketState.Inactive, webSocketCore.getConnectionState())
+        }
+
+        @Test
+        fun `Given an Active connection When the active network does not switch Then it keeps the connection`() = runTest {
+            setupServer(backgroundScope = backgroundScope, activeNetworks = MutableStateFlow(WIFI_NETWORK))
+            prepareAuthenticationAnswer()
+
+            assertTrue(webSocketCore.connect())
+            advanceUntilIdle()
+
+            verify(exactly = 0) { mockConnection.cancel() }
+            assertEquals(WebSocketState.Active, webSocketCore.getConnectionState())
+
             closeConnection()
             advanceUntilIdle()
         }
@@ -2235,6 +2271,37 @@ class WebSocketCoreImplTest {
                 assertEquals(1, reconnectAttemptCount)
 
                 // Clean up by closing the connection
+                closeConnection()
+                advanceUntilIdle()
+            }
+        }
+
+        @Test
+        fun `Given an Active subscription When the active network switches Then it reconnects immediately without delay`() = runTest {
+            val activeNetworks = MutableStateFlow(WIFI_NETWORK)
+            setupServer(backgroundScope = backgroundScope, activeNetworks = activeNetworks)
+            prepareAuthenticationAnswer()
+            assertTrue(webSocketCore.connect())
+            mockCancelTriggersOnFailure()
+
+            mockResultSuccessForId(2)
+            webSocketCore.subscribeTo<StateChangedEvent>(
+                SUBSCRIBE_TYPE_SUBSCRIBE_EVENTS,
+                mapOf("event_type" to "state_changed"),
+            ).test {
+                establishSubscription()
+
+                var reconnectAttemptCount = 0
+                every { mockOkHttpClient.newWebSocket(any(), any()) } answers {
+                    reconnectAttemptCount++
+                    newConnection()
+                }
+
+                activeNetworks.value = MOBILE_NETWORK
+                runCurrent()
+
+                assertEquals(1, reconnectAttemptCount)
+
                 closeConnection()
                 advanceUntilIdle()
             }
