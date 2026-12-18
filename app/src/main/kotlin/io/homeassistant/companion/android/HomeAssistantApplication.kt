@@ -91,6 +91,9 @@ open class HomeAssistantApplication : Application() {
     override fun onCreate() {
         // We should initialize the logger as early as possible in the lifecycle of the application
         Timber.plant(Timber.DebugTree())
+        // Offer hybrid post-quantum key exchange (X25519MLKEM768) via the platform TLS stack.
+        // Conscrypt supports it but doesn't offer it by default; classical groups stay as fallback.
+        System.setProperty("jdk.tls.namedGroups", "X25519MLKEM768,X25519,secp256r1,secp384r1")
         val networkClient = CompletableDeferred<NetworkClient>()
         // Register the image loader as early as possible, before anything (e.g. a widget) can request
         // an image: the first Coil access creates the singleton, and if its default loader is created
