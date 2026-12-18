@@ -98,7 +98,7 @@ class TodoListActivity : ComponentActivity() {
                         arguments = listOf(navArgument(ARG_ENTITY_ID) { type = NavType.StringType }),
                     ) { backStackEntry ->
                         val entityId = backStackEntry.arguments?.getString(ARG_ENTITY_ID) ?: return@composable
-                        TodoListDestination(entityId, state, viewModel, clock)
+                        TodoListDestination(entityId, activeServerId, state, viewModel, clock)
                     }
                 }
             }
@@ -110,6 +110,7 @@ class TodoListActivity : ComponentActivity() {
 @Composable
 private fun TodoListDestination(
     entityId: String,
+    activeServerId: Int?,
     state: TodoListViewModel.UiState,
     viewModel: TodoListViewModel,
     clock: Clock,
@@ -117,7 +118,8 @@ private fun TodoListDestination(
     val isHapticEnabled by viewModel.isHapticEnabled.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     var now by remember { mutableStateOf(clock.now()) }
-    LaunchedEffect(lifecycleOwner, entityId) {
+    LaunchedEffect(lifecycleOwner, entityId, activeServerId) {
+        if (activeServerId == null) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             now = clock.now()
             viewModel.load(entityId)

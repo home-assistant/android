@@ -689,4 +689,29 @@ class TodoListViewModelTest {
         assertFalse(viewModel.uiState.value.hasActionError)
         assertTrue(viewModel.uiState.value.hasLoadError)
     }
+
+    @Test
+    fun `Given duplicate UID-less items when ticking another item before save finishes then untouched duplicate stays open`() = runTest {
+        val openMilk = TodoItem(uid = null, summary = "Milk", status = TodoItem.NEEDS_ACTION_STATUS)
+        val completedMilk = openMilk.copy(status = TodoItem.COMPLETED_STATUS)
+        val completedBread = bread.copy(status = TodoItem.COMPLETED_STATUS)
+        val firstUpdate = CompletableDeferred<Boolean>()
+        coEvery { webSocket.getTodos("todo.shopping") } returns serverItems("todo.shopping", openMilk, openMilk, bread)
+        coEvery {
+            webSocket.updateTodo("todo.shopping", "Milk", null, TodoItem.COMPLETED_STATUS)
+        } coAnswers { firstUpdate.await() }
+        coEvery { webSocket.updateTodo("todo.shopping", "2", null, TodoItem.COMPLETED_STATUS) } returns true
+        val viewModel = createViewModel()
+        viewModel.load("todo.shopping")
+        advanceUntilIdle()
+
+        viewModel.setCompleted("todo.shopping", openMilk, completed = true)
+        viewModel.setCompleted("todo.shopping", bread, completed = true)
+        runCurrent()
+
+        assertEquals(listOf(completedMilk, openMilk, completedBread), viewModel.uiState.value.items)
+
+        firstUpdate.complete(true)
+        advanceUntilIdle()
+    }
 }

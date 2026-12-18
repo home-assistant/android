@@ -215,7 +215,8 @@ class TodoListViewModel @Inject constructor(
         val key = item.key() ?: return
         val serverId = _activeServerId.value ?: ServerManager.SERVER_ID_ACTIVE
         val status = if (completed) TodoItem.COMPLETED_STATUS else TodoItem.NEEDS_ACTION_STATUS
-        val isAmbiguous = item.uid == null && _uiState.value.items.count { it.key() == key } > 1
+        val baseItems = confirmedItems.ifEmpty { _uiState.value.items }
+        val isAmbiguous = item.uid == null && baseItems.count { it.key() == key } > 1
         val pendingKey = PendingItem(serverId, entityId, key)
         val token = ++changeSequence
         pendingStatuses[pendingKey] = PendingStatus(
@@ -228,7 +229,7 @@ class TodoListViewModel @Inject constructor(
             if (state.entityId != entityId) {
                 state
             } else {
-                state.copy(items = state.items.withPendingStatuses(serverId, entityId, pendingStatuses))
+                state.copy(items = baseItems.withPendingStatuses(serverId, entityId, pendingStatuses))
             }
         }
         change(
