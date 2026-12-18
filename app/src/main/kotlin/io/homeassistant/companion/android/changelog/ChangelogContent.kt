@@ -55,6 +55,10 @@ internal val currentChangelog = Changelog(
     ),
     improved = listOf(
         ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_thermostat_tile_modes,
+            platforms = setOf(ChangelogPlatform.WEAR),
+        ),
+        ChangelogEntry(
             contentRes = commonR.string.changelog_entry_thread_store,
             platforms = setOf(ChangelogPlatform.APP),
             requiresFlavor = ChangelogFlavor.FULL,
