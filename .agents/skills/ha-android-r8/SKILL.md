@@ -17,14 +17,24 @@ Only hits from the app count: the line or its stack trace names `io.homeassistan
 
 ## 2. Prove it
 
-R8 writes its outputs to `<module>/build/outputs/mapping/<variant>/`; the E2E workflow ships those of the tested APK in `e2e-artifacts/r8/`. `usage.txt` lists everything R8 removed (a class removed as a whole is one line with its name, removed members are indented under `<class>:`) and `resources.txt` is the resource shrinker report. Both are large: `grep` them, never read them whole.
+R8 writes its outputs to `<module>/build/outputs/mapping/<variant>/`; the E2E workflow ships those of the tested APK in `e2e-artifacts/r8/`. Both files below are large: `grep` them, never read them whole.
+
+`usage.txt` lists what R8 removed. A class removed as a whole is one line holding only its name. A line `<class>:` means the class is kept, and only the members indented under it are removed.
 
 ```bash
-grep -n -A30 -F '<fully.qualified.Class>' usage.txt | head -60
-grep -n -F '<resource_name>' resources.txt
+grep -n -x -F '<fully.qualified.Class>' usage.txt                # the whole class
+grep -n -A500 -x -F '<fully.qualified.Class>:' usage.txt | grep -m1 -n -F '<member name>'
 ```
 
-Listed there means R8 caused it. Not listed means R8 kept it, so the cause is elsewhere.
+Check that the member found is still under that class (no unindented line before it) and has the signature the error names.
+
+`resources.txt` lists every resource, kept or not. Only `is not reachable` means removed:
+
+```bash
+grep -n -E '^<type>:<resource_name>:[0-9]+ is not reachable' resources.txt
+```
+
+Removed, exactly as the error names it, means R8 caused it. Kept, or no exact match, means the cause is elsewhere or unproven.
 
 `retrace mapping.txt <file>` (Android SDK `cmdline-tools`) restores source files, lines, and inlined frames in a stack trace or a whole logcat.
 

@@ -61,7 +61,14 @@ pre-agent-steps:
 
 # Its own label and title, so the E2E workflow, which closes the e2e-failure
 # issues on a green night, leaves these to a maintainer.
+#
+# A run of this workflow that fails, times out, or lacks a tool or data must stay
+# silent too: an issue here always means a proven R8 finding.
 safe-outputs:
+  report-failure-as-issue: false
+  report-missing-tool: false
+  report-missing-data: false
+  report-incomplete: false
   create-issue:
     title-prefix: "Nightly E2E R8 finding: "
     labels: [e2e-r8]
@@ -86,7 +93,7 @@ Most nights there is nothing to find. Then call `noop` and stop: no issue, no co
 
 Read `.agents/skills/ha-android-r8/SKILL.md` and run its sections 1 and 2 on every `e2e-artifacts/logcat-api*.txt`, with `e2e-artifacts/r8/` as the R8 outputs. The logcat files are already retraced.
 
-A hit is a finding only when it passes both tests of that skill: it comes from the app, and what it names is listed in `usage.txt` or `resources.txt`. Do not report suspicions.
+A hit is a finding only when it passes both tests of that skill: it comes from the app, and `usage.txt` or `resources.txt` shows that R8 removed exactly what the error names, as the skill defines removed. A name that merely appears in those files proves nothing. Without that proof the hit is inconclusive: do not report it.
 
 ## Constraints
 

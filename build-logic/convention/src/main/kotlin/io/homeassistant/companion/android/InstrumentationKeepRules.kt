@@ -6,6 +6,7 @@ import com.android.build.api.variant.ScopedArtifacts
 import com.android.tools.r8.Diagnostic
 import com.android.tools.r8.DiagnosticsHandler
 import com.android.tools.r8.DiagnosticsLevel
+import com.android.tools.r8.diagnostic.MissingDefinitionsDiagnostic
 import com.android.tools.r8.tracereferences.TraceReferences
 import com.android.tools.r8.tracereferences.TraceReferencesCommand
 import com.android.tools.r8.tracereferences.TraceReferencesKeepRules
@@ -122,5 +123,5 @@ internal abstract class GenerateInstrumentationKeepRulesTask : DefaultTask() {
  */
 private object MissingDefinitionsTolerantHandler : DiagnosticsHandler {
     override fun modifyDiagnosticsLevel(level: DiagnosticsLevel, diagnostic: Diagnostic): DiagnosticsLevel =
-        if (level == DiagnosticsLevel.ERROR) DiagnosticsLevel.NONE else level
+        if (diagnostic is MissingDefinitionsDiagnostic) DiagnosticsLevel.NONE else level
 }
