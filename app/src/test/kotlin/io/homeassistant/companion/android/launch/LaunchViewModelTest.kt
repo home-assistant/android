@@ -5,6 +5,7 @@ import android.util.Rational
 import androidx.work.OneTimeWorkRequest
 import androidx.work.WorkManager
 import io.homeassistant.companion.android.applock.AppLockStateManager
+import io.homeassistant.companion.android.applock.AppLockUiState
 import io.homeassistant.companion.android.automotive.navigation.AutomotiveRoute
 import io.homeassistant.companion.android.common.data.authentication.SessionState
 import io.homeassistant.companion.android.common.data.network.NetworkState

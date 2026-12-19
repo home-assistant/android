@@ -4,11 +4,18 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.Parcelable
+import android.view.KeyEvent
 import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import androidx.activity.viewModels
 import androidx.core.content.IntentCompat
+import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.commit
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -19,6 +26,8 @@ import eightbitlab.com.blurview.BlurTarget
 import eightbitlab.com.blurview.BlurView
 import io.homeassistant.companion.android.BaseActivity
 import io.homeassistant.companion.android.R
+import io.homeassistant.companion.android.applock.AppLockUiState
+import io.homeassistant.companion.android.applock.applyAppLockState
 import io.homeassistant.companion.android.authenticator.Authenticator
 import io.homeassistant.companion.android.authenticator.Authenticator.Companion.AuthenticationResult
 import io.homeassistant.companion.android.common.R as commonR
@@ -36,11 +45,19 @@ import io.homeassistant.companion.android.settings.websocket.WebsocketSettingFra
 import io.homeassistant.companion.android.util.applySafeDrawingInsets
 import io.homeassistant.companion.android.util.setRecentsScreenshotProtection
 import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
 import timber.log.Timber
 
 private const val EXTRA_FRAGMENT = "fragment"
+private const val LOCK_BLUR_RADIUS = 8f
+
+private sealed interface UnlockPrompt {
+    data object Showing : UnlockPrompt
+    data object Interrupted : UnlockPrompt
+    data object ReplacingExternal : UnlockPrompt
+}
 
 @AndroidEntryPoint
 class SettingsActivity : BaseActivity() {
@@ -51,10 +68,40 @@ class SettingsActivity : BaseActivity() {
     private val viewModel: SettingsViewModel by viewModels()
 
     private val authenticator = Authenticator(this, ::settingsActivityAuthenticationResult)
-    private lateinit var blurView: BlurView
 
-    private var authenticating = false
+    private var lockCheck: Job? = null
+    private var unlockPrompt: UnlockPrompt? = null
+    private var pendingAuthenticationSuccess = false
     private var externalAuthCallback: ((AuthenticationResult) -> Boolean)? = null
+
+    private val appLockLifecycle = object : DefaultLifecycleObserver {
+        override fun onPause(owner: LifecycleOwner) {
+            lockCheck?.cancel()
+            viewModel.onAppPaused()
+        }
+
+        override fun onStop(owner: LifecycleOwner) {
+            if (pendingAuthenticationSuccess) {
+                pendingAuthenticationSuccess = false
+                externalAuthCallback = null
+                unlockPrompt = null
+            } else if (unlockPrompt != null) {
+                // A full-screen device credential can still return on resume; a biometric prompt may cancel late.
+                unlockPrompt = UnlockPrompt.Interrupted
+            }
+        }
+
+        override fun onResume(owner: LifecycleOwner) {
+            val wasAppUnlock = pendingAuthenticationSuccess && externalAuthCallback == null
+            if (pendingAuthenticationSuccess) {
+                pendingAuthenticationSuccess = false
+                settingsActivityAuthenticationResult(AuthenticationResult.SUCCESS)
+            }
+            if (!wasAppUnlock || viewModel.appLockState.value.isCovered) {
+                refreshAppLock()
+            }
+        }
+    }
 
     companion object {
         fun newInstance(context: Context, screen: Deeplink? = null): Intent {
@@ -94,12 +141,7 @@ class SettingsActivity : BaseActivity() {
         setSupportActionBar(findViewById(R.id.toolbar))
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
 
-        val blurTarget = findViewById<BlurTarget>(R.id.blurTarget)
-        blurView = findViewById(R.id.blurView)
-        blurView.setupWith(blurTarget)
-            .setFrameClearDrawable(window.decorView.background)
-            .setBlurRadius(8f)
-            .setBlurEnabled(false)
+        observeAppLock()
 
         if (savedInstanceState == null) {
             val settingsNavigation = IntentCompat.getParcelableExtra(intent, EXTRA_FRAGMENT, Deeplink::class.java)
@@ -165,107 +207,140 @@ class SettingsActivity : BaseActivity() {
         }
     }
 
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        setAppActive(false)
-    }
+    private fun observeAppLock() {
+        val content = findViewById<BlurTarget>(R.id.blurTarget)
+        val blurView = findViewById<BlurView>(R.id.blurView)
+        blurView.setupWith(content)
+            .setFrameClearDrawable(window.decorView.background)
+            .setBlurRadius(LOCK_BLUR_RADIUS)
 
-    override fun onPause() {
-        super.onPause()
-        setAppActive(false)
-    }
-
-    override fun onResume() {
-        super.onResume()
-        lifecycleScope.launch {
-            setRecentsScreenshotProtection(isAppLockEnabled())
-            blurView.setBlurEnabled(isAppLocked())
+        viewModel.updateVisibleServer(supportFragmentManager.visibleServerId())
+        supportFragmentManager.addOnBackStackChangedListener {
+            val changed = viewModel.updateVisibleServer(supportFragmentManager.visibleServerId()) { departedId ->
+                viewModel.deactivateIfNotActive(departedId) { serverManager.getServer()?.id != departedId }
+            }
+            if (changed && isActivityResumed() && !isFinishing) {
+                refreshAppLock()
+            }
         }
+
+        lifecycleScope.launch {
+            viewModel.isAppLockEnabled.collect(::setRecentsScreenshotProtection)
+        }
+        val focusability = content.descendantFocusability
+        lifecycleScope.launch {
+            viewModel.appLockState.collect { state ->
+                blurView.setBlurEnabled(state.isCovered)
+                // Prevent views added while covered from taking focus and opening a text input connection.
+                content.descendantFocusability =
+                    if (state.isCovered) ViewGroup.FOCUS_BLOCK_DESCENDANTS else focusability
+                content.applyAppLockState(state)
+            }
+        }
+        lifecycle.addObserver(appLockLifecycle)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && !isFinishing) {
-            lifecycleScope.launch {
-                setRecentsScreenshotProtection(isAppLockEnabled())
-                if (isAppLocked()) {
-                    authenticating = true
+        if (hasFocus && isActivityResumed() && !isFinishing) refreshAppLock()
+    }
+
+    private fun refreshAppLock() {
+        lockCheck?.cancel()
+        lockCheck = lifecycleScope.launch {
+            viewModel.refreshAppLockState(::canActivate)
+            if (canActivate() && viewModel.appLockState.value is AppLockUiState.Locked) {
+                if (unlockPrompt == UnlockPrompt.Interrupted) unlockPrompt = null
+                if (unlockPrompt == null) {
+                    // If a fragment prompt is still live, AndroidX Biometric cancels it with ERROR before we can re-prompt.
+                    val preemptingExternalPrompt = externalAuthCallback != null
+                    externalAuthCallback = null
+                    unlockPrompt = if (preemptingExternalPrompt) {
+                        UnlockPrompt.ReplacingExternal
+                    } else {
+                        UnlockPrompt.Showing
+                    }
                     authenticator.authenticate(getString(commonR.string.biometric_title))
-                    blurView.setBlurEnabled(true)
-                } else {
-                    setAppActive(true)
-                    blurView.setBlurEnabled(false)
                 }
             }
         }
     }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        // Menu is a system key, but it opens the Settings toolbar's overflow menu.
+        viewModel.appLockState.value.isCovered &&
+            (!event.isSystem || event.keyCode == KeyEvent.KEYCODE_MENU) ||
+            super.dispatchKeyEvent(event)
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+        viewModel.appLockState.value.isCovered || super.dispatchTouchEvent(event)
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
+        viewModel.appLockState.value.isCovered || super.dispatchGenericMotionEvent(event)
 
     private fun settingsActivityAuthenticationResult(result: AuthenticationResult) {
-        val isExtAuth = (externalAuthCallback != null)
-        Timber.d("settingsActivityAuthenticationResult(): authenticating: $authenticating, externalAuth: $isExtAuth")
+        Timber.d(
+            "settingsActivityAuthenticationResult(): prompt=$unlockPrompt, externalAuth=${externalAuthCallback != null}",
+        )
+        when {
+            result == AuthenticationResult.FAILED -> {
+                Timber.d("Authentication attempt not recognized, retry allowed")
+            }
 
-        if (result == AuthenticationResult.FAILED) {
-            Timber.d("Authentication attempt not recognized, retry allowed")
-            return
-        }
+            result == AuthenticationResult.SUCCESS && (!isActivityResumed() || isFinishing) -> {
+                // A full-screen device credential can return between onStart and onResume; apply it on resume
+                // unless Settings stops or finishes first.
+                if (isFinishing || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    unlockPrompt = null
+                    externalAuthCallback = null
+                } else {
+                    pendingAuthenticationSuccess = true
+                }
+            }
 
-        externalAuthCallback?.let {
-            if (it(result)) {
-                externalAuthCallback = null
+            else -> {
+                val external = externalAuthCallback
+                if (external != null) {
+                    externalAuthCallback = null
+                    // Terminal results (SUCCESS, CANCELED, ERROR) always end the prompt; ignore legacy return value.
+                    if (!external(result)) {
+                        Timber.d("External authentication callback ended with $result")
+                    }
+                } else {
+                    val prompt = unlockPrompt ?: UnlockPrompt.Showing.takeIf {
+                        viewModel.appLockState.value is AppLockUiState.Locked
+                    }
+                    if (prompt != null) {
+                        unlockPrompt = null
+                        handleUnlockResult(prompt, result)
+                    }
+                }
             }
         }
+    }
 
-        if (authenticating) {
-            authenticating = false
-            when (result) {
-                AuthenticationResult.SUCCESS -> {
-                    Timber.d("Authentication successful, unlocking app")
-                    blurView.setBlurEnabled(false)
-                    setAppActive(true)
-                }
-
-                AuthenticationResult.CANCELED -> {
-                    Timber.d("Authentication canceled by user, closing activity")
-                    finishAffinity()
-                }
-
-                AuthenticationResult.ERROR -> Timber.d("Authentication error, prompt dismissed")
-
-                AuthenticationResult.FAILED -> Unit
+    private fun handleUnlockResult(prompt: UnlockPrompt, result: AuthenticationResult) {
+        when (result) {
+            AuthenticationResult.SUCCESS -> {
+                Timber.d("Authentication successful, unlocking app")
+                lockCheck?.cancel()
+                viewModel.onAuthenticated()
             }
+
+            AuthenticationResult.CANCELED -> {
+                Timber.d("Authentication canceled by user, closing activity")
+                finishAffinity()
+            }
+
+            AuthenticationResult.ERROR -> {
+                Timber.d("Authentication error, prompt dismissed")
+                if (prompt != UnlockPrompt.Showing && canActivate()) {
+                    refreshAppLock()
+                }
+            }
+
+            AuthenticationResult.FAILED -> Unit
         }
-    }
-
-    /**
-     * @return `true` if the app is locked for the active server or the currently visible server
-     */
-    private suspend fun isAppLocked(): Boolean {
-        val serverFragment = supportFragmentManager.findFragmentByTag(ServerSettingsFragment.TAG)
-        val serverLocked = serverFragment?.let {
-            viewModel.isAppLocked((it as ServerSettingsFragment).getServerId())
-        } ?: false
-        return serverLocked || viewModel.isAppLocked(ServerManager.SERVER_ID_ACTIVE)
-    }
-
-    /**
-     * @return `true` if app lock is enabled for the active server or the currently visible server
-     */
-    private suspend fun isAppLockEnabled(): Boolean {
-        val serverFragment = supportFragmentManager.findFragmentByTag(ServerSettingsFragment.TAG)
-        val serverEnabled = serverFragment?.let {
-            viewModel.isAppLockEnabled((it as ServerSettingsFragment).getServerId())
-        } ?: false
-        return serverEnabled || viewModel.isAppLockEnabled(ServerManager.SERVER_ID_ACTIVE)
-    }
-
-    /**
-     * Set the app active for the currently active server, and the currently visible server if
-     * different
-     */
-    private fun setAppActive(active: Boolean) {
-        val serverFragment = supportFragmentManager.findFragmentByTag(ServerSettingsFragment.TAG)
-        serverFragment?.let { viewModel.setAppActive((it as ServerSettingsFragment).getServerId(), active) }
-        viewModel.setAppActive(ServerManager.SERVER_ID_ACTIVE, active)
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
@@ -279,8 +354,9 @@ class SettingsActivity : BaseActivity() {
         }
     }
 
+    /** Shows an authentication prompt for a child fragment if Settings is unlocked and the device can authenticate. */
     fun requestAuthentication(title: String, callback: (AuthenticationResult) -> Boolean): Boolean {
-        return if (!Authenticator.canAuthenticate(this)) {
+        return if (viewModel.appLockState.value.isCovered || !Authenticator.canAuthenticate(this)) {
             false
         } else {
             externalAuthCallback = callback
@@ -297,3 +373,10 @@ class SettingsActivity : BaseActivity() {
         fun getSettingsFragmentFactory(): SettingsFragmentFactory
     }
 }
+
+private fun FragmentManager.visibleServerId(): Int? =
+    (findFragmentByTag(ServerSettingsFragment.TAG) as? ServerSettingsFragment)?.getServerId()
+
+private fun SettingsActivity.isActivityResumed(): Boolean = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+
+private fun SettingsActivity.canActivate(): Boolean = isActivityResumed() && hasWindowFocus() && !isFinishing

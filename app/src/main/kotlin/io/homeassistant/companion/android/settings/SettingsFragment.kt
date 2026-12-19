@@ -26,6 +26,7 @@ import androidx.preference.SwitchPreference
 import com.google.android.material.snackbar.Snackbar
 import io.homeassistant.companion.android.BuildConfig
 import io.homeassistant.companion.android.R
+import io.homeassistant.companion.android.authenticator.Authenticator
 import io.homeassistant.companion.android.authenticator.Authenticator.Companion.AuthenticationResult
 import io.homeassistant.companion.android.changelog.ChangelogFragment
 import io.homeassistant.companion.android.common.R as commonR
@@ -511,16 +512,14 @@ class SettingsFragment(
                 val settingsActivity = requireActivity() as SettingsActivity
                 lifecycleScope.launch {
                     val needsAuth = activityViewModel.isAppLocked(server.id)
-                    if (!needsAuth) {
+                    if (!isResumed || activityViewModel.appLockState.value.isCovered) return@launch
+                    if (!needsAuth || !Authenticator.canAuthenticate(settingsActivity)) {
                         onServerLockResult(AuthenticationResult.SUCCESS)
                     } else {
-                        val canAuth = settingsActivity.requestAuthentication(
+                        settingsActivity.requestAuthentication(
                             getString(commonR.string.biometric_set_title),
                             ::onServerLockResult,
                         )
-                        if (!canAuth) {
-                            onServerLockResult(AuthenticationResult.SUCCESS)
-                        }
                     }
                 }
                 return@setOnPreferenceClickListener true
