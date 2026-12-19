@@ -1,6 +1,5 @@
 package io.homeassistant.companion.android.settings.wear
 
-import io.homeassistant.companion.android.common.data.authentication.AuthenticationDataSource
 import io.homeassistant.companion.android.common.data.integration.Entity
 import io.homeassistant.companion.android.common.data.integration.IntegrationException
 import io.homeassistant.companion.android.common.data.integration.impl.IntegrationService
@@ -61,24 +60,8 @@ data class WearServer(
  * credentials without requiring a persisted server in the app's database.
  */
 class SettingsWearRepository @Inject constructor(
-    private val authenticationDataSource: AuthenticationDataSource,
     private val integrationServiceProvider: SuspendProvider<IntegrationService>,
 ) {
-
-    /**
-     * Exchanges a refresh token for a new access token and returns an updated [WearServer].
-     *
-     * @param server The server configuration containing the URLs to try.
-     * @param refreshToken The OAuth refresh token to exchange.
-     * @return A copy of [server] with the new access token populated.
-     * @throws IntegrationException If the refresh request fails across all URLs.
-     */
-    suspend fun registerRefreshToken(server: WearServer, refreshToken: String): WearServer {
-        return tryOnUrls(server.getBaseUrls(), "refresh_token") {
-            val refreshedToken = authenticationDataSource.refreshToken(it, refreshToken)
-            server.copy(accessToken = refreshedToken.accessToken)
-        }
-    }
 
     /**
      * Renders a Home Assistant template string on the server.
@@ -106,7 +89,7 @@ class SettingsWearRepository @Inject constructor(
     /**
      * Fetches all entities from the Home Assistant server.
      *
-     * Requires [WearServer.accessToken] to be set. Call [registerRefreshToken] first
+     * Requires [WearServer.accessToken] to be set. Call [RefreshWearTokenUseCase] first
      * to obtain an access token.
      *
      * @param wearServer The server configuration with a valid access token.
@@ -114,7 +97,7 @@ class SettingsWearRepository @Inject constructor(
      */
     suspend fun getEntities(wearServer: WearServer): List<Entity> {
         if (wearServer.accessToken == null) {
-            FailFast.fail { "Missing access token, you should invoke registerRefreshToken first" }
+            FailFast.fail { "Missing access token, you should invoke RefreshWearTokenUseCase first" }
             return emptyList()
         }
 

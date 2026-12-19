@@ -1,8 +1,5 @@
 package io.homeassistant.companion.android.settings.wear
 
-import io.homeassistant.companion.android.common.data.authentication.AuthenticationDataSource
-import io.homeassistant.companion.android.common.data.authentication.AuthorizationException
-import io.homeassistant.companion.android.common.data.authentication.impl.entities.Token
 import io.homeassistant.companion.android.common.data.integration.IntegrationException
 import io.homeassistant.companion.android.common.data.integration.impl.IntegrationService
 import io.homeassistant.companion.android.common.data.integration.impl.entities.EntityResponse
@@ -18,18 +15,15 @@ import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertNull
 
 class SettingsWearRepositoryTest {
 
-    private val authenticationDataSource: AuthenticationDataSource = mockk()
     private val integrationService: IntegrationService = mockk()
-    private val repository = SettingsWearRepository(authenticationDataSource, { integrationService })
+    private val repository = SettingsWearRepository { integrationService }
 
     private fun createWearServer(
         externalUrl: String = "https://ha.local:8123",
@@ -127,63 +121,6 @@ class SettingsWearRepositoryTest {
             val urls = server.getWebhookUrls()
 
             assertTrue(urls.isEmpty())
-        }
-    }
-
-    @Nested
-    inner class RegisterRefreshTokenTest {
-
-        @Test
-        fun `Given successful token refresh, when registerRefreshToken, then return server with new access token`() = runTest {
-            val server = createWearServer()
-            val refreshToken = "refresh_token_123"
-            val newAccessToken = "new_access_token_456"
-            val urlSlot = slot<HttpUrl>()
-
-            coEvery {
-                authenticationDataSource.refreshToken(capture(urlSlot), any())
-            } returns Token(newAccessToken, 3600, refreshToken, "Bearer")
-
-            val result = repository.registerRefreshToken(server, refreshToken)
-
-            assertEquals(newAccessToken, result.accessToken)
-            assertEquals(server.externalUrl, result.externalUrl)
-            assertEquals("https://ha.local:8123/".toHttpUrl(), urlSlot.captured)
-            coVerify {
-                authenticationDataSource.refreshToken(any(), refreshToken)
-            }
-        }
-
-        @Test
-        fun `Given null response body, when registerRefreshToken, then throw IntegrationException with AuthorizationException cause`() = runTest {
-            val server = createWearServer()
-
-            coEvery {
-                authenticationDataSource.refreshToken(any(), any())
-            } throws AuthorizationException()
-
-            try {
-                repository.registerRefreshToken(server, "refresh_token")
-                fail("Expected IntegrationException to be thrown")
-            } catch (e: IntegrationException) {
-                assertInstanceOf(AuthorizationException::class.java, e.cause)
-            }
-        }
-
-        @Test
-        fun `Given unsuccessful response, when registerRefreshToken, then throw IntegrationException`() = runTest {
-            val server = createWearServer()
-
-            coEvery {
-                authenticationDataSource.refreshToken(any(), any())
-            } throws IntegrationException("Error calling refresh token", 401, null)
-
-            try {
-                repository.registerRefreshToken(server, "refresh_token")
-                fail("Expected IntegrationException to be thrown")
-            } catch (_: IntegrationException) {
-                // Continue
-            }
         }
     }
 
