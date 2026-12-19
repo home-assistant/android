@@ -10,7 +10,6 @@
     <ID>AbstractClassCanBeInterface:SettingsModule.kt:SettingsModule$SettingsModule</ID>
     <ID>AbstractClassCanBeInterface:ThreadManager.kt:ThreadManager.SyncResult$SyncResult</ID>
     <ID>AbstractClassCanBeInterface:ThreadModule.kt:ThreadModule$ThreadModule</ID>
-    <ID>ComplexCondition:AssistViewModel.kt:AssistViewModel$pipelineId == PIPELINE_LAST_USED &amp;&amp; recorderAutoStart &amp;&amp; hasPermission &amp;&amp; hasMicrophone &amp;&amp; serverManager.getServer(selectedServerId) != null &amp;&amp; serverManager.integrationRepository(selectedServerId).getLastUsedPipelineSttSupport()</ID>
     <ID>ComplexCondition:BackAction.kt:previousUrl != null &amp;&amp; loadedUrl != null &amp;&amp; previousUrl.scheme?.startsWith("http") == true &amp;&amp; previousUrl.hasSameOrigin(loadedUrl)</ID>
     <ID>ComplexCondition:ButtonWidgetConfigureActivity.kt:ButtonWidgetConfigureActivity$SdkVersion.isAtLeast(Build.VERSION_CODES.O) &amp;&amp; selectedServerId != null &amp;&amp; ( widgetConfigAction in actions[selectedServerId].orEmpty().keys || widgetConfigAction.split(".", limit = 2).size == 2 )</ID>
     <ID>ComplexCondition:CarSensorManager.kt:CarSensorManager$(isAutomotive &amp;&amp; !carSensor.automotiveEnabled) || (!isAutomotive &amp;&amp; !carSensor.autoEnabled)</ID>
