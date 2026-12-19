@@ -1,10 +1,17 @@
 package io.homeassistant.companion.android.assist.service
 
 import app.cash.turbine.test
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class WakeWordListeningUseCaseTest {
 
     private val useCase = WakeWordListeningUseCase()
@@ -17,7 +24,7 @@ class WakeWordListeningUseCaseTest {
             useCase.startListening()
 
             assertEquals(WakeWordCommand.Resume, awaitItem())
-            assertEquals(WakeWordCommand.Stop, awaitItem())
+            assertTrue(awaitItem() is WakeWordCommand.Stop)
             assertEquals(WakeWordCommand.Start, awaitItem())
         }
     }
@@ -29,6 +36,29 @@ class WakeWordListeningUseCaseTest {
         useCase.commands.test {
             expectNoEvents()
         }
+    }
+
+    @Test
+    fun `Given a listener when stopping and waiting then suspend until it has stopped`() = runTest {
+        useCase.commands.test {
+            val stop = launch { useCase.stopListeningAndWait() }
+            val command = awaitItem() as WakeWordCommand.Stop
+            runCurrent()
+            assertFalse(stop.isCompleted)
+
+            command.stopped.complete(Unit)
+            runCurrent()
+
+            assertTrue(stop.isCompleted)
+            assertEquals(0, currentTime)
+        }
+    }
+
+    @Test
+    fun `Given nobody handling commands when stopping and waiting then stop waiting after the timeout`() = runTest {
+        useCase.stopListeningAndWait()
+
+        assertEquals(STOP_TIMEOUT.inWholeMilliseconds, currentTime)
     }
 
     @Test
