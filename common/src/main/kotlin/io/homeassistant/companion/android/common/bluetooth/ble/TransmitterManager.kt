@@ -137,12 +137,19 @@ object TransmitterManager {
      * keeps each attempt's callback identity separate: a late result stays on the old
      * instance and reaches only the invalidated attempt's callback.
      */
-    private fun discardTransmitter(haTransmitter: IBeaconTransmitter) {
-        if (physicalTransmitter?.isStarted == true) {
-            physicalTransmitter?.stopAdvertising()
+    private fun discardTransmitter(
+        haTransmitter: IBeaconTransmitter,
+        captured: BeaconTransmitter? = physicalTransmitter,
+    ) {
+        // Stop the attempt's own advertiser, which may have started late, even if a
+        // newer attempt has since replaced the singleton instance.
+        if (captured?.isStarted == true) {
+            captured.stopAdvertising()
         }
-        physicalTransmitter = null
-        haTransmitter.transmitting = false
+        if (physicalTransmitter === captured) {
+            physicalTransmitter = null
+            haTransmitter.transmitting = false
+        }
     }
 
     /**
@@ -179,13 +186,13 @@ object TransmitterManager {
                 object : AdvertiseCallback() {
                     override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
                         attempts.onStartSuccess(generation, haTransmitter, onResult) {
-                            discardTransmitter(haTransmitter)
+                            discardTransmitter(haTransmitter, transmitter)
                         }
                     }
 
                     override fun onStartFailure(errorCode: Int) {
                         attempts.onStartFailure(generation, errorCode, haTransmitter, onResult) {
-                            discardTransmitter(haTransmitter)
+                            discardTransmitter(haTransmitter, transmitter)
                         }
                     }
                 },

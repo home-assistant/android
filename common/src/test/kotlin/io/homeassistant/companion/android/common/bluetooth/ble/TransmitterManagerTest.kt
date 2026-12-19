@@ -9,6 +9,7 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.slot
+import io.mockk.verify
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import kotlinx.coroutines.test.runTest
@@ -126,11 +127,14 @@ class TransmitterManagerTest {
             TransmitterManager.physicalTransmitterForTesting = original
         }
     }
+
     @Test
     fun `Given a timed out start when a retry is submitted then the late result is ignored`() = runTest {
         val firstCallbackSlot = slot<AdvertiseCallback>()
         val firstTransmitter = mockk<BeaconTransmitter>(relaxed = true) {
-            every { isStarted } returns false
+            // Not started at submission or timeout cleanup, but its advertising does
+            // start late, before the stale success callback is delivered.
+            every { isStarted } returnsMany listOf(false, false, true)
             every { startAdvertising(any(), capture(firstCallbackSlot)) } just Runs
         }
         val retryCallbackSlot = slot<AdvertiseCallback>()
@@ -172,6 +176,9 @@ class TransmitterManagerTest {
 
             assertFalse(haTransmitter.transmitting)
             assertEquals("Unable to transmit", haTransmitter.state)
+            // The stale attempt's own advertiser is stopped; the retry's is not.
+            verify(exactly = 1) { firstTransmitter.stopAdvertising() }
+            verify(exactly = 0) { retryTransmitter.stopAdvertising() }
 
             // The retry's own success still applies.
             retryCallbackSlot.captured.onStartSuccess(mockk(relaxed = true))

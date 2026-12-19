@@ -47,8 +47,9 @@ internal class AdvertiseAttemptCoordinator {
 
     /**
      * Advertising success callback for the attempt with [generation]. A stale callback
-     * changes no state; [stopAdvertising] only runs for it when no newer attempt has
-     * superseded it.
+     * changes no state, but [stopAdvertising] always runs for it: the attempt's own
+     * advertiser may have started late and must not keep broadcasting, even when a
+     * newer attempt has superseded it.
      */
     @Synchronized
     fun onStartSuccess(
@@ -91,9 +92,7 @@ internal class AdvertiseAttemptCoordinator {
         if (generation > invalidatedThroughGeneration) {
             return true
         }
-        if (generation == submittedGeneration) {
-            stopAdvertising()
-        }
+        stopAdvertising()
         return false
     }
 }
