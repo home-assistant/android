@@ -108,7 +108,9 @@ object TransmitterManager {
                     }
                 } else {
                     continuation.invokeOnCancellation {
-                        attempts.invalidate(submitted) { discardTransmitter(haTransmitter) }
+                        synchronized(this@TransmitterManager) {
+                            attempts.invalidate(submitted) { discardTransmitter(haTransmitter) }
+                        }
                     }
                 }
             }
@@ -120,9 +122,11 @@ object TransmitterManager {
         // cannot resurrect the transmitter, clean up any advertising that did start, and
         // report a failed start.
         generation?.let {
-            attempts.invalidate(it) {
-                discardTransmitter(haTransmitter)
-                haTransmitter.state = "Unable to transmit"
+            synchronized(this) {
+                attempts.invalidate(it) {
+                    discardTransmitter(haTransmitter)
+                    haTransmitter.state = "Unable to transmit"
+                }
             }
         }
         return false
@@ -170,6 +174,12 @@ object TransmitterManager {
         if (haTransmitter.restartRequired && physicalTransmitter != null) {
             stopTransmitting(haTransmitter)
         }
+        if (attempts.hasPendingAttempt()) {
+            // A previous attempt never reported back. Drop its instance so this
+            // submission gets a fresh advertiser and the pending attempt's late
+            // result cannot be forwarded to it (see discardTransmitter).
+            discardTransmitter(haTransmitter)
+        }
         val transmitter = physicalTransmitter ?: run {
             val parser = BeaconParser().setBeaconLayout(haTransmitter.beaconLayout)
             BeaconTransmitter(context, parser).also { physicalTransmitter = it }
@@ -185,14 +195,18 @@ object TransmitterManager {
                 beacon,
                 object : AdvertiseCallback() {
                     override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
-                        attempts.onStartSuccess(generation, haTransmitter, onResult) {
-                            discardTransmitter(haTransmitter, transmitter)
+                        synchronized(this@TransmitterManager) {
+                            attempts.onStartSuccess(generation, haTransmitter, onResult) {
+                                discardTransmitter(haTransmitter, transmitter)
+                            }
                         }
                     }
 
                     override fun onStartFailure(errorCode: Int) {
-                        attempts.onStartFailure(generation, errorCode, haTransmitter, onResult) {
-                            discardTransmitter(haTransmitter, transmitter)
+                        synchronized(this@TransmitterManager) {
+                            attempts.onStartFailure(generation, errorCode, haTransmitter, onResult) {
+                                discardTransmitter(haTransmitter, transmitter)
+                            }
                         }
                     }
                 },

@@ -11,28 +11,48 @@ import android.bluetooth.le.AdvertiseCallback
  * late callback is recognised as stale and cannot resurrect transmitter state (or stop
  * a newer attempt's advertising).
  *
- * The generation check and the resulting state update run under this object's monitor,
- * serialized with invalidation, so a callback that was current when checked cannot
- * write state after cleanup ran. Monitor locking is deliberate here: the callbacks are
- * non-suspending platform callbacks, so a coroutine Mutex cannot be acquired in them.
+ * This class holds no lock of its own: every method must be called while holding
+ * [TransmitterManager]'s monitor, the single lock that also serializes transmitter
+ * creation, replacement, and cleanup. That keeps the generation check, the state
+ * update, and the physical transmitter reference atomic with each other. Monitor
+ * locking is deliberate: the callbacks are non-suspending platform callbacks, so a
+ * coroutine Mutex cannot be acquired in them.
  */
 internal class AdvertiseAttemptCoordinator {
     private var submittedGeneration = 0
     private var invalidatedThroughGeneration = 0
+    private var pendingGeneration: Int? = null
 
-    /** Returns the generation for a newly submitted advertising attempt. */
-    @Synchronized
-    fun nextGeneration(): Int = ++submittedGeneration
+    /** Whether a submitted attempt is still awaiting its advertising callback. */
+    fun hasPendingAttempt(): Boolean = pendingGeneration != null
+
+    /**
+     * Returns the generation for a newly submitted advertising attempt. A previous
+     * attempt that is still pending is invalidated first, so a caller that submits
+     * twice without invalidating cannot leave two attempts able to write state.
+     */
+    fun nextGeneration(): Int {
+        pendingGeneration?.let { pending ->
+            if (pending > invalidatedThroughGeneration) {
+                invalidatedThroughGeneration = pending
+            }
+        }
+        submittedGeneration++
+        pendingGeneration = submittedGeneration
+        return submittedGeneration
+    }
 
     /**
      * Invalidates the attempt with [generation] so its callback, if it ever arrives, is
-     * ignored. [ifLatest] runs under the monitor only when no newer attempt has been
+     * ignored. [ifLatest] runs only when no newer attempt has been
      * submitted since, so cleanup and state writes never clobber a newer attempt.
      */
-    @Synchronized
     fun invalidate(generation: Int, ifLatest: () -> Unit) {
         if (generation > invalidatedThroughGeneration) {
             invalidatedThroughGeneration = generation
+        }
+        if (pendingGeneration == generation) {
+            pendingGeneration = null
         }
         if (generation == submittedGeneration) {
             ifLatest()
@@ -40,9 +60,9 @@ internal class AdvertiseAttemptCoordinator {
     }
 
     /** Invalidates every attempt submitted so far, e.g. when transmitting is stopped. */
-    @Synchronized
     fun invalidateAll() {
         invalidatedThroughGeneration = submittedGeneration
+        pendingGeneration = null
     }
 
     /**
@@ -51,21 +71,20 @@ internal class AdvertiseAttemptCoordinator {
      * advertiser may have started late and must not keep broadcasting, even when a
      * newer attempt has superseded it.
      */
-    @Synchronized
     fun onStartSuccess(
         generation: Int,
         haTransmitter: IBeaconTransmitter,
         onResult: ((Boolean) -> Unit)?,
         stopAdvertising: () -> Unit,
     ) {
-        if (!isCurrentLocked(generation, stopAdvertising)) return
+        if (!isCurrent(generation, stopAdvertising)) return
+        pendingGeneration = null
         haTransmitter.transmitting = true
         haTransmitter.state = "Transmitting"
         onResult?.invoke(true)
     }
 
     /** Advertising failure callback; serialized like [onStartSuccess]. */
-    @Synchronized
     fun onStartFailure(
         generation: Int,
         errorCode: Int,
@@ -73,7 +92,8 @@ internal class AdvertiseAttemptCoordinator {
         onResult: ((Boolean) -> Unit)?,
         stopAdvertising: () -> Unit,
     ) {
-        if (!isCurrentLocked(generation, stopAdvertising)) return
+        if (!isCurrent(generation, stopAdvertising)) return
+        pendingGeneration = null
         if (errorCode != AdvertiseCallback.ADVERTISE_FAILED_ALREADY_STARTED) {
             haTransmitter.uuid = ""
             haTransmitter.major = ""
@@ -88,7 +108,7 @@ internal class AdvertiseAttemptCoordinator {
         }
     }
 
-    private fun isCurrentLocked(generation: Int, stopAdvertising: () -> Unit): Boolean {
+    private fun isCurrent(generation: Int, stopAdvertising: () -> Unit): Boolean {
         if (generation > invalidatedThroughGeneration) {
             return true
         }

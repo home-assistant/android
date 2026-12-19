@@ -134,7 +134,7 @@ class TransmitterManagerTest {
         val firstTransmitter = mockk<BeaconTransmitter>(relaxed = true) {
             // Not started at submission or timeout cleanup, but its advertising does
             // start late, before the stale success callback is delivered.
-            every { isStarted } returnsMany listOf(false, false, true)
+            every { isStarted } returnsMany listOf(false, false, false, true)
             every { startAdvertising(any(), capture(firstCallbackSlot)) } just Runs
         }
         val retryCallbackSlot = slot<AdvertiseCallback>()
@@ -185,6 +185,57 @@ class TransmitterManagerTest {
 
             assertTrue(haTransmitter.transmitting)
             assertEquals("Transmitting", haTransmitter.state)
+        } finally {
+            TransmitterManager.physicalTransmitterForTesting = original
+        }
+    }
+
+    @Test
+    fun `Given a retry transmitting when a stale failure arrives then state stays transmitting`() = runTest {
+        val firstCallbackSlot = slot<AdvertiseCallback>()
+        val firstTransmitter = mockk<BeaconTransmitter>(relaxed = true) {
+            every { isStarted } returns false
+            every { startAdvertising(any(), capture(firstCallbackSlot)) } just Runs
+        }
+        val retryCallbackSlot = slot<AdvertiseCallback>()
+        val retryTransmitter = mockk<BeaconTransmitter>(relaxed = true) {
+            every { isStarted } returns false
+            every { startAdvertising(any(), capture(retryCallbackSlot)) } just Runs
+        }
+        val context = mockk<Context>(relaxed = true) {
+            every { getSystemService(BluetoothManager::class.java) } returns mockk<BluetoothManager> {
+                every { adapter } returns mockk<BluetoothAdapter> {
+                    every { isEnabled } returns true
+                }
+            }
+        }
+        val haTransmitter = IBeaconTransmitter(
+            uuid = "123e4567-e89b-12d3-a456-426614174000",
+            major = "1",
+            minor = "2",
+            state = "",
+            transmitPowerSetting = "low",
+            measuredPowerSetting = -59,
+            advertiseModeSetting = "lowPower",
+        )
+
+        val original = TransmitterManager.physicalTransmitterForTesting
+        TransmitterManager.physicalTransmitterForTesting = firstTransmitter
+        try {
+            assertFalse(TransmitterManager.startTransmittingAndAwait(context, haTransmitter))
+
+            TransmitterManager.physicalTransmitterForTesting = retryTransmitter
+            TransmitterManager.startTransmitting(context, haTransmitter)
+            retryCallbackSlot.captured.onStartSuccess(mockk(relaxed = true))
+            assertTrue(haTransmitter.transmitting)
+
+            // The timed-out attempt's failure arrives after the retry is already
+            // transmitting. It must not clear the retry's state or stop its advertiser.
+            firstCallbackSlot.captured.onStartFailure(AdvertiseCallback.ADVERTISE_FAILED_INTERNAL_ERROR)
+
+            assertTrue(haTransmitter.transmitting)
+            assertEquals("Transmitting", haTransmitter.state)
+            verify(exactly = 0) { retryTransmitter.stopAdvertising() }
         } finally {
             TransmitterManager.physicalTransmitterForTesting = original
         }
