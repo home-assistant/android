@@ -3,6 +3,7 @@ package io.homeassistant.companion.android.common.data.authentication
 import io.homeassistant.companion.android.common.data.authentication.impl.AuthenticationService
 import io.homeassistant.companion.android.common.data.authentication.impl.AuthenticationService.Companion.SEGMENT_AUTH_TOKEN
 import io.homeassistant.companion.android.common.data.authentication.impl.entities.Token
+import io.homeassistant.companion.android.common.data.integration.IntegrationException
 import io.homeassistant.companion.android.common.util.di.SuspendProvider
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -10,14 +11,18 @@ import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.coroutines.test.runTest
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertNotNull
 import org.junit.jupiter.api.assertNull
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.NullSource
 import org.junit.jupiter.params.provider.ValueSource
+import retrofit2.HttpException
+import retrofit2.Response
 
 class ServerRegistrationRepositoryTest {
 
@@ -161,5 +166,76 @@ class ServerRegistrationRepositoryTest {
         val tokenExpiration = result.session.tokenExpiration!!
         assertTrue(tokenExpiration >= beforeCallTime + expiresInSeconds)
         assertTrue(tokenExpiration <= afterCallTime + expiresInSeconds)
+    }
+
+    @Test
+    fun `Given HTTP error from auth service, when registering auth code, then throw IntegrationException with httpCode`() = runTest {
+        coEvery {
+            authenticationService.getToken(any(), any(), any(), any())
+        } throws HttpException(Response.error<Any>(404, mockk(relaxed = true)))
+
+        try {
+            repository.registerAuthorizationCode(
+                url = "https://ha.local:8123",
+                authorizationCode = "code",
+                allowInsecureConnection = null,
+            )
+            fail("Expected IntegrationException to be thrown")
+        } catch (e: IntegrationException) {
+            assertEquals(404, e.httpCode)
+        }
+    }
+
+    @Test
+    fun `Given valid refresh response, when refreshing token, then return token and call service correctly`() = runTest {
+        val baseUrl = "https://ha.local:8123".toHttpUrl()
+        val refreshToken = "refresh_token_123"
+        val expectedToken = Token("new_access_token", 3600, refreshToken, "Bearer")
+        val urlSlot = slot<HttpUrl>()
+
+        coEvery {
+            authenticationService.refreshToken(capture(urlSlot), any(), any(), any())
+        } returns Response.success(expectedToken)
+
+        val result = repository.refreshToken(baseUrl, refreshToken)
+
+        assertEquals(expectedToken, result)
+        assertTrue(urlSlot.captured.encodedPath.endsWith("/$SEGMENT_AUTH_TOKEN"))
+        coVerify {
+            authenticationService.refreshToken(
+                any(),
+                AuthenticationService.GRANT_TYPE_REFRESH,
+                refreshToken,
+                AuthenticationService.CLIENT_ID,
+            )
+        }
+    }
+
+    @Test
+    fun `Given successful refresh response with null body, when refreshing token, then throw AuthorizationException`() = runTest {
+        coEvery {
+            authenticationService.refreshToken(any(), any(), any(), any())
+        } returns Response.success(null)
+
+        try {
+            repository.refreshToken("https://ha.local:8123".toHttpUrl(), "refresh_token")
+            fail("Expected AuthorizationException to be thrown")
+        } catch (_: AuthorizationException) {
+            // Expected
+        }
+    }
+
+    @Test
+    fun `Given error refresh response, when refreshing token, then throw IntegrationException with httpCode`() = runTest {
+        coEvery {
+            authenticationService.refreshToken(any(), any(), any(), any())
+        } returns Response.error(401, mockk(relaxed = true))
+
+        try {
+            repository.refreshToken("https://ha.local:8123".toHttpUrl(), "refresh_token")
+            fail("Expected IntegrationException to be thrown")
+        } catch (e: IntegrationException) {
+            assertEquals(401, e.httpCode)
+        }
     }
 }
