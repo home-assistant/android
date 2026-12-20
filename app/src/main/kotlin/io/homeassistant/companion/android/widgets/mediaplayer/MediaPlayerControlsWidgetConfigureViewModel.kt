@@ -1,10 +1,12 @@
 package io.homeassistant.companion.android.widgets.mediaplayer
 
 import android.content.Context
+import androidx.lifecycle.viewModelScope
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
+import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.integration.EntityFilter
 import io.homeassistant.companion.android.common.data.integration.IntegrationDomains.MEDIA_PLAYER_DOMAIN
 import io.homeassistant.companion.android.common.data.integration.display.EntitiesForDisplayManager
@@ -14,6 +16,7 @@ import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.database.widget.MediaPlayerControlsWidgetDao
 import io.homeassistant.companion.android.database.widget.MediaPlayerControlsWidgetEntity
 import io.homeassistant.companion.android.widgets.configure.BaseEntityWidgetConfigureViewModel
+import kotlinx.coroutines.launch
 import timber.log.Timber
 
 @HiltViewModel(assistedFactory = MediaPlayerControlsWidgetConfigureViewModel.Factory::class)
@@ -74,6 +77,21 @@ internal class MediaPlayerControlsWidgetConfigureViewModel @AssistedInject const
         state: MediaPlayerControlsWidgetConfigureState,
         displayState: EntityDisplayState<EntityDisplayWithContext>,
     ) = state.copy(entityDisplayState = displayState)
+
+    /**
+     * Reports a failure to load the entities of an existing widget, whose stored selection then cannot
+     * be resolved. Each load emits at most one [EntityDisplayState.Error], so the error is reported
+     * once per failed load.
+     */
+    override fun onEntitiesLoaded(displayState: EntityDisplayState<EntityDisplayWithContext>) {
+        val current = currentState()
+        if (displayState is EntityDisplayState.Error &&
+            current.isUpdateWidget &&
+            current.selectedEntityIds.isNotEmpty()
+        ) {
+            viewModelScope.launch { sendError(commonR.string.widget_entity_fetch_error) }
+        }
+    }
 
     override fun restoreState(
         state: MediaPlayerControlsWidgetConfigureState,

@@ -43,6 +43,7 @@ import io.homeassistant.companion.android.common.data.integration.display.Entity
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayWithoutContext
 import io.homeassistant.companion.android.database.widget.WidgetBackgroundType
 import io.homeassistant.companion.android.util.compose.entity.EntityPicker
+import io.homeassistant.companion.android.util.compose.entity.UnresolvedEntityContent
 import io.homeassistant.companion.android.util.previewEntity1
 import io.homeassistant.companion.android.util.previewEntity2
 import io.homeassistant.companion.android.util.previewServer1
@@ -118,6 +119,8 @@ internal fun MediaPlayerControlsWidgetConfigureContent(
         EntityPickerSection(
             availableEntities = state.availableEntities,
             selectedEntities = state.selectedEntities,
+            unresolvedSelectedEntityIds = state.unresolvedSelectedEntityIds,
+            isEntityLoadingError = state.isEntityLoadingError,
             onEntityAdded = onEntityAdded,
             onEntityRemoved = onEntityRemoved,
         )
@@ -178,6 +181,8 @@ private fun ColumnScope.ConfigurationSections(
 private fun EntityPickerSection(
     availableEntities: EntityDisplayState<EntityDisplayWithContext>,
     selectedEntities: List<EntityDisplayWithContext>,
+    unresolvedSelectedEntityIds: List<String>,
+    isEntityLoadingError: Boolean,
     onEntityAdded: (String) -> Unit,
     onEntityRemoved: (String) -> Unit,
 ) {
@@ -198,7 +203,7 @@ private fun EntityPickerSection(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        if (selectedEntities.isNotEmpty()) {
+        if (selectedEntities.isNotEmpty() || unresolvedSelectedEntityIds.isNotEmpty()) {
             Text(
                 text = stringResource(commonR.string.widget_media_selected_entities),
                 style = HATextStyle.BodyMedium,
@@ -209,6 +214,16 @@ private fun EntityPickerSection(
                 SelectedEntityRow(
                     entity = entity,
                     onRemove = { onEntityRemoved(entity.entityId) },
+                )
+            }
+
+            // Keep the selection visible while it cannot be resolved, with the same loading or
+            // error indication as the entity picker, instead of silently hiding it.
+            for (entityId in unresolvedSelectedEntityIds) {
+                UnresolvedSelectedEntityRow(
+                    entityId = entityId,
+                    isError = isEntityLoadingError,
+                    onRemove = { onEntityRemoved(entityId) },
                 )
             }
 
@@ -319,6 +334,28 @@ private fun SelectedEntityRow(entity: EntityDisplayWithContext, onRemove: () -> 
             Icon(
                 imageVector = Mdi.Close.rememberImageVector(),
                 tint = colorScheme.colorOnNeutralNormal,
+                contentDescription = stringResource(commonR.string.delete),
+            )
+        }
+    }
+}
+
+/**
+ * Row of a selected entity that cannot be resolved, showing its raw [entityId] with the same
+ * loading or error indication as the [EntityPicker] selection.
+ */
+@Composable
+private fun UnresolvedSelectedEntityRow(entityId: String, isError: Boolean, onRemove: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(HADimens.SPACE2),
+    ) {
+        UnresolvedEntityContent(entityId = entityId, isError = isError)
+        IconButton(onClick = onRemove) {
+            Icon(
+                imageVector = Mdi.Close.rememberImageVector(),
+                tint = LocalHAColorScheme.current.colorOnNeutralNormal,
                 contentDescription = stringResource(commonR.string.delete),
             )
         }
