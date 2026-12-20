@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.view.ViewCompat
@@ -35,6 +36,7 @@ operator fun PaddingValues.plus(that: PaddingValues): PaddingValues = object : P
 }
 
 @Composable
+@ReadOnlyComposable
 fun WindowInsets.bottomPaddingValues(): PaddingValues {
     return only(WindowInsetsSides.Bottom).asPaddingValues()
 }
