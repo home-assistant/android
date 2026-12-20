@@ -27,6 +27,8 @@ data class AssistPipelineRunStart(
     val language: String,
     val runnerData: AssistPipelineRunnerData,
     val ttsOutput: StreamTtsOutputResponse? = null,
+    /** Only sent by core >= 2025.3, older versions first give it in [AssistPipelineIntentEnd]. */
+    val conversationId: String? = null,
 ) : AssistPipelineEventData
 
 /**
