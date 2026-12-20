@@ -1,11 +1,13 @@
 package io.homeassistant.companion.android.controls
 
+import android.content.Context
 import android.service.controls.Control
 import dagger.hilt.android.testing.HiltTestApplication
 import io.github.timoptr.mdiicons.Mdi
 import io.github.timoptr.mdiicons.generated.Bookmark
 import io.homeassistant.companion.android.common.data.integration.ControlsAuthRequiredSetting
 import io.homeassistant.companion.android.common.data.integration.EntityFilter
+import io.homeassistant.companion.android.common.data.integration.IntegrationDomains.CAMERA_DOMAIN
 import io.homeassistant.companion.android.common.data.integration.display.EntitiesForDisplayManager
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayState
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayWithContext
@@ -20,16 +22,24 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import java.util.concurrent.Flow
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.android.controller.ServiceController
@@ -38,6 +48,9 @@ import org.robolectric.annotation.Config
 private const val SERVER_ID = 1
 private const val SWITCH_A = "switch.a"
 private const val SWITCH_B = "switch.b"
+private const val CAMERA_A = "camera.front_door"
+private const val CAMERA_B = "camera.backyard"
+private val CAMERA_FETCH_DELAY = 2.seconds
 
 /**
  * Tests the controls published by [HaControlsProviderService] for the controls the system
@@ -183,7 +196,115 @@ class HaControlsProviderServiceTest {
         verify(exactly = 1) { entitiesForDisplayManager.observeInContext(SERVER_ID, EntityFilter(entityIds = setOf(SWITCH_A, SWITCH_B))) }
     }
 
-    private fun TestScope.createService(): HaControlsProviderService {
+    @Test
+    fun `Given slow cameras ahead of switches when a snapshot arrives then switches are emitted before cameras finish`() = runTest {
+        val cameraGate = CompletableDeferred<Unit>()
+        val service = createService(
+            controlsByDomain = mapOf(
+                CAMERA_DOMAIN to suspendingControl { cameraGate.await() },
+                "switch" to DefaultSwitchControl,
+                "ha_failed" to HaFailedControl,
+            ),
+        )
+
+        service.createPublisherFor(
+            mutableListOf("$SERVER_ID.$CAMERA_A", "$SERVER_ID.$CAMERA_B", "$SERVER_ID.$SWITCH_A", "$SERVER_ID.$SWITCH_B"),
+        ).subscribe(subscriber)
+        subscriber.subscription.request(Long.MAX_VALUE)
+        displayStates.subscriptionCount.first { it > 0 }
+
+        val emitJob = launch {
+            displayStates.emit(
+                loaded(cameraItem(CAMERA_A), cameraItem(CAMERA_B), switchItem(SWITCH_A), switchItem(SWITCH_B)),
+            )
+        }
+        runCurrent()
+
+        assertEquals(
+            setOf("$SERVER_ID.$SWITCH_A", "$SERVER_ID.$SWITCH_B"),
+            subscriber.controlIds().toSet(),
+        )
+
+        cameraGate.complete(Unit)
+        advanceUntilIdle()
+        emitJob.join()
+
+        assertEquals(
+            setOf("$SERVER_ID.$CAMERA_A", "$SERVER_ID.$CAMERA_B", "$SERVER_ID.$SWITCH_A", "$SERVER_ID.$SWITCH_B"),
+            subscriber.controlIds().toSet(),
+        )
+    }
+
+    @Test
+    fun `Given multiple slow cameras when a snapshot arrives then their controls are created concurrently`() = runTest {
+        val service = createService(
+            controlsByDomain = mapOf(
+                CAMERA_DOMAIN to suspendingControl { delay(CAMERA_FETCH_DELAY) },
+                "ha_failed" to HaFailedControl,
+            ),
+        )
+
+        service.createPublisherFor(mutableListOf("$SERVER_ID.$CAMERA_A", "$SERVER_ID.$CAMERA_B")).subscribe(subscriber)
+        subscriber.subscription.request(Long.MAX_VALUE)
+        displayStates.subscriptionCount.first { it > 0 }
+
+        val startTime = currentTime
+        val emitJob = launch {
+            displayStates.emit(loaded(cameraItem(CAMERA_A), cameraItem(CAMERA_B)))
+        }
+        advanceUntilIdle()
+        emitJob.join()
+
+        assertEquals(
+            setOf("$SERVER_ID.$CAMERA_A", "$SERVER_ID.$CAMERA_B"),
+            subscriber.controlIds().toSet(),
+        )
+        assertEquals(CAMERA_FETCH_DELAY.inWholeMilliseconds, currentTime - startTime)
+    }
+
+    @Test
+    fun `Given an in-flight camera control creation when the subscription is cancelled then it is cancelled without emitting`() = runTest {
+        val cameraStarted = CompletableDeferred<Unit>()
+        val cameraCancelled = CompletableDeferred<Unit>()
+        val cameraGate = CompletableDeferred<Unit>()
+        val service = createService(
+            controlsByDomain = mapOf(
+                CAMERA_DOMAIN to suspendingControl {
+                    cameraStarted.complete(Unit)
+                    try {
+                        cameraGate.await()
+                    } catch (e: CancellationException) {
+                        cameraCancelled.complete(Unit)
+                        throw e
+                    }
+                },
+                "switch" to DefaultSwitchControl,
+                "ha_failed" to HaFailedControl,
+            ),
+        )
+
+        service.createPublisherFor(mutableListOf("$SERVER_ID.$CAMERA_A", "$SERVER_ID.$SWITCH_A")).subscribe(subscriber)
+        subscriber.subscription.request(Long.MAX_VALUE)
+        displayStates.subscriptionCount.first { it > 0 }
+
+        val emitJob = launch {
+            displayStates.emit(loaded(cameraItem(CAMERA_A), switchItem(SWITCH_A)))
+        }
+        runCurrent()
+        assertTrue(cameraStarted.isCompleted)
+        assertEquals(listOf("$SERVER_ID.$SWITCH_A"), subscriber.controlIds())
+
+        subscriber.subscription.cancel()
+        advanceUntilIdle()
+        emitJob.join()
+
+        assertTrue(cameraCancelled.isCompleted)
+        assertEquals(listOf("$SERVER_ID.$SWITCH_A"), subscriber.controlIds())
+    }
+
+    private fun TestScope.createService(
+        controlsByDomain: Map<String, HaControl>? = null,
+    ): HaControlsProviderService {
         val server = mockServer(url = null, name = "Home", serverId = SERVER_ID)
         coEvery { serverManager.isRegistered() } returns true
         coEvery { serverManager.servers() } returns listOf(server)
@@ -195,13 +316,33 @@ class HaControlsProviderServiceTest {
         coEvery { prefsRepository.getControlsAuthRequired() } returns ControlsAuthRequiredSetting.NONE
         every { entitiesForDisplayManager.observeInContext(any(), any()) } returns displayStates
 
-        val instance = HaControlsProviderService(StandardTestDispatcher(testScheduler))
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val instance = if (controlsByDomain != null) {
+            HaControlsProviderService(dispatcher, controlsByDomain)
+        } else {
+            HaControlsProviderService(dispatcher)
+        }
         return ServiceController.of(instance, null).get().apply {
             serverManager = this@HaControlsProviderServiceTest.serverManager
             prefsRepository = this@HaControlsProviderServiceTest.prefsRepository
             entitiesForDisplayManager = this@HaControlsProviderServiceTest.entitiesForDisplayManager
         }
     }
+
+    private fun suspendingControl(onCreate: suspend (EntityDisplayWithContext) -> Unit): HaControl = object : HaControl by DefaultSwitchControl {
+        override suspend fun createControl(context: Context, item: EntityDisplayWithContext, info: HaControlInfo): Control {
+            onCreate(item)
+            return DefaultSwitchControl.createControl(context, item, info)
+        }
+    }
+
+    private fun cameraItem(entityId: String) = EntityDisplayWithContext(
+        item = EntityDisplayWithoutContext(
+            entityId = entityId,
+            name = entityId,
+            icon = Mdi.Bookmark,
+        ),
+    )
 
     private fun switchItem(entityId: String, isActive: Boolean = false) = EntityDisplayWithContext(
         item = EntityDisplayWithoutContext(
