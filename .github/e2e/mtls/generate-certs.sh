@@ -6,8 +6,8 @@
 #   client.pem / client.key the client certificate the app must present
 #   client.p12              the same client certificate, installed on the emulator
 #   client_legacy.p12       client.p12 with the legacy algorithms, for API 32 and below
-#   res/xml, res/raw        debug resources that make the app trust ca.pem,
-#                           picked up with -PdebugExtraResDir=<out-dir>/res
+#   res/xml, res/raw        resources that make the app trust ca.pem,
+#                           picked up with -PextraResDir=<out-dir>/res
 #
 # Usage: generate-certs.sh <out-dir> [<san-list>]
 #   san-list defaults to DNS:homeassistant.internal; a local run against an
