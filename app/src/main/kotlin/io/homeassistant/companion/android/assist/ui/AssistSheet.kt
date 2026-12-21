@@ -331,9 +331,10 @@ private fun pipelineDisplayName(pipeline: AssistUiPipeline, showServerName: Bool
 
 @Composable
 private fun AssistConversation(conversation: List<AssistMessage>, modifier: Modifier = Modifier) {
+    val messages = rememberDisplayedMessages(conversation)
     val lazyListState = rememberLazyListState()
-    LaunchedEffect(conversation.size) {
-        if (conversation.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(messages.size) {
+        if (messages.isEmpty()) return@LaunchedEffect
         // Only animate scroll when not at the bottom of the list to avoid conflicting animations.
         if (lazyListState.firstVisibleItemIndex <= SCROLL_SNAP_ITEM_THRESHOLD) {
             lazyListState.scrollToItem(0)
@@ -349,24 +350,25 @@ private fun AssistConversation(conversation: List<AssistMessage>, modifier: Modi
     // before they animated in.
     val startVisible = LocalInspectionMode.current
     val enterTransitions = remember { mutableMapOf<Int, MutableTransitionState<Boolean>>() }
-    LaunchedEffect(conversation.size) {
-        enterTransitions.keys.removeAll { it >= conversation.size }
+    LaunchedEffect(messages.size) {
+        enterTransitions.keys.removeAll { it >= messages.size }
     }
 
     // The list is reversed to anchor it to its bottom edge, so that while the newest bubble grows
     // (typing indicator being replaced by the response, or streaming updates) the end of the
     // message stays visible without having to coordinate scrolling with the size animation.
-    // Keys stay the message's index in [conversation] so they are stable when messages are added.
-    val reversedConversation = conversation.asReversed()
+    // Keys stay the message's index in [messages] so they are stable when messages are added.
+    val reversedMessages = messages.asReversed()
     LazyColumn(
         state = lazyListState,
         reverseLayout = true,
         modifier = modifier.padding(vertical = HADimens.SPACE4),
     ) {
-        itemsIndexed(reversedConversation, key = { index, _ -> conversation.lastIndex - index }) { index, message ->
+        itemsIndexed(reversedMessages, key = { index, _ -> messages.lastIndex - index }) { index, message ->
             SpeechBubble(
-                message = message,
-                enterTransition = enterTransitions.getOrPut(conversation.lastIndex - index) {
+                message = message.message,
+                content = message.content,
+                enterTransition = enterTransitions.getOrPut(messages.lastIndex - index) {
                     MutableTransitionState(startVisible).apply { targetState = true }
                 },
                 // The placement animation matches the enter animation of the new bubble, so a new
@@ -562,6 +564,7 @@ private fun MicrophoneRipples(modifier: Modifier = Modifier) {
 @Composable
 private fun SpeechBubble(
     message: AssistMessage,
+    content: MarkdownContent,
     modifier: Modifier = Modifier,
     enterTransition: MutableTransitionState<Boolean> = remember { MutableTransitionState(true) },
 ) {
@@ -623,10 +626,7 @@ private fun SpeechBubble(
                     if (isPlaceholder) {
                         TypingIndicator(color = contentColor)
                     } else {
-                        Text(
-                            text = message.message,
-                            style = HATextStyle.Body.copy(textAlign = TextAlign.Start, color = contentColor),
-                        )
+                        MarkdownBlocks(content = content, color = contentColor)
                     }
                 }
             }
@@ -705,11 +705,17 @@ private fun AssistSheetContentPreview() {
 @Composable
 private fun SpeechBubblePreview() {
     HAThemeForPreview {
-        Column {
-            SpeechBubble(message = AssistMessage("How can I assist?", isInput = false))
-            SpeechBubble(message = AssistMessage("Turn on the lights", isInput = true))
-            SpeechBubble(message = AssistMessage("Something went wrong", isInput = false, isError = true))
-            SpeechBubble(message = AssistMessage.placeholder(isInput = false))
-        }
+        AssistConversation(
+            conversation = listOf(
+                AssistMessage("How can I assist?", isInput = false),
+                AssistMessage("Turn on the lights", isInput = true),
+                AssistMessage(
+                    "<ha-icon icon='mdi:lightbulb'></ha-icon> **Two** lights are *on*:\n- Kitchen\n- Hallway",
+                    isInput = false,
+                ),
+                AssistMessage("Something went wrong", isInput = false, isError = true),
+                AssistMessage.placeholder(isInput = false),
+            ),
+        )
     }
 }

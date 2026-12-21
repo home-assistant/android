@@ -66,6 +66,10 @@ internal val currentChangelog = Changelog(
             actionRequiresPlatform = true,
         ),
         ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_assist_markdown,
+            platforms = setOf(ChangelogPlatform.APP),
+        ),
+        ChangelogEntry(
             contentRes = commonR.string.changelog_entry_wear_shortcuts_tile,
             platforms = setOf(ChangelogPlatform.WEAR),
         ),

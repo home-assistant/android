@@ -59,6 +59,7 @@ class AndroidApplicationDependenciesConventionPlugin : Plugin<Project> {
                     "implementation"(libs.okhttp.android)
 
                     "implementation"(libs.bundles.coil)
+                    "implementation"(libs.bundles.commonmark)
 
                     "fullImplementation"(libs.play.services.location)
                     "fullImplementation"(libs.play.services.home)
