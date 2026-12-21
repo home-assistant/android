@@ -82,18 +82,21 @@ fun AndroidAutoFavoritesScreen(
         androidAutoViewModel.refreshFavorites(selectedServer)
     }
 
+    // Until the refresh for a newly selected server is done, the previous server's rows must not be used
+    val isRefreshed = androidAutoViewModel.refreshedServerId == selectedServer
+
     AndroidAutoFavoritesContent(
         isLoading = androidAutoViewModel.isLoading,
         servers = servers,
         selectedServerId = selectedServer,
-        availableEntities = androidAutoViewModel.availableEntities,
-        favorites = androidAutoViewModel.favoriteItems,
+        availableEntities = if (isRefreshed) androidAutoViewModel.availableEntities else EntityDisplayState.Loading,
+        favorites = if (isRefreshed) androidAutoViewModel.favoriteItems else emptyList(),
         onServerSelected = {
             androidAutoViewModel.loadEntities(it)
             selectedServer = it
         },
         onAddFavorite = { androidAutoViewModel.onEntitySelected(true, it, selectedServer) },
-        onRemoveFavorite = { androidAutoViewModel.onEntitySelected(false, it, selectedServer) },
+        onRemoveFavorite = { androidAutoViewModel.onEntitySelected(false, it.entityId, it.serverId) },
         onMoveFavorite = { from, to ->
             androidAutoViewModel.onMove(from, to)
             androidAutoViewModel.saveFavorites()
@@ -111,7 +114,7 @@ internal fun AndroidAutoFavoritesContent(
     favorites: List<FavoriteItem>,
     onServerSelected: (Int) -> Unit,
     onAddFavorite: (entityId: String) -> Unit,
-    onRemoveFavorite: (entityId: String) -> Unit,
+    onRemoveFavorite: (AutoFavorite) -> Unit,
     onMoveFavorite: (from: LazyListItemInfo, to: LazyListItemInfo) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -167,7 +170,7 @@ internal fun AndroidAutoFavoritesContent(
                     FavoriteRow(
                         entity = item.entity,
                         isDragging = isDragging,
-                        onRemove = { onRemoveFavorite(item.entity.entityId) },
+                        onRemove = { onRemoveFavorite(item.favorite) },
                     )
                 }
             }

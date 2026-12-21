@@ -101,12 +101,12 @@ class AndroidAutoFavoritesScreenTest {
     }
 
     @Test
-    fun `Given a favorite when delete is clicked then onRemoveFavorite is invoked with its id`() {
+    fun `Given a favorite when delete is clicked then onRemoveFavorite is invoked with it`() {
         composeTestRule.apply {
             testScreen {
                 onNodeWithContentDescription(stringResource(commonR.string.delete)).performClick()
 
-                assertEquals(kitchen.entityId, removedEntityId)
+                assertEquals(AutoFavorite(HOME_SERVER_ID, kitchen.entityId), removedFavorite)
             }
         }
     }
@@ -128,7 +128,7 @@ class AndroidAutoFavoritesScreenTest {
     private class TestHelper {
         var selectedServerId: Int? = null
         var addedEntityId: String? = null
-        var removedEntityId: String? = null
+        var removedFavorite: AutoFavorite? = null
     }
 
     private fun AndroidComposeTestRule<*, *>.testScreen(
@@ -148,7 +148,7 @@ class AndroidAutoFavoritesScreenTest {
                         favorites = favorites,
                         onServerSelected = { selectedServerId = it },
                         onAddFavorite = { addedEntityId = it },
-                        onRemoveFavorite = { removedEntityId = it },
+                        onRemoveFavorite = { removedFavorite = it },
                         onMoveFavorite = { _, _ -> },
                     )
                 }

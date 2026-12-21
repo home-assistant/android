@@ -74,6 +74,10 @@ class ManageAndroidAutoViewModel @VisibleForTesting constructor(
     var availableEntities by mutableStateOf<EntityDisplayState<EntityDisplayWithContext>>(EntityDisplayState.Loading)
         private set
 
+    /** The server given to the last [refreshFavorites] that finished, or null before the first one. */
+    var refreshedServerId by mutableStateOf<Int?>(null)
+        private set
+
     init {
         viewModelScope.launch {
             servers = serverManager.servers()
@@ -140,8 +144,11 @@ class ManageAndroidAutoViewModel @VisibleForTesting constructor(
             }
             items to available
         }.let { (items, available) ->
-            favoriteItems = items
+            // A move during the refresh isn't in the favorites it started from: use the order of now
+            val order = favoritesList.withIndex().associate { (index, favorite) -> favorite to index }
+            favoriteItems = items.filter { it.favorite in order }.sortedBy { order.getValue(it.favorite) }
             availableEntities = available
+            refreshedServerId = serverId
         }
     }
 
