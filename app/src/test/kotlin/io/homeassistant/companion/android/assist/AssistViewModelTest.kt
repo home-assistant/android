@@ -1216,6 +1216,28 @@ class AssistViewModelTest {
         }
 
         @Test
+        fun `Given no microphone feature and no input device when launched by the wake word then it records before the pipeline is known`() = runTest {
+            givenNoMicrophoneFeature()
+            coEvery { integrationRepository.getLastUsedPipelineSttSupport() } returns true
+            // The setup does not go further than the early recording
+            coEvery { integrationRepository.isHomeAssistantVersionAtLeast(any(), any(), any()) } coAnswers {
+                awaitCancellation()
+            }
+            viewModel = createViewModel()
+            viewModel.initialize(
+                hasPermission = true,
+                serverId = null,
+                pipelineId = AssistViewModelBase.PIPELINE_LAST_USED,
+                startListening = null,
+                launchTrigger = AssistTrigger.WakeWord("Okay Nabu"),
+            )
+            runCurrent()
+
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_ACTIVE, viewModel.inputMode)
+            assertTrue(viewModel.pendingWakeWordConfirmation)
+        }
+
+        @Test
         fun `Given a text only session without a known microphone when the wake word launches it again then it listens`() = runTest {
             givenNoMicrophoneFeature()
             launch(startedWithWakeWord = false)
