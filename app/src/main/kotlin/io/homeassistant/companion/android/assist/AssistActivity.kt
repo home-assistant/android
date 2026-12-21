@@ -173,6 +173,8 @@ class AssistActivity : BaseActivity() {
         }
 
         val isLocked = getSystemService<KeyguardManager>()?.isKeyguardLocked ?: false
+        // The permission can have changed in the settings, and onResume only comes after the new intent
+        viewModel.updatePermission(hasRecordingPermission())
         viewModel.onNewIntent(
             clearConversation = contextIsLocked != isLocked,
             serverId = intent.serverId(),

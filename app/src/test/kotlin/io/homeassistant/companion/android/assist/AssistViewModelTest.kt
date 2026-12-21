@@ -846,6 +846,51 @@ class AssistViewModelTest {
         }
 
         @Test
+        fun `Given a session in text mode without permission when it is granted in the settings and the system assistant opens it then it listens`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = false)
+            runCurrent()
+            viewModel.onPermissionResult(granted = false)
+            assertEquals(AssistViewModelBase.AssistInputMode.TEXT, viewModel.inputMode)
+
+            viewModel.onPause() // Always called before a new intent
+            viewModel.updatePermission(granted = true)
+            viewModel.onNewIntent(
+                clearConversation = false,
+                serverId = null,
+                pipelineId = null,
+                startListening = null,
+                launchTrigger = AssistTrigger.SystemAssistant,
+            )
+            runCurrent()
+
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_ACTIVE, viewModel.inputMode)
+        }
+
+        @Test
+        fun `Given the permission denied when a shortcut asks to listen then the permission is requested again`() = runTest {
+            var permissionRequests = 0
+            viewModel = createAndInitialize(hasPermission = false)
+            viewModel.setPermissionInfo(hasPermission = false) { permissionRequests++ }
+            runCurrent()
+            viewModel.onPermissionResult(granted = false)
+            assertEquals(1, permissionRequests)
+
+            viewModel.onPause() // Always called before a new intent
+            viewModel.onNewIntent(
+                clearConversation = false,
+                serverId = null,
+                pipelineId = null,
+                startListening = true,
+                launchTrigger = AssistTrigger.ScreenUi,
+            )
+            viewModel.setPermissionInfo(hasPermission = false) { permissionRequests++ } // Resumed
+            runCurrent()
+
+            assertEquals(2, permissionRequests)
+        }
+
+        @Test
         fun `Given screen UI session reused with a wake word intent when recording stops and response arrives then timer fires`() = runTest {
             setupVoicePipeline()
 
@@ -1179,6 +1224,30 @@ class AssistViewModelTest {
 
             assertTrue(viewModel.conversation.last().isError)
             assertEquals(AssistViewModelBase.AssistInputMode.VOICE_INACTIVE, viewModel.inputMode)
+        }
+
+        @Test
+        fun `Given a wake word launch recording early when recording fails during its setup then the error is shown`() = runTest {
+            val failingStrategy = object : AssistAudioStrategy by audioStrategy {
+                override val audioData: Flow<ShortArray> = flow { throw IllegalStateException("Microphone busy") }
+            }
+            coEvery { integrationRepository.getLastUsedPipelineSttSupport() } returns true
+            // The setup does not go further than the early recording
+            coEvery { integrationRepository.isHomeAssistantVersionAtLeast(any(), any(), any()) } coAnswers {
+                awaitCancellation()
+            }
+            viewModel = createViewModel(failingStrategy)
+            viewModel.initialize(
+                hasPermission = true,
+                serverId = null,
+                pipelineId = AssistViewModelBase.PIPELINE_LAST_USED,
+                startListening = null,
+                launchTrigger = AssistTrigger.WakeWord("Okay Nabu"),
+            )
+            runCurrent()
+
+            assertTrue(viewModel.conversation.last().isError)
+            assertFalse(viewModel.pendingWakeWordConfirmation)
         }
 
         @Test

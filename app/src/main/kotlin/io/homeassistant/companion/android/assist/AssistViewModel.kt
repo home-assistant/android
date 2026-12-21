@@ -178,6 +178,8 @@ class AssistViewModel @VisibleForTesting internal constructor(
         filteredServerId = serverId
         selectedServerId = serverId ?: ServerManager.SERVER_ID_ACTIVE
         recorderAutoStart = startListening ?: true
+        // A new launch may ask for the permission again, like when Assist is opened
+        requestSilently = true
 
         val previousSetup = setupJob
         // Only a wake word that opens the screen waits for its confirmation, it is already visible afterwards
@@ -590,6 +592,8 @@ class AssistViewModel @VisibleForTesting internal constructor(
             setupRecorder(
                 onError = {
                     stopRecording()
+                    // The error must be visible, even if the setup is still running
+                    pendingWakeWordConfirmation = false
                     _conversation.add(
                         AssistMessage(app.getString(commonR.string.assist_error), isInput = false, isError = true),
                     )
@@ -683,8 +687,11 @@ class AssistViewModel @VisibleForTesting internal constructor(
         wakeWordJob = viewModelScope.launch { audioStrategy.wakeWordDetected.collect(::onWakeWordDetected) }
     }
 
-    /** The wake word detection only checks the permission when it starts, so a new grant restarts it. */
-    private fun updatePermission(granted: Boolean) {
+    /**
+     * Updates whether the microphone permission is granted, e.g. after it changed in the settings.
+     * The wake word detection only checks the permission when it starts, so a new grant restarts it.
+     */
+    fun updatePermission(granted: Boolean) {
         val isNewGrant = granted && !hasPermission
         hasPermission = granted
         if (isNewGrant) detectWakeWord()
