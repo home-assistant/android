@@ -67,7 +67,11 @@ class LanguagesManager @Inject constructor(private var prefs: PrefsRepository) {
                 } else {
                     LocaleListCompat.forLanguageTags(lang)
                 }
-            AppCompatDelegate.setApplicationLocales(languages)
+            if (SdkVersion.isAtLeast(Build.VERSION_CODES.TIRAMISU)) {
+                AppCompatDelegate.setApplicationLocales(languages)
+            } else {
+                withContext(Dispatchers.Main) { AppCompatDelegate.setApplicationLocales(languages) }
+            }
         } // else on Android 13+ the system will manage the app's language
     }
 

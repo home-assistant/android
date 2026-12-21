@@ -18,7 +18,7 @@ permissions: {}
 
 env:
   # renovate: datasource=pypi depName=uv
-  UV_VERSION: "0.13.13"
+  UV_VERSION: "0.14.0"
   # renovate: datasource=pypi depName=zizmor
   ZIZMOR_VERSION: "1.33.1"
 
@@ -102,7 +102,7 @@ jobs:
           path: src
 
       - name: Upload SARIF to Code Scanning
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: zizmor.sarif
           category: zizmor

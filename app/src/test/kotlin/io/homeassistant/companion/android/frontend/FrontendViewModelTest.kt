@@ -29,6 +29,7 @@ import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.util.GestureDirection
 import io.homeassistant.companion.android.database.authentication.Authentication
 import io.homeassistant.companion.android.database.authentication.AuthenticationDao
+import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.frontend.WebViewAction.ApplySafeAreaInsets.Companion.SafeAreaInsets
 import io.homeassistant.companion.android.frontend.auth.FrontendHttpAuthHandler
 import io.homeassistant.companion.android.frontend.barcode.FrontendBarcodeScannerHandler
@@ -61,6 +62,7 @@ import io.homeassistant.companion.android.frontend.navigation.FrontendEvent
 import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.frontend.permissions.PermissionManager
 import io.homeassistant.companion.android.frontend.url.FrontendUrlManager
+import io.homeassistant.companion.android.frontend.url.ServerPathType
 import io.homeassistant.companion.android.frontend.url.UrlLoadResult
 import io.homeassistant.companion.android.frontend.webrtc.FrontendWebRtcHandler
 import io.homeassistant.companion.android.testing.unit.FakeClock
@@ -82,10 +84,13 @@ import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
@@ -96,6 +101,8 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -217,14 +224,17 @@ class FrontendViewModelTest {
 
         /**
          * Captures the `onUrlIntercepted` callback the ViewModel wires into the WebView client and returns a
-         * lambda that drives it (the `false` TLS-client-auth flag is irrelevant to scheme handling).
+         * lambda that drives it as a main frame navigation unless told otherwise (the `false`
+         * TLS-client-auth flag is irrelevant to scheme handling).
          *
          * The external/same-origin branch relies on [hasSameOrigin], which parses URLs via real
          * `android.net.Uri` (unavailable on the plain JVM these tests run on); tests covering that branch
          * mock [hasSameOrigin] directly. The origin parsing itself is covered by `UrlUtilTest`.
          */
-        private suspend fun createViewModelWithUrlInterceptCapture(): Pair<FrontendViewModel, (Uri) -> Boolean> {
-            var capturedCallback: ((Uri, Boolean) -> Boolean)? = null
+        private suspend fun createViewModelWithUrlInterceptCapture(
+            isForMainFrame: Boolean = true,
+        ): Pair<FrontendViewModel, (Uri) -> Boolean> {
+            var capturedCallback: ((Uri, Boolean, Boolean) -> Boolean)? = null
             coEvery {
                 webViewClientFactory.create(
                     currentUrlFlow = any(),
@@ -248,7 +258,7 @@ class FrontendViewModelTest {
             return viewModel to { uri ->
                 val callback = capturedCallback
                 assertNotNull(callback)
-                callback.invoke(uri, false)
+                callback.invoke(uri, false, isForMainFrame)
             }
         }
 
@@ -303,20 +313,151 @@ class FrontendViewModelTest {
             }
         }
 
-        @Test
-        fun `Given url matching server origin when intercepted then sends no event and lets WebView load`() = runTest {
-            mockkStatic("io.homeassistant.companion.android.util.UrlUtilKt")
-            try {
-                every { any<Uri>().hasSameOrigin(any<String>()) } returns true
+        @ParameterizedTest(name = "{0}")
+        @ValueSource(strings = ["https://example.com", "https://example.com/", "https://example.com/?external_auth=1"])
+        fun `Given root url of the server when intercepted then lets WebView load without classifying`(
+            url: String,
+        ) = runTest {
+            withSameOrigin {
                 val (viewModel, intercept) = createViewModelWithUrlInterceptCapture()
 
                 viewModel.events.test {
-                    val handled = intercept(uri("https://example.com/lovelace/0"))
-
-                    assertFalse(handled)
+                    assertFalse(intercept(uri(url)))
+                    advanceUntilIdle()
                     expectNoEvents()
-                    cancelAndIgnoreRemainingEvents()
                 }
+                coVerify(exactly = 0) { urlManager.classifyServerUrl(any(), any()) }
+            }
+        }
+
+        @Test
+        fun `Given server url loaded in an iframe when intercepted then lets WebView load without classifying`() = runTest {
+            withSameOrigin {
+                val (viewModel, intercept) = createViewModelWithUrlInterceptCapture(isForMainFrame = false)
+
+                viewModel.events.test {
+                    assertFalse(intercept(uri("https://example.com/local/page.html")))
+                    advanceUntilIdle()
+                    expectNoEvents()
+                }
+                coVerify(exactly = 0) { urlManager.classifyServerUrl(any(), any()) }
+            }
+        }
+
+        @Test
+        fun `Given server url not served by the frontend when intercepted then opens it in a custom tab and keeps the page`() = runTest {
+            withSameOrigin {
+                val fileUri = uri("https://example.com/local/page.html")
+                coEvery { urlManager.classifyServerUrl(serverId, any()) } returns ServerPathType.NotFrontend
+                val (viewModel, intercept) = createViewModelWithUrlInterceptCapture()
+                advanceUntilIdle()
+                val stateBefore = viewModel.viewState.value
+
+                viewModel.events.test {
+                    assertTrue(intercept(fileUri))
+
+                    assertEquals(FrontendEvent.OpenCustomTab(fileUri), awaitItem())
+                    expectNoEvents()
+                }
+                assertEquals(stateBefore, viewModel.viewState.value)
+                coVerify { urlManager.classifyServerUrl(serverId, "https://example.com/local/page.html".toHttpUrl()) }
+            }
+        }
+
+        @Test
+        fun `Given frontend server url when intercepted then loads it as a frontend target`() = runTest {
+            assertLoadedAsFrontendTarget(ServerPathType.Frontend)
+        }
+
+        @Test
+        fun `Given unknown server url when intercepted then loads it as a frontend target`() = runTest {
+            assertLoadedAsFrontendTarget(ServerPathType.Unknown)
+        }
+
+        @Test
+        fun `Given server url with panels unavailable when intercepted then loads it as a frontend target`() = runTest {
+            assertLoadedAsFrontendTarget(ServerPathType.PanelsUnavailable)
+        }
+
+        private suspend fun TestScope.assertLoadedAsFrontendTarget(pathType: ServerPathType) {
+            withSameOrigin {
+                val panelUrl = "https://example.com/lovelace/0"
+                coEvery { urlManager.classifyServerUrl(serverId, any()) } returns pathType
+                val (viewModel, intercept) = createViewModelWithUrlInterceptCapture()
+                advanceUntilIdle()
+
+                viewModel.events.test {
+                    assertTrue(intercept(uri(panelUrl)))
+                    advanceUntilIdle()
+                    expectNoEvents()
+                }
+                verify { urlManager.serverUrlFlow(serverId, FrontendTarget.Path(panelUrl)) }
+            }
+        }
+
+        @Test
+        fun `Given frontend url being classified when switching server then stays on the new server`() = runTest {
+            assertClassificationIgnoredAfterSwitchingServer(ServerPathType.Frontend)
+        }
+
+        @Test
+        fun `Given non frontend url being classified when switching server then does not open it`() = runTest {
+            assertClassificationIgnoredAfterSwitchingServer(ServerPathType.NotFrontend)
+        }
+
+        private suspend fun TestScope.assertClassificationIgnoredAfterSwitchingServer(pathType: ServerPathType) {
+            withSameOrigin {
+                val newServerId = serverId + 1
+                val classification = CompletableDeferred<ServerPathType>()
+                coEvery { urlManager.classifyServerUrl(serverId, any()) } coAnswers { classification.await() }
+                val (viewModel, intercept) = createViewModelWithUrlInterceptCapture()
+                runCurrent()
+
+                viewModel.events.test {
+                    assertTrue(intercept(uri("https://example.com/lovelace/0")))
+                    runCurrent()
+                    viewModel.switchServer(newServerId)
+                    runCurrent()
+                    classification.complete(pathType)
+                    runCurrent()
+
+                    expectNoEvents()
+                }
+                assertEquals(newServerId, viewModel.viewState.value.serverId)
+            }
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @ValueSource(strings = ["https://example.com/", "https://example.com/lovelace/new"])
+        fun `Given frontend url being classified when another server url is intercepted then the first one is not loaded`(
+            newUrl: String,
+        ) = runTest {
+            withSameOrigin {
+                val staleUrl = "https://example.com/lovelace/old"
+                val staleClassification = CompletableDeferred<ServerPathType>()
+                coEvery { urlManager.classifyServerUrl(serverId, any()) } returns ServerPathType.Frontend
+                coEvery {
+                    urlManager.classifyServerUrl(serverId, staleUrl.toHttpUrl())
+                } coAnswers { staleClassification.await() }
+                val (_, intercept) = createViewModelWithUrlInterceptCapture()
+                runCurrent()
+
+                assertTrue(intercept(uri(staleUrl)))
+                runCurrent()
+                intercept(uri(newUrl))
+                runCurrent()
+                staleClassification.complete(ServerPathType.Frontend)
+                runCurrent()
+
+                verify(exactly = 0) { urlManager.serverUrlFlow(serverId, FrontendTarget.Path(staleUrl)) }
+            }
+        }
+
+        private inline fun withSameOrigin(block: () -> Unit) {
+            mockkStatic("io.homeassistant.companion.android.util.UrlUtilKt")
+            try {
+                every { any<Uri>().hasSameOrigin(any<String>()) } returns true
+                block()
             } finally {
                 unmockkStatic("io.homeassistant.companion.android.util.UrlUtilKt")
             }
@@ -412,6 +553,87 @@ class FrontendViewModelTest {
         }
 
         @Test
+        fun `Given url manager returns panels unavailable when collecting then error state shows the target url`() = runTest {
+            val serverRootUrl = "https://home.example.com/"
+            val targetUrl = "https://home.example.com/dashboard"
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                UrlLoadResult.PanelsUnavailable(url = serverRootUrl, targetUrl = targetUrl, serverId = serverId),
+            )
+
+            val viewModel = createViewModel()
+            advanceUntilIdle()
+
+            val state = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+            assertEquals(serverRootUrl, state.url)
+            assertEquals(targetUrl, state.displayUrl)
+            assertEquals(targetUrl, viewModel.urlFlow.value)
+            assertInstanceOf(FrontendConnectionError.Unreachable::class.java, state.error)
+            assertEquals(errorActions(state.error), state.actions)
+        }
+
+        @Test
+        fun `Given active server when panels are unavailable then error state has the resolved server id`() = runTest {
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                UrlLoadResult.PanelsUnavailable(
+                    url = "https://home.example.com/",
+                    targetUrl = "https://home.example.com/dashboard",
+                    serverId = serverId,
+                ),
+            )
+
+            val viewModel = createViewModel(serverId = ServerManager.SERVER_ID_ACTIVE)
+            advanceUntilIdle()
+
+            val state = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+            assertEquals(serverId, state.serverId)
+        }
+
+        @Test
+        fun `Given panels unavailable when the WebView fails to load the server url then the target url is still shown`() = runTest {
+            val serverRootUrl = "https://home.example.com/"
+            val targetUrl = "https://home.example.com/dashboard"
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                UrlLoadResult.PanelsUnavailable(url = serverRootUrl, targetUrl = targetUrl, serverId = serverId),
+            )
+            var onFrontendError: ((FrontendConnectionError) -> Unit)? = null
+            coEvery {
+                webViewClientFactory.create(
+                    currentUrlFlow = any(),
+                    onFrontendError = any(),
+                    onCrash = any(),
+                    onUrlIntercepted = any(),
+                    onPageFinished = any(),
+                    onPageStarted = any(),
+                    onReceivedHttpAuthRequest = any(),
+                    onCanGoBackChanged = any(),
+                    onSubresourceSslError = any(),
+                )
+            } answers {
+                // onFrontendError is at parameter index 1 in HAWebViewClientFactory.create
+                onFrontendError = arg(1)
+                mockk(relaxed = true)
+            }
+
+            val viewModel = createViewModel()
+            viewModel.getWebViewClient()
+            advanceUntilIdle()
+
+            val webViewError = FrontendConnectionError.Unreachable(
+                message = commonR.string.error_connection_failed,
+                errorDetails = "Connection refused",
+                rawErrorType = "ERROR_CONNECT",
+            )
+            onFrontendError!!.invoke(webViewError)
+            advanceUntilIdle()
+
+            val state = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+            assertEquals(webViewError, state.error)
+            assertEquals(serverRootUrl, state.url)
+            assertEquals(targetUrl, state.displayUrl)
+            assertEquals(targetUrl, viewModel.urlFlow.value)
+        }
+
+        @Test
         fun `Given external url target when loading then sends OpenExternalLink and loads the server without it`() = runTest {
             val externalUrl = "https://example.com/"
             val externalTarget = FrontendTarget.Path(externalUrl)
@@ -431,6 +653,33 @@ class FrontendViewModelTest {
                     assertEquals(FrontendEvent.OpenExternalLink(externalUri), awaitItem())
                     val state = assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
                     // A restart of the load (e.g. on resume) uses this target, it must not reopen the external URL
+                    assertEquals(FrontendTarget.Default, state.target)
+                }
+            }
+        }
+
+        @Test
+        fun `Given non frontend url target when loading then sends OpenCustomTab and loads the server without it`() = runTest {
+            val nonFrontendUrl = "https://example.com/local/video.mp4"
+            val nonFrontendTarget = FrontendTarget.Path("/local/video.mp4")
+            val nonFrontendUri: Uri = mockk()
+            mockkStatic(Uri::class) {
+                every { Uri.parse(nonFrontendUrl) } returns nonFrontendUri
+                val nonFrontendTargetUrlFlow = MutableSharedFlow<UrlLoadResult>()
+                every { urlManager.serverUrlFlow(serverId, nonFrontendTarget) } returns nonFrontendTargetUrlFlow
+                every { urlManager.serverUrlFlow(serverId, FrontendTarget.Default) } returns flowOf(
+                    UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
+                )
+
+                val viewModel = createViewModel(path = "/local/video.mp4")
+                viewModel.events.test {
+                    nonFrontendTargetUrlFlow.emit(
+                        UrlLoadResult.NonFrontendUrl(url = nonFrontendUrl, serverId = serverId),
+                    )
+                    advanceTimeBy(1.seconds)
+                    assertEquals(FrontendEvent.OpenCustomTab(nonFrontendUri), awaitItem())
+                    val state = assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
+                    // A restart of the load (e.g. on resume) uses this target, it must not reopen the Custom Tab
                     assertEquals(FrontendTarget.Default, state.target)
                 }
             }
@@ -739,6 +988,152 @@ class FrontendViewModelTest {
             advanceTimeBy(1.seconds)
 
             verify(exactly = 2) { urlManager.serverUrlFlow(serverId, target) }
+        }
+
+        @Test
+        fun `Given an error on a deep link when onRetry then the same target is loaded again`() = runTest {
+            val target = FrontendTarget.Path("/dashboard")
+            every { urlManager.serverUrlFlow(serverId, target) } returns flowOf(
+                UrlLoadResult.PanelsUnavailable(
+                    url = "https://example.com/",
+                    targetUrl = "https://example.com/dashboard",
+                    serverId = serverId,
+                ),
+            )
+
+            val viewModel = createViewModel(path = "/dashboard")
+            advanceUntilIdle()
+            assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+
+            viewModel.onRetry()
+            advanceUntilIdle()
+
+            verify(exactly = 2) { urlManager.serverUrlFlow(serverId, target) }
+        }
+
+        @Test
+        fun `Given panels unavailable on a deep link when the url changes and the load is interrupted then the same target is loaded again`() = runTest {
+            assertInterruptedLoadRestartsTarget(
+                UrlLoadResult.PanelsUnavailable(
+                    url = "https://example.com/",
+                    targetUrl = "https://example.com/dashboard",
+                    serverId = serverId,
+                ),
+            )
+        }
+
+        @Test
+        fun `Given insecure state on a deep link when the url changes and the load is interrupted then the same target is loaded again`() = runTest {
+            assertInterruptedLoadRestartsTarget(
+                UrlLoadResult.InsecureBlocked(serverId = serverId, missingHomeSetup = false, missingLocation = false),
+            )
+        }
+
+        /** Asserts that a load succeeding after [firstResult] keeps the target when resuming the app restarts it. */
+        private fun TestScope.assertInterruptedLoadRestartsTarget(firstResult: UrlLoadResult) {
+            val target = FrontendTarget.Path("/dashboard")
+            every { urlManager.serverUrlFlow(serverId, target) } returns flow {
+                emit(firstResult)
+                delay(1.seconds)
+                emit(
+                    UrlLoadResult.Success(
+                        url = "https://internal.example.com/dashboard?external_auth=1",
+                        serverId = serverId,
+                    ),
+                )
+            }
+
+            val viewModel = createViewModel(path = "/dashboard")
+            advanceTimeBy(2.seconds)
+            assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
+
+            viewModel.onScreenStartedChanged(false)
+            viewModel.onScreenStartedChanged(true)
+            advanceTimeBy(1.seconds)
+
+            verify(exactly = 2) { urlManager.serverUrlFlow(serverId, target) }
+            verify(exactly = 0) { urlManager.serverUrlFlow(serverId, FrontendTarget.Default) }
+        }
+
+        @Test
+        fun `Given a timeout on a deep link when waiting and the load is interrupted then the same target is loaded again`() = runTest {
+            val target = FrontendTarget.Path("/dashboard")
+            every { urlManager.serverUrlFlow(serverId, target) } returns flowOf(
+                UrlLoadResult.Success(url = "https://example.com/dashboard?external_auth=1", serverId = serverId),
+            )
+
+            val viewModel = createViewModel(path = "/dashboard")
+            advanceTimeBy(CONNECTION_TIMEOUT + 1.seconds)
+            assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+
+            viewModel.onErrorAction(ErrorActionIntent.Wait)
+            viewModel.onScreenStartedChanged(false)
+            viewModel.onScreenStartedChanged(true)
+            advanceTimeBy(1.seconds)
+
+            verify(exactly = 2) { urlManager.serverUrlFlow(serverId, target) }
+            verify(exactly = 0) { urlManager.serverUrlFlow(serverId, FrontendTarget.Default) }
+        }
+
+        @Test
+        fun `Given a deep link retried while the content is about to be shown then the retried load keeps the target`() = runTest {
+            val target = FrontendTarget.Path("/dashboard")
+            val messageFlow = MutableSharedFlow<FrontendHandlerEvent>()
+            every { frontendBusObserver.messageResults() } returns messageFlow
+            val urlResults = MutableSharedFlow<UrlLoadResult>()
+            every { urlManager.serverUrlFlow(serverId, target) } returns urlResults
+            val success = UrlLoadResult.Success(
+                url = "https://example.com/dashboard?external_auth=1",
+                serverId = serverId,
+            )
+
+            val viewModel = createViewModel(path = "/dashboard")
+            runCurrent()
+            urlResults.emit(success)
+            advanceTimeBy(CONNECTION_TIMEOUT + 1.seconds)
+            assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+
+            // A late handshake starts showing the content, suspended in the server lookup
+            val serverLookup = CompletableDeferred<Server?>()
+            coEvery { serverManager.getServer(serverId) } coAnswers { serverLookup.await() }
+            messageFlow.emit(FrontendHandlerEvent.Loaded)
+            runCurrent()
+            viewModel.onRetry()
+            runCurrent()
+            serverLookup.complete(null)
+            runCurrent()
+            assertInstanceOf(FrontendViewState.LoadServer::class.java, viewModel.viewState.value)
+
+            urlResults.emit(success)
+            runCurrent()
+
+            val state = assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
+            assertEquals(target, state.target)
+        }
+
+        @Test
+        fun `Given the content of a deep link shown when onRetry then the server is loaded without the target`() = runTest {
+            val target = FrontendTarget.Path("/dashboard")
+            val messageFlow = MutableSharedFlow<FrontendHandlerEvent>()
+            every { frontendBusObserver.messageResults() } returns messageFlow
+            every { urlManager.serverUrlFlow(serverId, target) } returns flowOf(
+                UrlLoadResult.Success(url = "https://example.com/dashboard?external_auth=1", serverId = serverId),
+            )
+            every { urlManager.serverUrlFlow(serverId, FrontendTarget.Default) } returns flowOf(
+                UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
+            )
+
+            val viewModel = createViewModel(path = "/dashboard")
+            advanceTimeBy(1.seconds)
+            messageFlow.emit(FrontendHandlerEvent.Connected)
+            advanceTimeBy(1.seconds)
+            assertInstanceOf(FrontendViewState.Content::class.java, viewModel.viewState.value)
+
+            viewModel.onRetry()
+            advanceTimeBy(1.seconds)
+
+            verify(exactly = 1) { urlManager.serverUrlFlow(serverId, target) }
+            verify(exactly = 1) { urlManager.serverUrlFlow(serverId, FrontendTarget.Default) }
         }
 
         @Test
@@ -1289,6 +1684,27 @@ class FrontendViewModelTest {
             advanceUntilIdle()
 
             verify(exactly = 2) { urlManager.serverUrlFlow(any(), any()) }
+        }
+
+        @Test
+        fun `Given an error on a deep link when refreshing when reachable then the same target is loaded again`() = runTest {
+            val target = FrontendTarget.Path("/dashboard")
+            every { connectivityCheckRepository.runChecks(any()) } returns flowOf(passingChecks)
+            every { urlManager.serverUrlFlow(serverId, target) } returns flowOf(
+                UrlLoadResult.PanelsUnavailable(
+                    url = "https://example.com/",
+                    targetUrl = "https://example.com/dashboard",
+                    serverId = serverId,
+                ),
+            )
+            val viewModel = createViewModel(path = "/dashboard")
+            advanceUntilIdle()
+            assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+
+            viewModel.onErrorAction(ErrorActionIntent.RefreshWhenReachable)
+            advanceUntilIdle()
+
+            verify(exactly = 2) { urlManager.serverUrlFlow(serverId, target) }
         }
 
         @Test
@@ -2474,6 +2890,32 @@ class FrontendViewModelTest {
 
             assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
         }
+
+        @Test
+        fun `Given a non-timeout error on a deep link when frontend connects then onRetry loads the same target`() = runTest {
+            val target = FrontendTarget.Path("/dashboard")
+            val messageFlow = MutableSharedFlow<FrontendHandlerEvent>()
+            every { frontendBusObserver.messageResults() } returns messageFlow
+            every { urlManager.serverUrlFlow(serverId, target) } returns flowOf(
+                UrlLoadResult.PanelsUnavailable(
+                    url = "https://example.com/",
+                    targetUrl = "https://example.com/dashboard",
+                    serverId = serverId,
+                ),
+            )
+
+            val viewModel = createViewModel(path = "/dashboard")
+            advanceUntilIdle()
+            assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+
+            messageFlow.emit(FrontendHandlerEvent.Connected)
+            advanceUntilIdle()
+            viewModel.onRetry()
+            advanceUntilIdle()
+
+            verify(exactly = 2) { urlManager.serverUrlFlow(serverId, target) }
+            verify(exactly = 0) { urlManager.serverUrlFlow(serverId, FrontendTarget.Default) }
+        }
     }
 
     @Nested
@@ -3538,6 +3980,105 @@ class FrontendViewModelTest {
     }
 
     @Nested
+    inner class ServerRemoval {
+        private val otherServerId = 2
+        private val serversFlow = MutableStateFlow(listOf(server(serverId), server(otherServerId)))
+
+        private fun server(id: Int): Server = mockk { every { this@mockk.id } returns id }
+
+        @BeforeEach
+        fun setUp() {
+            every { serverManager.serversFlow } returns serversFlow
+            every { urlManager.serverUrlFlow(any(), any()) } answers {
+                flowOf(UrlLoadResult.Success(url = testUrlWithAuth, serverId = firstArg()))
+            }
+        }
+
+        @Test
+        fun `Given displayed server when it is removed then sends Relaunch`() = runTest {
+            val viewModel = createViewModel()
+
+            viewModel.events.test {
+                serversFlow.value = listOf(server(otherServerId))
+
+                assertEquals(FrontendEvent.Relaunch, awaitItem())
+                expectNoEvents()
+            }
+        }
+
+        @Test
+        fun `Given screen stopped when displayed server is removed then sends Relaunch once screen starts`() = runTest {
+            val viewModel = createViewModel()
+            viewModel.onScreenStartedChanged(started = false)
+
+            viewModel.events.test {
+                serversFlow.value = listOf(server(otherServerId))
+                advanceUntilIdle()
+                expectNoEvents()
+
+                viewModel.onScreenStartedChanged(started = true)
+                assertEquals(FrontendEvent.Relaunch, awaitItem())
+            }
+        }
+
+        @Test
+        fun `Given server switched when previous server is removed then only relaunches for the displayed one`() = runTest {
+            val viewModel = createViewModel()
+            viewModel.switchServer(otherServerId)
+
+            viewModel.events.test {
+                serversFlow.value = listOf(server(otherServerId))
+                advanceUntilIdle()
+                expectNoEvents()
+
+                serversFlow.value = emptyList()
+                assertEquals(FrontendEvent.Relaunch, awaitItem())
+            }
+        }
+
+        @Test
+        fun `Given server that never existed when servers change then does not relaunch`() = runTest {
+            val viewModel = createViewModel(serverId = 42)
+
+            viewModel.events.test {
+                serversFlow.value = listOf(server(serverId))
+                advanceUntilIdle()
+                expectNoEvents()
+            }
+        }
+
+        @Test
+        fun `Given active server failing to load when it is removed then sends Relaunch`() = runTest {
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(UrlLoadResult.NoUrlAvailable(serverId))
+            val viewModel = createViewModel(serverId = ServerManager.SERVER_ID_ACTIVE)
+
+            viewModel.events.test {
+                serversFlow.value = listOf(server(otherServerId))
+
+                assertEquals(FrontendEvent.Relaunch, awaitItem())
+            }
+        }
+
+        @Test
+        fun `Given displayed server when RemoveServerAndRelaunch then sends Relaunch only once`() = runTest {
+            coEvery { serverManager.removeServer(serverId) } coAnswers {
+                serversFlow.value = listOf(server(otherServerId))
+                // Lets observers react to the removal before the caller resumes
+                yield()
+            }
+            val viewModel = createViewModel()
+
+            viewModel.events.test {
+                viewModel.onErrorAction(ErrorActionIntent.RemoveServerAndRelaunch)
+
+                assertEquals(FrontendEvent.Relaunch, awaitItem())
+                advanceUntilIdle()
+                expectNoEvents()
+            }
+        }
+    }
+
+    @Nested
     inner class ErrorActions {
 
         @Test
@@ -3551,6 +4092,18 @@ class FrontendViewModelTest {
                 cancelAndIgnoreRemainingEvents()
             }
             coVerify { serverManager.removeServer(serverId) }
+        }
+
+        @Test
+        fun `Given active server without session when RemoveServerAndRelaunch then removes the resolved server`() = runTest {
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(UrlLoadResult.SessionNotConnected(serverId))
+            val viewModel = createViewModel(serverId = ServerManager.SERVER_ID_ACTIVE)
+
+            viewModel.onErrorAction(ErrorActionIntent.RemoveServerAndRelaunch)
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { serverManager.removeServer(serverId) }
+            coVerify(exactly = 0) { serverManager.removeServer(ServerManager.SERVER_ID_ACTIVE) }
         }
 
         @Test

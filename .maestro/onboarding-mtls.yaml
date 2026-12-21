@@ -1,5 +1,5 @@
 # yamllint disable rule:document-start
-appId: io.homeassistant.companion.android.debug
+appId: io.homeassistant.companion.android
 ---
 # Onboarding through a reverse proxy that requires a client certificate (mTLS).
 # Proves two paths: the onboarding WebView asking for the certificate through the

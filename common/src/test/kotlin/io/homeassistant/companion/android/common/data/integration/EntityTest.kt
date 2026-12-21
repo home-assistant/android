@@ -523,6 +523,18 @@ class EntityTest {
         }
 
         @Test
+        fun `Given a negative duration when getting the playback then the duration is null`() {
+            val entity = createEntity(
+                entityId = "media_player.tv",
+                state = "playing",
+                attributes = mapOf("media_duration" to -1),
+            )
+
+            val playback = checkNotNull(entity.getMediaPlayback())
+            assertNull(playback.duration)
+        }
+
+        @Test
         fun `Given not a media player when getting the playback then it is null`() {
             assertNull(createEntity().getMediaPlayback())
         }

@@ -4,17 +4,23 @@ import android.app.Application
 import android.content.pm.PackageManager
 import io.homeassistant.companion.android.common.assist.AssistAudioStrategy
 import io.homeassistant.companion.android.common.assist.AssistChimeUseCase
+import io.homeassistant.companion.android.common.assist.AssistViewModelBase
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.servers.ServerConnectionStateProvider
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.servers.UrlState
 import io.homeassistant.companion.android.common.data.websocket.WebSocketRepository
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistChatLogDelta
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineEvent
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineEventType
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineIntentEnd
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineIntentProgress
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineListResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineRunStart
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineRunnerData
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineSttEnd
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineSttOutput
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineTtsEnd
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.ConversationResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.ConversationSpeechPlainResponse
@@ -32,6 +38,7 @@ import io.mockk.unmockkAll
 import io.mockk.verify
 import java.net.URL
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
@@ -40,6 +47,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -125,6 +133,8 @@ class AssistViewModelTest {
                 // No-op for testing
             }
         },
+        // Shares the scheduler of the main test dispatcher so runCurrent() also runs the audio coroutines.
+        audioDispatcher: CoroutineDispatcher = StandardTestDispatcher(),
     ): AssistViewModel {
         return AssistViewModel(
             serverManager = serverManager,
@@ -132,8 +142,7 @@ class AssistViewModelTest {
             chimeUseCase = chimeUseCase,
             application = application,
             initialAudioStrategy = audioStrategy,
-            // Shares the scheduler of the main test dispatcher so runCurrent() also runs the audio coroutines.
-            audioDispatcher = StandardTestDispatcher(),
+            audioDispatcher = audioDispatcher,
         )
     }
 
@@ -144,7 +153,7 @@ class AssistViewModelTest {
         audioStrategy: AssistAudioStrategy? = null,
     ): AssistViewModel {
         val vm = audioStrategy?.let { createViewModel(it) } ?: createViewModel()
-        vm.onCreate(
+        vm.initialize(
             hasPermission = hasPermission,
             serverId = null,
             pipelineId = null,
@@ -196,6 +205,28 @@ class AssistViewModelTest {
                 UrlState.HasUrl(URL("http://test-ha.local")),
             )
             every { audioUrlPlayer.playAudio(any(), any(), any()) } returns playbackStates
+        }
+
+        /** Only the first run gets [pipelineEvents], the next one does not receive any event. */
+        private fun setupVoicePipelineWithNextRun() {
+            coEvery {
+                webSocketRepository.runAssistPipelineForVoice(any(), any(), anyNullable(), anyNullable(), anyNullable())
+            } returns pipelineEvents andThen MutableSharedFlow()
+        }
+
+        private suspend fun emitSttEnd() {
+            pipelineEvents.emit(
+                AssistPipelineEvent(AssistPipelineEventType.STT_END, AssistPipelineSttEnd(AssistPipelineSttOutput(text = "Hi"))),
+            )
+        }
+
+        private suspend fun emitChunk(chunk: String) {
+            pipelineEvents.emit(
+                AssistPipelineEvent(
+                    AssistPipelineEventType.INTENT_PROGRESS,
+                    AssistPipelineIntentProgress(AssistChatLogDelta(chunk)),
+                ),
+            )
         }
 
         private suspend fun emitIntentEnd() {
@@ -442,6 +473,33 @@ class AssistViewModelTest {
         }
 
         @Test
+        fun `Given a turn without a response yet when the microphone starts a new one then nothing waits for that response`() = runTest {
+            setupVoicePipelineWithNextRun()
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+            emitSttEnd()
+            runCurrent()
+            assertTrue(viewModel.conversation.last().isPlaceholder)
+
+            viewModel.onMicrophoneInput(AssistTrigger.ScreenUi)
+            runCurrent()
+
+            assertEquals("Hi", viewModel.conversation.last().message)
+        }
+
+        @Test
+        fun `Given a streamed response when a chunk is empty then the next chunks are still added`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+            emitSttEnd()
+            listOf("Hello", "", " world").forEach { emitChunk(it) }
+            runCurrent()
+
+            assertEquals("Hello world", viewModel.conversation.last().message)
+        }
+
+        @Test
         fun `Given voice inactive mode with placeholder message when CLOSE_INACTIVE elapses then shouldFinish is false`() = runTest {
             setupVoicePipeline()
             coEvery {
@@ -505,7 +563,7 @@ class AssistViewModelTest {
                     data = AssistPipelineRunStart(
                         pipeline = "test-pipeline",
                         language = "en",
-                        runnerData = mapOf("stt_binary_handler_id" to 42, "timeout" to 300),
+                        runnerData = AssistPipelineRunnerData(sttBinaryHandlerId = 42, timeout = 300.seconds),
                         ttsOutput = StreamTtsOutputResponse(
                             mimeType = "audio/mpeg",
                             url = "/api/tts_proxy/test.mp3",
@@ -621,7 +679,7 @@ class AssistViewModelTest {
         @Test
         fun `Given not a wake word session when CLOSE_INACTIVE elapses then shouldFinish is false`() = runTest {
             viewModel = createViewModel()
-            viewModel.onCreate(
+            viewModel.initialize(
                 hasPermission = false,
                 serverId = null,
                 pipelineId = null,
@@ -675,6 +733,34 @@ class AssistViewModelTest {
             runCurrent()
 
             assertEquals(listOf(CHIME, CAPTURE), events)
+        }
+
+        @Test
+        fun `Given listening when recording fails then stop listening and show an error from the main dispatcher`() = runTest {
+            val failingStrategy = object : AssistAudioStrategy by audioStrategy {
+                override val audioData: Flow<ShortArray> = flow { throw IllegalStateException("Microphone busy") }
+            }
+            // Its own scheduler, so the failure is reported before anything runs on the main dispatcher
+            val audioScheduler = TestCoroutineScheduler()
+            viewModel = createViewModel(failingStrategy, audioDispatcher = StandardTestDispatcher(audioScheduler))
+            viewModel.initialize(
+                hasPermission = true,
+                serverId = null,
+                pipelineId = null,
+                startListening = null,
+                launchTrigger = AssistTrigger.ScreenUi,
+            )
+            runCurrent()
+
+            audioScheduler.runCurrent()
+
+            assertFalse(viewModel.conversation.any { it.isError })
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_ACTIVE, viewModel.inputMode)
+
+            runCurrent()
+
+            assertTrue(viewModel.conversation.last().isError)
+            assertEquals(AssistViewModelBase.AssistInputMode.VOICE_INACTIVE, viewModel.inputMode)
         }
 
         @Test
