@@ -1,13 +1,17 @@
 package io.homeassistant.companion.android.settings.vehicle.views
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -27,10 +31,12 @@ import io.homeassistant.companion.android.testing.unit.stringResource
 import org.junit.Rule
 import org.junit.Test
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+@OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(application = HiltTestApplication::class)
 @HiltAndroidTest
@@ -116,7 +122,8 @@ class AndroidAutoFavoritesScreenTest {
         composeTestRule.apply {
             testScreen {
                 onNodeWithText(stringResource(commonR.string.add_favorite)).performClick()
-                waitForIdle()
+                // The picker prepares its entities on a background dispatcher that waitForIdle doesn't wait for
+                waitUntilAtLeastOneExists(hasText(BEDROOM_NAME))
                 onNodeWithText(BEDROOM_NAME).performClick()
                 waitForIdle()
 
@@ -125,10 +132,64 @@ class AndroidAutoFavoritesScreenTest {
         }
     }
 
+    @Test
+    fun `Given favorites when a row is dragged below the next one then onMoveFavorite is invoked with both`() {
+        composeTestRule.apply {
+            testScreen(favorites = listOf(favorite(kitchen), favorite(bedroom))) {
+                dragRow(KITCHEN_NAME, distance = rowHeight() * 1.5f)
+
+                assertEquals(favorite(kitchen).favorite to favorite(bedroom).favorite, movedFavorites)
+            }
+        }
+    }
+
+    @Test
+    fun `Given favorites when a row is dragged above the previous one then onMoveFavorite is invoked with both`() {
+        composeTestRule.apply {
+            testScreen(favorites = listOf(favorite(kitchen), favorite(bedroom))) {
+                dragRow(BEDROOM_NAME, distance = -rowHeight() * 1.5f)
+
+                assertEquals(favorite(bedroom).favorite to favorite(kitchen).favorite, movedFavorites)
+            }
+        }
+    }
+
+    @Test
+    fun `Given favorites when a row is long pressed without moving then onMoveFavorite is not invoked`() {
+        composeTestRule.apply {
+            testScreen(favorites = listOf(favorite(kitchen), favorite(bedroom))) {
+                onNodeWithText(KITCHEN_NAME).performTouchInput { longClick() }
+                waitForIdle()
+
+                assertNull(movedFavorites)
+            }
+        }
+    }
+
+    private fun AndroidComposeTestRule<*, *>.rowHeight(): Float {
+        val top = onNodeWithText(KITCHEN_NAME).fetchSemanticsNode().positionInRoot.y
+        return onNodeWithText(BEDROOM_NAME).fetchSemanticsNode().positionInRoot.y - top
+    }
+
+    /** Long presses the row showing [name], then drags it by [distance] in small steps, like a finger would. */
+    private fun AndroidComposeTestRule<*, *>.dragRow(name: String, distance: Float) {
+        onNodeWithText(name).performTouchInput { down(center) }
+        mainClock.advanceTimeBy(LONG_PRESS_MILLIS)
+        repeat(DRAG_STEPS) {
+            onNodeWithText(name).performTouchInput { moveBy(Offset(0f, distance / DRAG_STEPS), delayMillis = 50) }
+            waitForIdle()
+        }
+        onNodeWithText(name).performTouchInput { up() }
+        waitForIdle()
+    }
+
     private class TestHelper {
         var selectedServerId: Int? = null
         var addedEntityId: String? = null
         var removedFavorite: AutoFavorite? = null
+
+        /** The keys of the first move, as the content doesn't reorder the favorites itself. */
+        var movedFavorites: Pair<Any, Any>? = null
     }
 
     private fun AndroidComposeTestRule<*, *>.testScreen(
@@ -149,7 +210,7 @@ class AndroidAutoFavoritesScreenTest {
                         onServerSelected = { selectedServerId = it },
                         onAddFavorite = { addedEntityId = it },
                         onRemoveFavorite = { removedFavorite = it },
-                        onMoveFavorite = { _, _ -> },
+                        onMoveFavorite = { from, to -> movedFavorites = movedFavorites ?: (from.key to to.key) },
                     )
                 }
             }
@@ -158,6 +219,8 @@ class AndroidAutoFavoritesScreenTest {
     }
 
     private companion object {
+        const val DRAG_STEPS = 12
+        const val LONG_PRESS_MILLIS = 1_000L
         const val HOME_SERVER_ID = 1
         const val OFFICE_SERVER_ID = 2
         const val OFFICE_SERVER_NAME = "Office"

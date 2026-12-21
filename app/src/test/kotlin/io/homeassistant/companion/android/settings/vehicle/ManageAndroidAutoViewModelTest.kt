@@ -13,6 +13,7 @@ import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
 import io.mockk.coEvery
+import io.mockk.coJustRun
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineDispatcher
@@ -21,7 +22,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -112,11 +112,27 @@ class ManageAndroidAutoViewModelTest {
         )
         viewModel.refreshFavorites(SERVER_ID)
 
-        launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.refreshFavorites(SERVER_ID) }
-        viewModel.onMove(listItem(first), listItem(second))
+        // The refresh starts first and waits on the background dispatcher, then the move runs
+        launch { viewModel.refreshFavorites(SERVER_ID) }
+        launch { viewModel.onMove(listItem(first), listItem(second)) }
         advanceUntilIdle()
 
         assertEquals(listOf(FavoriteItem(second, bedroom), FavoriteItem(first, kitchen)), viewModel.favoriteItems)
+    }
+
+    @Test
+    fun `Given a removed favorite when its row is dragged before a refresh then nothing moves`() = runTest(testDispatcher) {
+        val first = AutoFavorite(SERVER_ID, kitchen.entityId)
+        val removed = AutoFavorite(SERVER_ID, bedroom.entityId)
+        val viewModel = createViewModel(favorites = listOf(first, removed))
+        viewModel.refreshFavorites(SERVER_ID)
+
+        viewModel.onEntitySelected(false, removed.entityId, removed.serverId)
+        assertEquals(listOf(FavoriteItem(first, kitchen)), viewModel.favoriteItems)
+        viewModel.onMove(listItem(removed), listItem(first))
+
+        assertEquals(listOf(first), viewModel.favoritesList.toList())
+        assertEquals(listOf(FavoriteItem(first, kitchen)), viewModel.favoriteItems)
     }
 
     @Test
@@ -144,7 +160,10 @@ class ManageAndroidAutoViewModelTest {
         val entitiesForDisplayManager = mockk<EntitiesForDisplayManager> {
             every { snapshotInContext(any(), any()) } returns flowOf(state)
         }
-        val prefsRepository = mockk<PrefsRepository> { coEvery { getAutoFavorites() } returns favorites }
+        val prefsRepository = mockk<PrefsRepository> {
+            coEvery { getAutoFavorites() } returns favorites
+            coJustRun { setAutoFavorites(any()) }
+        }
 
         return ManageAndroidAutoViewModel(
             serverManager = serverManager,

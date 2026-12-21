@@ -101,12 +101,11 @@ class ManageAndroidAutoViewModel @VisibleForTesting constructor(
     }
 
     fun onMove(fromItem: LazyListItemInfo, toItem: LazyListItemInfo) {
-        favoritesList.apply {
-            add(
-                favoritesList.indexOfFirst { it == toItem.key },
-                removeAt(favoritesList.indexOfFirst { it == fromItem.key }),
-            )
-        }
+        val from = favoritesList.indexOfFirst { it == fromItem.key }
+        val to = favoritesList.indexOfFirst { it == toItem.key }
+        // Nothing to move when one of the rows isn't a favorite anymore
+        if (from == -1 || to == -1) return
+        favoritesList.add(to, favoritesList.removeAt(from))
         // Moved right away, so the dragged row follows the finger without waiting for a refresh
         favoriteItems = favoriteItems.toMutableList().apply {
             val from = indexOfFirst { it.favorite == fromItem.key }
@@ -158,6 +157,8 @@ class ManageAndroidAutoViewModel @VisibleForTesting constructor(
             favoritesList.add(favorite)
         } else {
             favoritesList.remove(favorite)
+            // Removed right away, so its row can't be used until the refresh is done
+            favoriteItems = favoriteItems.filterNot { it.favorite == favorite }
         }
         viewModelScope.launch { prefsRepository.setAutoFavorites(favoritesList.toList()) }
     }
