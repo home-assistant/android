@@ -69,8 +69,7 @@ class TodoListTileTimelineTest {
             items = items,
             showDueDate = showDueDate,
         ),
-        screenHeightDp = screenHeightDp,
-        screenWidthDp = 200,
+        screen = TodoTileScreen(widthDp = 200, heightDp = screenHeightDp),
         now = now,
         renderId = renderId,
     ).timelineEntries.first().layout!!.root!!.withDescendants()

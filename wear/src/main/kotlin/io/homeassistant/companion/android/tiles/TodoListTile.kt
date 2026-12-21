@@ -328,8 +328,10 @@ internal class TodoListTileRequestHandler @Inject constructor(
                     items.filter { it.status == TodoItem.NEEDS_ACTION_STATUS },
                     showDueDate = showDueDate,
                 ),
-                screenHeightDp = requestParams.deviceConfiguration.screenHeightDp,
-                screenWidthDp = requestParams.deviceConfiguration.screenWidthDp,
+                screen = TodoTileScreen(
+                    widthDp = requestParams.deviceConfiguration.screenWidthDp,
+                    heightDp = requestParams.deviceConfiguration.screenHeightDp,
+                ),
                 now = now,
                 renderId = now.toEpochMilliseconds(),
             )
@@ -547,21 +549,23 @@ internal data class TodoListContent(
     val showDueDate: Boolean = true,
 )
 
+/** The size of the screen the tile is shown on, [widthDp] by [heightDp] dp. */
+internal data class TodoTileScreen(val widthDp: Int, val heightDp: Int)
+
 /**
- * The layout of the tile: the list name above the open items, a tap on an item completes it. A screen of
- * [screenHeightDp] shows as many items as fit it, and the items keep a margin of [screenWidthDp] on each side. Due
- * dates are formatted relative to [now] when enabled. The [renderId] tells this layout from the ones before it, so a
- * tap that is asked again is not mistaken for a new one.
+ * The layout of the tile: the list name above the open items, a tap on an item completes it. A [screen] that is high
+ * shows more items, and the items keep a margin on each side that depends on its width. Due dates are formatted
+ * relative to [now] when enabled. The [renderId] tells this layout from the ones before it, so a tap that is asked
+ * again is not mistaken for a new one.
  */
 internal fun todoListTimeline(
     context: Context,
     content: TodoListContent,
-    screenHeightDp: Int,
-    screenWidthDp: Int,
+    screen: TodoTileScreen,
     now: Instant = Clock.System.now(),
     renderId: Long = 0L,
 ): Timeline {
-    val maxVisibleItems = if (screenHeightDp >= LARGE_SCREEN_MIN_HEIGHT_DP) {
+    val maxVisibleItems = if (screen.heightDp >= LARGE_SCREEN_MIN_HEIGHT_DP) {
         MAX_VISIBLE_ITEMS_LARGE_SCREEN
     } else {
         MAX_VISIBLE_ITEMS_SMALL_SCREEN
@@ -569,7 +573,7 @@ internal fun todoListTimeline(
     val hiddenItems = content.items.size - maxVisibleItems
     return Timeline.fromLayoutElement(
         LayoutElementBuilders.Box.Builder()
-            .addContent(listArea(itemColumn(context, content, maxVisibleItems, now, renderId), screenWidthDp))
+            .addContent(listArea(itemColumn(context, content, maxVisibleItems, now, renderId), screen.widthDp))
             .apply { titleArc(context, content.listName, hiddenItems)?.let(::addContent) }
             .addContent(getRefreshButton())
             .setModifiers(getRefreshModifiers())
