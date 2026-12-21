@@ -115,8 +115,8 @@ class AndroidCommonConventionPlugin : Plugin<Project> {
                 tasks.withType<Test> {
                     useJUnitPlatform()
                     // Tests run in a forked JVM that does not inherit `org.gradle.jvmargs` and defaults to
-                    // 512m, which is not enough for our project.
-                    maxHeapSize = "1g"
+                    // 512m. The `:app` suite retains about 1.1g of live heap by the end of the run.
+                    maxHeapSize = "2g"
                 }
 
                 with(lint) {

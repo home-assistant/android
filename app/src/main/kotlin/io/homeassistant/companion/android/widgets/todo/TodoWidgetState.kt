@@ -55,6 +55,7 @@ internal sealed interface TodoState {
 
     companion object {
         @Composable
+        @ReadOnlyComposable
         fun TodoState.getColors(): ColorProviders {
             return when (backgroundType) {
                 WidgetBackgroundType.DYNAMICCOLOR -> GlanceTheme.colors
