@@ -1,4 +1,4 @@
-package io.homeassistant.companion.android.settings.shortcuts.legacy
+package io.homeassistant.companion.android.settings.shortcuts
 
 import android.app.Application
 import android.content.Intent
@@ -13,9 +13,6 @@ import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.server.ServerConnectionInfo
 import io.homeassistant.companion.android.database.server.ServerSessionInfo
 import io.homeassistant.companion.android.database.server.ServerUserInfo
-import io.homeassistant.companion.android.settings.shortcuts.HaShortcutManager
-import io.homeassistant.companion.android.settings.shortcuts.SHORTCUT_EXTRA_PATH
-import io.homeassistant.companion.android.settings.shortcuts.SHORTCUT_EXTRA_SERVER
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit4Rule
 import io.mockk.coEvery
 import io.mockk.every

@@ -61,7 +61,7 @@ class DataUriDownloadManager @Inject constructor(@param:ApplicationContext priva
             notification.setContentText(context.getString(commonR.string.downloads_complete))
 
             val sendIntent = Intent(Intent.ACTION_VIEW).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
                 setDataAndType(result, mime)
             }
             notification.setContentIntent(

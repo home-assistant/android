@@ -116,6 +116,23 @@ class ConnectivityChecksSectionScreenshotTest {
         )
     }
 
+    @PreviewTest
+    @Preview
+    @Composable
+    fun `ConnectivityChecksSection with all checks passed while the frontend failed to load`() {
+        Section(
+            ConnectivityCheckState(
+                dnsResolution = ConnectivityCheckResult.Success(commonR.string.connection_check_dns, "192.168.0.1"),
+                portReachability = ConnectivityCheckResult.Success(commonR.string.connection_check_port, "8123"),
+                tlsCertificate = ConnectivityCheckResult.Success(commonR.string.connection_check_tls_success),
+                serverConnection = ConnectivityCheckResult.Success(commonR.string.connection_check_server_success),
+                homeAssistantVerification = ConnectivityCheckResult.Success(
+                    commonR.string.connection_check_home_assistant_success,
+                ),
+            ),
+        )
+    }
+
     @Composable
     private fun Section(state: ConnectivityCheckState) {
         HAThemeForPreview {

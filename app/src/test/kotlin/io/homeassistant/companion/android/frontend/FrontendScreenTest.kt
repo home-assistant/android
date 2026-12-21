@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.ActivityInfo
 import android.util.Rational
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.PermissionRequest as WebViewPermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -34,6 +35,7 @@ import androidx.core.graphics.Insets
 import androidx.core.util.TypedValueCompat.pxToDp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.children
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -71,6 +73,7 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
 import junit.framework.TestCase.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -140,7 +143,7 @@ class FrontendScreenTest {
                     serverId = 1,
                     url = "https://example.com",
                     error = error,
-                    actions = errorActions(error, isInternalConnection = false),
+                    actions = errorActions(error),
                 ),
                 errorStateProvider = FakeConnectionErrorStateProvider(url = "https://example.com", error = error),
                 onErrorAction = { action = it },
@@ -151,9 +154,10 @@ class FrontendScreenTest {
 
             onNodeWithText(stringResource(commonR.string.error_connection_failed)).assertIsDisplayed()
             onNodeWithText(stringResource(commonR.string.webview_error_HOST_LOOKUP)).assertIsDisplayed()
-            // The external-connection actions refresh the external URL.
-            onNodeWithText(stringResource(commonR.string.refresh_external)).performScrollTo().performClick()
-            assertEquals(ErrorActionIntent.Refresh, action)
+            onNodeWithText(stringResource(commonR.string.refresh), substring = true)
+                .performScrollTo()
+                .performClick()
+            assertEquals(ErrorActionIntent.RefreshWhenReachable, action)
         }
     }
 
@@ -166,7 +170,6 @@ class FrontendScreenTest {
 
             assertIsLoading(false)
             onNodeWithText(stringResource(commonR.string.error_connection_failed)).assertDoesNotExist()
-            onNodeWithText(stringResource(commonR.string.retry)).assertDoesNotExist()
             onNodeWithText(stringResource(commonR.string.block_insecure_title)).assertDoesNotExist()
             onNodeWithTag(HA_WEBVIEW_TAG).assertIsDisplayed()
         }
@@ -595,6 +598,160 @@ class FrontendScreenTest {
         }
     }
 
+    @Test
+    fun `Given autoplay preference enabled before the WebView exists when the screen starts then the URL is loaded once with it applied and not reloaded`() {
+        val url = "https://example.com"
+        var urlLoads = 0
+        setFrontendScreenWithAutoPlay(url = url, autoPlayVideoEnabled = { true }, prepareUrlLoad = { urlLoads++ })
+
+        composeTestRule.runOnIdle {
+            val webView = findWebView()
+            assertEquals(url, shadowOf(webView).lastLoadedUrl)
+            assertEquals(1, urlLoads)
+            assertFalse(webView.settings.mediaPlaybackRequiresUserGesture)
+            assertEquals(0, shadowOf(webView).reloadInvocations)
+        }
+    }
+
+    @Test
+    fun `Given autoplay preference not read yet when it arrives and the URL load then suspends then the empty WebView is not reloaded`() {
+        val url = "https://example.com"
+        val autoPlayState = mutableStateOf<Boolean?>(null)
+        val prepareUrlLoadGate = CompletableDeferred<Unit>()
+        setFrontendScreenWithAutoPlay(
+            url = url,
+            autoPlayVideoEnabled = { autoPlayState.value },
+            prepareUrlLoad = { prepareUrlLoadGate.await() },
+        )
+
+        autoPlayState.value = true
+
+        composeTestRule.runOnIdle {
+            val webView = findWebView()
+            assertNull(shadowOf(webView).lastLoadedUrl)
+            assertEquals(0, shadowOf(webView).reloadInvocations)
+        }
+
+        composeTestRule.runOnIdle { prepareUrlLoadGate.complete(Unit) }
+
+        composeTestRule.runOnIdle {
+            val webView = findWebView()
+            assertEquals(url, shadowOf(webView).lastLoadedUrl)
+            assertFalse(webView.settings.mediaPlaybackRequiresUserGesture)
+            assertEquals(0, shadowOf(webView).reloadInvocations)
+        }
+    }
+
+    @Test
+    fun `Given autoplay preference not read yet when it arrives then the URL is loaded once with it applied and not reloaded`() {
+        val url = "https://example.com"
+        val autoPlayState = mutableStateOf<Boolean?>(null)
+        setFrontendScreenWithAutoPlay(url = url, autoPlayVideoEnabled = { autoPlayState.value })
+
+        composeTestRule.runOnIdle {
+            assertNull(shadowOf(findWebView()).lastLoadedUrl)
+        }
+
+        autoPlayState.value = true
+
+        composeTestRule.runOnIdle {
+            val webView = findWebView()
+            assertEquals(url, shadowOf(webView).lastLoadedUrl)
+            assertFalse(webView.settings.mediaPlaybackRequiresUserGesture)
+            assertEquals(0, shadowOf(webView).reloadInvocations)
+        }
+    }
+
+    @Test
+    fun `Given a loaded page when autoplay preference changes then it is applied and the page is reloaded`() {
+        val url = "https://example.com"
+        val autoPlayState = mutableStateOf<Boolean?>(false)
+        var urlLoads = 0
+        setFrontendScreenWithAutoPlay(
+            url = url,
+            autoPlayVideoEnabled = { autoPlayState.value },
+            prepareUrlLoad = { urlLoads++ },
+        )
+
+        composeTestRule.runOnIdle {
+            val webView = findWebView()
+            assertEquals(url, shadowOf(webView).lastLoadedUrl)
+            assertTrue(webView.settings.mediaPlaybackRequiresUserGesture)
+            assertEquals(0, shadowOf(webView).reloadInvocations)
+        }
+
+        autoPlayState.value = true
+
+        composeTestRule.runOnIdle {
+            val webView = findWebView()
+            assertFalse(webView.settings.mediaPlaybackRequiresUserGesture)
+            assertEquals(1, shadowOf(webView).reloadInvocations)
+            assertEquals(1, urlLoads)
+        }
+    }
+
+    @Test
+    fun `Given a suspended URL load when autoplay preference changes then the load uses the new value`() {
+        val url = "https://example.com"
+        val autoPlayState = mutableStateOf<Boolean?>(false)
+        val prepareUrlLoadGate = CompletableDeferred<Unit>()
+        setFrontendScreenWithAutoPlay(
+            url = url,
+            autoPlayVideoEnabled = { autoPlayState.value },
+            prepareUrlLoad = { prepareUrlLoadGate.await() },
+        )
+
+        composeTestRule.runOnIdle {
+            assertNull(shadowOf(findWebView()).lastLoadedUrl)
+        }
+
+        autoPlayState.value = true
+
+        composeTestRule.runOnIdle { prepareUrlLoadGate.complete(Unit) }
+
+        composeTestRule.runOnIdle {
+            val webView = findWebView()
+            assertEquals(url, shadowOf(webView).lastLoadedUrl)
+            assertFalse(webView.settings.mediaPlaybackRequiresUserGesture)
+            assertEquals(0, shadowOf(webView).reloadInvocations)
+        }
+    }
+
+    private fun setFrontendScreenWithAutoPlay(
+        url: String,
+        autoPlayVideoEnabled: () -> Boolean?,
+        prepareUrlLoad: suspend (String) -> Unit = {},
+    ) {
+        composeTestRule.setContent {
+            FrontendScreenContent(
+                viewState = FrontendViewState.Content(serverId = 1, url = url),
+                getWebViewClient = { WebViewClient() },
+                webChromeClient = WebChromeClient(),
+                frontendJsCallback = FrontendJsBridge.noOp,
+                onBlockInsecureRetry = {},
+                onOpenExternalLink = {},
+                onBlockInsecureHelpClick = {},
+                onOpenSettings = {},
+                onChangeSecurityLevel = {},
+                onOpenLocationSettings = {},
+                onConfigureHomeNetwork = { _ -> },
+                onSecurityLevelHelpClick = {},
+                onShowSnackbar = { _, _ -> true },
+                onWebViewCreationFailed = {},
+                webViewSettings = autoPlayVideoEnabled()?.let { FrontendWebViewSettings(autoPlayVideo = it) },
+                prepareUrlLoad = prepareUrlLoad,
+            )
+        }
+    }
+
+    private fun findWebView(): WebView = checkNotNull(composeTestRule.activity.window.decorView.findWebView())
+
+    private fun View.findWebView(): WebView? = when (this) {
+        is WebView -> this
+        is ViewGroup -> children.firstNotNullOfOrNull { it.findWebView() }
+        else -> null
+    }
+
     private fun AndroidComposeTestRule<ActivityScenarioRule<HiltComponentActivity>, HiltComponentActivity>.setFrontendScreen(
         viewState: FrontendViewState,
         errorStateProvider: FrontendConnectionErrorStateProvider = FrontendConnectionErrorStateProvider.noOp,
@@ -783,7 +940,7 @@ class FrontendScreenTest {
                         serverId = 1,
                         url = "https://example.com",
                         error = error,
-                        actions = errorActions(error, isInternalConnection = false),
+                        actions = errorActions(error),
                     ),
                     errorStateProvider = FakeConnectionErrorStateProvider(
                         url = "https://example.com",
@@ -814,8 +971,7 @@ class FrontendScreenTest {
             // Error message should be displayed
             onNodeWithText(stringResource(commonR.string.webview_creation_failed)).assertIsDisplayed()
             // No refresh action for an unrecoverable error
-            onNodeWithText(stringResource(commonR.string.refresh_external)).assertDoesNotExist()
-            onNodeWithText(stringResource(commonR.string.refresh_internal)).assertDoesNotExist()
+            onNodeWithText(stringResource(commonR.string.refresh)).assertDoesNotExist()
             // Open Settings action should be displayed and dispatch GoToSettings
             onNodeWithText(stringResource(commonR.string.open_settings)).performScrollTo().performClick()
             assertEquals(ErrorActionIntent.GoToSettings, action)

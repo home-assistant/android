@@ -137,87 +137,98 @@ class AssistViewModel internal constructor(
     private var sessionTrigger: AssistTrigger = AssistTrigger.ScreenUi
     private var inactivityTimerJob: Job? = null
 
-    fun onCreate(
+    /**
+     * Sets up the session from what launched Assist: its server, pipeline and input.
+     *
+     * @param serverId server to limit Assist to, or `null` for the pipelines of all servers
+     * @param pipelineId pipeline to use, [PIPELINE_LAST_USED] or [PIPELINE_PREFERRED]
+     * @param startListening whether to listen once ready, or `null` to keep the default
+     */
+    fun initialize(
         hasPermission: Boolean,
         serverId: Int?,
         pipelineId: String?,
         startListening: Boolean?,
         launchTrigger: AssistTrigger,
     ) {
-        viewModelScope.launch {
-            val wakeWordPhrase = (launchTrigger as? AssistTrigger.WakeWord)?.phrase
-            this@AssistViewModel.hasPermission = hasPermission
-            this@AssistViewModel.wakeWordPhrase = wakeWordPhrase
-            this@AssistViewModel.sessionTrigger = launchTrigger
-            serverId?.let {
-                filteredServerId = serverId
-                selectedServerId = serverId
-            }
-            startListening?.let { recorderAutoStart = it }
-
-            if (!serverManager.isRegistered()) {
-                inputMode = AssistInputMode.BLOCKED
-                _conversation.clear()
-                _conversation.add(
-                    AssistMessage(app.getString(commonR.string.not_registered), isInput = false),
-                )
-                return@launch
-            }
-
-            if (
-                pipelineId == PIPELINE_LAST_USED &&
-                recorderAutoStart &&
-                hasPermission &&
-                hasMicrophone &&
-                serverManager.getServer(selectedServerId) != null &&
-                serverManager.integrationRepository(selectedServerId).getLastUsedPipelineSttSupport()
-            ) {
-                // Start microphone recording to prevent missing voice input while doing network checks
-                pendingWakeWordConfirmation = wakeWordPhrase != null
-                onMicrophoneInput(proactive = true, trigger = sessionTrigger)
-            }
-
-            val supported = checkSupport()
-            if (supported != true) stopRecording()
-            if (supported == null) { // Couldn't get config
-                inputMode = AssistInputMode.BLOCKED
-                _conversation.clear()
-                _conversation.add(
-                    AssistMessage(app.getString(commonR.string.assist_connnect), isInput = false),
-                )
-            } else if (!supported) { // Core too old or doesn't include assist pipeline
-                inputMode = AssistInputMode.BLOCKED
-                _conversation.clear()
-                _conversation.add(
-                    AssistMessage(
-                        app.getString(
-                            commonR.string.no_assist_support,
-                            "2023.5",
-                            app.getString(commonR.string.no_assist_support_assist_pipeline),
-                        ),
-                        isInput = false,
-                    ),
-                )
-            } else {
-                setPipeline(
-                    when {
-                        pipelineId == PIPELINE_LAST_USED -> serverManager.integrationRepository(
-                            selectedServerId,
-                        ).getLastUsedPipelineId()
-
-                        pipelineId == PIPELINE_PREFERRED -> null
-                        pipelineId?.isNotBlank() == true -> pipelineId
-                        else -> null
-                    },
-                    trigger = sessionTrigger,
-                )
-            }
-
-            if (serverManager.isRegistered()) {
-                loadPipelines()
-            }
-            userCanManagePipelines = serverManager.getServer()?.user?.isAdmin == true
+        this.hasPermission = hasPermission
+        wakeWordPhrase = (launchTrigger as? AssistTrigger.WakeWord)?.phrase
+        sessionTrigger = launchTrigger
+        serverId?.let {
+            filteredServerId = serverId
+            selectedServerId = serverId
         }
+        startListening?.let { recorderAutoStart = it }
+
+        viewModelScope.launch { setUpSession(pipelineId) }
+    }
+
+    private suspend fun setUpSession(pipelineId: String?) {
+        if (!serverManager.isRegistered()) {
+            blockWith(app.getString(commonR.string.not_registered))
+            return
+        }
+
+        startProactiveRecording(pipelineId)
+        setPipelineIfSupported(pipelineId)
+
+        loadPipelines()
+        userCanManagePipelines = serverManager.getServer()?.user?.isAdmin == true
+    }
+
+    /** Sets the pipeline asked by the launch, or blocks Assist when the server does not support it. */
+    private suspend fun setPipelineIfSupported(pipelineId: String?) {
+        val supported = checkSupport()
+        if (supported != true) stopRecording()
+        when (supported) {
+            null -> blockWith(app.getString(commonR.string.assist_connnect))
+
+            false -> blockWith(
+                app.getString(
+                    commonR.string.no_assist_support,
+                    "2023.5",
+                    app.getString(commonR.string.no_assist_support_assist_pipeline),
+                ),
+            )
+
+            true -> setPipeline(resolvePipelineId(pipelineId), trigger = sessionTrigger)
+        }
+    }
+
+    /** Blocks input and replaces the conversation with [message], when Assist cannot be used. */
+    private fun blockWith(message: String) {
+        inputMode = AssistInputMode.BLOCKED
+        _conversation.clear()
+        _conversation.add(AssistMessage(message, isInput = false))
+    }
+
+    /**
+     * Starts recording before the pipeline is known when the last used one supports it, to prevent
+     * missing voice input while doing network checks.
+     */
+    private suspend fun startProactiveRecording(pipelineId: String?) {
+        if (
+            pipelineId == PIPELINE_LAST_USED &&
+            recorderAutoStart &&
+            hasPermission &&
+            hasMicrophone &&
+            serverManager.getServer(selectedServerId) != null &&
+            serverManager.integrationRepository(selectedServerId).getLastUsedPipelineSttSupport()
+        ) {
+            pendingWakeWordConfirmation = wakeWordPhrase != null
+            onMicrophoneInput(proactive = true, trigger = sessionTrigger)
+        }
+    }
+
+    /** Resolves the pipeline asked by a launch to the ID of a pipeline, `null` for the preferred one. */
+    private suspend fun resolvePipelineId(pipelineId: String?): String? = when {
+        pipelineId == PIPELINE_LAST_USED -> serverManager.integrationRepository(
+            selectedServerId,
+        ).getLastUsedPipelineId()
+
+        pipelineId == PIPELINE_PREFERRED -> null
+        pipelineId?.isNotBlank() == true -> pipelineId
+        else -> null
     }
 
     /**
@@ -474,6 +485,8 @@ class AssistViewModel internal constructor(
     private fun runAssistPipeline(text: String?) {
         val isVoice = text == null
         stopPlayback()
+        // Nothing will fill what a previous run still going was about to answer
+        _conversation.removeAll { it.isPlaceholder }
 
         val userMessage = text?.let { AssistMessage(it, isInput = true) } ?: AssistMessage.placeholder(isInput = true)
         _conversation.add(userMessage)
@@ -510,18 +523,7 @@ class AssistViewModel internal constructor(
                     restartInactivityTimer()
                 }
 
-                is AssistEvent.MessageChunk -> {
-                    val lastMessage = _conversation.last()
-                    if (lastMessage == haMessage) {
-                        // Remove '...' message and add the chunk received
-                        _conversation.removeAt(_conversation.lastIndex)
-                        _conversation.add(lastMessage.copy(message = event.chunk))
-                    } else {
-                        // Replace last message with the updated message with the new chunk append
-                        _conversation[_conversation.lastIndex] =
-                            lastMessage.copy(message = lastMessage.message + event.chunk)
-                    }
-                }
+                is AssistEvent.MessageChunk -> onResponseChunk(event.chunk, placeholder = haMessage)
 
                 is AssistEvent.PipelineStarted -> { /* handled below */ }
 
@@ -537,6 +539,16 @@ class AssistViewModel internal constructor(
                 // Skipped when finishing to avoid a brief UI flash before dismissal.
                 pendingWakeWordConfirmation = false
             }
+        }
+    }
+
+    /** Adds a streamed [chunk] to the response, which replaces its [placeholder] on the first one. */
+    private fun onResponseChunk(chunk: String, placeholder: AssistMessage) {
+        val lastMessage = _conversation.last()
+        _conversation[_conversation.lastIndex] = if (lastMessage == placeholder) {
+            lastMessage.copy(message = chunk)
+        } else {
+            lastMessage.copy(message = lastMessage.message + chunk)
         }
     }
 

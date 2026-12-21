@@ -4,6 +4,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import timber.log.Timber
 
 /**
  * Thin [NotificationListenerService] that forwards the framework's notification callbacks to
@@ -33,11 +34,20 @@ class NotificationSensorManager : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         super.onNotificationPosted(sbn)
-        notificationListenerSensorManager.onNotificationPosted(sbn, activeNotifications)
+        notificationListenerSensorManager.onNotificationPosted(sbn, activeNotificationsOrNull())
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         super.onNotificationRemoved(sbn)
-        notificationListenerSensorManager.onNotificationRemoved(sbn, activeNotifications)
+        notificationListenerSensorManager.onNotificationRemoved(sbn, activeNotificationsOrNull())
+    }
+
+    /** Returns the active notifications, or null when the system fails to provide them. */
+    private fun activeNotificationsOrNull(): Array<StatusBarNotification>? = try {
+        activeNotifications
+    } catch (e: RuntimeException) {
+        // The system throws plain RuntimeExceptions, for instance when it fails to read a bitmap
+        Timber.w(e, "Failed to get active notifications")
+        null
     }
 }

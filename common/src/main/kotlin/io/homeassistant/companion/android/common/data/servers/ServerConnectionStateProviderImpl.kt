@@ -22,10 +22,11 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.transformWhile
 import okhttp3.HttpUrl
 import timber.log.Timber
 
@@ -45,31 +46,25 @@ internal class ServerConnectionStateProviderImpl @AssistedInject constructor(
         }
     }
 
-    override suspend fun isInternal(requiresUrl: Boolean): Boolean {
-        val connection = connection()
+    override suspend fun isInternal(requiresUrl: Boolean): Boolean = isInternal(connection(), requiresUrl)
 
-        if (requiresUrl && connection.internalUrl.isNullOrBlank()) return false
+    private fun isInternal(connection: ServerConnectionInfo, requiresUrl: Boolean): Boolean = when {
+        requiresUrl && connection.internalUrl.isNullOrBlank() -> false
 
-        if (connection.internalEthernet == true) {
-            val usesEthernet = networkHelper.isUsingEthernet()
-            Timber.d("usesEthernet is: $usesEthernet")
-            if (usesEthernet) return true
-        }
+        connection.internalEthernet == true &&
+            networkHelper.isUsingEthernet().also { Timber.d("usesEthernet is: $it") } -> true
 
-        if (connection.internalVpn == true) {
-            val usesVpn = networkHelper.isUsingVpn()
-            Timber.d("usesVpn is: $usesVpn")
-            if (usesVpn) return true
-        }
+        connection.internalVpn == true &&
+            networkHelper.isUsingVpn().also { Timber.d("usesVpn is: $it") } -> true
 
-        return if (connection.internalSsids.isNotEmpty()) {
+        connection.internalSsids.isNotEmpty() -> {
             val usesInternalSsid = wifiHelper.isUsingSpecificWifi(connection.internalSsids)
             val usesWifi = wifiHelper.isUsingWifi()
             Timber.d("usesInternalSsid is: $usesInternalSsid, usesWifi is: $usesWifi")
             usesInternalSsid && usesWifi
-        } else {
-            false
         }
+
+        else -> false
     }
 
     override suspend fun getExternalUrl(): URL? {
@@ -147,41 +142,55 @@ internal class ServerConnectionStateProviderImpl @AssistedInject constructor(
     // TODO this could be cache too, the idea would be to have better logging experience regarding
     //  which URL is currently being used
     //  https://github.com/home-assistant/android/issues/6147
-    override fun urlFlow(isInternalOverride: ((ServerConnectionInfo) -> Boolean)?): Flow<UrlState> {
-        return merge(
-            flowOf(Unit), // Used to trigger a getUrl
-            observeLocationState(),
-            networkChangeObserver.observerNetworkChange,
-            observeConnectionInfoChanges(),
-        ).map {
-            val connection = connection()
-            val isInternal =
-                isInternalOverride?.invoke(connection) ?: isInternal() ||
-                    connection.prioritizeInternal &&
-                    !DisabledLocationHandler.isLocationEnabled(
-                        context,
-                    )
-            val potentialUrl = connection.getUrl(isInternal)
-            // Null means the user hasn't configured their insecure connection preference yet.
-            // This only applies to users who installed before it became mandatory in onboarding.
-            // Default to true to maintain backwards compatibility with their existing setup.
-            val allowInsecure = connection.allowInsecureConnection ?: true
+    override fun urlFlow(isInternalOverride: ((ServerConnectionInfo) -> Boolean)?): Flow<UrlState> = flow {
+        emit(getUrlState(connection(), isInternalOverride))
 
-            if (allowInsecure || potentialUrl?.protocol == "https") {
-                UrlState.HasUrl(potentialUrl)
-            } else {
-                if (isInternal(requiresUrl = false)) {
-                    UrlState.HasUrl(potentialUrl)
+        emitAll(
+            merge(
+                observeLocationState(),
+                networkChangeObserver.observerNetworkChange,
+                observeConnectionInfoChanges(),
+            ).transformWhile {
+                val connection = serverManager.getServer(serverId)?.connection
+                if (connection != null) {
+                    emit(getUrlState(connection, isInternalOverride))
                 } else {
-                    UrlState.InsecureState
+                    Timber.i("Server $serverId has been removed, stop observing its URL")
                 }
-            }
-        }.distinctUntilChanged()
+                connection != null
+            },
+        )
+    }.distinctUntilChanged()
+
+    private fun getUrlState(
+        connection: ServerConnectionInfo,
+        isInternalOverride: ((ServerConnectionInfo) -> Boolean)?,
+    ): UrlState {
+        val isInternal =
+            isInternalOverride?.invoke(connection) ?: isInternal(connection, requiresUrl = true) ||
+                connection.prioritizeInternal &&
+                !DisabledLocationHandler.isLocationEnabled(context)
+        val potentialUrl = connection.getUrl(isInternal)
+        // Null means the user hasn't configured their insecure connection preference yet.
+        // This only applies to users who installed before it became mandatory in onboarding.
+        // Default to true to maintain backwards compatibility with their existing setup.
+        val allowInsecure = connection.allowInsecureConnection ?: true
+
+        return if (
+            allowInsecure ||
+            potentialUrl?.protocol == "https" ||
+            isInternal(connection, requiresUrl = false)
+        ) {
+            UrlState.HasUrl(potentialUrl)
+        } else {
+            UrlState.InsecureState
+        }
     }
 
-    private fun observeConnectionInfoChanges(): Flow<ServerConnectionInfo> {
+    /** Emits null once the server is removed. */
+    private fun observeConnectionInfoChanges(): Flow<ServerConnectionInfo?> {
         return serverDao.getFlow(serverId)
-            .mapNotNull { it?.connection }
+            .map { it?.connection }
             .distinctUntilChanged()
     }
 

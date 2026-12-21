@@ -18,7 +18,7 @@ import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.withCreationCallback
 import io.homeassistant.companion.android.BaseActivity
-import io.homeassistant.companion.android.assist.service.AssistVoiceInteractionService
+import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
 import io.homeassistant.companion.android.assist.ui.AssistSheet
 import io.homeassistant.companion.android.common.assist.AssistViewModelBase
 import io.homeassistant.companion.android.common.compose.theme.HATheme
@@ -30,7 +30,12 @@ import io.homeassistant.companion.android.launch.intentLaunchWithNavigateTo
 import javax.inject.Inject
 import kotlinx.coroutines.launch
 
+private const val EXTRA_SERVER = "server"
+private const val EXTRA_PIPELINE = "pipeline"
+private const val EXTRA_START_LISTENING = "start_listening"
 private const val EXTRA_FROM_SYSTEM_ASSISTANT = "from_system_assistant"
+private const val EXTRA_FROM_FRONTEND = "from_frontend"
+private const val EXTRA_FROM_WAKE_WORD_PHRASE = "from_wake_word_phrase"
 private val SYSTEM_ASSISTANT_ACTIONS =
     listOf(Intent.ACTION_ASSIST, "android.intent.action.VOICE_ASSIST", Intent.ACTION_VOICE_COMMAND)
 
@@ -39,6 +44,9 @@ class AssistActivity : BaseActivity() {
 
     @Inject
     lateinit var audioStrategyFactory: AssistAudioStrategyFactory
+
+    @Inject
+    lateinit var wakeWordListeningUseCase: WakeWordListeningUseCase
 
     private val wakeWordPhrase: String? by lazy {
         intent.getStringExtra(EXTRA_FROM_WAKE_WORD_PHRASE)
@@ -55,12 +63,6 @@ class AssistActivity : BaseActivity() {
     private var contextIsLocked = true
 
     companion object {
-        private const val EXTRA_SERVER = "server"
-        private const val EXTRA_PIPELINE = "pipeline"
-        private const val EXTRA_START_LISTENING = "start_listening"
-        private const val EXTRA_FROM_FRONTEND = "from_frontend"
-        private const val EXTRA_FROM_WAKE_WORD_PHRASE = "from_wake_word_phrase"
-
         fun newInstance(
             context: Context,
             serverId: Int = -1,
@@ -98,28 +100,7 @@ class AssistActivity : BaseActivity() {
                 }
             }
 
-            viewModel.onCreate(
-                hasPermission = hasRecordingPermission(),
-                serverId = if (intent.hasExtra(EXTRA_SERVER)) {
-                    intent.getIntExtra(EXTRA_SERVER, ServerManager.SERVER_ID_ACTIVE)
-                } else {
-                    null
-                },
-                pipelineId = if (intent.hasExtra(EXTRA_PIPELINE)) {
-                    intent.getStringExtra(EXTRA_PIPELINE) ?: AssistViewModelBase.PIPELINE_LAST_USED
-                } else {
-                    AssistViewModelBase.PIPELINE_LAST_USED
-                },
-                startListening = if (intent.hasExtra(EXTRA_START_LISTENING)) {
-                    intent.getBooleanExtra(EXTRA_START_LISTENING, true)
-                } else if (intent.action == Intent.ACTION_VOICE_COMMAND) {
-                    // Always start listening if triggered via the voice command (e.g., from a BT headset).
-                    true
-                } else {
-                    null
-                },
-                launchTrigger = getLaunchTrigger(),
-            )
+            viewModel.initializeFromIntent()
         }
 
         val fromFrontend = intent.getBooleanExtra(EXTRA_FROM_FRONTEND, false)
@@ -196,7 +177,7 @@ class AssistActivity : BaseActivity() {
         viewModel.onDestroy()
         // This is a safety net: if the listener did not properly start, we still want to
         // resume.
-        AssistVoiceInteractionService.resumeListening(this)
+        wakeWordListeningUseCase.resumeListening()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -204,7 +185,7 @@ class AssistActivity : BaseActivity() {
         this.intent = intent
 
         val isLocked = getSystemService<KeyguardManager>()?.isKeyguardLocked ?: false
-        viewModel.onNewIntent(intent, contextIsLocked == isLocked, getLaunchTrigger())
+        viewModel.onNewIntent(intent, contextIsLocked == isLocked, intent.launchTrigger())
         updateShowWhenLocked(isLocked)
     }
 
@@ -231,11 +212,22 @@ class AssistActivity : BaseActivity() {
         }
     }
 
-    private fun getLaunchTrigger(): AssistTrigger {
-        val wakeWordPhrase = intent.getStringExtra(EXTRA_FROM_WAKE_WORD_PHRASE)
+    /** Sets up the session of a new ViewModel from the intent that launched Assist. */
+    private fun AssistViewModel.initializeFromIntent() {
+        initialize(
+            hasPermission = hasRecordingPermission(),
+            serverId = intent.serverId(),
+            pipelineId = intent.pipelineId(),
+            startListening = intent.startListening(),
+            launchTrigger = intent.launchTrigger(),
+        )
+    }
+
+    private fun Intent.launchTrigger(): AssistTrigger {
+        val wakeWordPhrase = getStringExtra(EXTRA_FROM_WAKE_WORD_PHRASE)
         return when {
             wakeWordPhrase != null -> AssistTrigger.WakeWord(wakeWordPhrase)
-            intent.isSystemAssistantLaunch() -> AssistTrigger.SystemAssistant
+            isSystemAssistantLaunch() -> AssistTrigger.SystemAssistant
             else -> AssistTrigger.ScreenUi
         }
     }
@@ -250,3 +242,20 @@ class AssistActivity : BaseActivity() {
  */
 internal fun Intent.isSystemAssistantLaunch(): Boolean =
     getBooleanExtra(EXTRA_FROM_SYSTEM_ASSISTANT, false) || action in SYSTEM_ASSISTANT_ACTIONS
+
+private fun Intent.serverId(): Int? = if (hasExtra(EXTRA_SERVER)) {
+    getIntExtra(EXTRA_SERVER, ServerManager.SERVER_ID_ACTIVE)
+} else {
+    null
+}
+
+private fun Intent.pipelineId(): String = getStringExtra(EXTRA_PIPELINE) ?: AssistViewModelBase.PIPELINE_LAST_USED
+
+private fun Intent.startListening(): Boolean? = if (hasExtra(EXTRA_START_LISTENING)) {
+    getBooleanExtra(EXTRA_START_LISTENING, true)
+} else if (action == Intent.ACTION_VOICE_COMMAND) {
+    // Always start listening if triggered via the voice command (e.g., from a BT headset).
+    true
+} else {
+    null
+}
