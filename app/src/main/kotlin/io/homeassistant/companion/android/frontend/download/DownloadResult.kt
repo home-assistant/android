@@ -2,7 +2,7 @@ package io.homeassistant.companion.android.frontend.download
 
 import android.net.Uri
 import androidx.annotation.StringRes
-import io.homeassistant.companion.android.util.DataUriDownloadManager
+import io.homeassistant.companion.android.util.DownloadFileWriter
 
 /**
  * Result of a download operation initiated by the WebView.
@@ -13,7 +13,7 @@ import io.homeassistant.companion.android.util.DataUriDownloadManager
 sealed interface DownloadResult {
 
     /**
-     * The download was forwarded, it might have failed but this has been handled properly by the system or the [DataUriDownloadManager].
+     * The download was forwarded, it might have failed but this has been handled properly by the system or the [DownloadFileWriter].
      *
      * Depending on the URI scheme this means:
      * - system [android.app.DownloadManager] downloads: the request was enqueued

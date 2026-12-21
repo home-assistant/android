@@ -33,13 +33,21 @@ import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
+/** Saves inline data and streamed downloads to public storage and reports completion. */
 @Singleton
-class DataUriDownloadManager @Inject constructor(@param:ApplicationContext private val context: Context) {
+class DownloadFileWriter private constructor(
+    private val context: Context,
+    private val ioDispatcher: CoroutineDispatcher,
+) {
+
+    @Inject
+    constructor(@ApplicationContext context: Context) : this(context, Dispatchers.IO)
 
     /**
      * Decodes a data URI, writes the content to the Downloads directory, and shows a notification
@@ -97,7 +105,7 @@ class DataUriDownloadManager @Inject constructor(@param:ApplicationContext priva
     }
 
     private suspend fun writeDataUriToFile(url: String, mimetype: String, filename: String?): Uri? =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             try {
                 val decodedBytes = if (url.split(",")[0].endsWith("base64")) {
                     val base64EncodedString = url.substring(url.indexOf(",") + 1)
@@ -131,7 +139,7 @@ class DataUriDownloadManager @Inject constructor(@param:ApplicationContext priva
 
     /** Writes a file on the IO dispatcher and makes it visible only after the writer succeeds. */
     internal suspend fun writeDownload(filename: String, mimetype: String, write: (OutputStream) -> Unit): Uri =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val name = filename.substringAfterLast('/').substringAfterLast('\\')
             require(name.isNotBlank() && name != "." && name != "..")
             if (SdkVersion.isAtLeast(Build.VERSION_CODES.Q)) {
@@ -199,7 +207,6 @@ class DataUriDownloadManager @Inject constructor(@param:ApplicationContext priva
             arrayOf(path),
             arrayOf(mimetype),
         ) { _, uri ->
-            Timber.d("Received uri from media scanner for file: $uri")
             cont.resume(uri)
         }
     }
@@ -216,6 +223,7 @@ class DataUriDownloadManager @Inject constructor(@param:ApplicationContext priva
         return notificationManager.getNotificationChannel(CHANNEL_DOWNLOADS)?.importance !=
             NotificationManager.IMPORTANCE_NONE
     }
+
     private companion object {
         const val MIN_TEMP_PREFIX_LENGTH = 3
     }

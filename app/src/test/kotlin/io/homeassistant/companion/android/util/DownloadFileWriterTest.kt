@@ -39,17 +39,17 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = HiltTestApplication::class, sdk = [Build.VERSION_CODES.Q])
-class DataUriDownloadManagerTest {
+class DownloadFileWriterTest {
 
     private lateinit var app: Application
-    private lateinit var manager: DataUriDownloadManager
+    private lateinit var manager: DownloadFileWriter
     private lateinit var notificationManager: NotificationManager
     private lateinit var contentResolver: ContentResolver
 
     @Before
     fun setUp() {
         app = ApplicationProvider.getApplicationContext()
-        manager = DataUriDownloadManager(app)
+        manager = DownloadFileWriter(app)
         notificationManager = app.getSystemService(NotificationManager::class.java)
         contentResolver = app.contentResolver
 

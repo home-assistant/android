@@ -60,13 +60,13 @@ class HomeAssistantApis @Inject constructor(
     }
 
     /**
-     * Uses the same certificate validation and cookies as the API client. The caller must verify
-     * each redirect before making another request with credentials.
+     * Uses the same certificate validation and cookies as the API client. The caller must check
+     * the final response origin before saving the download.
      */
     suspend fun getDownloadClient(): OkHttpClient {
         val builder = getOkHttpClient().newBuilder()
             .callTimeout(0, TimeUnit.SECONDS)
-            .followRedirects(false)
+            .followRedirects(true)
             .followSslRedirects(false)
         // BODY logging buffers the whole response and can expose credentials or file contents.
         builder.interceptors().removeAll { it is HttpLoggingInterceptor }

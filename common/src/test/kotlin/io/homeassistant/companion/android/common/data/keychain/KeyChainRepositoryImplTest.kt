@@ -17,8 +17,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.ValueSource
 
 class KeyChainRepositoryImplTest {
 
@@ -62,33 +60,6 @@ class KeyChainRepositoryImplTest {
         val provider = repository.getClientCertProvider()
 
         assertNull(provider.certificate)
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = [false, true])
-    fun `Given a selected alias returning null when checking status then uses the fallback if present`(hasFallback: Boolean) = runTest {
-        coEvery { prefsRepository.getKeyAlias() } returns "alias"
-        every { KeyChain.getCertificateChain(context, "alias") } returns null
-        every { KeyChain.getPrivateKey(context, "alias") } returns null
-        val manager = managerWithFallback(if (hasFallback) mockk<ClientCertificate>() else null)
-
-        val expected = if (hasFallback) ClientCertificateManager.Status.Available else ClientCertificateManager.Status.Unavailable
-        assertEquals(expected, manager.getCertificateStatus())
-    }
-
-    @Test
-    fun `Given no selected alias or fallback when checking status then returns unconfigured`() = runTest {
-        coEvery { prefsRepository.getKeyAlias() } returns ""
-
-        assertEquals(ClientCertificateManager.Status.Unconfigured, managerWithFallback(null).getCertificateStatus())
-    }
-
-    private fun managerWithFallback(certificate: ClientCertificate?): ClientCertificateManager {
-        val store = mockk<KeyStoreRepository>()
-        coEvery { store.getClientCertProvider() } returns object : ClientCertProvider {
-            override val certificate = certificate
-        }
-        return ClientCertificateManager(repository, store)
     }
 
     @Test

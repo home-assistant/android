@@ -7,19 +7,29 @@ import android.webkit.URLUtil
 import androidx.core.net.toUri
 import dagger.hilt.android.scopes.ViewModelScoped
 import io.homeassistant.companion.android.common.R as commonR
-import io.homeassistant.companion.android.common.data.keychain.ClientCertificateManager.Status
+import io.homeassistant.companion.android.common.data.HomeAssistantApis
+import io.homeassistant.companion.android.common.data.keychain.ClientCertificateManager
 import io.homeassistant.companion.android.frontend.EvaluateJavascriptUsage
 import io.homeassistant.companion.android.frontend.externalbus.FrontendExternalBusRepository
 import io.homeassistant.companion.android.frontend.js.FrontendJsBridge.Companion.externalBusCallback
 import io.homeassistant.companion.android.frontend.session.ServerSessionManager
-import io.homeassistant.companion.android.util.DataUriDownloadManager
+import io.homeassistant.companion.android.util.DownloadFileWriter
+import io.homeassistant.companion.android.util.hasSameOrigin
 import io.homeassistant.companion.android.util.sensitive
+import java.io.IOException
+import java.net.HttpURLConnection
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Request
+import okhttp3.Response
 import timber.log.Timber
 
 /**
@@ -30,18 +40,19 @@ import timber.log.Timber
  *   via the external bus (arriving as a [io.homeassistant.companion.android.frontend.externalbus.incoming.HandleBlobMessage])
  * - `http/https:` — Uses the app HTTP client for a configured HTTPS server when a client certificate
  *   is available. Other downloads use the system [DownloadManager].
- * - `data:` — Saves the inline data URI to the Downloads directory via [DataUriDownloadManager]
+ * - `data:` — Saves the inline data URI to the Downloads directory via [DownloadFileWriter]
  * - Other — Returns [DownloadResult.OpenWithSystem] for the ViewModel to handle
  *
  * The [handleBlob] method is called by the [io.homeassistant.companion.android.frontend.handler.FrontendMessageHandler]
  * when blob data arrives through the external bus.
  */
 @ViewModelScoped
-class FrontendDownloadManager @Inject internal constructor(
+class FrontendDownloadManager @Inject constructor(
     private val systemDownloadManager: DownloadManager?,
-    private val dataUriDownloadManager: DataUriDownloadManager,
+    private val fileWriter: DownloadFileWriter,
     private val sessionManager: ServerSessionManager,
-    private val certificateDownloadManager: ClientCertificateDownloadManager,
+    private val certificates: ClientCertificateManager,
+    private val apis: HomeAssistantApis,
     private val externalBusRepository: FrontendExternalBusRepository,
 ) {
 
@@ -68,7 +79,7 @@ class FrontendDownloadManager @Inject internal constructor(
             )
 
             "data" -> {
-                dataUriDownloadManager.saveDataUri(url = url, mimetype = mimetype)
+                fileWriter.saveDataUri(url = url, mimetype = mimetype)
                 DownloadResult.Forwarded
             }
 
@@ -88,7 +99,7 @@ class FrontendDownloadManager @Inject internal constructor(
      * @return The result of the save operation
      */
     suspend fun handleBlob(data: String, filename: String?): DownloadResult {
-        dataUriDownloadManager.saveDataUri(
+        fileWriter.saveDataUri(
             url = data,
             mimetype = "",
             filename = filename,
@@ -102,44 +113,82 @@ class FrontendDownloadManager @Inject internal constructor(
         mimetype: String,
         serverId: Int,
     ): DownloadResult {
-        val target = url.toHttpUrlOrNull()
-            ?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() }
-            ?: return downloadViaDownloadManager(url, contentDisposition, mimetype, serverId)
-
-        val status = try {
-            if (sessionManager.canSafelySendCredentials(serverId, url)) {
-                certificateDownloadManager.getCertificateStatus()
+        return try {
+            val trusted = sessionManager.canSafelySendCredentials(serverId, url)
+            val target = url.toHttpUrlOrNull()
+                ?.takeIf { trusted && it.isHttps && it.username.isEmpty() && it.password.isEmpty() }
+            if (target != null && certificates.getClientCertProvider().certificate != null) {
+                downloadViaOkHttp(target, contentDisposition, mimetype, getDownloadAuthorization(serverId))
             } else {
-                Status.Unconfigured
+                val authorization = if (trusted) getDownloadAuthorization(serverId) else null
+                downloadViaDownloadManager(url, contentDisposition, mimetype, authorization)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Timber.w("Unable to check download certificate (${e.javaClass.simpleName})")
-            null
+            // Network exceptions can contain the signed download URL.
+            Timber.w("HTTP download failed (${e.javaClass.simpleName})")
+            DownloadResult.Error(commonR.string.downloads_failed)
         }
-        return when (status) {
-            null -> DownloadResult.Error(commonR.string.downloads_failed)
-            Status.Unconfigured -> downloadViaDownloadManager(url, contentDisposition, mimetype, serverId)
-            Status.Unavailable -> {
-                Timber.w("Selected download client certificate is unavailable")
-                DownloadResult.Error(commonR.string.downloads_failed)
-            }
+    }
 
-            Status.Available -> certificateDownloadManager.download(
-                url = target,
-                contentDisposition = contentDisposition,
-                mimetype = mimetype,
-                authorization = getDownloadAuthorization(serverId),
-            )
+    private suspend fun downloadViaOkHttp(
+        url: HttpUrl,
+        contentDisposition: String,
+        mimetype: String,
+        authorization: String?,
+    ): DownloadResult = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(url).apply {
+            authorization?.let { header("Authorization", it) }
+        }.build()
+        val call = apis.getDownloadClient().newCall(request)
+        // Cancellation must also interrupt a blocking connect or body read.
+        val cancelCall = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                call.cancel()
+            }
         }
+        try {
+            call.execute().use { response ->
+                if (!response.isSuccessful || response.code == HttpURLConnection.HTTP_PARTIAL) {
+                    throw IOException("Download HTTP status ${response.code}")
+                }
+                // An SSO redirect may return a successful login page instead of the requested file.
+                if (!url.hasSameOrigin(response.request.url)) {
+                    throw IOException("Download redirected to another origin")
+                }
+                saveResponse(response, contentDisposition, mimetype, url.hashCode())
+            }
+        } finally {
+            cancelCall.cancel()
+        }
+    }
+
+    private suspend fun saveResponse(
+        response: Response,
+        contentDisposition: String,
+        mimetype: String,
+        notificationId: Int,
+    ): DownloadResult {
+        val mime = mimetype.ifBlank {
+            response.body.contentType()?.let { "${it.type}/${it.subtype}" } ?: "application/octet-stream"
+        }
+        val disposition = contentDisposition.ifBlank { response.header("Content-Disposition") }
+        val filename = URLUtil.guessFileName(response.request.url.toString(), disposition, mime)
+        val file = fileWriter.writeDownload(filename, mime) { output ->
+            response.body.byteStream().copyTo(output)
+        }
+        val notified = fileWriter.showDownloadNotification(notificationId, filename, mime, file)
+        return if (notified) DownloadResult.Forwarded else DownloadResult.Completed
     }
 
     private suspend fun downloadViaDownloadManager(
         url: String,
         contentDisposition: String,
         mimetype: String,
-        serverId: Int,
+        authorization: String?,
     ): DownloadResult {
         if (systemDownloadManager == null) {
             Timber.e("Unable to start download, cannot get DownloadManager")
@@ -155,9 +204,7 @@ class FrontendDownloadManager @Inject internal constructor(
                     URLUtil.guessFileName(url, contentDisposition, mimetype),
                 )
 
-            if (sessionManager.canSafelySendCredentials(serverId = serverId, url = url)) {
-                getDownloadAuthorization(serverId)?.let { request.addRequestHeader("Authorization", it) }
-            }
+            authorization?.let { request.addRequestHeader("Authorization", it) }
 
             try {
                 CookieManager.getInstance().getCookie(url)?.let { cookie ->
