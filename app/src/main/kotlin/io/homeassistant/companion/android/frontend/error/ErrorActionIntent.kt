@@ -15,6 +15,9 @@ sealed interface ErrorActionIntent {
     /** Reload the server connection. */
     data object Refresh : ErrorActionIntent
 
+    /** Check the connection, and reload it only when the server is reachable. */
+    data object RefreshWhenReachable : ErrorActionIntent
+
     /** Dismiss the error and keep waiting for the frontend's external-bus handshake. */
     data object Wait : ErrorActionIntent
 

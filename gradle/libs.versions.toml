@@ -15,6 +15,7 @@ androidSdk-automotive-min = "29"
 androidSdk-wear-min = "26"
 androidSdk-wear-target = "36"
 androidTools = "32.5.3"
+androidxBrowser = "1.10.0"
 androidxConcurrent = "1.3.0"
 androidxHiltNavigationCompose = "1.4.0"
 androidxTestCore = "1.7.0"
@@ -26,37 +27,37 @@ apacheCommonsText = "1.15.0"
 appcompat = "1.8.0"
 biometric = "1.4.0"
 blurView = "version-4.0.0"
-car-versions = "1.7.0"
+car-versions = "1.8.0"
 classgraph = "6.0.3"
 cmake = "4.1.2"
 compose-bom = "2026.12.00"
 composeLintChecks = "1.6.1"
 connectClient = "1.1.0"
 constraintlayout = "2.2.2"
-coreKtx = "1.19.1"
+coreKtx = "1.20.0"
 core-splashscreen = "1.2.0"
 core-remoteviews = "1.1.0"
 cronet = "500.1.0"
-detekt = "2.0.0-alpha.7"
+detekt = "2.0.0-alpha.8"
 emojiJava = "5.1.1"
-firebase-bom = "35.2.0"
-fragment-ktx = "1.9.1"
+firebase-bom = "35.3.0"
+fragment-ktx = "1.9.2"
 glance = "1.2.0"
 googleServices = "4.6.0"
 guava = "33.7.2-android"
 healthServicesClient = "1.1.0"
-haze = "2.2.0"
+haze = "2.3.0"
 hilt = "2.61"
 improv = "0.1.1"
 javaVersion = "11" # https://developer.android.com/studio/write/java11-minimal-support-table
 junit = "6.1.3"
 kotlin = "2.5.0"
-kotlinpoet = "2.4.0"
+kotlinpoet = "2.5.0"
 kotlinx-coroutines = "1.11.0"
 kotlinx-serialization = "1.13.0"
-ksp = "2.3.15"
+ksp = "2.3.16"
 ktlint = "14.2.0"
-logback = "1.6.8" # Only used to lift the ktlint CLI tool classpath above versions with reported vulnerabilities
+logback = "1.6.10" # Only used to lift the ktlint CLI tool classpath above versions with reported vulnerabilities
 leakcanaryAndroid = "2.14"
 lifecycle = "2.11.1"
 material = "1.14.0"
@@ -67,13 +68,13 @@ mockk = "1.14.13"
 navigation-compose = "2.10.2"
 okhttp = "5.5.1"
 paging = "3.5.3"
-coil = "3.6.3"
+coil = "3.7.0"
 play-services-threadnetwork = "16.3.0"
 play-services-home = "16.0.0"
 play-services-location = "21.4.0"
 play-services-wearable = "20.0.1"
 preference-ktx = "1.2.1"
-protobuf-javalite = "4.36.2"
+protobuf-javalite = "4.37.0"
 recyclerview = "1.4.0"
 reorderable = "3.1.0"
 retrofit-bom = "3.0.0"
@@ -81,8 +82,9 @@ robolectric = "4.18.1" # Check if robolectric supports a more recent version of 
 robolectric-target-sdk = "37"
 room = "3.0.3"
 runtimeLint = "1.13.1"
-screenshot = "0.0.1-alpha17" # On the next update, replace the hack in AndroidComposeConvertionPlugin with the real fix
-sentry-android = "8.67.0"
+screenshot = "0.0.1-alpha18"
+sentry-android = "8.69.0"
+sentry-gradle-plugin = "6.29.0"
 timber = "5.0.1"
 tools-desugar-jdk-libs = "2.1.5"
 turbine = "1.2.1"
@@ -95,7 +97,7 @@ wear-tooling = "1.0.0"
 wearPhoneInteractions = "1.1.1"
 wearInput = "1.2.0"
 webkit = "1.18.0"
-webrtcSdk = "150.7871.09"
+webrtcSdk = "150.7871.10"
 window = "1.5.1"
 wear-remote-interactions = "1.2.0"
 work = "2.12.0"
@@ -114,6 +116,7 @@ compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "
 detekt = { id = "dev.detekt", version.ref = "detekt" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 ktlint = { id = "org.jlleitschuh.gradle.ktlint", version.ref = "ktlint" }
+sentry = { id = "io.sentry.android.gradle", version.ref = "sentry-gradle-plugin" }
 
 # Plugins defined by this project in `:build-logic:convention` module.
 homeassistant-android-application = { id = "homeassistant.android.application" }
@@ -130,6 +133,7 @@ activity-ktx = { module = "androidx.activity:activity-ktx", version.ref = "activ
 android-beacon-library = { module = "org.altbeacon:android-beacon-library", version.ref = "androidBeaconLibrary" }
 android-gradle-plugin = { group = "com.android.tools.build", name = "gradle", version.ref = "androidGradlePlugin" }
 androidx-lifecycle-service = { module = "androidx.lifecycle:lifecycle-service", version.ref = "lifecycle" }
+androidx-browser = { module = "androidx.browser:browser", version.ref = "androidxBrowser" }
 androidx-concurrent-ktx = { group = "androidx.concurrent", name = "concurrent-futures-ktx", version.ref = "androidxConcurrent" }
 androidx-glance-appwidget = { module = "androidx.glance:glance-appwidget", version.ref = "glance" }
 androidx-glance-material = { module = "androidx.glance:glance-material", version.ref = "glance" }
@@ -161,6 +165,7 @@ androidx-test-runner = { group = "androidx.test", name = "runner", version.ref =
 apache-commons-text = { module = "org.apache.commons:commons-text", version.ref = "apacheCommonsText" }
 appcompat = { module = "androidx.appcompat:appcompat", version.ref = "appcompat" }
 biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
+biometric-compose = { module = "androidx.biometric:biometric-compose", version.ref = "biometric" }
 blurView = { module = "com.github.Dimezis:BlurView", version.ref = "blurView" }
 car-core = { module = "androidx.car.app:app", version.ref = "car-versions" }
 car-automotive = { module = "androidx.car.app:app-automotive", version.ref = "car-versions" }
@@ -255,6 +260,7 @@ retrofit-converter-kotlinx-serialization = { module = "com.squareup.retrofit2:co
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 screenshot-validation-api = { group = "com.android.tools.screenshot", name = "screenshot-validation-api", version.ref = "screenshot" }
 sentry-android-core = { module = "io.sentry:sentry-android-core", version.ref = "sentry-android" }
+sentry-gradle-plugin = { group = "io.sentry", name = "sentry-android-gradle-plugin", version.ref = "sentry-gradle-plugin" }
 timber = { module = "com.jakewharton.timber:timber", version.ref = "timber" }
 tools-desugar-jdk = { module = "com.android.tools:desugar_jdk_libs", version.ref = "tools-desugar-jdk-libs" }
 turbine = { module = "app.cash.turbine:turbine", version.ref = "turbine" }

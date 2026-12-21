@@ -2,6 +2,7 @@ package io.homeassistant.companion.android.frontend.error
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -9,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.Lifecycle
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -25,6 +27,7 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.verify
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
 import org.junit.Test
@@ -262,7 +265,7 @@ class FrontendConnectionErrorScreenTest {
                     connectivityCheckState = ConnectivityCheckState(),
                     actions = {
                         ErrorActions(
-                            actions = errorActions(error, isInternalConnection = true),
+                            actions = errorActions(error),
                             onAction = { dispatched = it },
                         )
                     },
@@ -278,6 +281,88 @@ class FrontendConnectionErrorScreenTest {
             runOnIdle {
                 assertEquals(ErrorActionIntent.RemoveServerAndRelaunch, dispatched)
             }
+        }
+    }
+
+    @Test
+    fun `Given an auto triggering action when its delay elapses then label counts down and intent is dispatched`() {
+        composeTestRule.apply {
+            val dispatched = mutableListOf<ErrorActionIntent>()
+            val refreshLabel = stringResource(R.string.refresh)
+            mainClock.autoAdvance = false
+            setContent {
+                ErrorActions(
+                    actions = listOf(
+                        ErrorAction(
+                            labelRes = R.string.refresh,
+                            style = ErrorAction.Style.Primary,
+                            intent = ErrorActionIntent.RefreshWhenReachable,
+                            autoTriggerAfter = 2.seconds,
+                        ),
+                    ),
+                    onAction = { dispatched += it },
+                )
+            }
+
+            onNodeWithText("$refreshLabel (2)").assertIsDisplayed()
+            mainClock.advanceTimeBy(1.seconds.inWholeMilliseconds)
+            mainClock.advanceTimeByFrame()
+            onNodeWithText("$refreshLabel (1)").assertIsDisplayed()
+            assertEquals(emptyList<ErrorActionIntent>(), dispatched)
+
+            mainClock.advanceTimeBy(1.seconds.inWholeMilliseconds)
+            assertEquals(listOf<ErrorActionIntent>(ErrorActionIntent.RefreshWhenReachable), dispatched)
+        }
+    }
+
+    @Test
+    fun `Given an auto triggering action when screen is not resumed then intent is not dispatched`() {
+        composeTestRule.apply {
+            val dispatched = mutableListOf<ErrorActionIntent>()
+            mainClock.autoAdvance = false
+            setContent {
+                ErrorActions(
+                    actions = listOf(
+                        ErrorAction(
+                            labelRes = R.string.refresh,
+                            style = ErrorAction.Style.Primary,
+                            intent = ErrorActionIntent.RefreshWhenReachable,
+                            autoTriggerAfter = 2.seconds,
+                        ),
+                    ),
+                    onAction = { dispatched += it },
+                )
+            }
+            mainClock.advanceTimeBy(1.seconds.inWholeMilliseconds)
+
+            activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+            mainClock.advanceTimeBy(10.seconds.inWholeMilliseconds)
+            assertEquals(emptyList<ErrorActionIntent>(), dispatched)
+
+            activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            mainClock.advanceTimeBy(2.seconds.inWholeMilliseconds)
+            assertEquals(listOf<ErrorActionIntent>(ErrorActionIntent.RefreshWhenReachable), dispatched)
+        }
+    }
+
+    @Test
+    fun `Given a disabled action when rendered then it cannot be tapped`() {
+        composeTestRule.apply {
+            setContent {
+                ErrorActions(
+                    actions = listOf(
+                        ErrorAction(
+                            labelRes = R.string.error_action_retrying,
+                            style = ErrorAction.Style.Primary,
+                            intent = ErrorActionIntent.Refresh,
+                            enabled = false,
+                        ),
+                    ),
+                    onAction = {},
+                )
+            }
+
+            onNodeWithText(stringResource(R.string.error_action_retrying)).assertIsDisplayed().assertIsNotEnabled()
         }
     }
 }

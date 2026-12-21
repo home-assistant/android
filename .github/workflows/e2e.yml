@@ -46,7 +46,7 @@ jobs:
       E2E_MTLS_URL: https://homeassistant.internal:8443
       E2E_MTLS_P12_PASSWORD: e2ep12pass
       E2E_MTLS_CERT_ALIAS: e2eclient
-      MAESTRO_VERSION: 2.13.0
+      MAESTRO_VERSION: 2.14.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,11 +63,14 @@ jobs:
           bash .github/e2e/mtls/generate-certs.sh "$RUNNER_TEMP/mtls"
           echo "dir=$RUNNER_TEMP/mtls" >> "$GITHUB_OUTPUT"
 
-      # StrictMode is disabled. debugExtraResDir builds the per-run CA
-      - name: Assemble app fullDebug
+      - uses: $/.github/actions/generate-dummy-keystore
+
+      # The release build, to test the R8 output that ships. extraResDir builds
+      # in the per-run CA.
+      - name: Assemble app fullRelease
         env:
           MTLS_DIR: ${{ steps.mtls.outputs.dir }}
-        run: ./gradlew :app:assembleFullDebug -PnoStrictMode -Pabis=x86_64 -PdebugExtraResDir="$MTLS_DIR/res"
+        run: ./gradlew :app:assembleFullRelease -Pabis=x86_64 -PextraResDir="$MTLS_DIR/res"
 
       - name: Install Maestro CLI
         run: |
@@ -157,13 +160,13 @@ jobs:
             --resolve "$RESOLVE" \
             "$E2E_MTLS_URL/manifest.json" | jq -e '.name == "Home Assistant"' >/dev/null
 
-      - uses: emulator-wtf/actions/configure-credentials@0d2c74736a40b078ff88fabb2bf76f0ab8c5d18c # v1.2.6
+      - uses: emulator-wtf/actions/configure-credentials@4d70e10afc72efbf6d7c68ed1d0a7480a0069f21 # v1.3.0
         with:
           oidc-configuration-id: ${{ vars.EMULATOR_WTF_OIDC_CONFIGURATION_ID }}
 
       - name: Start emulators
         id: emulator
-        uses: emulator-wtf/actions/use-emulator@0d2c74736a40b078ff88fabb2bf76f0ab8c5d18c # v1.2.6
+        uses: emulator-wtf/actions/use-emulator@4d70e10afc72efbf6d7c68ed1d0a7480a0069f21 # v1.3.0
         with:
           devices: ${{ steps.devices.outputs.list }}
           egress-tunnel: true
@@ -226,7 +229,7 @@ jobs:
           ADB="$ANDROID_HOME/platform-tools/adb"
           PIDS=""
           for SERIAL in $SERIALS; do
-            $ADB -s "$SERIAL" install -r app/build/outputs/apk/full/debug/app-full-debug.apk &
+            $ADB -s "$SERIAL" install -r app/build/outputs/apk/full/release/app-full-release.apk &
             PIDS="$PIDS $!"
           done
           for PID in $PIDS; do
@@ -301,6 +304,32 @@ jobs:
             $ADB -s "$SERIAL" logcat -d > "logcat-api${API:-unknown}-${SERIAL//:/-}.txt"
           done
 
+      # The release build is not obfuscated but R8 still inlines and merges, so
+      # frames carry no source file or line. Retraced in place: the raw logcat of
+      # each device stays in its Maestro shard directory. The R8 outputs go into
+      # the artifact to tell what R8 removed and to retrace anything else.
+      - name: Retrace Android logs and collect R8 outputs
+        if: always()
+        run: |
+          MAPPING_DIR=app/build/outputs/mapping/fullRelease
+          if [ ! -f "$MAPPING_DIR/mapping.txt" ]; then
+            echo "::warning::No R8 mapping, the build did not get that far"
+            exit 0
+          fi
+          mkdir -p r8
+          cp "$MAPPING_DIR"/{mapping,usage,configuration,resources}.txt r8/
+
+          RETRACE="$ANDROID_HOME/cmdline-tools/latest/bin/retrace"
+          for LOGCAT in logcat-*.txt; do
+            [ -f "$LOGCAT" ] || continue
+            if "$RETRACE" r8/mapping.txt "$LOGCAT" > "$LOGCAT.retraced"; then
+              mv "$LOGCAT.retraced" "$LOGCAT"
+            else
+              echo "::warning::Could not retrace $LOGCAT, keeping it raw"
+              rm -f "$LOGCAT.retraced"
+            fi
+          done
+
       - name: Capture Home Assistant logs
         if: always() && steps.homeassistant.outputs.containername != ''
         env:
@@ -330,6 +359,7 @@ jobs:
             mtls-proxy.log
             logcat-*.txt
             maestro-results
+            r8
 
   # Hands the failed run to the `E2E failure triage` agentic workflow, which reads the
   # artifacts and opens or updates the `e2e-failure` issue. Dispatching from
@@ -348,6 +378,27 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: gh workflow run e2e-triage.lock.yml --field run-id="$GITHUB_RUN_ID"
+
+  # Every run gets the `E2E R8 check` agentic workflow, whether it passed or
+  # failed: the release build is shrunk by R8, and a missing keep rule can fail
+  # outside the screens the flows walk through. It stays silent unless it finds
+  # one.
+  check-r8:
+    name: "Check E2E run for R8 issues"
+    needs: maestro
+    if: >
+      !cancelled()
+      && needs.maestro.result != 'skipped'
+      && github.repository == 'home-assistant/android'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # To dispatch the E2E R8 check workflow
+    steps:
+      - name: Dispatch R8 check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run e2e-r8-check.lock.yml --field run-id="$GITHUB_RUN_ID"
 
   # Closing the issue again needs no judgement, so it stays deterministic rather
   # than costing a second agent run.

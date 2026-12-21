@@ -9,12 +9,17 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -47,7 +52,7 @@ class WakeWordListenerTest {
     private fun createListener(
         onListenerReady: (MicroWakeWordModelConfig) -> Unit = {},
         onWakeWordDetected: (MicroWakeWordModelConfig) -> Unit = {},
-        onListenerStopped: () -> Unit = {},
+        onListenerStopped: (WakeWordListenerStopReason) -> Unit = {},
     ): WakeWordListener {
         return WakeWordListener(
             context = context,
@@ -121,6 +126,23 @@ class WakeWordListenerTest {
         }
 
         @Test
+        fun `Given already listening when started again then the previous detection is stopped before the new one is ready`() = runTest {
+            val events = mutableListOf<String>()
+            val listener = createListener(
+                onListenerReady = { events += "ready" },
+                onListenerStopped = { events += "stopped" },
+            )
+            listener.start(backgroundScope, testModelConfig, testScheduler)
+            runCurrent()
+
+            // The new detection starts eagerly, so it would be ready first if the previous one was not awaited
+            val eagerDispatcher = UnconfinedTestDispatcher(testScheduler)
+            listener.start(backgroundScope + eagerDispatcher, testModelConfig, eagerDispatcher)
+
+            assertEquals(listOf("ready", "stopped", "ready"), events)
+        }
+
+        @Test
         fun `Given listener not started then it is not listening`() = runTest {
             val listener = createListener()
 
@@ -141,16 +163,94 @@ class WakeWordListenerTest {
         }
 
         @Test
-        fun `Given recording fails then it is not listening anymore and the listener is stopped`() = runTest {
-            coEvery { voiceAudioRecorder.audioData } returns flow { throw VoiceRecordingException("No microphone") }
-            var stopped = false
-            val listener = createListener(onListenerStopped = { stopped = true })
+        fun `Given recording fails once then it records again after the retry delay`() = runTest {
+            var attempts = 0
+            coEvery { voiceAudioRecorder.audioData } returns flow {
+                if (attempts++ == 0) throw VoiceRecordingException("No microphone")
+                emitAll(audioFlow)
+            }
+            val stopReasons = mutableListOf<WakeWordListenerStopReason>()
+            val listener = createListener(onListenerStopped = { stopReasons += it })
 
             listener.start(backgroundScope, testModelConfig, testScheduler)
             runCurrent()
+            assertEquals(1, attempts)
 
+            advanceTimeBy(RECORDING_RETRY_DELAY)
+            runCurrent()
+
+            assertEquals(2, attempts)
+            assertTrue(listener.isListening)
+            assertTrue(stopReasons.isEmpty())
+        }
+
+        @Test
+        fun `Given recording keeps failing then it stops after one retry and reports the failure`() = runTest {
+            var attempts = 0
+            coEvery { voiceAudioRecorder.audioData } returns flow {
+                attempts++
+                throw VoiceRecordingException("No microphone")
+            }
+            val stopReasons = mutableListOf<WakeWordListenerStopReason>()
+            val listener = createListener(onListenerStopped = { stopReasons += it })
+
+            listener.start(backgroundScope, testModelConfig, testScheduler)
+            advanceTimeBy(RECORDING_RETRY_DELAY)
+            runCurrent()
+
+            assertEquals(2, attempts)
             assertFalse(listener.isListening)
-            assertTrue(stopped)
+            assertEquals(listOf<WakeWordListenerStopReason>(WakeWordListenerStopReason.RecordingFailed), stopReasons)
+        }
+
+        @Test
+        fun `Given recording failed when stopped before the failure is reported then it reports stopped`() = runTest {
+            val secondFailure = CompletableDeferred<Unit>()
+            var attempts = 0
+            coEvery { voiceAudioRecorder.audioData } returns flow {
+                if (attempts++ > 0) secondFailure.await()
+                throw VoiceRecordingException("No microphone")
+            }
+            val stopReasons = mutableListOf<WakeWordListenerStopReason>()
+            val listener = createListener(onListenerStopped = { stopReasons += it })
+
+            listener.start(backgroundScope, testModelConfig, UnconfinedTestDispatcher(testScheduler))
+            advanceTimeBy(RECORDING_RETRY_DELAY)
+            runCurrent()
+            // The failure is handled on the detection dispatcher, the job completes later on its own dispatcher
+            secondFailure.complete(Unit)
+            listener.stop()
+            runCurrent()
+
+            assertEquals(2, attempts)
+            assertEquals(listOf<WakeWordListenerStopReason>(WakeWordListenerStopReason.Stopped), stopReasons)
+        }
+
+        @Test
+        fun `Given audio received after a retry then the next failure is retried too`() = runTest {
+            var attempts = 0
+            coEvery { voiceAudioRecorder.audioData } returns flow {
+                when (attempts++) {
+                    0 -> throw VoiceRecordingException("No microphone")
+
+                    1 -> {
+                        emit(ShortArray(WARM_UP_CHUNK_SAMPLES))
+                        throw VoiceRecordingException("Read error")
+                    }
+
+                    else -> emitAll(audioFlow)
+                }
+            }
+            val stopReasons = mutableListOf<WakeWordListenerStopReason>()
+            val listener = createListener(onListenerStopped = { stopReasons += it })
+
+            listener.start(backgroundScope, testModelConfig, testScheduler)
+            advanceTimeBy(RECORDING_RETRY_DELAY * 2)
+            runCurrent()
+
+            assertEquals(3, attempts)
+            assertTrue(listener.isListening)
+            assertTrue(stopReasons.isEmpty())
         }
     }
 
@@ -158,30 +258,41 @@ class WakeWordListenerTest {
     inner class StopTests {
 
         @Test
-        fun `Given stop called then invokes onListenerStopped callback`() = runTest {
+        fun `Given listening when stop returns then onListenerStopped was invoked and the detector is closed`() = runTest {
             var stoppedCalled = false
             val listener = createListener(
                 onListenerStopped = { stoppedCalled = true },
             )
 
-            listener.start(backgroundScope, testModelConfig, UnconfinedTestDispatcher(testScheduler))
+            listener.start(backgroundScope, testModelConfig, testScheduler)
             runCurrent()
             listener.stop()
-            runCurrent()
 
             assertTrue(stoppedCalled)
+            verify { microWakeWord.close() }
         }
 
         @Test
-        fun `Given stop called then closes detector`() = runTest {
-            val listener = createListener()
+        fun `Given a detection ending on its own when stop is called while its stop is reported then stop returns after the report`() = runTest {
+            coEvery { voiceAudioRecorder.audioData } returns flow { throw VoiceRecordingException("No microphone") }
+            val events = mutableListOf<String>()
+            lateinit var listener: WakeWordListener
+            listener = createListener(
+                onListenerStopped = {
+                    // The detection job is already completed at this point, only its report is still running
+                    backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        listener.stop()
+                        events += "stop returned"
+                    }
+                    events += "stop reported"
+                },
+            )
 
-            listener.start(backgroundScope, testModelConfig, UnconfinedTestDispatcher(testScheduler))
-            runCurrent()
-            listener.stop()
+            listener.start(backgroundScope, testModelConfig, testScheduler)
+            advanceTimeBy(RECORDING_RETRY_DELAY)
             runCurrent()
 
-            verify { microWakeWord.close() }
+            assertEquals(listOf("stop reported", "stop returned"), events)
         }
 
         @Test

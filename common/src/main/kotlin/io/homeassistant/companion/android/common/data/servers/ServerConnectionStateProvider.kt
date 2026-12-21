@@ -165,6 +165,9 @@ interface ServerConnectionStateProvider {
      * - Network connectivity (Wi-Fi SSID, Ethernet, VPN)
      * - Server connection configuration changes in the database
      *
+     * The Flow completes once the server has been removed, and fails with an [IllegalStateException]
+     * when the server does not exist at the time of the collection.
+     *
      * @param isInternalOverride optional callback to override home network detection.
      *   When provided, this function is called with the current [ServerConnectionInfo] to
      *   determine if the device should be treated as internal.

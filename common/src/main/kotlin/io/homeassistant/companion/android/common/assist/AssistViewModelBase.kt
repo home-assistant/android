@@ -23,6 +23,7 @@ import io.homeassistant.companion.android.common.util.VOICE_SAMPLE_RATE
 import io.homeassistant.companion.android.common.util.toAudioBytes
 import io.homeassistant.companion.android.util.UrlUtil
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -117,6 +118,9 @@ abstract class AssistViewModelBase(
      * awaits this before forwarding buffered audio to the server.
      */
     private var sttReady: CompletableDeferred<Int>? = null
+
+    /** Sends what is left of a stopped recording, until a new run replaces the one it belongs to. */
+    private var finalizeJob: Job? = null
     protected val hasMicrophone = app.packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)
     protected var hasPermission = false
 
@@ -130,19 +134,34 @@ abstract class AssistViewModelBase(
     abstract fun getInput(): AssistInputMode?
     abstract fun setInput(inputMode: AssistInputMode)
 
+    /** The latest pipeline run, collecting its events until it ends. */
+    private var pipelineRun: Job? = null
+
     protected fun clearPipelineData() {
+        pipelineRun?.cancel()
         binaryHandlerId = null
         conversationId = null
+        currentPathBeingPlayed = null
     }
 
     private var currentPlayAudioJob: Job? = null
 
     private var currentPathBeingPlayed: String? = null
 
+    /**
+     * Timeout advertised by the server for the current pipeline run, used for TTS playback. With
+     * streaming TTS the media request stays open until the conversation agent has answered.
+     * Null when the server did not advertise one, in which case the player default applies.
+     */
+    private var pipelineTimeout: Duration? = null
+
     /** Whether TTS audio is currently being played back. Updated by playback handlers. */
     protected var isPlayingAudio = false
 
     /**
+     * Runs a pipeline in the current conversation. A previous run that is still going is cancelled,
+     * along with what is left to send of its recording.
+     *
      * @param text input to run an intent pipeline with, or `null` to run a STT pipeline (check if
      * STT is supported _before_ calling this function)
      * @param pipeline information about the pipeline, or `null` to use the server's default
@@ -155,7 +174,8 @@ abstract class AssistViewModelBase(
         onEvent: (AssistEvent) -> Unit,
     ) {
         val isVoice = text == null
-        viewModelScope.launch {
+        cancelPreviousRun(isVoice)
+        pipelineRun = viewModelScope.launch {
             val flow = try {
                 if (isVoice) {
                     serverManager.webSocketRepository(selectedServerId).runAssistPipelineForVoice(
@@ -230,8 +250,17 @@ abstract class AssistViewModelBase(
         }
     }
 
+    private fun cancelPreviousRun(isNewRunVoice: Boolean) {
+        pipelineRun?.cancel()
+        // For voice, setupRecorder already replaced the previous recording with the one of the new run
+        if (!isNewRunVoice) clearRecorderState()
+    }
+
     private fun handleRunStart(data: AssistPipelineRunStart?, isVoice: Boolean, onEvent: (AssistEvent) -> Unit) {
+        data?.conversationId?.let { conversationId = it }
         if (!isVoice) return
+
+        pipelineTimeout = data.mediaTimeout()
 
         data?.ttsOutput?.let { ttsOutput ->
             val audioPath = ttsOutput.url
@@ -241,7 +270,7 @@ abstract class AssistViewModelBase(
                 stopPlayback()
                 currentPlayAudioJob = viewModelScope.launch {
                     try {
-                        playAudio(audioPath).collect { state ->
+                        playAudio(audioPath, pipelineTimeout).collect { state ->
                             when (state) {
                                 PlaybackState.PLAYING -> isPlayingAudio = true
                                 PlaybackState.STOP_PLAYING -> {
@@ -259,7 +288,7 @@ abstract class AssistViewModelBase(
             }
         }
 
-        binaryHandlerId = data?.runnerData?.get("stt_binary_handler_id") as? Int
+        binaryHandlerId = data?.runnerData?.sttBinaryHandlerId
     }
 
     private fun handleSttStart() {
@@ -271,8 +300,8 @@ abstract class AssistViewModelBase(
     private fun handleSttEnd(data: AssistPipelineSttEnd?, onEvent: (AssistEvent) -> Unit) {
         // The server has finished transcribing: anything still queued is useless to it
         stopRecording(sendRecorded = false)
-        data?.sttOutput?.get("text")?.let { text ->
-            onEvent(AssistEvent.Message.Input(text as String))
+        data?.sttOutput?.text?.let { text ->
+            onEvent(AssistEvent.Message.Input(text))
         }
     }
 
@@ -304,7 +333,7 @@ abstract class AssistViewModelBase(
             if (!audioPath.isNullOrBlank()) {
                 isPlayingAudio = true
                 try {
-                    playAudio(audioPath).first { state -> state == PlaybackState.STOP_PLAYING }
+                    playAudio(audioPath, pipelineTimeout).first { state -> state == PlaybackState.STOP_PLAYING }
                 } finally {
                     isPlayingAudio = false
                 }
@@ -342,22 +371,28 @@ abstract class AssistViewModelBase(
      * Chunks queued while a send is in progress are batched into the next frame, so
      * throughput adapts to the connection instead of paying one round trip per chunk.
      *
-     * @param onError called when capturing or sending audio fails
+     * @param onError called on the main thread when capturing or sending audio fails. A recording
+     * that was stopped or replaced by a new one no longer reports its errors.
      * @param beforeRecording runs before audio capture starts. Stopping the recording cancels it.
      */
     @VisibleForTesting(otherwise = PROTECTED)
     fun setupRecorder(onError: (Throwable) -> Unit, beforeRecording: suspend () -> Unit = {}) {
         Timber.d("Setting up recorder")
+        clearRecorderState()
         val sttReadyDeferred = CompletableDeferred<Int>()
         sttReady = sttReadyDeferred
         val serverId = selectedServerId
         val audioChannel = Channel<ByteArray>(Channel.UNLIMITED)
+        val reportError: (Throwable) -> Unit = { error ->
+            // Ignored once this recording was stopped or replaced by a new one
+            viewModelScope.launch { if (sttReady === sttReadyDeferred) onError(error) }
+        }
 
         producerJob = viewModelScope.launch(audioDispatcher) {
             beforeRecording()
             audioStrategy.audioData.catch {
                 Timber.e(it, "Error collecting audio data")
-                onError(it)
+                reportError(it)
             }.collect { samples ->
                 audioChannel.send(samples.toAudioBytes())
             }
@@ -378,7 +413,7 @@ abstract class AssistViewModelBase(
                 throw e
             } catch (e: Exception) {
                 Timber.e(e, "Error sending audio data to server")
-                onError(e)
+                reportError(e)
             }
         }
     }
@@ -407,7 +442,7 @@ abstract class AssistViewModelBase(
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun playAudio(path: String): Flow<PlaybackState> {
+    private suspend fun playAudio(path: String, timeout: Duration?): Flow<PlaybackState> {
         return serverManager.connectionStateProvider(selectedServerId).urlFlow().flatMapLatest { urlState ->
             val baseUrl = if (urlState is UrlState.HasUrl) {
                 urlState.url
@@ -415,17 +450,25 @@ abstract class AssistViewModelBase(
                 null
             }
             UrlUtil.handle(baseUrl, path)?.let {
-                audioUrlPlayer.playAudio(it.toString())
+                audioUrlPlayer.playAudio(it.toString(), timeout = timeout)
             } ?: emptyFlow()
         }
+    }
+
+    /**
+     * Timeout advertised by the server for this pipeline run. `run-start` exposes it in seconds
+     * in `runner_data.timeout`; the whole pipeline, including the conversation agent, is expected
+     * to complete within it.
+     */
+    private fun AssistPipelineRunStart?.mediaTimeout(): Duration? {
+        return this?.runnerData?.timeout?.takeIf { it.isFinite() && it.isPositive() }
     }
 
     protected fun stopRecording(sendRecorded: Boolean = true) {
         stopAudioCapture()
 
-        binaryHandlerId?.let { handlerId ->
-            finalizeRecording(handlerId, sendRecorded)
-        } ?: clearRecorderState()
+        val handlerId = binaryHandlerId
+        if (sendRecorded && handlerId != null) finalizeRecording(handlerId) else clearRecorderState()
 
         updateInputModeAfterRecording()
     }
@@ -436,26 +479,27 @@ abstract class AssistViewModelBase(
         producerJob = null
     }
 
-    private fun finalizeRecording(handlerId: Int, sendRecorded: Boolean) {
-        viewModelScope.launch {
-            if (sendRecorded) {
-                recorderJob?.join()
-                try {
-                    serverManager.webSocketRepository(selectedServerId).sendVoiceData(
-                        handlerId,
-                        byteArrayOf(),
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Timber.e(e, "Failed to finalize recording")
-                }
+    /** Sends what is left of the current recording, then its end marker. */
+    private fun finalizeRecording(handlerId: Int) {
+        val serverId = selectedServerId
+        val sendingJob = recorderJob
+        finalizeJob?.cancel()
+        finalizeJob = viewModelScope.launch {
+            sendingJob?.join()
+            try {
+                serverManager.webSocketRepository(serverId).sendVoiceData(handlerId, byteArrayOf())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to finalize recording")
             }
             clearRecorderState()
         }
     }
 
     private fun clearRecorderState() {
+        finalizeJob?.cancel()
+        finalizeJob = null
         producerJob?.cancel()
         producerJob = null
         recorderJob?.cancel()

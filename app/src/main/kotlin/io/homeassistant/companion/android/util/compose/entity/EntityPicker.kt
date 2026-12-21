@@ -33,6 +33,7 @@ import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -107,9 +108,6 @@ internal const val ENTITY_PICKER_LOADING_TEST_TAG = "entity_picker_loading"
 /** Stroke width of the small loading indicator in the selected entity chip. */
 private val LOADING_INDICATOR_STROKE_WIDTH = 2.dp
 
-/** Fraction of the bottom sheet height the placeholders fill to center in the visible top half. */
-private const val PLACEHOLDER_HEIGHT_FRACTION = 0.5f
-
 /**
  * A picker component for selecting Home Assistant entities.
  *
@@ -148,7 +146,8 @@ fun EntityPicker(
     val screenWidth = screenWidth()
     val isCompactScreen = screenWidth < COMPACT_WIDTH_BREAKPOINT
 
-    val bottomSheetState = rememberHAModalBottomSheetState()
+    // Fully expanded so the list keeps as much room as possible above the keyboard.
+    val bottomSheetState = rememberHAModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
 
     Column(modifier = modifier) {
@@ -241,6 +240,7 @@ fun rememberEntityDisplayState(entities: List<Entity>): EntityDisplayState<Entit
 }
 
 @Composable
+@ReadOnlyComposable
 private fun defaultAddText(): String = stringResource(commonR.string.entity_picker_add_entity)
 
 /**
@@ -395,7 +395,7 @@ private fun EntityPickerBottomSheet(
     bottomSheetState: SheetState,
     dispatcher: CoroutineContext,
 ) {
-    val screenHeight = safeScreenHeight() - HADimens.SPACE16
+    val maxHeight = safeScreenHeight() - HADimens.SPACE16
 
     HAModalBottomSheet(
         bottomSheetState = bottomSheetState,
@@ -405,14 +405,14 @@ private fun EntityPickerBottomSheet(
             displayState = displayState,
             searchState = searchState,
             onEntitySelected = onEntitySelected,
+            // Not a fixed height: the sheet pads its content with the keyboard insets, so filling
+            // the remaining height keeps the whole list above the keyboard.
             modifier = Modifier
-                .height(screenHeight)
+                .heightIn(max = maxHeight)
+                .fillMaxHeight()
                 .consumeSheetScrollFling(),
             dispatcher = dispatcher,
-            // The sheet content is a fixed full-screen height while the sheet opens partially
-            // expanded, so filling half the height centers the placeholder in the visible top
-            // half without expanding the sheet.
-            placeholderModifier = Modifier.fillMaxHeight(fraction = PLACEHOLDER_HEIGHT_FRACTION),
+            placeholderModifier = Modifier.fillMaxHeight(),
         )
     }
 }
@@ -449,9 +449,8 @@ private fun EntityPickerContent(
     onEntitySelected: (EntityDisplay) -> Unit,
     dispatcher: CoroutineContext,
     modifier: Modifier = Modifier,
-    // Height behaviour of the loading/error/empty placeholders. The bottom sheet has a fixed
-    // height and passes a fraction fill to center in its visible half; the dropdown wraps its
-    // content and leaves it at the default, so the placeholder is naturally sized.
+    // Height behaviour of the loading/error/empty placeholders. The bottom sheet fills its
+    // height to center them; the dropdown wraps its content and leaves it at the default.
     placeholderModifier: Modifier = Modifier,
 ) {
     val searchFocusRequester = remember { FocusRequester() }
