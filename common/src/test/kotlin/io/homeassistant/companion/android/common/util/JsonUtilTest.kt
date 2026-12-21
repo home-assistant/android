@@ -1,8 +1,11 @@
 package io.homeassistant.companion.android.common.util
 
 import java.time.LocalDateTime
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -60,6 +63,34 @@ class JsonUtilTest {
             ),
             dateTime,
         )
+    }
+
+    @Test
+    fun `Given a Duration when serializing with DurationSecondsSerializer then generate a number of seconds`() {
+        assertEquals("30.5", kotlinJsonMapper.encodeToString(DurationSecondsSerializer, 30.5.seconds))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["300", "300.0"])
+    fun `Given a number of seconds when deserializing with DurationSecondsSerializer then generate a Duration`(
+        json: String,
+    ) {
+        assertEquals(5.minutes, kotlinJsonMapper.decodeFromString(DurationSecondsSerializer, json))
+    }
+
+    @Test
+    fun `Given a fractional number of seconds when deserializing with DurationSecondsSerializer then keep the fraction`() {
+        assertEquals(30.5.seconds, kotlinJsonMapper.decodeFromString(DurationSecondsSerializer, "30.5"))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["\"PT5M\"", "true", "NaN", "Infinity", "1e999"])
+    fun `Given a value that is not a finite number when deserializing with DurationSecondsSerializer then throw`(
+        json: String,
+    ) {
+        assertThrows(SerializationException::class.java) {
+            kotlinJsonMapper.decodeFromString(DurationSecondsSerializer, json)
+        }
     }
 
     @Test

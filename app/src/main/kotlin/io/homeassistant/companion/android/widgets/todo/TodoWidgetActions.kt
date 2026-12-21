@@ -3,6 +3,7 @@ package io.homeassistant.companion.android.widgets.todo
 import android.content.Context
 import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.glance.GlanceId
 import androidx.glance.action.Action
 import androidx.glance.action.ActionParameters
@@ -39,6 +40,7 @@ internal fun actionRefreshTodo(): Action {
  * Get an Action that will open the frontend for the given [listEntityId]
  */
 @Composable
+@ReadOnlyComposable
 internal fun actionOpenTodolist(listEntityId: String, serverId: Int): Action {
     return actionStartFrontend("todo?entity_id=$listEntityId&add_item=true", serverId)
 }
