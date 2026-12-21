@@ -144,6 +144,9 @@ class AssistViewModel @VisibleForTesting internal constructor(
     /** Listens for the wake word while the screen is visible. */
     private var wakeWordJob: Job? = null
 
+    /** Resumes the background listener once the listener of a hidden screen has stopped. */
+    private var resumeBackgroundListenerJob: Job? = null
+
     /** Whether a response is being streamed: its last message is not complete yet. */
     private var isResponseStreaming = false
 
@@ -771,6 +774,8 @@ class AssistViewModel @VisibleForTesting internal constructor(
      * Listens for the wake word again, now that the screen is visible.
      */
     fun onStart() {
+        // The listener of this screen takes over again
+        resumeBackgroundListenerJob?.cancel()
         if (wakeWordJob?.isActive != true) detectWakeWord()
     }
 
@@ -788,15 +793,18 @@ class AssistViewModel @VisibleForTesting internal constructor(
         isHidden = true
         // Only a new launch waits for a confirmation, not the user coming back
         pendingWakeWordConfirmation = false
-        wakeWordJob?.cancel()
+        val screenListenerJob = wakeWordJob?.apply { cancel() }
         // Both can have started again between the screen being paused and stopped
         inactivityTimerJob?.cancel()
         // onPause already stopped the recording and may still be sending its audio: stop again only
         // if a follow-up question restarted it since
         if (inputMode == AssistInputMode.VOICE_ACTIVE) stopRecording()
-        // The background listener stops itself when it opens Assist. The listener of this screen
-        // resumes it once stopped, but may not have started, e.g. hidden right after it was opened.
-        wakeWordListeningUseCase.resumeListening()
+        // The background listener stops itself when it opens Assist. It is resumed once the listener
+        // of this screen has stopped, which may not have started, e.g. hidden right after it was opened.
+        resumeBackgroundListenerJob = viewModelScope.launch {
+            screenListenerJob?.join()
+            wakeWordListeningUseCase.resumeListening()
+        }
     }
 
     fun onPause() {

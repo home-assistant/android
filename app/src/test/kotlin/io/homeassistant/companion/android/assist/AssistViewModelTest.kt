@@ -49,6 +49,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -62,6 +63,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -203,6 +205,61 @@ class AssistViewModelTest {
             viewModel.onStop()
 
             assertEquals(WakeWordCommand.Resume, awaitItem())
+        }
+    }
+
+    @Test
+    fun `Given a screen with a wake word listener still stopping when it is hidden then the background listener waits for it`() = runTest {
+        val listenerStopped = CompletableDeferred<Unit>()
+        viewModel = createAndInitialize(audioStrategy = slowToStopStrategy(listenerStopped))
+        runCurrent()
+
+        wakeWordListeningUseCase.commands.test {
+            viewModel.onStop()
+            runCurrent()
+            expectNoEvents()
+
+            listenerStopped.complete(Unit)
+
+            assertEquals(WakeWordCommand.Resume, awaitItem())
+        }
+    }
+
+    @Test
+    fun `Given a hidden screen with a wake word listener still stopping when it is shown again then the background listener is not resumed`() = runTest {
+        val listenerStopped = CompletableDeferred<Unit>()
+        viewModel = createAndInitialize(audioStrategy = slowToStopStrategy(listenerStopped))
+        runCurrent()
+
+        wakeWordListeningUseCase.commands.test {
+            viewModel.onStop()
+            runCurrent()
+            viewModel.onStart()
+            listenerStopped.complete(Unit)
+            runCurrent()
+
+            expectNoEvents()
+        }
+    }
+
+    /** A strategy whose wake word listener only finishes stopping once [stopped] completes. */
+    private fun slowToStopStrategy(stopped: CompletableDeferred<Unit>) = object : AssistAudioStrategy {
+        override val audioData: Flow<ShortArray> = emptyFlow()
+
+        override val wakeWordDetected: Flow<String> = flow {
+            try {
+                awaitCancellation()
+            } finally {
+                withContext(NonCancellable) { stopped.await() }
+            }
+        }
+
+        override fun requestFocus() {
+            // No-op for testing
+        }
+
+        override fun abandonFocus() {
+            // No-op for testing
         }
     }
 
