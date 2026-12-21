@@ -81,8 +81,9 @@ class RefreshWearTokenUseCaseTest {
         try {
             useCase(server, "refresh_token")
             fail("Expected IntegrationException to be thrown")
-        } catch (_: IntegrationException) {
-            // Expected
+        } catch (e: IntegrationException) {
+            val cause = assertInstanceOf(IntegrationException::class.java, e.cause)
+            assertEquals(401, cause.httpCode)
         }
     }
 }

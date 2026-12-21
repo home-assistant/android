@@ -187,7 +187,7 @@ class ServerRegistrationRepositoryTest {
     }
 
     @Test
-    fun `Given valid refresh response, when refreshing token, then return token and call service correctly`() = runTest {
+    fun `Given valid refresh response, when refreshing token, then return token`() = runTest {
         val baseUrl = "https://ha.local:8123".toHttpUrl()
         val refreshToken = "refresh_token_123"
         val expectedToken = Token("new_access_token", 3600, refreshToken, "Bearer")

@@ -437,7 +437,7 @@ class NameYourDeviceViewModelTest {
     }
 
     @Test
-    fun `Given registerAuthorizationCode throws IntegrationException 500 when onSaveClick then sends generic webview_error message`() = runTest {
+    fun `Given registerAuthorizationCode throws IntegrationException not 404 when onSaveClick then sends generic webview_error message`() = runTest {
         coEvery {
             serverRegistrationRepository.registerAuthorizationCode(
                 url = route.url,
