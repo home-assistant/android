@@ -1,0 +1,31 @@
+name: "Generate dummy keystore"
+description: >-
+  Generates a throwaway keystore to sign a release build in CI and exports the KEYSTORE_*
+  variables the release signing config reads to the following steps of the job
+runs:
+  using: "composite"
+  steps:
+    - name: Generate dummy keystore
+      shell: bash
+      env:
+        KEYSTORE_PATH: ${{ runner.temp }}/ci_dummy_keystore.keystore
+        KEYSTORE_PASSWORD: android
+        KEYSTORE_ALIAS: androiddebugkey
+        KEYSTORE_ALIAS_PASSWORD: android
+      run: |
+        rm -f "$KEYSTORE_PATH"
+        keytool -genkeypair -v \
+          -alias "$KEYSTORE_ALIAS" \
+          -keyalg RSA \
+          -keysize 2048 \
+          -validity 10000 \
+          -keystore "$KEYSTORE_PATH" \
+          -dname "CN=Android CI dummy, O=Android, C=FR" \
+          -storepass "$KEYSTORE_PASSWORD" \
+          -keypass "$KEYSTORE_ALIAS_PASSWORD"
+        {
+          echo "KEYSTORE_PATH=$KEYSTORE_PATH"
+          echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+          echo "KEYSTORE_ALIAS=$KEYSTORE_ALIAS"
+          echo "KEYSTORE_ALIAS_PASSWORD=$KEYSTORE_ALIAS_PASSWORD"
+        } >> "$GITHUB_ENV"
