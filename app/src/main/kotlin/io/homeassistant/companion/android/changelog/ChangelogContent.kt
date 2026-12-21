@@ -82,7 +82,7 @@ internal val currentChangelog = Changelog(
         ),
         ChangelogEntry(
             contentRes = commonR.string.changelog_entry_odometer,
-            platforms = setOf(ChangelogPlatform.AUTOMOTIVE),
+            platforms = setOf(ChangelogPlatform.APP),
         ),
         ChangelogEntry(
             contentRes = commonR.string.changelog_entry_bug_fixes,
