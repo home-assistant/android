@@ -1,5 +1,6 @@
 package io.homeassistant.companion.android.settings.vehicle
 
+import androidx.compose.foundation.lazy.LazyListItemInfo
 import io.github.timoptr.mdiicons.Mdi
 import io.github.timoptr.mdiicons.generated.Lightbulb
 import io.homeassistant.companion.android.common.data.integration.display.EntitiesForDisplayManager
@@ -37,25 +38,65 @@ class ManageAndroidAutoViewModelTest {
     private val bedroom = entity("light.bedroom")
 
     @Test
-    fun `Given a favorite when getting available entities then it is left out`() = runTest(testDispatcher) {
-        val viewModel = createViewModel(favorites = listOf(AutoFavorite(SERVER_ID, kitchen.entityId)))
+    fun `Given a favorite when refreshing then it is shown and left out of the available entities`() = runTest(testDispatcher) {
+        val favorite = AutoFavorite(SERVER_ID, kitchen.entityId)
+        val viewModel = createViewModel(favorites = listOf(favorite))
 
-        assertEquals(EntityDisplayState.Loaded(listOf(bedroom)), viewModel.getAvailableEntities(SERVER_ID))
+        viewModel.refreshFavorites(SERVER_ID)
+
+        assertEquals(listOf(FavoriteItem(favorite, kitchen)), viewModel.favoriteItems)
+        assertEquals(EntityDisplayState.Loaded(listOf(bedroom)), viewModel.availableEntities)
     }
 
     @Test
-    fun `Given a favorite of another server when getting available entities then it is kept`() = runTest(testDispatcher) {
+    fun `Given a favorite of another server when refreshing then it is not shown and kept available`() = runTest(testDispatcher) {
         val viewModel = createViewModel(favorites = listOf(AutoFavorite(OTHER_SERVER_ID, kitchen.entityId)))
 
-        assertEquals(EntityDisplayState.Loaded(listOf(kitchen, bedroom)), viewModel.getAvailableEntities(SERVER_ID))
+        viewModel.refreshFavorites(SERVER_ID)
+
+        assertEquals(emptyList<FavoriteItem>(), viewModel.favoriteItems)
+        assertEquals(EntityDisplayState.Loaded(listOf(kitchen, bedroom)), viewModel.availableEntities)
     }
 
     @Test
-    fun `Given entities failed to load when getting available entities then the error is returned`() = runTest(testDispatcher) {
-        val viewModel = createViewModel(state = EntityDisplayState.Error)
+    fun `Given a favorite of an entity not loaded when refreshing then it is not shown`() = runTest(testDispatcher) {
+        val favorite = AutoFavorite(SERVER_ID, kitchen.entityId)
+        val viewModel = createViewModel(
+            favorites = listOf(AutoFavorite(SERVER_ID, "light.removed"), favorite),
+        )
 
-        assertEquals(EntityDisplayState.Error, viewModel.getAvailableEntities(SERVER_ID))
+        viewModel.refreshFavorites(SERVER_ID)
+
+        assertEquals(listOf(FavoriteItem(favorite, kitchen)), viewModel.favoriteItems)
     }
+
+    @Test
+    fun `Given entities failed to load when refreshing then the error is returned and no favorite is shown`() = runTest(testDispatcher) {
+        val viewModel = createViewModel(
+            favorites = listOf(AutoFavorite(SERVER_ID, kitchen.entityId)),
+            state = EntityDisplayState.Error,
+        )
+
+        viewModel.refreshFavorites(SERVER_ID)
+
+        assertEquals(emptyList<FavoriteItem>(), viewModel.favoriteItems)
+        assertEquals(EntityDisplayState.Error, viewModel.availableEntities)
+    }
+
+    @Test
+    fun `Given shown favorites when one is moved then the shown favorites are reordered right away`() = runTest(testDispatcher) {
+        val first = AutoFavorite(SERVER_ID, kitchen.entityId)
+        val second = AutoFavorite(SERVER_ID, bedroom.entityId)
+        val viewModel = createViewModel(favorites = listOf(first, second))
+        viewModel.refreshFavorites(SERVER_ID)
+
+        viewModel.onMove(listItem(first), listItem(second))
+
+        assertEquals(listOf(second, first), viewModel.favoritesList.toList())
+        assertEquals(listOf(FavoriteItem(second, bedroom), FavoriteItem(first, kitchen)), viewModel.favoriteItems)
+    }
+
+    private fun listItem(favorite: AutoFavorite) = mockk<LazyListItemInfo> { every { key } returns favorite }
 
     private fun TestScope.createViewModel(
         favorites: List<AutoFavorite> = emptyList(),

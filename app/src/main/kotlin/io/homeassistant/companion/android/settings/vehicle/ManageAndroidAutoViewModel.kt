@@ -66,6 +66,14 @@ class ManageAndroidAutoViewModel @VisibleForTesting constructor(
     var isLoading by mutableStateOf(true)
         private set
 
+    /** The favorites of the server given to [refreshFavorites], in their order, with the entity to display. */
+    var favoriteItems by mutableStateOf(emptyList<FavoriteItem>())
+        private set
+
+    /** The loaded entities that can still be added to the favorites of the server given to [refreshFavorites]. */
+    var availableEntities by mutableStateOf<EntityDisplayState<EntityDisplayWithContext>>(EntityDisplayState.Loading)
+        private set
+
     init {
         viewModelScope.launch {
             servers = serverManager.servers()
@@ -95,6 +103,12 @@ class ManageAndroidAutoViewModel @VisibleForTesting constructor(
                 removeAt(favoritesList.indexOfFirst { it == fromItem.key }),
             )
         }
+        // Moved right away, so the dragged row follows the finger without waiting for a refresh
+        favoriteItems = favoriteItems.toMutableList().apply {
+            val from = indexOfFirst { it.favorite == fromItem.key }
+            val to = indexOfFirst { it.favorite == toItem.key }
+            if (from != -1 && to != -1) add(to, removeAt(from))
+        }
     }
 
     fun saveFavorites() {
@@ -107,17 +121,27 @@ class ManageAndroidAutoViewModel @VisibleForTesting constructor(
         displayEntities = displayEntitiesByServer[serverId] ?: EntityDisplayState.Loading
     }
 
-    /** Returns the state of the loaded entities, without the ones already in the favorites of [serverId]. */
-    suspend fun getAvailableEntities(serverId: Int): EntityDisplayState<EntityDisplayWithContext> {
-        val favorites = favoritesList.toSet()
-        return when (val state = displayEntities) {
-            is EntityDisplayState.Loaded -> withContext(backgroundDispatcher) {
+    /** Updates [favoriteItems] and [availableEntities] for [serverId] from the favorites and the loaded entities. */
+    suspend fun refreshFavorites(serverId: Int) {
+        val favorites = favoritesList.toList()
+        val state = displayEntities
+        withContext(backgroundDispatcher) {
+            val loadedState = state as? EntityDisplayState.Loaded
+            val items = favorites
+                .filter { it.serverId == serverId }
+                .mapNotNull { favorite -> loadedState?.entity(favorite.entityId)?.let { FavoriteItem(favorite, it) } }
+            val available = if (loadedState != null) {
+                val favoritesSet = favorites.toSet()
                 EntityDisplayState.Loaded(
-                    state.entities.filter { AutoFavorite(serverId, it.entityId) !in favorites },
+                    loadedState.entities.filter { AutoFavorite(serverId, it.entityId) !in favoritesSet },
                 )
+            } else {
+                state
             }
-
-            EntityDisplayState.Loading, EntityDisplayState.Error -> state
+            items to available
+        }.let { (items, available) ->
+            favoriteItems = items
+            availableEntities = available
         }
     }
 
@@ -131,6 +155,9 @@ class ManageAndroidAutoViewModel @VisibleForTesting constructor(
         viewModelScope.launch { prefsRepository.setAutoFavorites(favoritesList.toList()) }
     }
 }
+
+/** A [favorite] with the [entity] to display for it. */
+data class FavoriteItem(val favorite: AutoFavorite, val entity: EntityDisplayWithContext)
 
 /**
  * Keeps the entities usable in a vehicle: some of the vehicle domains only are when the entity has

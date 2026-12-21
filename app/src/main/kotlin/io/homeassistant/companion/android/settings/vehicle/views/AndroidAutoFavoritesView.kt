@@ -24,7 +24,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,6 +54,7 @@ import io.homeassistant.companion.android.common.data.integration.display.Entity
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayWithoutContext
 import io.homeassistant.companion.android.common.data.prefs.AutoFavorite
 import io.homeassistant.companion.android.database.server.Server
+import io.homeassistant.companion.android.settings.vehicle.FavoriteItem
 import io.homeassistant.companion.android.settings.vehicle.ManageAndroidAutoViewModel
 import io.homeassistant.companion.android.util.compose.entity.EntityPicker
 import io.homeassistant.companion.android.util.plus
@@ -77,28 +77,17 @@ fun AndroidAutoFavoritesScreen(
         serversList.map { HADropdownItem(key = it.id, label = it.friendlyName) }
     }
 
-    val favoriteEntities = androidAutoViewModel.favoritesList.toList()
-    val displayState = androidAutoViewModel.displayEntities
-    val favorites = remember(favoriteEntities, displayState, selectedServer) {
-        val loadedState = displayState as? EntityDisplayState.Loaded
-        favoriteEntities
-            .filter { it.serverId == selectedServer }
-            .mapNotNull { favorite -> loadedState?.entity(favorite.entityId)?.let { FavoriteItem(favorite, it) } }
-    }
-    // The picker shows the entities not already in the favorites
-    var pickerDisplayState by remember {
-        mutableStateOf<EntityDisplayState<EntityDisplayWithContext>>(EntityDisplayState.Loading)
-    }
-    LaunchedEffect(favoriteEntities.size, displayState, selectedServer) {
-        pickerDisplayState = androidAutoViewModel.getAvailableEntities(selectedServer)
+    // A move keeps the size and is applied by the ViewModel itself, without a refresh
+    LaunchedEffect(androidAutoViewModel.favoritesList.size, androidAutoViewModel.displayEntities, selectedServer) {
+        androidAutoViewModel.refreshFavorites(selectedServer)
     }
 
     AndroidAutoFavoritesContent(
         isLoading = androidAutoViewModel.isLoading,
         servers = servers,
         selectedServerId = selectedServer,
-        availableEntities = pickerDisplayState,
-        favorites = favorites,
+        availableEntities = androidAutoViewModel.availableEntities,
+        favorites = androidAutoViewModel.favoriteItems,
         onServerSelected = {
             androidAutoViewModel.loadEntities(it)
             selectedServer = it
@@ -112,9 +101,6 @@ fun AndroidAutoFavoritesScreen(
         modifier = modifier,
     )
 }
-
-/** A [favorite] of the selected server with the [entity] to display for it. */
-internal data class FavoriteItem(val favorite: AutoFavorite, val entity: EntityDisplayWithContext)
 
 @Composable
 internal fun AndroidAutoFavoritesContent(
