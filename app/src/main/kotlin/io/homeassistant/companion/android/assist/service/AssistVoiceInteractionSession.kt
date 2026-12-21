@@ -25,6 +25,16 @@ import timber.log.Timber
  */
 class AssistVoiceInteractionSession(context: Context) : VoiceInteractionSession(context) {
 
+    private val usesAssistantActivity = SdkVersion.isAtLeast(Build.VERSION_CODES.O)
+
+    override fun onPrepareShow(args: Bundle?, showFlags: Int) {
+        super.onPrepareShow(args, showFlags)
+        // We hand off to AssistActivity, so the session window the system creates by default is not needed.
+        if (usesAssistantActivity) {
+            setUiEnabled(false)
+        }
+    }
+
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
         Timber.d("VoiceInteractionSession onShow, flags: $showFlags")
@@ -40,8 +50,7 @@ class AssistVoiceInteractionSession(context: Context) : VoiceInteractionSession(
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         launchAssistActivity(intent)
 
-        // Finish this session since the activity will handle everything
-
+        // Finish this session since the activity will handle everything.
         // Post finish() so it runs after the framework's doShow() completes.
         // Calling finish() synchronously inside onShow() invalidates the window token
         // before doShow() can display the session window, causing BadTokenException.
@@ -56,7 +65,7 @@ class AssistVoiceInteractionSession(context: Context) : VoiceInteractionSession(
      * Android 17. It doesn't exist below API 26, so we fall back to [Context.startActivity] there.
      */
     private fun launchAssistActivity(intent: Intent) {
-        if (SdkVersion.isAtLeast(Build.VERSION_CODES.O)) {
+        if (usesAssistantActivity) {
             startAssistantActivity(intent)
         } else {
             context.startActivity(intent)

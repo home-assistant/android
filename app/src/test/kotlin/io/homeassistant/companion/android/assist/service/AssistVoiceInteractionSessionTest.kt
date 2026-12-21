@@ -30,7 +30,8 @@ class AssistVoiceInteractionSessionTest {
     private val context = ApplicationProvider.getApplicationContext<android.app.Application>()
 
     @Test
-    fun `Given session when onShow then start AssistActivity through startAssistantActivity and finish session`() {
+    @Config(sdk = [Build.VERSION_CODES.O, Build.VERSION_CODES.S, Build.VERSION_CODES.UPSIDE_DOWN_CAKE, Build.VERSION_CODES.BAKLAVA])
+    fun `Given session on API 26 or above when onShow then start AssistActivity through startAssistantActivity and finish session`() {
         val session = spyk(AssistVoiceInteractionSession(context))
         val intent = slot<Intent>()
         every { session.startAssistantActivity(capture(intent)) } just runs
@@ -66,5 +67,27 @@ class AssistVoiceInteractionSessionTest {
 
         ShadowLooper.idleMainLooper()
         verify(exactly = 1) { session.finish() }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.O, Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+    fun `Given session on API 26 or above when onPrepareShow then disable the session UI`() {
+        val session = spyk(AssistVoiceInteractionSession(context))
+        every { session.setUiEnabled(any()) } just runs
+
+        session.onPrepareShow(Bundle(), 0)
+
+        verify(exactly = 1) { session.setUiEnabled(false) }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.N])
+    fun `Given session below API 26 when onPrepareShow then keep the session UI enabled`() {
+        val session = spyk(AssistVoiceInteractionSession(context))
+        every { session.setUiEnabled(any()) } just runs
+
+        session.onPrepareShow(Bundle(), 0)
+
+        verify(exactly = 0) { session.setUiEnabled(any()) }
     }
 }
