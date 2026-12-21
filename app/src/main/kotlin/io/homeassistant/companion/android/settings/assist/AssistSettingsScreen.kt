@@ -55,10 +55,8 @@ import com.google.accompanist.permissions.rememberPermissionState
 import io.github.timoptr.mdiicons.Mdi
 import io.github.timoptr.mdiicons.generated.Check
 import io.github.timoptr.mdiicons.generated.Delete
-import io.github.timoptr.mdiicons.generated.FileUpload
 import io.github.timoptr.mdiicons.generated.Microphone
 import io.github.timoptr.mdiicons.rememberImageVector
-import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordImportResult
 import io.homeassistant.companion.android.assist.wakeword.MicroWakeWordModelConfig
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.compose.composable.ButtonVariant
@@ -127,12 +125,6 @@ fun AssistSettingsScreen(viewModel: AssistSettingsViewModel, modifier: Modifier 
         viewModel.refreshDefaultAssistantStatus()
     }
 
-    val importWakeWordLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenMultipleDocuments(),
-    ) { uris ->
-        viewModel.onImportCustomWakeWord(uris)
-    }
-
     val resources = LocalResources.current
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
@@ -167,18 +159,21 @@ fun AssistSettingsScreen(viewModel: AssistSettingsViewModel, modifier: Modifier 
             onSelectWakeWord = viewModel::onSelectWakeWordModel,
             onStartTestWakeWord = { viewModel.setTestingWakeWord(true) },
             onStopTestWakeWord = { viewModel.setTestingWakeWord(false) },
-            onImportCustomWakeWord = { importWakeWordLauncher.launch(arrayOf(ANY_MIME_TYPE)) },
+            onAddCustomWakeWord = viewModel::onOpenAddCustomWakeWord,
             onDeleteCustomWakeWord = viewModel::onDeleteCustomWakeWord,
             modifier = Modifier.padding(contentPadding),
         )
     }
-}
 
-/**
- * The `.tflite` model has no registered MIME type, so the picker must allow any file. The user
- * selects both files of the model at once and the import validates them.
- */
-private const val ANY_MIME_TYPE = "*/*"
+    AddCustomWakeWordSheetHost(
+        state = uiState.addCustomWakeWord,
+        onDismiss = viewModel::onDismissAddCustomWakeWord,
+        onLinkChange = viewModel::onCustomWakeWordLinkChange,
+        onAddFromLink = viewModel::onAddCustomWakeWordFromLink,
+        onConfigFilePicked = viewModel::onCustomWakeWordConfigFilePicked,
+        onModelFilePicked = viewModel::onCustomWakeWordModelFilePicked,
+    )
+}
 
 private fun AssistSettingsEvent.message(resources: Resources): String = when (this) {
     is AssistSettingsEvent.CustomWakeWordImported ->
@@ -187,16 +182,6 @@ private fun AssistSettingsEvent.message(resources: Resources): String = when (th
         resources.getString(commonR.string.assist_wake_word_delete_success, wakeWord)
     is AssistSettingsEvent.CustomWakeWordDeleteFailed ->
         resources.getString(commonR.string.assist_wake_word_delete_error, wakeWord)
-    is AssistSettingsEvent.CustomWakeWordImportFailed -> resources.getString(
-        when (reason) {
-            CustomWakeWordImportResult.MissingFiles -> commonR.string.assist_wake_word_import_error_files
-            CustomWakeWordImportResult.InvalidConfig -> commonR.string.assist_wake_word_import_error_config
-            CustomWakeWordImportResult.FileTooLarge -> commonR.string.assist_wake_word_import_error_size
-            CustomWakeWordImportResult.DuplicateName -> commonR.string.assist_wake_word_import_error_duplicate
-            CustomWakeWordImportResult.IncompatibleModel -> commonR.string.assist_wake_word_import_error_model
-            CustomWakeWordImportResult.StorageError -> commonR.string.assist_wake_word_import_error_storage
-        },
-    )
 }
 
 @Composable
@@ -210,7 +195,7 @@ internal fun AssistSettingsContent(
     onSelectWakeWord: (MicroWakeWordModelConfig) -> Unit,
     onStartTestWakeWord: () -> Unit,
     onStopTestWakeWord: () -> Unit,
-    onImportCustomWakeWord: () -> Unit,
+    onAddCustomWakeWord: () -> Unit,
     onDeleteCustomWakeWord: (MicroWakeWordModelConfig) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -262,7 +247,7 @@ internal fun AssistSettingsContent(
                 onSelectWakeWord = onSelectWakeWord,
                 onStartTestWakeWord = onStartTestWakeWord,
                 onStopTestWakeWord = onStopTestWakeWord,
-                onImportCustomWakeWord = onImportCustomWakeWord,
+                onAddCustomWakeWord = onAddCustomWakeWord,
                 onDeleteCustomWakeWord = onDeleteCustomWakeWord,
             )
         }
@@ -288,7 +273,7 @@ private fun ColumnScope.WakeWordSection(
     onSelectWakeWord: (MicroWakeWordModelConfig) -> Unit,
     onStartTestWakeWord: () -> Unit,
     onStopTestWakeWord: () -> Unit,
-    onImportCustomWakeWord: () -> Unit,
+    onAddCustomWakeWord: () -> Unit,
     onDeleteCustomWakeWord: (MicroWakeWordModelConfig) -> Unit,
 ) {
     val isWakeWordEnabled = uiState.isWakeWordEnabled && hasAudioPermission
@@ -306,15 +291,13 @@ private fun ColumnScope.WakeWordSection(
                 selectedModel = selectedModel,
                 availableModels = uiState.availableModels,
                 onSelectModel = onSelectWakeWord,
+                onAddCustomWakeWord = onAddCustomWakeWord,
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            CustomWakeWordActions(
-                selectedModel = selectedModel,
-                isImporting = uiState.isImportingWakeWord,
-                onImport = onImportCustomWakeWord,
-                onDelete = onDeleteCustomWakeWord,
-            )
+            if (selectedModel?.isCustom == true) {
+                RemoveCustomWakeWordButton(onClick = { onDeleteCustomWakeWord(selectedModel) })
+            }
 
             HAHint(
                 text = stringResource(commonR.string.assist_wake_word_battery_warning),
@@ -414,28 +397,43 @@ private fun SettingsSwitchRow(text: String, checked: Boolean, canToggle: Boolean
     }
 }
 
+/** Key of an entry of the wake word dropdown. */
+private sealed interface WakeWordOption {
+    /** A wake word model, identified by its wake word. */
+    data class Model(val wakeWord: String) : WakeWordOption
+
+    /** The last entry, which opens the sheet to add a custom wake word instead of selecting a model. */
+    data object AddCustom : WakeWordOption
+}
+
 @Composable
 private fun WakeWordModelSelector(
     selectedModel: MicroWakeWordModelConfig?,
     availableModels: List<MicroWakeWordModelConfig>,
     onSelectModel: (MicroWakeWordModelConfig) -> Unit,
+    onAddCustomWakeWord: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // The wake word is unique (imports with an existing name are rejected) and is also what the
     // selection is stored as, while model file names of custom models can clash.
     val modelsByKey = remember(availableModels) {
-        availableModels.associateBy { it.wakeWord }
+        availableModels.associateBy<_, WakeWordOption> { WakeWordOption.Model(it.wakeWord) }
     }
-    val items = remember(modelsByKey) {
-        modelsByKey.map { (key, config) ->
-            HADropdownItem(key = key, label = config.wakeWord)
-        }
+    val addCustomLabel = stringResource(commonR.string.assist_wake_word_import)
+    val items = remember(modelsByKey, addCustomLabel) {
+        modelsByKey.map { (key, config) -> HADropdownItem(key = key, label = config.wakeWord) } +
+            HADropdownItem<WakeWordOption>(key = WakeWordOption.AddCustom, label = addCustomLabel)
     }
 
-    HADropdownMenu(
+    HADropdownMenu<WakeWordOption>(
         items = items,
-        selectedKey = selectedModel?.wakeWord,
-        onItemSelected = { key -> modelsByKey[key]?.let(onSelectModel) },
+        selectedKey = selectedModel?.let { WakeWordOption.Model(it.wakeWord) },
+        onItemSelected = { key ->
+            when (key) {
+                is WakeWordOption.Model -> modelsByKey[key]?.let(onSelectModel)
+                WakeWordOption.AddCustom -> onAddCustomWakeWord()
+            }
+        },
         modifier = modifier,
         label = stringResource(commonR.string.assist_wake_word_model),
         placeholder = null,
@@ -443,48 +441,19 @@ private fun WakeWordModelSelector(
 }
 
 @Composable
-private fun CustomWakeWordActions(
-    selectedModel: MicroWakeWordModelConfig?,
-    isImporting: Boolean,
-    onImport: () -> Unit,
-    onDelete: (MicroWakeWordModelConfig) -> Unit,
-) {
-    val colorScheme = LocalHAColorScheme.current
-    Column(verticalArrangement = Arrangement.spacedBy(HADimens.SPACE2)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(HADimens.SPACE2)) {
-            HAPlainButton(
-                text = stringResource(commonR.string.assist_wake_word_import),
-                onClick = onImport,
-                enabled = !isImporting,
-                prefix = {
-                    Icon(
-                        imageVector = Mdi.FileUpload.rememberImageVector(),
-                        contentDescription = null,
-                        modifier = Modifier.size(24.dp),
-                    )
-                },
+private fun RemoveCustomWakeWordButton(onClick: () -> Unit) {
+    HAPlainButton(
+        text = stringResource(commonR.string.assist_wake_word_delete),
+        onClick = onClick,
+        variant = ButtonVariant.DANGER,
+        prefix = {
+            Icon(
+                imageVector = Mdi.Delete.rememberImageVector(),
+                contentDescription = null,
+                modifier = Modifier.size(24.dp),
             )
-            if (selectedModel?.isCustom == true) {
-                HAPlainButton(
-                    text = stringResource(commonR.string.assist_wake_word_delete),
-                    onClick = { onDelete(selectedModel) },
-                    variant = ButtonVariant.DANGER,
-                    prefix = {
-                        Icon(
-                            imageVector = Mdi.Delete.rememberImageVector(),
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    },
-                )
-            }
-        }
-        Text(
-            text = stringResource(commonR.string.assist_wake_word_import_hint),
-            style = HATextStyle.BodyMedium,
-            color = colorScheme.colorTextSecondary,
-        )
-    }
+        },
+    )
 }
 
 @Composable
@@ -572,7 +541,7 @@ private fun AssistSettingsContentPreview() {
             onSelectWakeWord = {},
             onStartTestWakeWord = {},
             onStopTestWakeWord = {},
-            onImportCustomWakeWord = {},
+            onAddCustomWakeWord = {},
             onDeleteCustomWakeWord = {},
         )
     }
@@ -597,7 +566,7 @@ private fun AssistSettingsContentNotDefaultPreview() {
             onSelectWakeWord = {},
             onStartTestWakeWord = {},
             onStopTestWakeWord = {},
-            onImportCustomWakeWord = {},
+            onAddCustomWakeWord = {},
             onDeleteCustomWakeWord = {},
         )
     }
@@ -622,7 +591,7 @@ private fun AssistSettingsContentUnsupportedDevicePreview() {
             onSelectWakeWord = {},
             onStartTestWakeWord = {},
             onStopTestWakeWord = {},
-            onImportCustomWakeWord = {},
+            onAddCustomWakeWord = {},
             onDeleteCustomWakeWord = {},
         )
     }

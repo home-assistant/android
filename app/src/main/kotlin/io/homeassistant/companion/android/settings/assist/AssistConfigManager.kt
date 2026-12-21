@@ -2,12 +2,12 @@ package io.homeassistant.companion.android.settings.assist
 
 import android.Manifest
 import android.content.Context
-import android.net.Uri
 import androidx.annotation.RequiresPermission
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
 import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordImportResult
 import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordModelStore
+import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordSource
 import io.homeassistant.companion.android.assist.wakeword.MicroWakeWordModelConfig
 import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.util.FailFast
@@ -57,10 +57,10 @@ interface AssistConfigManager {
     suspend fun setSelectedWakeWordModel(model: MicroWakeWordModelConfig)
 
     /**
-     * Imports a custom wake word model from the files selected by the user: a microWakeWord `.json`
-     * configuration and its `.tflite` model. The imported model is not selected automatically.
+     * Imports a custom wake word model: a microWakeWord `.json` configuration and its `.tflite` model,
+     * picked on the device or downloaded from a link. The imported model is not selected automatically.
      */
-    suspend fun importCustomWakeWordModel(uris: List<Uri>): CustomWakeWordImportResult
+    suspend fun importCustomWakeWordModel(source: CustomWakeWordSource): CustomWakeWordImportResult
 
     /**
      * Deletes a custom wake word model imported by the user.
@@ -129,9 +129,9 @@ class AssistConfigManagerImpl @Inject constructor(
         }
     }
 
-    override suspend fun importCustomWakeWordModel(uris: List<Uri>): CustomWakeWordImportResult {
+    override suspend fun importCustomWakeWordModel(source: CustomWakeWordSource): CustomWakeWordImportResult {
         val existingWakeWords = getAvailableModels().map { it.wakeWord }.toSet()
-        return customWakeWordModelStore.import(uris, existingWakeWords)
+        return customWakeWordModelStore.import(source, existingWakeWords)
     }
 
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)

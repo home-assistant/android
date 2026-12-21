@@ -1,10 +1,10 @@
 package io.homeassistant.companion.android.settings.assist
 
 import android.content.Context
-import android.net.Uri
 import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
 import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordImportResult
 import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordModelStore
+import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordSource
 import io.homeassistant.companion.android.assist.wakeword.MicroWakeWordModelConfig
 import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.util.FailFast
@@ -100,22 +100,22 @@ class AssistConfigManagerTest {
     inner class ImportCustomWakeWordModelTest {
 
         @Test
-        fun `Given selected files when importCustomWakeWordModel then import with the names of all available models`() = runTest {
-            val uris = listOf(mockk<Uri>(), mockk<Uri>())
+        fun `Given a source when importCustomWakeWordModel then import with the names of all available models`() = runTest {
+            val source = CustomWakeWordSource.Link("https://example.com/hey_custom.json")
             val expected = CustomWakeWordImportResult.Success(customMicroWakeWordModelConfig)
-            coEvery { customWakeWordModelStore.import(uris, any()) } returns expected
+            coEvery { customWakeWordModelStore.import(source, any()) } returns expected
 
-            val result = manager.importCustomWakeWordModel(uris)
+            val result = manager.importCustomWakeWordModel(source)
 
             assertEquals(expected, result)
-            coVerify { customWakeWordModelStore.import(uris, setOf("Okay Nabu", "Hey Jarvis")) }
+            coVerify { customWakeWordModelStore.import(source, setOf("Okay Nabu", "Hey Jarvis")) }
         }
 
         @Test
         fun `Given store failure when importCustomWakeWordModel then return the failure without changing the selection`() = runTest {
             coEvery { customWakeWordModelStore.import(any(), any()) } returns CustomWakeWordImportResult.InvalidConfig
 
-            val result = manager.importCustomWakeWordModel(listOf(mockk()))
+            val result = manager.importCustomWakeWordModel(CustomWakeWordSource.Files(mockk(), mockk()))
 
             assertEquals(CustomWakeWordImportResult.InvalidConfig, result)
             coVerify(exactly = 0) { prefsRepository.setSelectedWakeWord(any()) }

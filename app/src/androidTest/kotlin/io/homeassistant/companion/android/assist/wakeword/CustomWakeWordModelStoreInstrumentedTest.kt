@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.homeassistant.companion.android.microwakeword.MicroWakeWord
 import java.io.File
 import kotlinx.coroutines.test.runTest
+import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,7 +35,7 @@ class CustomWakeWordModelStoreInstrumentedTest {
             deleteRecursively()
             mkdirs()
         }
-        store = CustomWakeWordModelStore(context)
+        store = CustomWakeWordModelStore(context) { OkHttpClient() }
     }
 
     @After
@@ -70,15 +71,15 @@ class CustomWakeWordModelStoreInstrumentedTest {
         val config = copyAsset("wakeword/${bundled.model.replace(".tflite", ".json")}", "model.json")
         val notAModel = Uri.fromFile(File(pickedDir, "model.tflite").apply { writeBytes(ByteArray(4096) { 7 }) })
 
-        val result = store.import(listOf(config, notAModel), existingWakeWords = emptySet())
+        val result = store.import(CustomWakeWordSource.Files(config, notAModel), existingWakeWords = emptySet())
 
         assertEquals(CustomWakeWordImportResult.IncompatibleModel, result)
         assertTrue(store.getModels().isEmpty())
     }
 
-    private fun pickBundledModel(model: MicroWakeWordModelConfig): List<Uri> {
+    private fun pickBundledModel(model: MicroWakeWordModelConfig): CustomWakeWordSource.Files {
         val configAsset = model.modelAssetPath.replace(".tflite", ".json")
-        return listOf(
+        return CustomWakeWordSource.Files(
             copyAsset(configAsset, "${model.model}.json"),
             copyAsset(model.modelAssetPath, model.model),
         )

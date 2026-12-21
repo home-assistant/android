@@ -2,6 +2,7 @@ package io.homeassistant.companion.android.settings.assist
 
 import androidx.compose.runtime.Composable
 import com.android.tools.screenshot.PreviewTest
+import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordImportResult
 import io.homeassistant.companion.android.assist.wakeword.MicroWakeWordModelConfig
 import io.homeassistant.companion.android.common.compose.theme.HAThemeForPreview
 import io.homeassistant.companion.android.util.compose.HAPreviews
@@ -59,7 +60,7 @@ class AssistSettingsScreenScreenshotTest {
                 onSelectWakeWord = {},
                 onStartTestWakeWord = {},
                 onStopTestWakeWord = {},
-                onImportCustomWakeWord = {},
+                onAddCustomWakeWord = {},
                 onDeleteCustomWakeWord = {},
             )
         }
@@ -87,7 +88,7 @@ class AssistSettingsScreenScreenshotTest {
                 onSelectWakeWord = {},
                 onStartTestWakeWord = {},
                 onStopTestWakeWord = {},
-                onImportCustomWakeWord = {},
+                onAddCustomWakeWord = {},
                 onDeleteCustomWakeWord = {},
             )
         }
@@ -127,7 +128,7 @@ class AssistSettingsScreenScreenshotTest {
                 onSelectWakeWord = {},
                 onStartTestWakeWord = {},
                 onStopTestWakeWord = {},
-                onImportCustomWakeWord = {},
+                onAddCustomWakeWord = {},
                 onDeleteCustomWakeWord = {},
             )
         }
@@ -154,7 +155,7 @@ class AssistSettingsScreenScreenshotTest {
                 onSelectWakeWord = {},
                 onStartTestWakeWord = {},
                 onStopTestWakeWord = {},
-                onImportCustomWakeWord = {},
+                onAddCustomWakeWord = {},
                 onDeleteCustomWakeWord = {},
             )
         }
@@ -182,7 +183,7 @@ class AssistSettingsScreenScreenshotTest {
                 onSelectWakeWord = {},
                 onStartTestWakeWord = {},
                 onStopTestWakeWord = {},
-                onImportCustomWakeWord = {},
+                onAddCustomWakeWord = {},
                 onDeleteCustomWakeWord = {},
             )
         }
@@ -210,8 +211,42 @@ class AssistSettingsScreenScreenshotTest {
                 onSelectWakeWord = {},
                 onStartTestWakeWord = {},
                 onStopTestWakeWord = {},
-                onImportCustomWakeWord = {},
+                onAddCustomWakeWord = {},
                 onDeleteCustomWakeWord = {},
+            )
+        }
+    }
+
+    @PreviewTest
+    @HAPreviews
+    @Composable
+    fun `Add custom wake word sheet`() {
+        HAThemeForPreview {
+            AddCustomWakeWordContent(
+                state = AddCustomWakeWordUiState(),
+                onLinkChange = {},
+                onAddFromLink = {},
+                onPickConfigFile = {},
+                onPickModelFile = {},
+            )
+        }
+    }
+
+    @PreviewTest
+    @HAPreviews
+    @Composable
+    fun `Add custom wake word sheet with an error`() {
+        HAThemeForPreview {
+            AddCustomWakeWordContent(
+                state = AddCustomWakeWordUiState(
+                    link = "http://homeassistant.local:8123/local/hey_tomi.json",
+                    isConfigFilePicked = true,
+                    error = CustomWakeWordImportResult.DownloadFailed,
+                ),
+                onLinkChange = {},
+                onAddFromLink = {},
+                onPickConfigFile = {},
+                onPickModelFile = {},
             )
         }
     }
