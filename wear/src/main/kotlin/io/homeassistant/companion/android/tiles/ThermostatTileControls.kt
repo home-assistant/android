@@ -72,7 +72,12 @@ internal fun thermostatControlButton(
                         .build(),
                 )
             }
-            setSemantics(ModifiersBuilders.Semantics.Builder().setContentDescription(description).build())
+            setSemantics(
+                ModifiersBuilders.Semantics.Builder()
+                    .setContentDescription(description)
+                    .apply { if (action != null) setRole(ModifiersBuilders.SEMANTICS_ROLE_BUTTON) }
+                    .build(),
+            )
             action?.let {
                 setClickable(
                     Clickable.Builder().setId(it)

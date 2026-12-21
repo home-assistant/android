@@ -100,7 +100,7 @@ private fun modeMenuButton(context: Context, content: ThermostatTileContent, mod
         content,
         iconAndLabel,
         TAP_ACTION_MODE_PREFIX + mode,
-        label,
+        if (selected) "$label, ${context.getString(commonR.string.thermostat_tile_selected)}" else label,
         ThermostatButtonStyle(
             color = if (selected) SELECTED_MODE_COLOR else MODE_COLOR,
             width = MODE_MENU_BUTTON_WIDTH_DP,
