@@ -7,8 +7,6 @@ runs:
   steps:
     - name: Generate dummy keystore
       shell: bash
-      # The only definition of these values: used here to create the keystore, then
-      # exported as they are for Gradle.
       env:
         KEYSTORE_PATH: ${{ runner.temp }}/ci_dummy_keystore.keystore
         KEYSTORE_PASSWORD: android
