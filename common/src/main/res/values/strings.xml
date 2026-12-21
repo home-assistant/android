@@ -1593,6 +1593,10 @@
     <string name="entity_picker_loading_failed">Failed to load entities</string>
     <string name="entity_picker_no_entity_found">No entity found</string>
     <string name="entity_picker_no_entity_found_for">No entity found for %s</string>
+    <string name="panel_picker_add_panel">Add panel</string>
+    <string name="panel_picker_loading_failed">Failed to load panels</string>
+    <string name="panel_picker_no_panel_found">No panel found</string>
+    <string name="panel_picker_no_panel_found_for">No panel found for %s</string>
     <string name="fail_to_navigate_to_uri">No app available to open %s</string>
     <string name="security_settings">the device security settings</string>
     <string name="system_webview">the system WebView</string>
