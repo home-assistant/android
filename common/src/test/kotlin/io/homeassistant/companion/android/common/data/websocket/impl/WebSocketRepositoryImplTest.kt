@@ -806,7 +806,13 @@ class WebSocketRepositoryImplTest {
             val panels = repository.getPanels()
 
             assertEquals("get_panels", messageSlot.captured["type"])
-            assertEquals(listOf(PanelResponse("lovelace"), PanelResponse("config")), panels)
+            assertEquals(
+                listOf(
+                    PanelResponse(urlPath = "lovelace", componentName = "lovelace", title = null),
+                    PanelResponse(urlPath = "config", componentName = "config", title = "config"),
+                ),
+                panels,
+            )
         }
 
         @Test

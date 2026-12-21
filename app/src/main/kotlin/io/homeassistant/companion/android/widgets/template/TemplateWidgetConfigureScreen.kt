@@ -32,6 +32,7 @@ import io.homeassistant.companion.android.common.compose.theme.HATextStyle
 import io.homeassistant.companion.android.common.compose.theme.HAThemeForPreview
 import io.homeassistant.companion.android.common.compose.theme.LocalHAColorScheme
 import io.homeassistant.companion.android.database.widget.WidgetBackgroundType
+import io.homeassistant.companion.android.database.widget.WidgetTapAction
 import io.homeassistant.companion.android.util.compose.parseHtml
 import io.homeassistant.companion.android.util.previewServer1
 import io.homeassistant.companion.android.util.previewServer2
@@ -67,6 +68,9 @@ internal fun TemplateWidgetConfigureScreen(
             onTextSizeChanged = viewModel::onTextSizeChanged,
             onBackgroundTypeSelected = viewModel::onBackgroundTypeSelected,
             onTextColorSelected = viewModel::onTextColorSelected,
+            onTapActionSelected = viewModel::onTapActionSelected,
+            onDashboardSelected = viewModel::onDashboardSelected,
+            onRetryLoadDashboards = viewModel::onRetryLoadDashboards,
             onActionClick = onActionClick,
         )
     }
@@ -84,6 +88,9 @@ internal fun TemplateWidgetConfigureContent(
     onTextSizeChanged: (String) -> Unit,
     onBackgroundTypeSelected: (WidgetBackgroundType) -> Unit,
     onTextColorSelected: (colorHex: String) -> Unit,
+    onTapActionSelected: (WidgetTapAction) -> Unit,
+    onDashboardSelected: (urlPath: String) -> Unit,
+    onRetryLoadDashboards: () -> Unit,
     onActionClick: () -> Unit,
 ) {
     WidgetConfigureScaffold(
@@ -100,13 +107,23 @@ internal fun TemplateWidgetConfigureContent(
             preview = state.preview,
             onTemplateChanged = onTemplateChanged,
         )
-        AppearanceSection(
+        TextSizeField(
             textSize = state.textSize,
             textSizeError = state.textSizeError,
+            onTextSizeChanged = onTextSizeChanged,
+        )
+        TapActionSection(
+            selectedOption = state.selectedTapAction,
+            dashboards = state.dashboards,
+            selectedDashboardUrlPath = state.selectedDashboardUrlPath,
+            onOptionSelected = onTapActionSelected,
+            onDashboardSelected = onDashboardSelected,
+            onRetryLoadDashboards = onRetryLoadDashboards,
+        )
+        WidgetAppearanceSection(
             selectedBackgroundType = state.selectedBackgroundType,
             dynamicColorAvailable = state.dynamicColorAvailable,
             textColorHex = state.textColorHex,
-            onTextSizeChanged = onTextSizeChanged,
             onBackgroundTypeSelected = onBackgroundTypeSelected,
             onTextColorSelected = onTextColorSelected,
         )
@@ -172,18 +189,9 @@ private fun TemplatePreview.toAnnotatedString(): AnnotatedString = when (this) {
     is TemplatePreview.Rendered -> remember(text) { parseHtml(text) }
 }
 
-/** Text size field (template-specific) followed by the shared background and text-color selectors. */
+/** Text size of the rendered template, the template-specific appearance option. */
 @Composable
-private fun ColumnScope.AppearanceSection(
-    textSize: String,
-    @StringRes textSizeError: Int?,
-    selectedBackgroundType: WidgetBackgroundType,
-    dynamicColorAvailable: Boolean,
-    textColorHex: String?,
-    onTextSizeChanged: (String) -> Unit,
-    onBackgroundTypeSelected: (WidgetBackgroundType) -> Unit,
-    onTextColorSelected: (colorHex: String) -> Unit,
-) {
+private fun TextSizeField(textSize: String, @StringRes textSizeError: Int?, onTextSizeChanged: (String) -> Unit) {
     HATextField(
         value = textSize,
         onValueChange = onTextSizeChanged,
@@ -193,13 +201,6 @@ private fun ColumnScope.AppearanceSection(
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         maxLines = 1,
         modifier = Modifier.formControlWidth(),
-    )
-    WidgetAppearanceSection(
-        selectedBackgroundType = selectedBackgroundType,
-        dynamicColorAvailable = dynamicColorAvailable,
-        textColorHex = textColorHex,
-        onBackgroundTypeSelected = onBackgroundTypeSelected,
-        onTextColorSelected = onTextColorSelected,
     )
 }
 
@@ -217,6 +218,9 @@ private fun TemplateWidgetConfigureContentPreview() {
             onTextSizeChanged = {},
             onBackgroundTypeSelected = {},
             onTextColorSelected = {},
+            onTapActionSelected = {},
+            onDashboardSelected = {},
+            onRetryLoadDashboards = {},
             onActionClick = {},
         )
     }
