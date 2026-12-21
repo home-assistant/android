@@ -69,6 +69,7 @@ private fun previewData(context: Context, items: List<TodoItem>, listName: Strin
                 context,
                 TodoListContent(LIST_ID, listName, items),
                 request.deviceConfiguration.screenHeightDp,
+                request.deviceConfiguration.screenWidthDp,
                 now = previewNow,
             ),
         )

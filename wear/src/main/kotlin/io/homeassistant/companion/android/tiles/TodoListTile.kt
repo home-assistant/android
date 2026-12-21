@@ -86,8 +86,8 @@ private const val DUE_DATE_TEXT_SIZE_SP = 11f
 private const val DUE_DATE_ICON_SIZE_DP = 10f
 private const val DUE_DATE_ICON_GAP_DP = 3f
 
-// The list is this many times as wide as each side margin
-private const val LIST_WIDTH_WEIGHT = 6f
+// Each side margin of the list as a part of the screen width, fixed padding as older renderers ignore weights
+private const val LIST_SIDE_MARGIN_FRACTION = 0.125f
 
 internal const val RESOURCE_CHECKBOX = "checkbox"
 internal const val RESOURCE_CLOCK = "clock"
@@ -329,6 +329,7 @@ internal class TodoListTileRequestHandler @Inject constructor(
                     showDueDate = showDueDate,
                 ),
                 screenHeightDp = requestParams.deviceConfiguration.screenHeightDp,
+                screenWidthDp = requestParams.deviceConfiguration.screenWidthDp,
                 now = now,
                 renderId = now.toEpochMilliseconds(),
             )
@@ -440,7 +441,7 @@ private fun itemTextContent(item: TodoItem, dueDate: FormattedDueDate?): LayoutE
             .build()
     }
     return LayoutElementBuilders.Column.Builder()
-        .setWidth(DimensionBuilders.weight(1f))
+        .setWidth(DimensionBuilders.expand())
         .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_START)
         .addContent(
             LayoutElementBuilders.Text.Builder()
@@ -548,13 +549,15 @@ internal data class TodoListContent(
 
 /**
  * The layout of the tile: the list name above the open items, a tap on an item completes it. A screen of
- * [screenHeightDp] shows as many items as fit it. Due dates are formatted relative to [now] when enabled. The
- * [renderId] tells this layout from the ones before it, so a tap that is asked again is not mistaken for a new one.
+ * [screenHeightDp] shows as many items as fit it, and the items keep a margin of [screenWidthDp] on each side. Due
+ * dates are formatted relative to [now] when enabled. The [renderId] tells this layout from the ones before it, so a
+ * tap that is asked again is not mistaken for a new one.
  */
 internal fun todoListTimeline(
     context: Context,
     content: TodoListContent,
     screenHeightDp: Int,
+    screenWidthDp: Int,
     now: Instant = Clock.System.now(),
     renderId: Long = 0L,
 ): Timeline {
@@ -566,7 +569,7 @@ internal fun todoListTimeline(
     val hiddenItems = content.items.size - maxVisibleItems
     return Timeline.fromLayoutElement(
         LayoutElementBuilders.Box.Builder()
-            .addContent(listArea(itemColumn(context, content, maxVisibleItems, now, renderId)))
+            .addContent(listArea(itemColumn(context, content, maxVisibleItems, now, renderId), screenWidthDp))
             .apply { titleArc(context, content.listName, hiddenItems)?.let(::addContent) }
             .addContent(getRefreshButton())
             .setModifiers(getRefreshModifiers())
@@ -583,7 +586,7 @@ private fun itemColumn(
     renderId: Long,
 ): LayoutElementBuilders.Column {
     val column = LayoutElementBuilders.Column.Builder()
-        .setWidth(DimensionBuilders.weight(LIST_WIDTH_WEIGHT))
+        .setWidth(DimensionBuilders.expand())
         .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
     if (content.items.isEmpty()) {
         column.addContent(
@@ -612,10 +615,10 @@ private fun itemColumn(
 
 /**
  * The [column] of items in the middle of the width, so the chips stay inside a round screen, and between the list
- * name at the top and the refresh button at the bottom.
+ * name at the top and the refresh button at the bottom. The side margins are fixed, calculated from [screenWidthDp].
  */
-private fun listArea(column: LayoutElementBuilders.Column): LayoutElementBuilders.Row {
-    val margin = LayoutElementBuilders.Spacer.Builder().setWidth(DimensionBuilders.weight(1f)).build()
+private fun listArea(column: LayoutElementBuilders.Column, screenWidthDp: Int): LayoutElementBuilders.Row {
+    val sideMarginDp = screenWidthDp * LIST_SIDE_MARGIN_FRACTION
     return LayoutElementBuilders.Row.Builder()
         .setWidth(DimensionBuilders.expand())
         .setHeight(DimensionBuilders.expand())
@@ -626,12 +629,12 @@ private fun listArea(column: LayoutElementBuilders.Column): LayoutElementBuilder
                     ModifiersBuilders.Padding.Builder()
                         .setTop(DimensionBuilders.dp(TITLE_SPACE_DP))
                         .setBottom(DimensionBuilders.dp(REFRESH_SPACE_DP))
+                        .setStart(DimensionBuilders.dp(sideMarginDp))
+                        .setEnd(DimensionBuilders.dp(sideMarginDp))
                         .build(),
                 )
                 .build(),
         )
-        .addContent(margin)
         .addContent(column)
-        .addContent(margin)
         .build()
 }
