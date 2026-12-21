@@ -6,6 +6,7 @@ import io.homeassistant.companion.android.common.data.authentication.impl.Authen
 import io.homeassistant.companion.android.common.data.integration.Entity
 import io.homeassistant.companion.android.common.data.integration.IntegrationException
 import io.homeassistant.companion.android.common.data.integration.impl.IntegrationService
+import io.homeassistant.companion.android.common.data.integration.impl.WebhookSecret
 import io.homeassistant.companion.android.common.data.integration.impl.entities.RenderTemplateIntegrationRequest
 import io.homeassistant.companion.android.common.data.integration.impl.entities.Template
 import io.homeassistant.companion.android.common.data.servers.tryOnUrls
@@ -36,6 +37,8 @@ data class WearServer(
     val cloudUrl: String?,
     val webhookId: String,
     val cloudhookUrl: String?,
+    /** The key of the webhooks, if the registration of the watch encrypts them */
+    val secret: WebhookSecret?,
     val accessToken: String?,
 ) {
     /**
@@ -114,6 +117,7 @@ class SettingsWearRepository @Inject constructor(
                 RenderTemplateIntegrationRequest(
                     mapOf("template" to Template(template, emptyMap())),
                 ),
+                wearServer.secret,
             )["template"]
         }
         // We check if the result is a JsonPrimitive instead of a simple global toString to avoid rendering " around the string

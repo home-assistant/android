@@ -18,6 +18,7 @@ object WearDataMessages {
     const val CONFIG_SERVER_CLOUDHOOK_URL = "serverCloudhookUrl"
     const val CONFIG_SERVER_USE_CLOUD = "serverUseCloud"
     const val CONFIG_SERVER_REFRESH_TOKEN = "serverRefreshToken"
+    const val CONFIG_SERVER_SECRET = "serverSecret"
     const val CONFIG_SUPPORTED_DOMAINS = "supportedDomains"
     const val CONFIG_FAVORITES = "favorites"
     const val CONFIG_TEMPLATE_TILES = "templateTiles"

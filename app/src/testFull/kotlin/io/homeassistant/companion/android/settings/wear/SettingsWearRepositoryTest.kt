@@ -5,6 +5,7 @@ import io.homeassistant.companion.android.common.data.authentication.impl.Authen
 import io.homeassistant.companion.android.common.data.authentication.impl.entities.Token
 import io.homeassistant.companion.android.common.data.integration.IntegrationException
 import io.homeassistant.companion.android.common.data.integration.impl.IntegrationService
+import io.homeassistant.companion.android.common.data.integration.impl.WebhookSecret
 import io.homeassistant.companion.android.common.data.integration.impl.entities.EntityResponse
 import io.homeassistant.companion.android.common.util.FailFast
 import io.mockk.coEvery
@@ -37,6 +38,7 @@ class SettingsWearRepositoryTest {
         cloudUrl: String? = null,
         webhookId: String = "test_webhook",
         cloudhookUrl: String? = null,
+        secret: WebhookSecret? = null,
         accessToken: String? = null,
     ) = WearServer(
         serverId = 42,
@@ -44,6 +46,7 @@ class SettingsWearRepositoryTest {
         cloudUrl = cloudUrl,
         webhookId = webhookId,
         cloudhookUrl = cloudhookUrl,
+        secret = secret,
         accessToken = accessToken,
     )
 
@@ -203,7 +206,7 @@ class SettingsWearRepositoryTest {
             val expectedResult = "23.5"
 
             coEvery {
-                integrationService.getTemplate(any(), any())
+                integrationService.getTemplate(any(), any(), any())
             } returns JsonObject(mapOf("template" to JsonPrimitive(expectedResult)))
 
             val result = repository.renderTemplate(server, template)
@@ -216,7 +219,7 @@ class SettingsWearRepositoryTest {
             val server = createWearServer()
 
             coEvery {
-                integrationService.getTemplate(any(), any())
+                integrationService.getTemplate(any(), any(), any())
             } returns JsonObject(mapOf("template" to JsonPrimitive(null as String?)))
 
             val result = repository.renderTemplate(server, "{{ none }}")
@@ -230,12 +233,37 @@ class SettingsWearRepositoryTest {
             val jsonObject = JsonObject(mapOf("key" to JsonPrimitive("value")))
 
             coEvery {
-                integrationService.getTemplate(any(), any())
+                integrationService.getTemplate(any(), any(), any())
             } returns JsonObject(mapOf("template" to jsonObject))
 
             val result = repository.renderTemplate(server, "{{ states | tojson }}")
 
             assertEquals(jsonObject.toString(), result)
+        }
+
+        @Test
+        fun `Given a secret, when renderTemplate, then the call carries it to encrypt the webhook`() = runTest {
+            val secret = WebhookSecret("0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0")
+            val server = createWearServer(secret = secret)
+            coEvery {
+                integrationService.getTemplate(any(), any(), any())
+            } returns JsonObject(mapOf("template" to JsonPrimitive("ok")))
+
+            repository.renderTemplate(server, "{{ 1 }}")
+
+            coVerify { integrationService.getTemplate(any(), any(), refEq(secret)) }
+        }
+
+        @Test
+        fun `Given no secret, when renderTemplate, then the call is not encrypted`() = runTest {
+            val server = createWearServer(secret = null)
+            coEvery {
+                integrationService.getTemplate(any(), any(), any())
+            } returns JsonObject(mapOf("template" to JsonPrimitive("ok")))
+
+            repository.renderTemplate(server, "{{ 1 }}")
+
+            coVerify { integrationService.getTemplate(any(), any(), isNull()) }
         }
     }
 

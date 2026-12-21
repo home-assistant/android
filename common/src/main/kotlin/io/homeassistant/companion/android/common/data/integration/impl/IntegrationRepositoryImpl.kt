@@ -58,6 +58,7 @@ import io.homeassistant.companion.android.di.qualifiers.NamedIntegrationStorage
 import io.homeassistant.companion.android.di.qualifiers.NamedManufacturer
 import io.homeassistant.companion.android.di.qualifiers.NamedModel
 import io.homeassistant.companion.android.di.qualifiers.NamedOsVersion
+import java.io.IOException
 import java.net.HttpURLConnection.HTTP_GONE
 import java.net.HttpURLConnection.HTTP_NOT_FOUND
 import java.net.HttpURLConnection.HTTP_OK
@@ -68,6 +69,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import okhttp3.HttpUrl
@@ -78,6 +80,12 @@ import timber.log.Timber
 
 private const val PUSH_URL = BuildConfig.PUSH_URL
 private const val RATE_LIMIT_URL = BuildConfig.RATE_LIMIT_URL
+
+// Registering again updates the registration of the device instead of failing
+// https://github.com/home-assistant/core/pull/190176
+private val MIN_VERSION_REGISTER_AGAIN = HomeAssistantVersion(year = 2026, month = 12, release = 0)
+
+private const val MOBILE_APP_DOMAIN = "mobile_app"
 
 class IntegrationRepositoryImpl @AssistedInject constructor(
     private val integrationService: IntegrationService,
@@ -126,14 +134,28 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
 
     private suspend fun connectionStateProvider() = serverManager.connectionStateProvider(serverId)
 
+    /** The key of the webhooks, if the registration encrypts them. */
+    private suspend fun webhookSecret(): WebhookSecret? = server().connection.secret?.let(::WebhookSecret)
+
     private var appActive = false
 
     override suspend fun registerDevice(deviceRegistration: DeviceRegistration) {
+        register(deviceRegistration, keepUseCloud = false)
+    }
+
+    /**
+     * Registers the device. When it is registered already, Home Assistant 2026.12 and later update its
+     * registration: same device and entities, new webhook and secret.
+     *
+     * @param keepUseCloud keep the current choice of the cloud URL instead of using it whenever there is one
+     * @return false if there was no URL to register with
+     */
+    private suspend fun register(deviceRegistration: DeviceRegistration, keepUseCloud: Boolean): Boolean {
         val request = createUpdateRegistrationRequest(deviceRegistration)
         request.appId = APP_ID
         request.appName = APP_NAME
         request.osName = OS_NAME
-        request.supportsEncryption = false
+        request.supportsEncryption = true
         request.deviceId = deviceId
 
         val url = connectionStateProvider().urlFlow().firstUrlOrNull {
@@ -141,7 +163,7 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
         }?.toHttpUrlOrNull()
         if (url == null) {
             Timber.e("Unable to register device due to missing URL")
-            return
+            return false
         }
         val response =
             integrationService.registerDevice(
@@ -156,7 +178,7 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
                     webhookId = response.webhookId
                     cloudhookUrl = response.cloudhookUrl
                     cloudUrl = response.remoteUiUrl
-                    useCloud = response.remoteUiUrl != null
+                    if (!keepUseCloud) useCloud = response.remoteUiUrl != null
                     secret = response.secret
                 }
             }
@@ -165,9 +187,11 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
         } catch (e: Exception) {
             Timber.e(e, "Unable to save device registration")
         }
+        return true
     }
 
     override suspend fun updateRegistration(deviceRegistration: DeviceRegistration, allowReregistration: Boolean) {
+        if (allowReregistration && registerAgainToEncryptWebhooks(deviceRegistration)) return
         val request = RegisterDeviceIntegrationRequest(createUpdateRegistrationRequest(deviceRegistration))
         val response = callUpdateRegistration(request)
         // The server should return a body with the registration, but might return:
@@ -186,6 +210,28 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
     }
 
     /**
+     * Turns on the encryption of the webhooks of a registration made without it, by registering again
+     * when Home Assistant updates the registration then. Like the first registration, it goes to the
+     * API of the server and never through a cloudhook, so the new secret isn't readable by the cloud.
+     *
+     * @return true if the device registered again, false to update the registration as usual
+     */
+    private suspend fun registerAgainToEncryptWebhooks(deviceRegistration: DeviceRegistration): Boolean {
+        val server = server()
+        if (server.connection.secret != null || server.version?.isAtLeast(MIN_VERSION_REGISTER_AGAIN) != true) {
+            return false
+        }
+        return try {
+            webSocketRepository().canRegisterAgain(deviceId) && register(deviceRegistration, keepUseCloud = true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "Unable to register again to encrypt webhooks")
+            false
+        }
+    }
+
+    /**
      * Sends the registration update to the first URL that answers about the registration itself.
      *
      * A 404 only tells that the URL is not usable (e.g. a broken cloudhook) while the registration
@@ -196,9 +242,10 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
     private suspend fun callUpdateRegistration(request: IntegrationRequest): Response<ResponseBody> {
         var notFoundResponse: Response<ResponseBody>? = null
         var hasOtherHttpError = false
+        val secret = webhookSecret()
         return try {
             tryOnUrls("update_registration") { url ->
-                val response = integrationService.callWebhook(url, request)
+                val response = integrationService.callWebhook(url, request, secret)
                 when {
                     response.isSuccessful || response.code() == HTTP_GONE -> return@tryOnUrls response
                     response.code() == HTTP_NOT_FOUND -> notFoundResponse = response
@@ -273,12 +320,14 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
     }
 
     override suspend fun renderTemplate(template: String, variables: Map<String, String>): String? {
+        val secret = webhookSecret()
         val templateResult = tryOnUrls("render_template") { url ->
             integrationService.getTemplate(
                 url,
                 RenderTemplateIntegrationRequest(
                     mapOf("template" to Template(template, variables)),
                 ),
+                secret,
             )["template"]
         }
         // We check if the result is a JsonPrimitive instead of a simple global toString to avoid rendering " around the string
@@ -325,8 +374,9 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
     }
 
     override suspend fun getZones(): List<Entity> {
+        val secret = webhookSecret()
         return tryOnUrls("get_zones") { url ->
-            integrationService.getZones(url, GetZonesIntegrationRequest)
+            integrationService.getZones(url, GetZonesIntegrationRequest, secret)
         }
     }
 
@@ -410,8 +460,9 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
     }
 
     override suspend fun getConfig(): GetConfigResponse {
+        val secret = webhookSecret()
         return tryOnUrls("get_config") { url ->
-            integrationService.getConfig(url, GetConfigIntegrationRequest)
+            integrationService.getConfig(url, GetConfigIntegrationRequest, secret)
         }.also { response ->
             updateServerWithConfig(response)
             localStorage.putLong(
@@ -689,8 +740,12 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
             },
         )
 
+        val secret = webhookSecret()
         val responses = tryOnUrls("update_sensor_states") { url ->
-            integrationService.updateSensors(url, integrationRequest)
+            integrationService.updateSensors(url, integrationRequest, secret).also {
+                // Home Assistant answers for each sensor, so an empty reply didn't come from it
+                if (it.isEmpty() && sensors.isNotEmpty()) throw IOException("No result for the sensors")
+            }
         }
         return responses.values.none { it.success == false }
     }
@@ -718,8 +773,9 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
         request: IntegrationRequest,
         isValidResponse: (response: Response<ResponseBody>) -> Boolean = { it.isSuccessful },
     ) {
+        val secret = webhookSecret()
         tryOnUrls("webhook") { url ->
-            val response = integrationService.callWebhook(url, request)
+            val response = integrationService.callWebhook(url, request, secret)
             if (!isValidResponse(response)) {
                 throw IntegrationException(
                     "Error calling webhook",
@@ -772,4 +828,20 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
             ),
         )
     }
+}
+
+/**
+ * Whether registering again updates the registration of this device, as Home Assistant has a device with
+ * its id. A registration restored from a backup of another device has the id of that device instead, and
+ * registering again would add this device next to it.
+ */
+private suspend fun WebSocketRepository.canRegisterAgain(deviceId: String): Boolean {
+    val identifier = JsonArray(listOf(JsonPrimitive(MOBILE_APP_DOMAIN), JsonPrimitive(deviceId)))
+    val canRegisterAgain = getDeviceRegistry()?.any { identifier in it.identifiers } == true
+    if (canRegisterAgain) {
+        Timber.i("Registering again to encrypt webhooks")
+    } else {
+        Timber.i("Not registering again to encrypt webhooks, this device isn't registered")
+    }
+    return canRegisterAgain
 }
