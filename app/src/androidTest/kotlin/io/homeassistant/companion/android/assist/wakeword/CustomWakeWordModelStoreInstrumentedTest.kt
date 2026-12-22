@@ -6,7 +6,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.homeassistant.companion.android.microwakeword.MicroWakeWord
 import java.io.File
-import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -44,7 +43,6 @@ class CustomWakeWordModelStoreInstrumentedTest {
         store = CustomWakeWordModelStore(
             context = context,
             rootDir = storeDir,
-            remoteFileOpener = { throw IOException("Links are not used by this test") },
             ioDispatcher = Dispatchers.IO,
         )
     }
@@ -82,15 +80,15 @@ class CustomWakeWordModelStoreInstrumentedTest {
         val config = copyAsset("wakeword/${bundled.model.replace(".tflite", ".json")}", "model.json")
         val notAModel = Uri.fromFile(File(pickedDir, "model.tflite").apply { writeBytes(ByteArray(4096) { 7 }) })
 
-        val result = store.import(CustomWakeWordSource.Files(config, notAModel), existingWakeWords = emptySet())
+        val result = store.import(CustomWakeWordFiles(config, notAModel), existingWakeWords = emptySet())
 
         assertEquals(CustomWakeWordImportResult.IncompatibleModel, result)
         assertTrue(store.getModels().isEmpty())
     }
 
-    private fun pickBundledModel(model: MicroWakeWordModelConfig): CustomWakeWordSource.Files {
+    private fun pickBundledModel(model: MicroWakeWordModelConfig): CustomWakeWordFiles {
         val configAsset = model.modelAssetPath.replace(".tflite", ".json")
-        return CustomWakeWordSource.Files(
+        return CustomWakeWordFiles(
             copyAsset(configAsset, "${model.model}.json"),
             copyAsset(model.modelAssetPath, model.model),
         )

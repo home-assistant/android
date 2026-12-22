@@ -5,8 +5,8 @@ import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
+import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordFiles
 import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordImportResult
-import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordSource
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
 import io.homeassistant.companion.android.util.customMicroWakeWordModelConfig
 import io.homeassistant.companion.android.util.microWakeWordModelConfigs
@@ -341,9 +341,14 @@ class AssistSettingsViewModelTest {
     @Nested
     inner class CustomWakeWordTest {
 
-        private val link = "https://example.com/hey_custom.json"
         private val configUri = mockk<Uri>()
         private val modelUri = mockk<Uri>()
+        private val pickedFiles = CustomWakeWordFiles(configUri = configUri, modelUri = modelUri)
+
+        private fun pickFiles() {
+            viewModel.onCustomWakeWordConfigFilePicked(configUri)
+            viewModel.onCustomWakeWordModelFilePicked(modelUri)
+        }
 
         @Test
         fun `Given the sheet is closed when onOpenAddCustomWakeWord then open an empty sheet`() = runTest {
@@ -356,9 +361,9 @@ class AssistSettingsViewModelTest {
         }
 
         @Test
-        fun `Given a link when onAddCustomWakeWordFromLink then import it, select it, close the sheet and notify`() = runTest {
+        fun `Given picked files when imported then select it, close the sheet and notify`() = runTest {
             val modelsAfterImport = microWakeWordModelConfigs + customMicroWakeWordModelConfig
-            coEvery { assistConfigManager.importCustomWakeWordModel(CustomWakeWordSource.Link(link)) } returns
+            coEvery { assistConfigManager.importCustomWakeWordModel(pickedFiles) } returns
                 CustomWakeWordImportResult.Success(customMicroWakeWordModelConfig)
             viewModel = createViewModel()
             runCurrent()
@@ -366,8 +371,7 @@ class AssistSettingsViewModelTest {
 
             viewModel.events.test {
                 viewModel.onOpenAddCustomWakeWord()
-                viewModel.onCustomWakeWordLinkChange(" $link ")
-                viewModel.onAddCustomWakeWordFromLink()
+                pickFiles()
                 runCurrent()
 
                 assertEquals(AssistSettingsEvent.CustomWakeWordImported("Hey Custom"), awaitItem())
@@ -380,20 +384,6 @@ class AssistSettingsViewModelTest {
         }
 
         @Test
-        fun `Given an empty link when onAddCustomWakeWordFromLink then nothing is imported`() = runTest {
-            viewModel = createViewModel()
-            runCurrent()
-            viewModel.onOpenAddCustomWakeWord()
-
-            viewModel.onCustomWakeWordLinkChange("  ")
-            viewModel.onAddCustomWakeWordFromLink()
-            runCurrent()
-
-            assertFalse(viewModel.uiState.value.addCustomWakeWord!!.canAddFromLink)
-            coVerify(exactly = 0) { assistConfigManager.importCustomWakeWordModel(any()) }
-        }
-
-        @Test
         fun `Given an invalid model when imported then keep the sheet open with the error and keep the selection`() = runTest {
             coEvery { assistConfigManager.importCustomWakeWordModel(any()) } returns
                 CustomWakeWordImportResult.IncompatibleModel
@@ -402,8 +392,7 @@ class AssistSettingsViewModelTest {
 
             viewModel.events.test {
                 viewModel.onOpenAddCustomWakeWord()
-                viewModel.onCustomWakeWordLinkChange(link)
-                viewModel.onAddCustomWakeWordFromLink()
+                pickFiles()
                 runCurrent()
 
                 expectNoEvents()
@@ -412,23 +401,22 @@ class AssistSettingsViewModelTest {
             val state = viewModel.uiState.value
             assertEquals(microWakeWordModelConfigs[0], state.selectedWakeWordModel)
             assertEquals(
-                AddCustomWakeWordUiState(link = link, error = CustomWakeWordImportResult.IncompatibleModel),
+                AddCustomWakeWordUiState(configFileUri = configUri, error = CustomWakeWordImportResult.IncompatibleModel),
                 state.addCustomWakeWord,
             )
         }
 
         @Test
-        fun `Given an error when the link changes then the error is cleared`() = runTest {
+        fun `Given an error when another json file is picked then the error is cleared`() = runTest {
             coEvery { assistConfigManager.importCustomWakeWordModel(any()) } returns
-                CustomWakeWordImportResult.DownloadFailed
+                CustomWakeWordImportResult.IncompatibleModel
             viewModel = createViewModel()
             runCurrent()
             viewModel.onOpenAddCustomWakeWord()
-            viewModel.onCustomWakeWordLinkChange(link)
-            viewModel.onAddCustomWakeWordFromLink()
+            pickFiles()
             runCurrent()
 
-            viewModel.onCustomWakeWordLinkChange("$link?fixed")
+            viewModel.onCustomWakeWordConfigFilePicked(mockk())
 
             assertNull(viewModel.uiState.value.addCustomWakeWord?.error)
         }
@@ -447,9 +435,7 @@ class AssistSettingsViewModelTest {
             runCurrent()
 
             coVerify {
-                assistConfigManager.importCustomWakeWordModel(
-                    CustomWakeWordSource.Files(configUri = configUri, modelUri = modelUri),
-                )
+                assistConfigManager.importCustomWakeWordModel(pickedFiles)
             }
             assertNull(viewModel.uiState.value.addCustomWakeWord)
         }
@@ -503,23 +489,20 @@ class AssistSettingsViewModelTest {
             viewModel = createViewModel(savedStateHandle)
             runCurrent()
             viewModel.onOpenAddCustomWakeWord()
-            viewModel.onCustomWakeWordLinkChange(link)
             viewModel.onCustomWakeWordConfigFilePicked(configUri)
 
             // Android stops the app while the picker is open, a new view model gets the saved state
             viewModel = createViewModel(savedStateHandle)
             runCurrent()
             assertEquals(
-                AddCustomWakeWordUiState(link = link, configFileUri = configUri),
+                AddCustomWakeWordUiState(configFileUri = configUri),
                 viewModel.uiState.value.addCustomWakeWord,
             )
             viewModel.onCustomWakeWordModelFilePicked(modelUri)
             runCurrent()
 
             coVerify {
-                assistConfigManager.importCustomWakeWordModel(
-                    CustomWakeWordSource.Files(configUri = configUri, modelUri = modelUri),
-                )
+                assistConfigManager.importCustomWakeWordModel(pickedFiles)
             }
         }
 
@@ -544,21 +527,20 @@ class AssistSettingsViewModelTest {
             viewModel = createViewModel()
             runCurrent()
             viewModel.onOpenAddCustomWakeWord()
-            viewModel.onCustomWakeWordLinkChange(link)
-            viewModel.onAddCustomWakeWordFromLink()
+            pickFiles()
             runCurrent()
 
             viewModel.onDismissAddCustomWakeWord()
             viewModel.onOpenAddCustomWakeWord()
             assertTrue(viewModel.uiState.value.addCustomWakeWord!!.isImporting)
-            viewModel.onCustomWakeWordLinkChange("$link?other")
-            viewModel.onAddCustomWakeWordFromLink()
-            result.complete(CustomWakeWordImportResult.DownloadFailed)
+            // The pickers are disabled while the import runs
+            pickFiles()
+            result.complete(CustomWakeWordImportResult.IncompatibleModel)
             runCurrent()
 
             coVerify(exactly = 1) { assistConfigManager.importCustomWakeWordModel(any()) }
             assertEquals(
-                AddCustomWakeWordUiState(link = "$link?other", error = CustomWakeWordImportResult.DownloadFailed),
+                AddCustomWakeWordUiState(error = CustomWakeWordImportResult.IncompatibleModel),
                 viewModel.uiState.value.addCustomWakeWord,
             )
         }
@@ -572,15 +554,14 @@ class AssistSettingsViewModelTest {
 
             viewModel.events.test {
                 viewModel.onOpenAddCustomWakeWord()
-                viewModel.onCustomWakeWordLinkChange(link)
-                viewModel.onAddCustomWakeWordFromLink()
+                pickFiles()
                 runCurrent()
                 viewModel.onDismissAddCustomWakeWord()
-                result.complete(CustomWakeWordImportResult.DownloadFailed)
+                result.complete(CustomWakeWordImportResult.IncompatibleModel)
                 runCurrent()
 
                 assertEquals(
-                    AssistSettingsEvent.CustomWakeWordImportFailed(CustomWakeWordImportResult.DownloadFailed),
+                    AssistSettingsEvent.CustomWakeWordImportFailed(CustomWakeWordImportResult.IncompatibleModel),
                     awaitItem(),
                 )
             }

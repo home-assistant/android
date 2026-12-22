@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -30,8 +28,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.tooling.preview.Preview
@@ -43,12 +39,9 @@ import io.github.timoptr.mdiicons.generated.FileDocumentOutline
 import io.github.timoptr.mdiicons.rememberImageVector
 import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordImportResult
 import io.homeassistant.companion.android.common.R as commonR
-import io.homeassistant.companion.android.common.compose.composable.HAAccentButton
 import io.homeassistant.companion.android.common.compose.composable.HAFilledButton
-import io.homeassistant.companion.android.common.compose.composable.HAHorizontalDivider
 import io.homeassistant.companion.android.common.compose.composable.HALoading
 import io.homeassistant.companion.android.common.compose.composable.HAModalBottomSheet
-import io.homeassistant.companion.android.common.compose.composable.HATextField
 import io.homeassistant.companion.android.common.compose.composable.rememberHAModalBottomSheetState
 import io.homeassistant.companion.android.common.compose.theme.HADimens
 import io.homeassistant.companion.android.common.compose.theme.HATextStyle
@@ -78,8 +71,6 @@ internal const val ADD_CUSTOM_WAKE_WORD_LOADING_TAG = "add_custom_wake_word_load
 internal fun AddCustomWakeWordSheetHost(
     state: AddCustomWakeWordUiState?,
     onDismiss: () -> Unit,
-    onLinkChange: (String) -> Unit,
-    onAddFromLink: () -> Unit,
     onConfigFilePicked: (Uri?) -> Unit,
     onModelFilePicked: (Uri?) -> Unit,
 ) {
@@ -95,8 +86,6 @@ internal fun AddCustomWakeWordSheetHost(
         AddCustomWakeWordSheet(
             state = it,
             onDismiss = onDismiss,
-            onLinkChange = onLinkChange,
-            onAddFromLink = onAddFromLink,
             onPickConfigFile = { pickConfigFileLauncher.launch(arrayOf(ANY_MIME_TYPE)) },
             onPickModelFile = { pickModelFileLauncher.launch(arrayOf(ANY_MIME_TYPE)) },
         )
@@ -104,15 +93,13 @@ internal fun AddCustomWakeWordSheetHost(
 }
 
 /**
- * Bottom sheet to add a custom wake word, from a link to its `.json` file or from files on the device.
+ * Bottom sheet to add a custom wake word from its `.json` and `.tflite` files on the device.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddCustomWakeWordSheet(
     state: AddCustomWakeWordUiState,
     onDismiss: () -> Unit,
-    onLinkChange: (String) -> Unit,
-    onAddFromLink: () -> Unit,
     onPickConfigFile: () -> Unit,
     onPickModelFile: () -> Unit,
 ) {
@@ -122,8 +109,6 @@ private fun AddCustomWakeWordSheet(
     ) {
         AddCustomWakeWordContent(
             state = state,
-            onLinkChange = onLinkChange,
-            onAddFromLink = onAddFromLink,
             onPickConfigFile = onPickConfigFile,
             onPickModelFile = onPickModelFile,
         )
@@ -137,8 +122,6 @@ private fun AddCustomWakeWordSheet(
 @VisibleForTesting
 internal fun AddCustomWakeWordContent(
     state: AddCustomWakeWordUiState,
-    onLinkChange: (String) -> Unit,
-    onAddFromLink: () -> Unit,
     onPickConfigFile: () -> Unit,
     onPickModelFile: () -> Unit,
     modifier: Modifier = Modifier,
@@ -152,16 +135,6 @@ internal fun AddCustomWakeWordContent(
         verticalArrangement = Arrangement.spacedBy(HADimens.SPACE4),
     ) {
         AddCustomWakeWordHeader()
-
-        LinkSection(
-            link = state.link,
-            canAdd = state.canAddFromLink,
-            enabled = !state.isImporting,
-            onLinkChange = onLinkChange,
-            onAdd = onAddFromLink,
-        )
-
-        HAHorizontalDivider()
 
         FilesSection(
             isConfigFilePicked = state.isConfigFilePicked,
@@ -211,35 +184,6 @@ private fun AddCustomWakeWordHeader() {
             },
             style = HATextStyle.Body.copy(textAlign = TextAlign.Start),
             color = colorScheme.colorTextSecondary,
-        )
-    }
-}
-
-@Composable
-private fun LinkSection(
-    link: String,
-    canAdd: Boolean,
-    enabled: Boolean,
-    onLinkChange: (String) -> Unit,
-    onAdd: () -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(HADimens.SPACE3)) {
-        HATextField(
-            value = link,
-            onValueChange = onLinkChange,
-            enabled = enabled,
-            singleLine = true,
-            label = { Text(stringResource(commonR.string.assist_wake_word_add_link_label)) },
-            supportingText = { Text(stringResource(commonR.string.assist_wake_word_add_link_hint)) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { if (canAdd) onAdd() }),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        HAAccentButton(
-            text = stringResource(commonR.string.assist_wake_word_add_from_link),
-            onClick = onAdd,
-            enabled = canAdd,
-            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -310,8 +254,6 @@ private fun PickFileButton(
 /** Message shown to the user for this import failure. */
 @StringRes
 internal fun CustomWakeWordImportResult.Failure.messageRes(): Int = when (this) {
-    CustomWakeWordImportResult.InvalidLink -> commonR.string.assist_wake_word_import_error_link
-    CustomWakeWordImportResult.DownloadFailed -> commonR.string.assist_wake_word_import_error_download
     CustomWakeWordImportResult.InvalidConfig -> commonR.string.assist_wake_word_import_error_config
     CustomWakeWordImportResult.FileTooLarge -> commonR.string.assist_wake_word_import_error_size
     CustomWakeWordImportResult.DuplicateName -> commonR.string.assist_wake_word_import_error_duplicate
@@ -325,8 +267,6 @@ private fun AddCustomWakeWordContentPreview() {
     HAThemeForPreview {
         AddCustomWakeWordContent(
             state = AddCustomWakeWordUiState(),
-            onLinkChange = {},
-            onAddFromLink = {},
             onPickConfigFile = {},
             onPickModelFile = {},
         )
@@ -339,12 +279,9 @@ private fun AddCustomWakeWordContentErrorPreview() {
     HAThemeForPreview {
         AddCustomWakeWordContent(
             state = AddCustomWakeWordUiState(
-                link = "https://example.com/hey_test.json",
                 configFileUri = "content://picked/hey_test.json".toUri(),
-                error = CustomWakeWordImportResult.DownloadFailed,
+                error = CustomWakeWordImportResult.IncompatibleModel,
             ),
-            onLinkChange = {},
-            onAddFromLink = {},
             onPickConfigFile = {},
             onPickModelFile = {},
         )

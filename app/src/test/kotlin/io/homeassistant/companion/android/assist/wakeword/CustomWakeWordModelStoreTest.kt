@@ -6,11 +6,8 @@ import androidx.test.core.app.ApplicationProvider
 import dagger.hilt.android.testing.HiltTestApplication
 import io.homeassistant.companion.android.microwakeword.MicroWakeWord
 import java.io.File
-import java.io.IOException
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
-import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -30,9 +27,6 @@ class CustomWakeWordModelStoreTest {
     private lateinit var sourceDir: File
     private var validatorResult = true
     private var validatedConfig: MicroWakeWordModelConfig? = null
-    private val remoteFiles = mutableMapOf<HttpUrl, ByteArray>()
-    private val redirects = mutableMapOf<HttpUrl, HttpUrl>()
-    private val downloadedUrls = mutableListOf<HttpUrl>()
     private lateinit var store: CustomWakeWordModelStore
 
     @Before
@@ -49,12 +43,6 @@ class CustomWakeWordModelStoreTest {
                 assertTrue("The validator must receive the copied model", modelFile.isFile)
                 validatedConfig = config
                 validatorResult
-            },
-            remoteFileOpener = { url ->
-                downloadedUrls += url
-                val finalUrl = redirects[url] ?: url
-                val content = remoteFiles[finalUrl] ?: throw IOException("HTTP 404")
-                RemoteFile(url = finalUrl, content = content.inputStream())
             },
             ioDispatcher = testDispatcher,
         )
@@ -81,8 +69,10 @@ class CustomWakeWordModelStoreTest {
             VALID_CONFIG.replace("\"micro\",", "\"openwakeword\","),
             VALID_CONFIG.replace("\"version\": 2", "\"version\": 1"),
             VALID_CONFIG.replace("0.75", "1.5"),
-            // Rounded down to 0 by the engine, the model would never detect the wake word
+            // Rounded down to 0 by the engine, the model would detect any sound
             VALID_CONFIG.replace("0.75", "0.003"),
+            // The engine needs the probabilities to be above the cutoff, which they can never be at 1.0
+            VALID_CONFIG.replace("0.75", "1.0"),
             VALID_CONFIG.replace("\"Hey Test\"", "\" \""),
             VALID_CONFIG.replace("\"sliding_window_size\": 5", "\"sliding_window_size\": 0"),
             VALID_CONFIG.replace("\"sliding_window_size\": 5", "\"sliding_window_size\": 2147483647"),
@@ -128,6 +118,15 @@ class CustomWakeWordModelStoreTest {
     }
 
     @Test
+    fun `Given the largest cutoff the engine supports when import then the model is stored`() = runTest(testDispatcher) {
+        val config = VALID_CONFIG.replace("0.75", "0.999")
+
+        val result = store.import(files(pick("hey_test.json", config), pickModel()), emptySet())
+
+        assertTrue(result is CustomWakeWordImportResult.Success)
+    }
+
+    @Test
     fun `Given a model the engine cannot run when import then fail with incompatible model`() = runTest(testDispatcher) {
         validatorResult = false
 
@@ -155,120 +154,6 @@ class CustomWakeWordModelStoreTest {
 
         assertEquals(CustomWakeWordImportResult.StorageError, result)
         assertNothingStored()
-    }
-
-    @Test
-    fun `Given a link to a json file when import then the model next to it is downloaded and stored`() = runTest(testDispatcher) {
-        host("https://example.com/models/hey_test.json", VALID_CONFIG.toByteArray())
-        host("https://example.com/models/hey_test.tflite", MODEL_BYTES)
-
-        val result = store.import(CustomWakeWordSource.Link("  https://example.com/models/hey_test.json "), emptySet())
-
-        val imported = (result as CustomWakeWordImportResult.Success).model
-        assertEquals("Hey Test", imported.wakeWord)
-        assertTrue(File(imported.customModelFilePath!!).readBytes().contentEquals(MODEL_BYTES))
-        assertEquals(listOf(imported), store.getModels())
-    }
-
-    @Test
-    fun `Given a local network link with an absolute model link when import then the model is downloaded from it`() = runTest(testDispatcher) {
-        val config = VALID_CONFIG.replace("\"hey_test.tflite\"", "\"http://192.168.1.2:8123/local/other.tflite\"")
-        host("http://192.168.1.2:8123/local/hey_test.json", config.toByteArray())
-        host("http://192.168.1.2:8123/local/other.tflite", MODEL_BYTES)
-
-        val result = store.import(CustomWakeWordSource.Link("http://192.168.1.2:8123/local/hey_test.json"), emptySet())
-
-        assertTrue(result is CustomWakeWordImportResult.Success)
-        assertEquals("http://192.168.1.2:8123/local/other.tflite".toHttpUrl(), downloadedUrls.last())
-    }
-
-    @Test
-    fun `Given a link that redirects when import then the model is downloaded next to the final link`() = runTest(testDispatcher) {
-        redirects["https://short.example/model".toHttpUrl()] = "https://bucket.example/models/hey_test.json".toHttpUrl()
-        host("https://bucket.example/models/hey_test.json", VALID_CONFIG.toByteArray())
-        host("https://bucket.example/models/hey_test.tflite", MODEL_BYTES)
-
-        val result = store.import(CustomWakeWordSource.Link("https://short.example/model"), emptySet())
-
-        assertTrue(result is CustomWakeWordImportResult.Success)
-        assertEquals("https://bucket.example/models/hey_test.tflite".toHttpUrl(), downloadedUrls.last())
-    }
-
-    @Test
-    fun `Given a GitHub file page link when import then the raw files are downloaded`() = runTest(testDispatcher) {
-        host("https://raw.githubusercontent.com/owner/repo/main/models/hey_test.json", VALID_CONFIG.toByteArray())
-        host("https://raw.githubusercontent.com/owner/repo/main/models/hey_test.tflite", MODEL_BYTES)
-
-        val result = store.import(
-            CustomWakeWordSource.Link("https://github.com/owner/repo/blob/main/models/hey_test.json"),
-            emptySet(),
-        )
-
-        assertTrue(result is CustomWakeWordImportResult.Success)
-    }
-
-    @Test
-    fun `Given a link that is not http when import then fail with invalid link`() = runTest(testDispatcher) {
-        for (link in listOf("", "hey_test.json", "ftp://example.com/hey_test.json", "file:///sdcard/hey_test.json")) {
-            val result = store.import(CustomWakeWordSource.Link(link), emptySet())
-            assertEquals("Link should be rejected: $link", CustomWakeWordImportResult.InvalidLink, result)
-        }
-        assertTrue(downloadedUrls.isEmpty())
-        assertNothingStored()
-    }
-
-    @Test
-    fun `Given a link that cannot be downloaded when import then fail with download failed`() = runTest(testDispatcher) {
-        val result = store.import(CustomWakeWordSource.Link("https://example.com/missing.json"), emptySet())
-
-        assertEquals(CustomWakeWordImportResult.DownloadFailed, result)
-        assertNothingStored()
-    }
-
-    @Test
-    fun `Given a link whose model cannot be downloaded when import then fail with download failed`() = runTest(testDispatcher) {
-        host("https://example.com/hey_test.json", VALID_CONFIG.toByteArray())
-
-        val result = store.import(CustomWakeWordSource.Link("https://example.com/hey_test.json"), emptySet())
-
-        assertEquals(CustomWakeWordImportResult.DownloadFailed, result)
-        assertNull("The model must not be validated when it is missing", validatedConfig)
-        assertNothingStored()
-    }
-
-    @Test
-    fun `Given a link to a file that is not a wake word configuration when import then fail with invalid config`() = runTest(testDispatcher) {
-        host("https://example.com/hey_test.tflite", MODEL_BYTES)
-
-        val result = store.import(CustomWakeWordSource.Link("https://example.com/hey_test.tflite"), emptySet())
-
-        assertEquals(CustomWakeWordImportResult.InvalidConfig, result)
-        assertNothingStored()
-    }
-
-    @Test
-    fun `Given a link to a model bigger than the limit when import then fail with file too large`() = runTest(testDispatcher) {
-        host("https://example.com/hey_test.json", VALID_CONFIG.toByteArray())
-        host("https://example.com/hey_test.tflite", ByteArray((MAX_MODEL_BYTES + 1).toInt()))
-
-        val result = store.import(CustomWakeWordSource.Link("https://example.com/hey_test.json"), emptySet())
-
-        assertEquals(CustomWakeWordImportResult.FileTooLarge, result)
-        assertNothingStored()
-    }
-
-    @Test
-    fun `Given a link that is not a GitHub file page when import then it is downloaded as is`() = runTest(testDispatcher) {
-        val links = listOf(
-            "https://github.com/owner/repo",
-            "https://github.com/owner/repo/tree/main/models",
-            "https://example.com/owner/repo/blob/main/hey_test.json",
-        )
-
-        for (link in links) {
-            store.import(CustomWakeWordSource.Link(link), emptySet())
-            assertEquals(link.toHttpUrl(), downloadedUrls.last())
-        }
     }
 
     @Test
@@ -344,11 +229,7 @@ class CustomWakeWordModelStoreTest {
         assertTrue("No file must be left behind", rootDir.listFiles().isNullOrEmpty())
     }
 
-    private fun files(config: Uri, model: Uri) = CustomWakeWordSource.Files(configUri = config, modelUri = model)
-
-    private fun host(url: String, content: ByteArray) {
-        remoteFiles[url.toHttpUrl()] = content
-    }
+    private fun files(config: Uri, model: Uri) = CustomWakeWordFiles(configUri = config, modelUri = model)
 
     private fun pick(name: String, content: String): Uri = pick(name, content.toByteArray())
 

@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -35,8 +36,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,7 +58,7 @@ import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
 import io.github.timoptr.mdiicons.Mdi
 import io.github.timoptr.mdiicons.generated.Check
-import io.github.timoptr.mdiicons.generated.Delete
+import io.github.timoptr.mdiicons.generated.Close
 import io.github.timoptr.mdiicons.generated.Microphone
 import io.github.timoptr.mdiicons.rememberImageVector
 import io.homeassistant.companion.android.assist.wakeword.MicroWakeWordModelConfig
@@ -64,6 +68,7 @@ import io.homeassistant.companion.android.common.compose.composable.HADropdownIt
 import io.homeassistant.companion.android.common.compose.composable.HADropdownMenu
 import io.homeassistant.companion.android.common.compose.composable.HAFilledButton
 import io.homeassistant.companion.android.common.compose.composable.HAHint
+import io.homeassistant.companion.android.common.compose.composable.HAIconButton
 import io.homeassistant.companion.android.common.compose.composable.HALabel
 import io.homeassistant.companion.android.common.compose.composable.HALoading
 import io.homeassistant.companion.android.common.compose.composable.HAPlainButton
@@ -168,8 +173,6 @@ fun AssistSettingsScreen(viewModel: AssistSettingsViewModel, modifier: Modifier 
     AddCustomWakeWordSheetHost(
         state = uiState.addCustomWakeWord,
         onDismiss = viewModel::onDismissAddCustomWakeWord,
-        onLinkChange = viewModel::onCustomWakeWordLinkChange,
-        onAddFromLink = viewModel::onAddCustomWakeWordFromLink,
         onConfigFilePicked = viewModel::onCustomWakeWordConfigFilePicked,
         onModelFilePicked = viewModel::onCustomWakeWordModelFilePicked,
     )
@@ -293,12 +296,9 @@ private fun ColumnScope.WakeWordSection(
                 availableModels = uiState.availableModels,
                 onSelectModel = onSelectWakeWord,
                 onAddCustomWakeWord = onAddCustomWakeWord,
+                onDeleteCustomWakeWord = onDeleteCustomWakeWord,
                 modifier = Modifier.fillMaxWidth(),
             )
-
-            if (selectedModel?.isCustom == true) {
-                RemoveCustomWakeWordButton(onClick = { onDeleteCustomWakeWord(selectedModel) })
-            }
 
             HAHint(
                 text = stringResource(commonR.string.assist_wake_word_battery_warning),
@@ -413,6 +413,7 @@ private fun WakeWordModelSelector(
     availableModels: List<MicroWakeWordModelConfig>,
     onSelectModel: (MicroWakeWordModelConfig) -> Unit,
     onAddCustomWakeWord: () -> Unit,
+    onDeleteCustomWakeWord: (MicroWakeWordModelConfig) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // The wake word is unique (imports with an existing name are rejected) and is also what the
@@ -421,10 +422,18 @@ private fun WakeWordModelSelector(
         availableModels.associateBy<_, WakeWordOption> { WakeWordOption.Model(it.wakeWord) }
     }
     val addCustomLabel = stringResource(commonR.string.assist_wake_word_import)
-    val items = remember(modelsByKey, addCustomLabel) {
-        modelsByKey.map { (key, config) -> HADropdownItem(key = key, label = config.wakeWord) } +
-            HADropdownItem<WakeWordOption>(key = WakeWordOption.AddCustom, label = addCustomLabel)
+    val customLabel = stringResource(commonR.string.assist_wake_word_custom)
+    val items = remember(modelsByKey, addCustomLabel, customLabel) {
+        modelsByKey.map { (key, config) ->
+            HADropdownItem(
+                key = key,
+                label = config.wakeWord,
+                supportingText = customLabel.takeIf { config.isCustom },
+            )
+        } + HADropdownItem<WakeWordOption>(key = WakeWordOption.AddCustom, label = addCustomLabel)
     }
+    // Removing deletes the model files, so it is confirmed first
+    var isRemoveDialogShown by rememberSaveable { mutableStateOf(false) }
 
     HADropdownMenu<WakeWordOption>(
         items = items,
@@ -438,21 +447,54 @@ private fun WakeWordModelSelector(
         modifier = modifier,
         label = stringResource(commonR.string.assist_wake_word_model),
         placeholder = null,
+        trailingContent = if (selectedModel?.isCustom == true) {
+            {
+                HAIconButton(
+                    icon = Mdi.Close.rememberImageVector(),
+                    onClick = { isRemoveDialogShown = true },
+                    contentDescription = stringResource(commonR.string.assist_wake_word_delete),
+                    variant = ButtonVariant.NEUTRAL,
+                )
+            }
+        } else {
+            null
+        },
     )
+
+    if (isRemoveDialogShown && selectedModel?.isCustom == true) {
+        RemoveCustomWakeWordDialog(
+            wakeWord = selectedModel.wakeWord,
+            onConfirm = {
+                isRemoveDialogShown = false
+                onDeleteCustomWakeWord(selectedModel)
+            },
+            onDismiss = { isRemoveDialogShown = false },
+        )
+    }
 }
 
 @Composable
-private fun RemoveCustomWakeWordButton(onClick: () -> Unit) {
-    HAPlainButton(
-        text = stringResource(commonR.string.assist_wake_word_delete),
-        onClick = onClick,
-        variant = ButtonVariant.DANGER,
-        prefix = {
-            Icon(
-                imageVector = Mdi.Delete.rememberImageVector(),
-                contentDescription = null,
-                modifier = Modifier.size(24.dp),
+private fun RemoveCustomWakeWordDialog(wakeWord: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = stringResource(commonR.string.assist_wake_word_delete_title, wakeWord),
+                style = HATextStyle.HeadlineMedium,
             )
+        },
+        text = {
+            Text(text = stringResource(commonR.string.assist_wake_word_delete_message), style = HATextStyle.Body)
+        },
+        confirmButton = {
+            HAPlainButton(
+                text = stringResource(commonR.string.assist_wake_word_delete),
+                onClick = onConfirm,
+                variant = ButtonVariant.DANGER,
+            )
+        },
+        dismissButton = {
+            HAPlainButton(text = stringResource(commonR.string.cancel), onClick = onDismiss)
         },
     )
 }

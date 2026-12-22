@@ -8,13 +8,10 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performImeAction
-import androidx.compose.ui.test.performTextInput
 import androidx.core.net.toUri
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -42,11 +39,8 @@ class AddCustomWakeWordSheetTest {
     @get:Rule(order = 1)
     val composeTestRule = createAndroidComposeRule<HiltComponentActivity>()
 
-    private val link = "https://example.com/hey_test.json"
     private val configUri = "content://picked/hey_test.json".toUri()
 
-    private var typedLink: String? = null
-    private var addFromLinkCount = 0
     private var pickConfigCount = 0
     private var pickModelCount = 0
 
@@ -54,7 +48,6 @@ class AddCustomWakeWordSheetTest {
     fun `Given an empty sheet then only the json file can be picked`() {
         setContent(AddCustomWakeWordUiState())
 
-        addButton().assertIsNotEnabled()
         configButton().assertIsEnabled()
         modelButton().assertIsNotEnabled()
         composeTestRule.onNodeWithTag(ADD_CUSTOM_WAKE_WORD_LOADING_TAG).assertDoesNotExist()
@@ -62,25 +55,6 @@ class AddCustomWakeWordSheetTest {
 
         configButton().performClick()
         assertEquals(1, pickConfigCount)
-    }
-
-    @Test
-    fun `Given an empty sheet when a link is typed then onLinkChange is invoked`() {
-        setContent(AddCustomWakeWordUiState())
-
-        composeTestRule.onNode(hasSetTextAction()).performTextInput(link)
-
-        assertEquals(link, typedLink)
-    }
-
-    @Test
-    fun `Given a link when Add or the keyboard action is used then onAddFromLink is invoked`() {
-        setContent(AddCustomWakeWordUiState(link = link))
-
-        addButton().assertIsEnabled().performClick()
-        composeTestRule.onNode(hasSetTextAction()).performImeAction()
-
-        assertEquals(2, addFromLinkCount)
     }
 
     @Test
@@ -100,27 +74,23 @@ class AddCustomWakeWordSheetTest {
 
     @Test
     fun `Given an import running then every action is disabled and the loading is shown`() {
-        setContent(AddCustomWakeWordUiState(link = link, configFileUri = configUri, isImporting = true))
+        setContent(AddCustomWakeWordUiState(configFileUri = configUri, isImporting = true))
 
-        addButton().assertIsNotEnabled()
         configButton().assertIsNotEnabled()
         modelButton().assertIsNotEnabled()
-        composeTestRule.onNodeWithText(link).assertIsNotEnabled()
         composeTestRule.onNodeWithTag(ADD_CUSTOM_WAKE_WORD_LOADING_TAG).assertExists()
     }
 
     @Test
     fun `Given a failed import then the error is shown and announced`() {
-        setContent(AddCustomWakeWordUiState(link = link, error = CustomWakeWordImportResult.DownloadFailed))
+        setContent(AddCustomWakeWordUiState(error = CustomWakeWordImportResult.IncompatibleModel))
 
         composeTestRule.onNodeWithTag(ADD_CUSTOM_WAKE_WORD_ERROR_TAG)
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        composeTestRule.onNodeWithText(string(commonR.string.assist_wake_word_import_error_download)).assertExists()
-        addButton().assertIsEnabled()
+        composeTestRule.onNodeWithText(string(commonR.string.assist_wake_word_import_error_model)).assertExists()
+        configButton().assertIsEnabled()
     }
-
-    private fun addButton() = composeTestRule.onNodeWithText(string(commonR.string.assist_wake_word_add_from_link))
 
     private fun configButton() = composeTestRule.onNodeWithText(string(commonR.string.assist_wake_word_add_pick_config))
 
@@ -133,8 +103,6 @@ class AddCustomWakeWordSheetTest {
             HAThemeForPreview {
                 AddCustomWakeWordContent(
                     state = state,
-                    onLinkChange = { typedLink = it },
-                    onAddFromLink = { addFromLinkCount++ },
                     onPickConfigFile = { pickConfigCount++ },
                     onPickModelFile = { pickModelCount++ },
                 )

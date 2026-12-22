@@ -225,8 +225,6 @@ class AssistSettingsScreenScreenshotTest {
         HAThemeForPreview {
             AddCustomWakeWordContent(
                 state = AddCustomWakeWordUiState(),
-                onLinkChange = {},
-                onAddFromLink = {},
                 onPickConfigFile = {},
                 onPickModelFile = {},
             )
@@ -240,12 +238,9 @@ class AssistSettingsScreenScreenshotTest {
         HAThemeForPreview {
             AddCustomWakeWordContent(
                 state = AddCustomWakeWordUiState(
-                    link = "http://homeassistant.local:8123/local/hey_tomi.json",
                     configFileUri = "content://picked/hey_test.json".toUri(),
-                    error = CustomWakeWordImportResult.DownloadFailed,
+                    error = CustomWakeWordImportResult.IncompatibleModel,
                 ),
-                onLinkChange = {},
-                onAddFromLink = {},
                 onPickConfigFile = {},
                 onPickModelFile = {},
             )

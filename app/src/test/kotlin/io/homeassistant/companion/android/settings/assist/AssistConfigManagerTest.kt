@@ -2,9 +2,9 @@ package io.homeassistant.companion.android.settings.assist
 
 import android.content.Context
 import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
+import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordFiles
 import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordImportResult
 import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordModelStore
-import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordSource
 import io.homeassistant.companion.android.assist.wakeword.MicroWakeWordModelConfig
 import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.util.FailFast
@@ -100,8 +100,8 @@ class AssistConfigManagerTest {
     inner class ImportCustomWakeWordModelTest {
 
         @Test
-        fun `Given a source when importCustomWakeWordModel then import with the names of all available models`() = runTest {
-            val source = CustomWakeWordSource.Link("https://example.com/hey_custom.json")
+        fun `Given picked files when importCustomWakeWordModel then import with the names of all available models`() = runTest {
+            val source = CustomWakeWordFiles(configUri = mockk(), modelUri = mockk())
             val expected = CustomWakeWordImportResult.Success(customMicroWakeWordModelConfig)
             coEvery { customWakeWordModelStore.import(source, any()) } returns expected
 
@@ -115,7 +115,7 @@ class AssistConfigManagerTest {
         fun `Given store failure when importCustomWakeWordModel then return the failure without changing the selection`() = runTest {
             coEvery { customWakeWordModelStore.import(any(), any()) } returns CustomWakeWordImportResult.InvalidConfig
 
-            val result = manager.importCustomWakeWordModel(CustomWakeWordSource.Files(mockk(), mockk()))
+            val result = manager.importCustomWakeWordModel(CustomWakeWordFiles(mockk(), mockk()))
 
             assertEquals(CustomWakeWordImportResult.InvalidConfig, result)
             coVerify(exactly = 0) { prefsRepository.setSelectedWakeWord(any()) }

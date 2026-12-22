@@ -3,6 +3,7 @@ package io.homeassistant.companion.android.settings.assist
 import androidx.annotation.StringRes
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -281,23 +282,54 @@ class AssistSettingsScreenTest {
     }
 
     @Test
-    fun `Given a bundled wake word selected then the remove button is hidden`() {
+    fun `Given a bundled wake word selected then the remove button and custom label are hidden`() {
         setContent(wakeWordEnabledState(selectedModel = microWakeWordModelConfigs[0]))
 
-        composeTestRule.onNodeWithText(string(commonR.string.assist_wake_word_delete)).assertDoesNotExist()
+        removeButton().assertDoesNotExist()
+        composeTestRule.onNodeWithText(string(commonR.string.assist_wake_word_custom)).assertDoesNotExist()
     }
 
     @Test
-    fun `Given a custom wake word selected when remove is clicked then onDeleteCustomWakeWord is invoked with it`() {
+    fun `Given a custom wake word selected then it is labeled as custom`() {
+        setContent(wakeWordEnabledState(selectedModel = customMicroWakeWordModelConfig))
+
+        composeTestRule.onNodeWithText(string(commonR.string.assist_wake_word_custom)).assertIsDisplayed()
+    }
+
+    @Test
+    fun `Given a custom wake word selected when remove is confirmed then onDeleteCustomWakeWord is invoked with it`() {
         var deleted: MicroWakeWordModelConfig? = null
         setContent(
             wakeWordEnabledState(selectedModel = customMicroWakeWordModelConfig),
             onDeleteCustomWakeWord = { deleted = it },
         )
 
-        composeTestRule.onNodeWithText(string(commonR.string.assist_wake_word_delete)).performScrollTo().performClick()
+        removeButton().performScrollTo().performClick()
+        assertNull("Removing must be confirmed first", deleted)
+        composeTestRule.onNodeWithText(
+            composeTestRule.activity.getString(
+                commonR.string.assist_wake_word_delete_title,
+                customMicroWakeWordModelConfig.wakeWord,
+            ),
+        ).assertIsDisplayed()
+        composeTestRule.onNodeWithText(string(commonR.string.assist_wake_word_delete)).performClick()
 
         assertEquals(customMicroWakeWordModelConfig, deleted)
+    }
+
+    @Test
+    fun `Given the remove dialog when cancel is clicked then nothing is removed`() {
+        var deleted: MicroWakeWordModelConfig? = null
+        setContent(
+            wakeWordEnabledState(selectedModel = customMicroWakeWordModelConfig),
+            onDeleteCustomWakeWord = { deleted = it },
+        )
+
+        removeButton().performScrollTo().performClick()
+        composeTestRule.onNodeWithText(string(commonR.string.cancel)).performClick()
+
+        assertNull(deleted)
+        composeTestRule.onNodeWithText(string(commonR.string.assist_wake_word_delete_message)).assertDoesNotExist()
     }
 
     @Test
@@ -305,8 +337,10 @@ class AssistSettingsScreenTest {
         setContent(wakeWordEnabledState(selectedModel = customMicroWakeWordModelConfig).copy(isWakeWordEnabled = false))
 
         composeTestRule.onNodeWithText(customMicroWakeWordModelConfig.wakeWord).assertDoesNotExist()
-        composeTestRule.onNodeWithText(string(commonR.string.assist_wake_word_delete)).assertDoesNotExist()
+        removeButton().assertDoesNotExist()
     }
+
+    private fun removeButton() = composeTestRule.onNodeWithContentDescription(string(commonR.string.assist_wake_word_delete))
 
     private fun wakeWordEnabledState(selectedModel: MicroWakeWordModelConfig) = AssistSettingsUiState(
         isLoading = false,

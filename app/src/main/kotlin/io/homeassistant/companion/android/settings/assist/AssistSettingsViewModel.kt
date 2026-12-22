@@ -11,8 +11,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
+import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordFiles
 import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordImportResult
-import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordSource
 import io.homeassistant.companion.android.assist.wakeword.MicroWakeWordModelConfig
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.seconds
@@ -45,13 +45,11 @@ data class AssistSettingsUiState(
 /**
  * UI state of the sheet to add a custom wake word.
  *
- * @param link the link to the `.json` configuration typed by the user
  * @param configFileUri the `.json` file picked by the user, waiting for its `.tflite` file
  * @param isImporting whether a model is being imported
  * @param error why the last import failed, if it did
  */
 data class AddCustomWakeWordUiState(
-    val link: String = "",
     val configFileUri: Uri? = null,
     val isImporting: Boolean = false,
     val error: CustomWakeWordImportResult.Failure? = null,
@@ -59,10 +57,6 @@ data class AddCustomWakeWordUiState(
     /** Whether the `.json` file was picked, so the `.tflite` file can be picked next. */
     val isConfigFilePicked: Boolean
         get() = configFileUri != null
-
-    /** Whether the model can be added from [link]. */
-    val canAddFromLink: Boolean
-        get() = link.isNotBlank() && !isImporting
 
     /** Whether the `.json` file can be picked. */
     val canPickConfigFile: Boolean
@@ -92,7 +86,6 @@ sealed interface AssistSettingsEvent {
 
 /** Keys of the add custom wake word sheet state kept in the [SavedStateHandle]. */
 private const val ADD_CUSTOM_WAKE_WORD_OPEN_KEY = "add_custom_wake_word_open"
-private const val ADD_CUSTOM_WAKE_WORD_LINK_KEY = "add_custom_wake_word_link"
 private const val ADD_CUSTOM_WAKE_WORD_CONFIG_URI_KEY = "add_custom_wake_word_config_uri"
 
 @VisibleForTesting
@@ -231,22 +224,6 @@ class AssistSettingsViewModel @Inject internal constructor(
     }
 
     /**
-     * Update the link to the `.json` configuration typed by the user.
-     */
-    fun onCustomWakeWordLinkChange(link: String) {
-        updateAddCustomWakeWord { it.copy(link = link, error = null) }
-    }
-
-    /**
-     * Import the custom wake word from the typed link and select it.
-     */
-    fun onAddCustomWakeWordFromLink() {
-        val sheet = _uiState.value.addCustomWakeWord ?: return
-        if (!sheet.canAddFromLink) return
-        importCustomWakeWord(CustomWakeWordSource.Link(sheet.link.trim()))
-    }
-
-    /**
      * Keep the `.json` file picked by the user, so the `.tflite` file can be picked next.
      *
      * A `null` uri (the picker was cancelled) is ignored.
@@ -265,15 +242,15 @@ class AssistSettingsViewModel @Inject internal constructor(
         val sheet = _uiState.value.addCustomWakeWord
         val configUri = sheet?.configFileUri
         if (uri == null || configUri == null || !sheet.canPickModelFile) return
-        importCustomWakeWord(CustomWakeWordSource.Files(configUri = configUri, modelUri = uri))
+        importCustomWakeWord(CustomWakeWordFiles(configUri = configUri, modelUri = uri))
     }
 
     @SuppressLint("MissingPermission")
-    private fun importCustomWakeWord(source: CustomWakeWordSource) {
+    private fun importCustomWakeWord(files: CustomWakeWordFiles) {
         if (importJob?.isActive == true) return
         updateAddCustomWakeWord { it.copy(isImporting = true, error = null) }
         importJob = viewModelScope.launch {
-            when (val result = assistConfigManager.importCustomWakeWordModel(source)) {
+            when (val result = assistConfigManager.importCustomWakeWordModel(files)) {
                 is CustomWakeWordImportResult.Success -> onCustomWakeWordImported(result.model)
                 is CustomWakeWordImportResult.Failure -> onCustomWakeWordImportFailed(result)
             }
@@ -313,7 +290,6 @@ class AssistSettingsViewModel @Inject internal constructor(
     private fun setAddCustomWakeWord(sheet: AddCustomWakeWordUiState?) {
         _uiState.update { it.copy(addCustomWakeWord = sheet) }
         savedStateHandle[ADD_CUSTOM_WAKE_WORD_OPEN_KEY] = sheet != null
-        savedStateHandle[ADD_CUSTOM_WAKE_WORD_LINK_KEY] = sheet?.link
         savedStateHandle[ADD_CUSTOM_WAKE_WORD_CONFIG_URI_KEY] = sheet?.configFileUri
     }
 
@@ -321,7 +297,6 @@ class AssistSettingsViewModel @Inject internal constructor(
     private fun restoreAddCustomWakeWord(): AddCustomWakeWordUiState? {
         if (savedStateHandle.get<Boolean>(ADD_CUSTOM_WAKE_WORD_OPEN_KEY) != true) return null
         return AddCustomWakeWordUiState(
-            link = savedStateHandle.get<String>(ADD_CUSTOM_WAKE_WORD_LINK_KEY).orEmpty(),
             configFileUri = savedStateHandle.get<Uri>(ADD_CUSTOM_WAKE_WORD_CONFIG_URI_KEY),
         )
     }

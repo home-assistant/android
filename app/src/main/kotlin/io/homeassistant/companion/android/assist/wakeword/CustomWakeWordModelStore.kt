@@ -4,8 +4,6 @@ import android.content.Context
 import android.net.Uri
 import androidx.annotation.VisibleForTesting
 import dagger.hilt.android.qualifiers.ApplicationContext
-import io.homeassistant.companion.android.common.data.TLSHelper
-import io.homeassistant.companion.android.common.util.di.SuspendProvider
 import io.homeassistant.companion.android.common.util.kotlinJsonMapper
 import io.homeassistant.companion.android.microwakeword.MicroWakeWord
 import java.io.File
@@ -24,10 +22,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import timber.log.Timber
 
 /** Directory, inside the app files directory, holding one sub-directory per imported model. */
@@ -38,16 +32,6 @@ private const val IMPORT_DIR_PREFIX = ".import-"
 
 private const val CONFIG_FILE_NAME = "config.json"
 private const val MODEL_FILE_NAME = "model.tflite"
-
-private const val GITHUB_HOST = "github.com"
-private const val GITHUB_RAW_HOST = "raw.githubusercontent.com"
-private const val GITHUB_BLOB_SEGMENT = "blob"
-
-/** Index of the `blob` path segment in a GitHub file link, after the owner and the repository. */
-private const val GITHUB_BLOB_SEGMENT_INDEX = 2
-
-/** Number of path segments before the file path in a GitHub link: owner, repository, `blob` and branch. */
-private const val GITHUB_BLOB_PREFIX_SEGMENTS = 4
 
 /** Value of the `type` field of a microWakeWord model configuration. */
 private const val MICRO_MODEL_TYPE = "micro"
@@ -70,23 +54,16 @@ internal const val MAX_MODEL_BYTES = 1024 * 1024L
  */
 private const val VALIDATION_SAMPLES = 3 * 16_000
 
-/** The native engine stores the probability cutoff as a byte: `cutoff * 255`, rounded down. */
-private const val QUANTIZED_PROBABILITY_MAX = 255f
+/**
+ * The native engine stores the probability cutoff as a byte: `cutoff * 255`, rounded down. It detects
+ * the wake word when the sum of the recent probabilities is above `cutoff * window size`.
+ */
+private const val QUANTIZED_PROBABILITY_MAX = 255
 
 /**
- * Where the files of a custom wake word model come from.
+ * The `.json` configuration and the `.tflite` model of a custom wake word, picked one after the other on the device.
  */
-sealed interface CustomWakeWordSource {
-    /** The `.json` configuration and the `.tflite` model, picked one after the other on the device. */
-    data class Files(val configUri: Uri, val modelUri: Uri) : CustomWakeWordSource
-
-    /**
-     * A link to the `.json` configuration, on the internet or on the local network. The `.tflite` model is
-     * downloaded from the location given in the `model` field of the configuration, relative to the link,
-     * the same way ESPHome resolves it.
-     */
-    data class Link(val url: String) : CustomWakeWordSource
-}
+data class CustomWakeWordFiles(val configUri: Uri, val modelUri: Uri)
 
 /**
  * Checks that the native engine can load and run a model with the given configuration.
@@ -94,24 +71,6 @@ sealed interface CustomWakeWordSource {
 internal fun interface CustomWakeWordModelValidator {
     fun canLoad(modelFile: File, config: MicroWakeWordModelConfig): Boolean
 }
-
-/**
- * Opens the content of a link. Throws an [IOException] if the content cannot be downloaded.
- */
-internal fun interface RemoteFileOpener {
-    suspend fun open(url: HttpUrl): RemoteFile
-}
-
-/**
- * The content of a link.
- *
- * @param url the link the content was downloaded from, after redirects
- * @param content the content, closed by the caller
- */
-internal class RemoteFile(val url: HttpUrl, val content: InputStream)
-
-/** Thrown when a file of a model cannot be downloaded, to tell it apart from a local storage failure. */
-private class DownloadException(cause: IOException) : IOException(cause)
 
 /**
  * Result of [CustomWakeWordModelStore.import].
@@ -122,12 +81,6 @@ sealed interface CustomWakeWordImportResult {
 
     /** The model could not be imported, nothing was stored. */
     sealed interface Failure : CustomWakeWordImportResult
-
-    /** The link is not an `http` or `https` link. */
-    data object InvalidLink : Failure
-
-    /** A file of the model could not be downloaded from the link. */
-    data object DownloadFailed : Failure
 
     /** The `.json` file is not a supported microWakeWord model configuration. */
     data object InvalidConfig : Failure
@@ -158,24 +111,18 @@ class CustomWakeWordModelStore @VisibleForTesting internal constructor(
     private val context: Context,
     private val rootDir: File,
     private val validator: CustomWakeWordModelValidator = CustomWakeWordModelValidator(::canLoadWithEngine),
-    private val remoteFileOpener: RemoteFileOpener,
     private val ioDispatcher: CoroutineDispatcher,
 ) {
     @Inject
-    constructor(
-        @ApplicationContext context: Context,
-        okHttpClientProvider: SuspendProvider<OkHttpClient>,
-        tlsHelper: TLSHelper,
-    ) : this(
+    constructor(@ApplicationContext context: Context) : this(
         context = context,
         rootDir = File(context.filesDir, CUSTOM_MODELS_DIR),
-        remoteFileOpener = { url -> openWithOkHttp(downloadClient(okHttpClientProvider(), tlsHelper), url) },
         ioDispatcher = Dispatchers.IO,
     )
 
     /**
      * Guards the stored models. It is only held for short file operations, never while a model is
-     * downloaded or validated, so loading the models for the wake word listener is never blocked.
+     * copied or validated, so loading the models for the wake word listener is never blocked.
      */
     private val mutex = Mutex()
 
@@ -187,23 +134,20 @@ class CustomWakeWordModelStore @VisibleForTesting internal constructor(
     }
 
     /**
-     * Imports a model from the files picked by the user or from a link.
+     * Imports a model from the files picked by the user.
      *
-     * The files are downloaded or copied and validated in a temporary directory first. Only the check for
+     * The files are copied and validated in a temporary directory first. Only the check for
      * a duplicate name and the move into the store run under the lock, so concurrent imports cannot store
      * two models with the same name.
      *
-     * @param source where the `.json` configuration and the `.tflite` model come from
+     * @param files the `.json` configuration and the `.tflite` model picked by the user
      * @param existingWakeWords names of the wake words already available, which an imported model may not reuse
      */
-    suspend fun import(source: CustomWakeWordSource, existingWakeWords: Set<String>): CustomWakeWordImportResult =
+    suspend fun import(files: CustomWakeWordFiles, existingWakeWords: Set<String>): CustomWakeWordImportResult =
         withContext(ioDispatcher) {
             val importDir = File(rootDir, "$IMPORT_DIR_PREFIX${UUID.randomUUID()}")
             try {
-                importInto(importDir, source, existingWakeWords)
-            } catch (e: DownloadException) {
-                Timber.w(e, "Failed to download custom wake word model")
-                CustomWakeWordImportResult.DownloadFailed
+                importInto(importDir, files, existingWakeWords)
             } catch (e: IOException) {
                 Timber.w(e, "Failed to import custom wake word model")
                 CustomWakeWordImportResult.StorageError
@@ -234,15 +178,11 @@ class CustomWakeWordModelStore @VisibleForTesting internal constructor(
 
     private suspend fun importInto(
         importDir: File,
-        source: CustomWakeWordSource,
+        files: CustomWakeWordFiles,
         existingWakeWords: Set<String>,
     ): CustomWakeWordImportResult {
         if (!importDir.mkdirs()) throw IOException("Cannot create $importDir")
-        val failure = when (source) {
-            is CustomWakeWordSource.Files -> copyPickedFiles(source, importDir)
-            is CustomWakeWordSource.Link -> downloadFiles(source.url, importDir)
-        }
-        return failure ?: storeIfValid(importDir, existingWakeWords)
+        return copyPickedFiles(files, importDir) ?: storeIfValid(importDir, existingWakeWords)
     }
 
     private fun readModels(): List<MicroWakeWordModelConfig> =
@@ -255,10 +195,7 @@ class CustomWakeWordModelStore @VisibleForTesting internal constructor(
      *
      * @return the failure, or `null` if both files were copied
      */
-    private fun copyPickedFiles(
-        files: CustomWakeWordSource.Files,
-        importDir: File,
-    ): CustomWakeWordImportResult.Failure? {
+    private fun copyPickedFiles(files: CustomWakeWordFiles, importDir: File): CustomWakeWordImportResult.Failure? {
         val copied =
             copyWithLimit(
                 context.openPickedFile(files.configUri),
@@ -267,43 +204,6 @@ class CustomWakeWordModelStore @VisibleForTesting internal constructor(
             ) &&
                 copyWithLimit(context.openPickedFile(files.modelUri), File(importDir, MODEL_FILE_NAME), MAX_MODEL_BYTES)
         return if (copied) null else CustomWakeWordImportResult.FileTooLarge
-    }
-
-    /**
-     * Downloads the configuration from [link], then the model it references, into [importDir].
-     *
-     * @return the failure, or `null` if both files were downloaded
-     */
-    private suspend fun downloadFiles(link: String, importDir: File): CustomWakeWordImportResult.Failure? {
-        val configUrl = parseLink(link) ?: return CustomWakeWordImportResult.InvalidLink
-        val configFile = File(importDir, CONFIG_FILE_NAME)
-        // The model is next to the configuration, so resolve it against the link the configuration was
-        // finally downloaded from, after redirects
-        val downloadedConfigUrl = remoteFileOpener.download(configUrl, configFile, MAX_CONFIG_BYTES)
-        return if (downloadedConfigUrl == null) {
-            CustomWakeWordImportResult.FileTooLarge
-        } else {
-            downloadModel(downloadedConfigUrl, configFile, importDir)
-        }
-    }
-
-    /**
-     * Downloads the model referenced by the downloaded [configFile], relative to [configUrl], into [importDir].
-     *
-     * @return the failure, or `null` if the model was downloaded
-     */
-    private suspend fun downloadModel(
-        configUrl: HttpUrl,
-        configFile: File,
-        importDir: File,
-    ): CustomWakeWordImportResult.Failure? {
-        val modelUrl = parseConfig(configFile.readText())?.let { configUrl.resolve(it.model) }
-        return when {
-            modelUrl == null -> CustomWakeWordImportResult.InvalidConfig
-            remoteFileOpener.download(modelUrl, File(importDir, MODEL_FILE_NAME), MAX_MODEL_BYTES) == null ->
-                CustomWakeWordImportResult.FileTooLarge
-            else -> null
-        }
     }
 
     /**
@@ -359,20 +259,6 @@ private fun Context.openPickedFile(uri: Uri): InputStream =
     contentResolver.openInputStream(uri) ?: throw IOException("Cannot open selected file")
 
 /**
- * Downloads [url] into [target].
- *
- * @return the link the content was downloaded from, after redirects, or `null` if the content is bigger
- * than [maxBytes]
- * @throws DownloadException if the content cannot be downloaded
- */
-private suspend fun RemoteFileOpener.download(url: HttpUrl, target: File, maxBytes: Long): HttpUrl? = try {
-    val file = open(url)
-    file.url.takeIf { copyWithLimit(file.content, target, maxBytes) }
-} catch (e: IOException) {
-    throw DownloadException(e)
-}
-
-/**
  * Copies [input] into [target] and closes it, stopping as soon as more than [maxBytes] were read.
  *
  * @return `false` if the source is bigger than [maxBytes]
@@ -392,55 +278,6 @@ private fun copyWithLimit(input: InputStream, target: File, maxBytes: Long): Boo
         }
     }
     return copied <= maxBytes
-}
-
-/**
- * Parses a link typed by the user, or returns `null` if it is not an `http` or `https` link.
- *
- * A link to a file page on GitHub is turned into the link of the raw file, so both links people copy from
- * GitHub work, and the model next to the configuration is found.
- */
-private fun parseLink(link: String): HttpUrl? = link.trim().toHttpUrlOrNull()?.toRawGitHubUrl()
-
-private fun HttpUrl.toRawGitHubUrl(): HttpUrl {
-    val segments = pathSegments
-    if (host != GITHUB_HOST ||
-        segments.size <= GITHUB_BLOB_PREFIX_SEGMENTS ||
-        segments[GITHUB_BLOB_SEGMENT_INDEX] != GITHUB_BLOB_SEGMENT
-    ) {
-        return this
-    }
-    return newBuilder()
-        .scheme("https")
-        .host(GITHUB_RAW_HOST)
-        .encodedPath("/")
-        .apply {
-            (segments.take(GITHUB_BLOB_SEGMENT_INDEX) + segments.drop(GITHUB_BLOB_SEGMENT_INDEX + 1))
-                .forEach(::addPathSegment)
-        }
-        .build()
-}
-
-/**
- * Builds the client used to download models from [appClient], the app HTTP client. It trusts the same
- * certificates, including the CAs the user installed for their Home Assistant server, so a model on the
- * local network works too. A model link can point to any host, so the mTLS client certificate of the
- * user is not presented.
- */
-private suspend fun downloadClient(appClient: OkHttpClient, tlsHelper: TLSHelper): OkHttpClient = appClient.newBuilder()
-    .apply { tlsHelper.setupOkHttpClientSSLSocketFactory(this, includeClientCertificate = false) }
-    .build()
-
-/**
- * Downloads [url] with [client].
- */
-private fun openWithOkHttp(client: OkHttpClient, url: HttpUrl): RemoteFile {
-    val response = client.newCall(Request.Builder().url(url).build()).execute()
-    if (!response.isSuccessful) {
-        response.close()
-        throw IOException("Download failed with HTTP ${response.code}")
-    }
-    return RemoteFile(url = response.request.url, content = response.body.byteStream())
 }
 
 /**
@@ -468,8 +305,9 @@ private fun parseConfig(json: String): MicroWakeWordModelConfig? {
 
 private fun MicroWakeWordModelConfig.isValid(): Boolean = wakeWord.isNotBlank() &&
     micro.probabilityCutoff in 0f..1f &&
-    // A cutoff that the engine rounds down to 0 never lets the model detect the wake word
-    (micro.probabilityCutoff * QUANTIZED_PROBABILITY_MAX).toInt() > 0 &&
+    // A cutoff that the engine rounds down to 0 detects any sound, and the maximum cutoff can never be
+    // exceeded, so the model would never detect the wake word
+    (micro.probabilityCutoff * QUANTIZED_PROBABILITY_MAX).toInt() in 1 until QUANTIZED_PROBABILITY_MAX &&
     micro.featureStepSize in 1..MicroWakeWord.MAX_FEATURE_STEP_SIZE_MS &&
     micro.slidingWindowSize in 1..MicroWakeWord.MAX_SLIDING_WINDOW_SIZE
 
