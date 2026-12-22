@@ -43,6 +43,7 @@ import timber.log.Timber
 @HiltViewModel
 class SettingsWearViewModel @Inject constructor(
     private val settingsWearRepository: SettingsWearRepository,
+    private val refreshWearTokenUseCase: RefreshWearTokenUseCase,
     application: Application,
 ) : AndroidViewModel(application),
     DataClient.OnDataChangedListener {
@@ -393,7 +394,7 @@ class SettingsWearViewModel @Inject constructor(
         val wearRefreshToken = data.getString(WearDataMessages.CONFIG_SERVER_REFRESH_TOKEN, "")
 
         try {
-            val wearServer = settingsWearRepository.registerRefreshToken(
+            val wearServer = refreshWearTokenUseCase(
                 WearServer(
                     serverId = wearServerId,
                     externalUrl = wearExternalUrl,

@@ -6,6 +6,7 @@ import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.authentication.AuthenticationRepository
 import io.homeassistant.companion.android.common.data.authentication.ServerRegistrationRepository
 import io.homeassistant.companion.android.common.data.integration.DeviceRegistration
+import io.homeassistant.companion.android.common.data.integration.IntegrationHttpException
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.util.AppVersion
@@ -41,8 +42,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
-import retrofit2.HttpException
-import retrofit2.Response
 
 private const val DEFAULT_DEVICE_NAME = "Pixel 42"
 
@@ -420,20 +419,38 @@ class NameYourDeviceViewModelTest {
     }
 
     @Test
-    fun `Given registerAuthorizationCode throws HttpException 404 when onSaveClick then sends error with error_with_registration message`() = runTest {
+    fun `Given registerAuthorizationCode throws IntegrationHttpException 404 when onSaveClick then sends error with error_with_registration message`() = runTest {
         coEvery {
             serverRegistrationRepository.registerAuthorizationCode(
                 url = route.url,
                 authorizationCode = route.authCode,
                 allowInsecureConnection = null,
             )
-        } throws HttpException(Response.error<Any>(404, mockk(relaxed = true)))
+        } throws IntegrationHttpException("Not found", 404)
 
         turbineScope {
             val navEvents = viewModel.navigationEventsFlow.testIn(backgroundScope)
             viewModel.onSaveClick()
             advanceUntilIdle()
             assertError(navEvents.awaitItem(), commonR.string.error_with_registration)
+        }
+    }
+
+    @Test
+    fun `Given registerAuthorizationCode throws IntegrationHttpException not 404 when onSaveClick then sends generic webview_error message`() = runTest {
+        coEvery {
+            serverRegistrationRepository.registerAuthorizationCode(
+                url = route.url,
+                authorizationCode = route.authCode,
+                allowInsecureConnection = null,
+            )
+        } throws IntegrationHttpException("Server error", 500)
+
+        turbineScope {
+            val navEvents = viewModel.navigationEventsFlow.testIn(backgroundScope)
+            viewModel.onSaveClick()
+            advanceUntilIdle()
+            assertError(navEvents.awaitItem(), commonR.string.webview_error)
         }
     }
 

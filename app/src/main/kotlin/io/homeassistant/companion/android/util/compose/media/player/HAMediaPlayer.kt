@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -50,7 +51,6 @@ import io.github.timoptr.mdiicons.generated.VolumeHigh
 import io.github.timoptr.mdiicons.generated.VolumeOff
 import io.github.timoptr.mdiicons.rememberImageVector
 import io.homeassistant.companion.android.common.R
-import java.util.Locale
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.DurationUnit
@@ -305,12 +305,13 @@ private fun RowScope.TimeText(player: Player) {
         }
     }
 
+    val locale = LocalLocale.current.platformLocale
     Text(
         currentPosition.toComponents { hours, minutes, seconds, _ ->
             if (hours > 0L) {
-                String.format(Locale.getDefault(), "%02d:%02d:%02d", hours, minutes, seconds)
+                String.format(locale, "%02d:%02d:%02d", hours, minutes, seconds)
             } else {
-                String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds)
+                String.format(locale, "%02d:%02d", minutes, seconds)
             }
         },
         modifier = Modifier

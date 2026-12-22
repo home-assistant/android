@@ -25,8 +25,8 @@ private const val BUILD_TYPE_RELEASE = "release"
  *
  * The application's `versionCode` can be set via the `VERSION_CODE` environment variable.
  *
- * The `debugExtraResDir` Gradle property adds a resource directory to the `debug` build type only.
- * The E2E workflow uses it to build in the trust anchor of its per-run mTLS CA
+ * The `extraResDir` Gradle property adds a resource directory that overrides the resources of
+ * `main`. The E2E workflow uses it to build in the trust anchor of its per-run mTLS CA
  * (see `.github/e2e/mtls/`); a build without the property is unchanged.
  *
  * The `testBuildType` Gradle property selects the build type the instrumentation tests run
@@ -101,12 +101,21 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                     }
                 }
 
-                project.findProperty("debugExtraResDir")?.toString()?.takeIf { it.isNotBlank() }?.let { dir ->
-                    sourceSets.getByName("debug").res.srcDir(file(dir))
-                }
+                addExtraResDir(target)
             }
 
             configureInstrumentationKeepRules()
+        }
+    }
+
+    /**
+     * Goes on the build type source sets since a second directory on `main` would be a duplicate
+     * resource rather than an override.
+     */
+    private fun ApplicationExtension.addExtraResDir(project: Project) {
+        val dir = project.stringProperty("extraResDir") ?: return
+        listOf(BUILD_TYPE_DEBUG, BUILD_TYPE_RELEASE).forEach { buildType ->
+            sourceSets.getByName(buildType).res.directories += project.file(dir).path
         }
     }
 }
