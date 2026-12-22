@@ -190,6 +190,44 @@ class AssistViewModelTest {
         }
     }
 
+    @Test
+    fun `Given Assist when the user leaves to open a link and returns then listening stops and restarts`() = runTest {
+        val listenerEvents = mutableListOf<String>()
+        viewModel = createAndInitialize(
+            audioStrategy = object : AssistAudioStrategy {
+                override val audioData: Flow<ShortArray> = emptyFlow()
+                override val wakeWordDetected: Flow<String> = flow {
+                    listenerEvents += "start"
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        listenerEvents += "stop"
+                    }
+                }
+
+                override fun requestFocus() {
+                    // No-op for testing
+                }
+
+                override fun abandonFocus() {
+                    // No-op for testing
+                }
+            },
+        )
+        runCurrent()
+
+        wakeWordListeningUseCase.commands.test {
+            viewModel.onLeaveForLink()
+            runCurrent()
+            assertEquals(WakeWordCommand.Resume, awaitItem())
+            assertEquals(listOf("start", "stop"), listenerEvents)
+
+            viewModel.onReturnFromLink()
+            runCurrent()
+            assertEquals(listOf("start", "stop", "start"), listenerEvents)
+        }
+    }
+
     @Nested
     inner class InactivityTimerTest {
 
@@ -503,6 +541,42 @@ class AssistViewModelTest {
             runCurrent()
 
             assertEquals("Hi", viewModel.conversation.last().message)
+        }
+
+        @Test
+        fun `Given started with wake word and the user away for a link when the response arrives then the timer does not start`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = true, startedWithWakeWord = true)
+            runCurrent()
+            viewModel.onLeaveForLink()
+            runCurrent()
+
+            emitIntentEnd()
+            advanceTimeBy(CLOSE_INACTIVE + 1.seconds)
+            runCurrent()
+            assertFalse(viewModel.shouldFinish)
+
+            viewModel.onReturnFromLink()
+            advanceTimeBy(CLOSE_INACTIVE + 1.seconds)
+            runCurrent()
+            assertTrue(viewModel.shouldFinish)
+        }
+
+        @Test
+        fun `Given a streamed response when it ends then it is no longer marked as streaming`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+            emitSttEnd()
+            emitChunk("Hello")
+            runCurrent()
+            assertTrue(viewModel.conversation.last().isStreaming)
+
+            emitIntentEnd()
+            runCurrent()
+
+            assertEquals("Hello", viewModel.conversation.last().message)
+            assertFalse(viewModel.conversation.last().isStreaming)
         }
 
         @Test

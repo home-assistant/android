@@ -70,13 +70,12 @@ private val ICON_TAG_REGEX =
     """</?ha-icon(?:\s(?:"[^"]*"|'[^']*'|[^"'>]++)*+)?/?>""".toRegex(RegexOption.IGNORE_CASE)
 
 /**
- * Icon tag at the end of a response of which only the first part has been received, from its first
- * character. Limited to what can become an icon, because a complete response that ends like this
- * loses that text.
+ * Icon tag that is still being received at the end of a response, from its first character until
+ * the `>` that closes it. Limited to one line, so text that only mentions the tag is left out no
+ * further than the end of its line.
  */
 private val PARTIAL_ICON_TAG_REGEX =
-    """</?(?:h(?:a(?:-(?:i?c?o?n?|icon\s+(?:i?c?o?n?|icon\s*=\s*["']?[\w:-]*["']?\s*/?)))?)?)?$"""
-        .toRegex(RegexOption.IGNORE_CASE)
+    """</?(?:h(?:a(?:-(?:i(?:c(?:o(?:n(?:[ \t][^<>\n]*)?)?)?)?)?)?)?)?$""".toRegex(RegexOption.IGNORE_CASE)
 
 /**
  * Name of an HTML attribute, and its value in one of the other groups depending on the quotes. The
@@ -125,13 +124,21 @@ internal data class MarkdownContent(val blocks: List<MarkdownBlock>, val icons: 
  * displayed as it was written, except for line breaks and Material Design Icons such as
  * `<ha-icon icon="mdi:lightbulb"></ha-icon>`, which the Home Assistant frontend supports too.
  *
+ * While the response [isStreaming], an icon element at its end that has not been received completely
+ * is left out, instead of being displayed as text until it is.
+ *
  * Must not be called on the main thread: the parser reads a file from the APK the first time that it
  * encounters an HTML entity.
  */
 @WorkerThread
-internal fun parseMarkdown(markdown: String, linkStyles: TextLinkStyles): MarkdownContent {
+internal fun parseMarkdown(
+    markdown: String,
+    linkStyles: TextLinkStyles,
+    isStreaming: Boolean = false,
+): MarkdownContent {
     val visitor = MarkdownContentVisitor(linkStyles)
-    MARKDOWN_PARSER.parse(markdown.replace(PARTIAL_ICON_TAG_REGEX, "")).accept(visitor)
+    val received = if (isStreaming) markdown.replace(PARTIAL_ICON_TAG_REGEX, "") else markdown
+    MARKDOWN_PARSER.parse(received).accept(visitor)
     return visitor.toMarkdownContent()
 }
 
@@ -143,6 +150,9 @@ private class MarkdownContentVisitor(private val linkStyles: TextLinkStyles) : A
     private var builder = AnnotatedString.Builder()
     private val icons = mutableSetOf<MdiIcon>()
     private var tableCells = 0
+
+    /** Number of the next item of each ordered list being visited, the innermost one last. */
+    private val listNumbers = mutableListOf<Int>()
 
     fun toMarkdownContent(): MarkdownContent {
         if (builder.length > 0 || blocks.isEmpty()) blocks += MarkdownBlock.Paragraphs(builder.toAnnotatedString())
@@ -192,7 +202,11 @@ private class MarkdownContentVisitor(private val linkStyles: TextLinkStyles) : A
 
     override fun visit(bulletList: BulletList) = visitBlock(bulletList)
 
-    override fun visit(orderedList: OrderedList) = visitBlock(orderedList)
+    override fun visit(orderedList: OrderedList) {
+        listNumbers.add(orderedList.markerStartNumber ?: 1)
+        visitBlock(orderedList)
+        listNumbers.removeAt(listNumbers.lastIndex)
+    }
 
     override fun visit(customBlock: CustomBlock) {
         // A table is too wide to be indented
@@ -230,8 +244,7 @@ private class MarkdownContentVisitor(private val linkStyles: TextLinkStyles) : A
 
     override fun visit(listItem: ListItem) {
         separateFromPrevious(listItem)
-        val list = listItem.parent
-        builder.append(if (list is OrderedList) "${list.numberOf(listItem)}. " else BULLET)
+        builder.append(if (listItem.parent is OrderedList) "${listNumbers[listNumbers.lastIndex]++}. " else BULLET)
         visitChildren(listItem)
     }
 
@@ -281,8 +294,8 @@ private class MarkdownContentVisitor(private val linkStyles: TextLinkStyles) : A
 
     private fun visitCodeBlock(block: Node, code: String) {
         separateFromPrevious(block)
-        // The first line is already indented
-        appendCode(code.trimEnd().replace("\n", "\n${block.indent()}"))
+        // The first line is already indented, and the parser ends the last one with a line break
+        appendCode(code.removeSuffix("\n").replace("\n", "\n${block.indent()}"))
     }
 
     private fun visitEmphasis(node: Node, delimiter: String, style: SpanStyle) {
@@ -365,13 +378,13 @@ private fun TableBlock.cellCount(): Int? {
     return if (columns <= MAX_TABLE_COLUMNS) columns * rows.size else null
 }
 
+/** Alignment of the cell: left and right as written, like browsers, also in right-to-left languages. */
 private fun TableCell.textAlign(): TextAlign = when (alignment) {
+    TableCell.Alignment.LEFT -> TextAlign.Left
     TableCell.Alignment.CENTER -> TextAlign.Center
-    TableCell.Alignment.RIGHT -> TextAlign.End
-    else -> TextAlign.Start
+    TableCell.Alignment.RIGHT -> TextAlign.Right
+    null -> TextAlign.Start
 }
-
-private fun OrderedList.numberOf(item: ListItem): Int = (markerStartNumber ?: 1) + children().indexOf(item)
 
 /** Indentation of a block, for each list item that it is nested in. */
 private fun Node.indent(): String = LIST_INDENT.repeat(ancestors().count { it is ListItem })

@@ -65,6 +65,19 @@ class DisplayedMessageTest {
     }
 
     @Test
+    fun `Given an answer ending like an icon when it is complete then the end is no longer left out`() {
+        parseConversation()
+
+        conversation[2] = AssistMessage("Two <ha-icon", isInput = false, isStreaming = true)
+        parseConversation()
+        assertEquals("Two", displayedTexts().last())
+
+        conversation[2] = conversation[2].copy(isStreaming = false)
+        parseConversation()
+        assertEquals("Two <ha-icon", displayedTexts().last())
+    }
+
+    @Test
     fun `Given a new question when it is parsed then it is added to the messages`() {
         parseConversation()
 

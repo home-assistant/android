@@ -83,11 +83,25 @@ class MarkdownContentTest {
     }
 
     @Test
+    fun `Given long numbered list when parsing then its items are numbered in order`() {
+        val result = parse((7..506).joinToString("\n") { "$it. Item" })
+
+        assertEquals((7..506).joinToString("\n") { "$it. Item" }, result.text)
+    }
+
+    @Test
     fun `Given code block when parsing then its content is kept as written`() {
         val result = parse("Try:\n```yaml\na: **1**\n  b: 2\n```")
 
         assertEquals("Try:\n\na: **1**\n  b: 2", result.text)
         assertEquals("a: **1**\n  b: 2", result.textStyledWith { it.fontFamily == FontFamily.Monospace })
+    }
+
+    @Test
+    fun `Given code block ending with spaces and empty lines when parsing then they are kept`() {
+        val result = parse("```yaml\nmessage: |+\n  Hello  \n\n\n```")
+
+        assertEquals("message: |+\n  Hello  \n\n", result.text)
     }
 
     @Test
@@ -113,8 +127,21 @@ class MarkdownContentTest {
             listOf(listOf("Left", "Middle", "Right"), listOf("a", "b", ""), listOf("d", "e", "f")),
             table.rows.map { row -> row.map { it.text } },
         )
-        assertEquals(listOf(TextAlign.Start, TextAlign.Center, TextAlign.End), table.alignments)
+        assertEquals(listOf(TextAlign.Left, TextAlign.Center, TextAlign.Right), table.alignments)
         assertEquals(listOf("a"), table.rows[1][0].spanStyles.filter { it.item.fontWeight == FontWeight.Bold }.map { table.rows[1][0].text.substring(it.start, it.end) })
+    }
+
+    @ParameterizedTest
+    @CsvSource(":---, Left", ":---:, Center", "---:, Right", "---, Start")
+    fun `Given aligned column when parsing then the alignment is the same in every language`(
+        delimiter: String,
+        alignment: String,
+    ) {
+        val result = parseMarkdown("| A |\n|$delimiter|\n| 1 |", linkStyles)
+
+        val expected = listOf(TextAlign.Left, TextAlign.Center, TextAlign.Right, TextAlign.Start)
+            .single { it.toString() == alignment }
+        assertEquals(listOf(expected), (result.blocks.single() as MarkdownBlock.Table).alignments)
     }
 
     @Test
@@ -228,11 +255,21 @@ class MarkdownContentTest {
         }
     }
 
-    @Test
-    fun `Given response being streamed when parsing its parts then the icon is never displayed as text`() {
-        val response = "Kitchen <ha-icon icon=\"mdi:lightbulb\"></ha-icon> is **on**"
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "<ha-icon icon=\"mdi:lightbulb\"></ha-icon>",
+            "<ha-icon icon = \"mdi:lightbulb\" />",
+            "<ha-icon class=\"big\" icon='mdi:lightbulb'></ha-icon>",
+            "<HA-ICON\ticon=mdi:lightbulb></HA-ICON>",
+        ],
+    )
+    fun `Given response being streamed when parsing its parts then the icon is never displayed as text`(
+        element: String,
+    ) {
+        val response = "Kitchen $element is **on**"
 
-        val texts = (1..response.length).map { parse(response.take(it)).text }
+        val texts = (1..response.length).map { parse(response.take(it), isStreaming = true).text }
 
         val afterIcon = "Kitchen  lightbulb "
         assertEquals("Kitchen  lightbulb  is on", texts.last())
@@ -244,18 +281,32 @@ class MarkdownContentTest {
     fun `Given response being streamed when parsing any part of it then it does not fail`() {
         val response = "## List\n1. **A** [b](https://example.com)\n   - `c`\n\n| d |\n|---|\n| *e* |\n```\nf\n```"
 
-        val texts = (0..response.length).map { parse(response.take(it)).text }
+        val texts = (0..response.length).map { parse(response.take(it), isStreaming = true).text }
 
         assertEquals("List\n\n1. A b\n    • c\n\nd\ne\n\nf", texts.last())
-        assertEquals("**Os", parse("**Os").text)
-        assertEquals("On", parse("On <HA-ICON icon = \"mdi:li").text)
-        assertEquals("The  lightbulb ", parse("The <ha-icon icon=\"mdi:lightbulb\"></").text)
+        assertEquals("**Os", parse("**Os", isStreaming = true).text)
+        assertEquals("On", parse("On <HA-ICON icon = \"mdi:li", isStreaming = true).text)
+        assertEquals("The  lightbulb ", parse("The <ha-icon icon=\"mdi:lightbulb\"></", isStreaming = true).text)
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["5 < 6", "I <3 you", "<hr>", "The tag is called `<ha-icon`", "Write <ha-icon and its name", "```\n<ha-icon\n```"])
-    fun `Given text that looks like a partial icon when parsing then it is kept`(markdown: String) {
-        assertEquals(markdown.filterNot { it == '`' }.trim(), parse(markdown).text)
+    @ValueSource(strings = ["5 < 6", "I <3 you", "<hr>", "The tag is called `<ha-icon`", "Write <ha-icon and its name\nNext", "```\n<ha-icon\n```"])
+    fun `Given text that looks like a partial icon when parsing a part of the response then it is kept`(
+        markdown: String,
+    ) {
+        assertEquals(markdown.filterNot { it == '`' }.trim(), parse(markdown, isStreaming = true).text)
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = ["'    <ha-icon'|<ha-icon", "'Literal \\<ha-icon'|Literal <ha-icon", "'Use `<ha-icon icon=`'|Use <ha-icon icon="],
+    )
+    fun `Given complete response ending like a partial icon when parsing then it is kept`(
+        markdown: String,
+        text: String,
+    ) {
+        assertEquals(text, parse(markdown).text)
     }
 
     @ParameterizedTest
@@ -361,7 +412,7 @@ class MarkdownContentTest {
         assertTrue(result.icons.isEmpty())
     }
 
-    private fun parse(markdown: String) = parseMarkdown(markdown, linkStyles).text
+    private fun parse(markdown: String, isStreaming: Boolean = false) = parseMarkdown(markdown, linkStyles, isStreaming = isStreaming).text
 
     /** All the text, with an empty line between blocks and the cells of a row on one line. */
     private val MarkdownContent.text: AnnotatedString

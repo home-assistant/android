@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import io.github.timoptr.mdiicons.MdiIcon
 import io.github.timoptr.mdiicons.rememberImageVector
+import io.homeassistant.companion.android.common.compose.theme.HABorderWidth
 import io.homeassistant.companion.android.common.compose.theme.HADimens
 import io.homeassistant.companion.android.common.compose.theme.HATextStyle
 import io.homeassistant.companion.android.common.compose.theme.HAThemeForPreview
@@ -44,9 +45,6 @@ private val INLINE_ICON_SIZE = 1.25.em
 
 /** Columns wider than this wrap their text and break their words. */
 private val TABLE_MAX_COLUMN_WIDTH = 240.dp
-private val TABLE_LINE_WIDTH = 1.dp
-private const val TABLE_HEADER_LINE_ALPHA = 0.5f
-private const val TABLE_LINE_ALPHA = 0.2f
 
 /** Displays the blocks of [content] below each other in [color]. */
 @Composable
@@ -95,9 +93,11 @@ private fun MarkdownTable(
                         )
                     }
                 }
+                val colors = LocalHAColorScheme.current
                 table.rows.drop(1).forEachIndexed { index, _ ->
-                    val alpha = if (index == 0) TABLE_HEADER_LINE_ALPHA else TABLE_LINE_ALPHA
-                    Box(Modifier.background(style.color.copy(alpha = alpha)))
+                    // The line below the header stands out more than the ones between rows
+                    val color = if (index == 0) colors.colorBorderNeutralNormal else colors.colorBorderNeutralQuiet
+                    Box(Modifier.background(color))
                 }
             },
             measurePolicy = measurePolicy,
@@ -127,7 +127,7 @@ private fun tableMeasurePolicy(rowCount: Int, columnCount: Int, availableWidth: 
     }
     val rowHeights = placeables.chunked(columnCount) { row -> row.maxOf { it.height } }
     val width = columnWidths.sum()
-    val lineWidth = TABLE_LINE_WIDTH.roundToPx().coerceAtLeast(1)
+    val lineWidth = HABorderWidth.S.roundToPx().coerceAtLeast(1)
     val linePlaceables = lines.map { it.measure(Constraints.fixed(width = width, height = lineWidth)) }
     layout(width = width, height = rowHeights.sum()) {
         var y = 0

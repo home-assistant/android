@@ -87,6 +87,9 @@ class AssistViewModel @VisibleForTesting internal constructor(
     /** Detects the wake word said while the screen is open. */
     private var wakeWordJob: Job? = null
 
+    /** Whether the user left Assist to open a link, which stops listening until they return. */
+    private var isAwayForLink = false
+
     init {
         detectWakeWord()
     }
@@ -272,7 +275,8 @@ class AssistViewModel @VisibleForTesting internal constructor(
      */
     private fun restartInactivityTimer() {
         inactivityTimerJob?.cancel()
-        if (sessionTrigger !is AssistTrigger.WakeWord) return
+        // Reading a link is not inactivity: Assist is still there when the user returns
+        if (sessionTrigger !is AssistTrigger.WakeWord || isAwayForLink) return
         fun isInactive(): Boolean {
             val shouldRun = when (inputMode) {
                 AssistInputMode.VOICE_INACTIVE -> true
@@ -488,6 +492,7 @@ class AssistViewModel @VisibleForTesting internal constructor(
         stopPlayback()
         // Nothing will fill what a previous run still going was about to answer
         _conversation.removeAll { it.isPlaceholder }
+        finishStreaming()
 
         val userMessage = text?.let { AssistMessage(it, isInput = true) } ?: AssistMessage.placeholder(isInput = true)
         _conversation.add(userMessage)
@@ -505,6 +510,7 @@ class AssistViewModel @VisibleForTesting internal constructor(
         ) { event ->
             when (event) {
                 is AssistEvent.Message -> {
+                    finishStreaming()
                     _conversation.indexOf(message).takeIf { pos -> pos >= 0 }?.let { index ->
                         val isInput = event is AssistEvent.Message.Input
                         val isError = event is AssistEvent.Message.Error
@@ -528,11 +534,16 @@ class AssistViewModel @VisibleForTesting internal constructor(
 
                 is AssistEvent.PipelineStarted -> { /* handled below */ }
 
-                is AssistEvent.PipelineEnded,
-                is AssistEvent.PlaybackFinished,
-                -> restartInactivityTimer()
+                is AssistEvent.PipelineEnded -> {
+                    finishStreaming()
+                    restartInactivityTimer()
+                }
 
-                is AssistEvent.ContinueConversation -> onMicrophoneInput(trigger = AssistTrigger.ContinueConversation)
+                is AssistEvent.PlaybackFinished -> restartInactivityTimer()
+
+                is AssistEvent.ContinueConversation -> {
+                    if (!isAwayForLink) onMicrophoneInput(trigger = AssistTrigger.ContinueConversation)
+                }
                 is AssistEvent.Dismiss -> shouldFinish = true
             }
             if (!shouldFinish && pendingWakeWordConfirmation) {
@@ -547,10 +558,16 @@ class AssistViewModel @VisibleForTesting internal constructor(
     private fun onResponseChunk(chunk: String, placeholder: AssistMessage) {
         val lastMessage = _conversation.last()
         _conversation[_conversation.lastIndex] = if (lastMessage == placeholder) {
-            lastMessage.copy(message = chunk)
+            lastMessage.copy(message = chunk, isStreaming = true)
         } else {
-            lastMessage.copy(message = lastMessage.message + chunk)
+            lastMessage.copy(message = lastMessage.message + chunk, isStreaming = true)
         }
+    }
+
+    /** Marks the response that was being streamed as received completely. */
+    private fun finishStreaming() {
+        val index = _conversation.indexOfLast { it.isStreaming }
+        if (index >= 0) _conversation[index] = _conversation[index].copy(isStreaming = false)
     }
 
     private fun detectWakeWord() {
@@ -601,6 +618,25 @@ class AssistViewModel @VisibleForTesting internal constructor(
         requestPermission = null
         inactivityTimerJob?.cancel()
         stopRecording()
+    }
+
+    /**
+     * Stops listening and speaking while the user is away to open a link, so the background wake word
+     * listener can listen instead. The conversation stays for when they return.
+     */
+    fun onLeaveForLink() {
+        isAwayForLink = true
+        onPause()
+        stopPlayback()
+        wakeWordJob?.cancel()
+        wakeWordListeningUseCase.resumeListening()
+    }
+
+    /** Listens for the wake word in Assist again after the user returns from a link. */
+    fun onReturnFromLink() {
+        isAwayForLink = false
+        detectWakeWord()
+        restartInactivityTimer()
     }
 
     fun onDestroy() {

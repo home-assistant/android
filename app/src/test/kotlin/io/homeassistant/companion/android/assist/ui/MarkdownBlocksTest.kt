@@ -5,16 +5,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -85,6 +89,17 @@ class MarkdownBlocksTest {
     }
 
     @Test
+    fun `Given right-aligned column in a right-to-left language when displayed then its text is on the right`() {
+        setContent("| Room | Power |\n|---|---:|\n| Kitchen | 5 W |", layoutDirection = LayoutDirection.Rtl)
+
+        val cell = composeTestRule.onNodeWithText("5 W").fetchSemanticsNode()
+        val layout = mutableListOf<TextLayoutResult>()
+        cell.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layout)
+        val line = layout.single()
+        assertTrue("Text ends at ${line.getLineRight(0)} of ${line.size.width}", line.getLineRight(0) >= line.size.width - 1)
+    }
+
+    @Test
     fun `Given web link when tapped then it is opened`() {
         setContent("[Oslo](https://en.wikipedia.org/wiki/Oslo)")
 
@@ -109,7 +124,11 @@ class MarkdownBlocksTest {
         composeTestRule.onNodeWithText("weather cloudy", substring = true).assertIsDisplayed()
     }
 
-    private fun setContent(markdown: String, width: Dp = 360.dp) {
+    private fun setContent(
+        markdown: String,
+        width: Dp = 360.dp,
+        layoutDirection: LayoutDirection = LayoutDirection.Ltr,
+    ) {
         val content = parseMarkdown(markdown, TextLinkStyles())
         val uriHandler = object : UriHandler {
             override fun openUri(uri: String) {
@@ -118,7 +137,10 @@ class MarkdownBlocksTest {
         }
         composeTestRule.setContent {
             HAThemeForPreview {
-                CompositionLocalProvider(LocalUriHandler provides uriHandler) {
+                CompositionLocalProvider(
+                    LocalUriHandler provides uriHandler,
+                    LocalLayoutDirection provides layoutDirection,
+                ) {
                     Box(Modifier.width(width)) { MarkdownBlocks(content = content, color = Color.Black) }
                 }
             }

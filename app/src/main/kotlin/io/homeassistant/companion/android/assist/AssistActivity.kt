@@ -2,6 +2,7 @@ package io.homeassistant.companion.android.assist
 
 import android.Manifest
 import android.app.KeyguardManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,9 +12,14 @@ import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.annotation.VisibleForTesting
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
+import androidx.core.net.toUri
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import io.homeassistant.companion.android.BaseActivity
@@ -26,6 +32,7 @@ import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.launch.LaunchActivity
 import io.homeassistant.companion.android.launch.intentLaunchWithNavigateTo
 import kotlinx.coroutines.launch
+import timber.log.Timber
 
 private const val EXTRA_SERVER = "server"
 private const val EXTRA_PIPELINE = "pipeline"
@@ -42,6 +49,24 @@ class AssistActivity : BaseActivity() {
     private val viewModel: AssistViewModel by viewModels()
 
     private var contextIsLocked = true
+
+    /** Whether a link from a response is being opened, which keeps the conversation when Assist is stopped. */
+    private var isOpeningLink = false
+
+    /** Whether Assist was stopped to open a link, and listens again once it is started. */
+    private var isAwayForLink = false
+
+    @VisibleForTesting
+    internal val linkHandler = object : UriHandler {
+        override fun openUri(uri: String) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, uri.toUri()))
+                isOpeningLink = true
+            } catch (e: ActivityNotFoundException) {
+                Timber.w(e, "No app can open a link from an Assist response")
+            }
+        }
+    }
 
     companion object {
         fun newInstance(
@@ -97,40 +122,52 @@ class AssistActivity : BaseActivity() {
             }
 
             HATheme {
-                AssistSheet(
-                    conversation = viewModel.conversation,
-                    pipelines = viewModel.pipelines,
-                    inputMode = viewModel.inputMode,
-                    fromFrontend = fromFrontend,
-                    currentPipeline = viewModel.currentPipeline,
-                    onSelectPipeline = viewModel::changePipeline,
-                    onManagePipelines =
-                    if (fromFrontend && viewModel.userCanManagePipelines) {
-                        {
-                            startActivity(
-                                intentLaunchWithNavigateTo(
-                                    FrontendTarget.Path("config/voice-assistants/assistants"),
-                                    ServerManager.SERVER_ID_ACTIVE,
-                                ).apply {
-                                    flags += Intent.FLAG_ACTIVITY_NEW_TASK // Delivers data in onNewIntent
-                                },
-                            )
-                            finish()
-                        }
-                    } else {
-                        null
-                    },
-                    onChangeInput = viewModel::onChangeInput,
-                    onTextInput = viewModel::onTextInput,
-                    onMicrophoneInput = { viewModel.onMicrophoneInput(AssistTrigger.ScreenUi) },
-                    onHide = { finish() },
-                )
+                CompositionLocalProvider(LocalUriHandler provides linkHandler) {
+                    AssistSheet(
+                        conversation = viewModel.conversation,
+                        pipelines = viewModel.pipelines,
+                        inputMode = viewModel.inputMode,
+                        fromFrontend = fromFrontend,
+                        currentPipeline = viewModel.currentPipeline,
+                        onSelectPipeline = viewModel::changePipeline,
+                        onManagePipelines =
+                        if (fromFrontend && viewModel.userCanManagePipelines) {
+                            {
+                                startActivity(
+                                    intentLaunchWithNavigateTo(
+                                        FrontendTarget.Path("config/voice-assistants/assistants"),
+                                        ServerManager.SERVER_ID_ACTIVE,
+                                    ).apply {
+                                        flags += Intent.FLAG_ACTIVITY_NEW_TASK // Delivers data in onNewIntent
+                                    },
+                                )
+                                finish()
+                            }
+                        } else {
+                            null
+                        },
+                        onChangeInput = viewModel::onChangeInput,
+                        onTextInput = viewModel::onTextInput,
+                        onMicrophoneInput = { viewModel.onMicrophoneInput(AssistTrigger.ScreenUi) },
+                        onHide = { finish() },
+                    )
+                }
             }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (isAwayForLink) {
+            isAwayForLink = false
+            viewModel.onReturnFromLink()
         }
     }
 
     override fun onResume() {
         super.onResume()
+        // The link opened without stopping Assist, for example in another window
+        isOpeningLink = false
         viewModel.setPermissionInfo(hasRecordingPermission()) {
             requestPermission.launch(Manifest.permission.RECORD_AUDIO)
         }
@@ -147,8 +184,12 @@ class AssistActivity : BaseActivity() {
         // activity: without finishing it, its own wake word listener and pipeline keep running
         // invisibly, swallow the next wake word, and the background listener is never resumed.
         // Keep the activity while the microphone permission is still being requested, since that
-        // dialog also stops it.
-        if (!isChangingConfigurations && !isFinishing && hasRecordingPermission()) {
+        // dialog also stops it, and while a link from a response is open, to return to the conversation.
+        if (isOpeningLink) {
+            isOpeningLink = false
+            isAwayForLink = true
+            viewModel.onLeaveForLink()
+        } else if (!isChangingConfigurations && !isFinishing && hasRecordingPermission()) {
             finish()
         }
     }

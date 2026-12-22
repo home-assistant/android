@@ -66,6 +66,6 @@ internal fun rememberDisplayedMessages(
 }
 
 private fun AssistMessage.parse(linkStyles: TextLinkStyles): MarkdownContent =
-    if (isInput || isError) asPlainText() else parseMarkdown(message, linkStyles)
+    if (isInput || isError) asPlainText() else parseMarkdown(message, linkStyles, isStreaming = isStreaming)
 
 private fun AssistMessage.asPlainText() = MarkdownContent(AnnotatedString(message))
