@@ -270,8 +270,8 @@ class AssistViewModel @VisibleForTesting internal constructor(
      * Restarts the inactivity timer that closes the Assist dialog after [CLOSE_INACTIVE].
      *
      * The timer only runs when the input mode is [AssistInputMode.VOICE_INACTIVE],
-     * TTS audio is not currently playing, and the last conversation message is not a
-     * placeholder (assistant finished processing).
+     * TTS audio is not currently playing, and the last conversation message is neither a
+     * placeholder nor still streaming (assistant finished processing).
      *
      * Disabled for non wake word sessions to avoid auto-closing the dialog while the user
      * is interacting with hands.
@@ -293,7 +293,7 @@ class AssistViewModel @VisibleForTesting internal constructor(
             if (!shouldRun || isPlayingAudio) return false
 
             val lastMessage = _conversation.lastOrNull()
-            return !(lastMessage == null || lastMessage.isPlaceholder)
+            return !(lastMessage == null || lastMessage.isPlaceholder || lastMessage.isStreaming)
         }
 
         if (!isInactive()) return

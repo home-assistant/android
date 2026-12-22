@@ -563,6 +563,28 @@ class AssistViewModelTest {
         }
 
         @Test
+        fun `Given started with wake word and the user back from a link while the response streams then the timer waits for its end`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = true, startedWithWakeWord = true)
+            runCurrent()
+            emitSttEnd()
+            emitChunk("Hello")
+            runCurrent()
+            viewModel.onLeaveForLink()
+            runCurrent()
+
+            viewModel.onReturnFromLink()
+            advanceTimeBy(CLOSE_INACTIVE + 1.seconds)
+            runCurrent()
+            assertFalse(viewModel.shouldFinish)
+
+            emitIntentEnd()
+            advanceTimeBy(CLOSE_INACTIVE + 1.seconds)
+            runCurrent()
+            assertTrue(viewModel.shouldFinish)
+        }
+
+        @Test
         fun `Given a streamed response when it ends then it is no longer marked as streaming`() = runTest {
             setupVoicePipeline()
             viewModel = createAndInitialize(hasPermission = true)
