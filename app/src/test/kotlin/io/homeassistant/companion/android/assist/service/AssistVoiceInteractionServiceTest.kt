@@ -26,8 +26,10 @@ import io.mockk.slot
 import io.mockk.unmockkAll
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -177,6 +179,22 @@ class AssistVoiceInteractionServiceTest {
         advanceUntilIdle()
 
         coVerify { wakeWordListener.stop() }
+    }
+
+    @Test
+    fun `Given a caller waiting for the stop then it only continues once the listener has stopped`() = runTest {
+        readyService()
+        val stopping = CompletableDeferred<Unit>()
+        coEvery { wakeWordListener.stop() } coAnswers { stopping.await() }
+
+        val stop = launch { wakeWordListeningUseCase.stopListeningAndWait() }
+        runCurrent()
+        assertFalse(stop.isCompleted)
+        stopping.complete(Unit)
+        runCurrent()
+
+        assertTrue(stop.isCompleted)
+        coVerify(exactly = 1) { wakeWordListener.stop() }
     }
 
     @Test
