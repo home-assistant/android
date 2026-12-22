@@ -155,7 +155,6 @@ class AssistActivity : BaseActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        // The ViewModel and what it runs are kept across a configuration change
         if (!isChangingConfigurations) viewModel.onDestroy()
     }
 
