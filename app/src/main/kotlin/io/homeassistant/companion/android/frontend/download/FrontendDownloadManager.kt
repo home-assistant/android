@@ -23,6 +23,8 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
@@ -153,17 +155,28 @@ class FrontendDownloadManager @Inject constructor(
         try {
             call.execute().use { response ->
                 if (!response.isSuccessful || response.code == HttpURLConnection.HTTP_PARTIAL) {
-                    throw IOException("Download HTTP status ${response.code}")
+                    Timber.w("Download rejected with HTTP status ${response.code}")
+                    return@withContext reportDownloadFailure(url)
                 }
                 // An SSO redirect may return a successful login page instead of the requested file.
                 if (!url.hasSameOrigin(response.request.url)) {
-                    throw IOException("Download redirected to another origin")
+                    Timber.w("Download rejected after redirect to another origin")
+                    return@withContext reportDownloadFailure(url)
                 }
                 saveResponse(response, contentDisposition, mimetype, url.hashCode())
             }
+        } catch (e: IOException) {
+            Timber.w("Download interrupted (${e.javaClass.simpleName})")
+            reportDownloadFailure(url)
         } finally {
             cancelCall.cancel()
         }
+    }
+
+    private suspend fun reportDownloadFailure(url: HttpUrl): DownloadResult {
+        currentCoroutineContext().ensureActive()
+        val notified = fileWriter.showDownloadNotification(url.hashCode(), null, "", null)
+        return if (notified) DownloadResult.Forwarded else DownloadResult.Error(commonR.string.downloads_failed)
     }
 
     private suspend fun saveResponse(

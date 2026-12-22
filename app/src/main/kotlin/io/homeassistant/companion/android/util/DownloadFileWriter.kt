@@ -15,6 +15,7 @@ import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.MimeTypeMap
 import androidx.annotation.RequiresApi
+import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -41,7 +42,7 @@ import timber.log.Timber
 
 /** Saves inline data and streamed downloads to public storage and reports completion. */
 @Singleton
-class DownloadFileWriter private constructor(
+class DownloadFileWriter @VisibleForTesting constructor(
     private val context: Context,
     private val ioDispatcher: CoroutineDispatcher,
 ) {
@@ -141,7 +142,7 @@ class DownloadFileWriter private constructor(
     internal suspend fun writeDownload(filename: String, mimetype: String, write: (OutputStream) -> Unit): Uri =
         withContext(ioDispatcher) {
             val name = filename.substringAfterLast('/').substringAfterLast('\\')
-            require(name.isNotBlank() && name != "." && name != "..")
+            require(name.isNotBlank() && name != "." && name != "..") { "Invalid download filename" }
             if (SdkVersion.isAtLeast(Build.VERSION_CODES.Q)) {
                 writeToMediaStore(name, mimetype, write)
             } else {
@@ -187,7 +188,14 @@ class DownloadFileWriter private constructor(
                 file.delete()
                 throw IOException("Unable to publish download")
             }
-            return scanAndGetDownload(file.absolutePath, mime) ?: throw IOException("Unable to index download")
+            var indexed = false
+            try {
+                val uri = scanAndGetDownload(file.absolutePath, mime) ?: throw IOException("Unable to index download")
+                indexed = true
+                return uri
+            } finally {
+                if (!indexed) file.delete()
+            }
         } finally {
             partial.delete()
         }

@@ -358,12 +358,13 @@ class FrontendDownloadManagerTest {
 
         @ParameterizedTest
         @ValueSource(strings = ["https://external.example/file", "https://ha.example:8444/file", "http://ha.example:8443/file"])
-        fun `Given a final response outside the requested origin then does not save or notify`(location: String) = runTest {
+        fun `Given a final response outside the requested origin then reports failure without saving`(location: String) = runTest {
             serve { response(it.newBuilder().url(location).build(), 200) }
+            every { fileWriter.showDownloadNotification(any(), null, "", null) } returns false
 
             assertEquals(DownloadResult.Error(commonR.string.downloads_failed), manager.downloadFile(origin, "", "", 1))
 
-            verify(exactly = 0) { fileWriter.showDownloadNotification(any(), any(), any(), any()) }
+            verify(exactly = 1) { fileWriter.showDownloadNotification(any(), null, "", null) }
             coVerify(exactly = 0) { fileWriter.writeDownload(any(), any(), any()) }
         }
 
@@ -372,9 +373,19 @@ class FrontendDownloadManagerTest {
         fun `Given a failed or partial response when downloading then does not create a file`(code: Int) = runTest {
             serve { response(it, code) }
 
-            assertEquals(DownloadResult.Error(commonR.string.downloads_failed), manager.downloadFile(origin, "", "", 1))
+            assertEquals(DownloadResult.Forwarded, manager.downloadFile(origin, "", "", 1))
+            verify(exactly = 1) { fileWriter.showDownloadNotification(any(), null, "", null) }
 
             coVerify(exactly = 0) { fileWriter.writeDownload(any(), any(), any()) }
+        }
+
+        @Test
+        fun `Given a storage failure when streaming then posts a failure notification`() = runTest {
+            serve { response(it, 200) }
+            coEvery { fileWriter.writeDownload(any(), any(), any()) } throws IOException("Write failed")
+
+            assertEquals(DownloadResult.Forwarded, manager.downloadFile(origin, "", "", 1))
+            verify(exactly = 1) { fileWriter.showDownloadNotification(any(), null, "", null) }
         }
 
         @Test
@@ -404,6 +415,7 @@ class FrontendDownloadManagerTest {
             download.cancelAndJoin()
 
             cancelled.await()
+            verify(exactly = 0) { fileWriter.showDownloadNotification(any(), any(), any(), any()) }
             coVerify(exactly = 0) { fileWriter.writeDownload(any(), any(), any()) }
         }
     }
