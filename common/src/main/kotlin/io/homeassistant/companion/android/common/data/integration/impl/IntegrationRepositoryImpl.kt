@@ -12,6 +12,7 @@ import io.homeassistant.companion.android.common.data.integration.Entity
 import io.homeassistant.companion.android.common.data.integration.EntityChange
 import io.homeassistant.companion.android.common.data.integration.EntityFilter
 import io.homeassistant.companion.android.common.data.integration.IntegrationException
+import io.homeassistant.companion.android.common.data.integration.IntegrationHttpException
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.integration.SensorRegistration
 import io.homeassistant.companion.android.common.data.integration.UpdateLocation
@@ -151,12 +152,7 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
                 request,
             )
         } catch (e: HttpException) {
-            throw IntegrationException(
-                "Error registering device",
-                e.code(),
-                e.response()?.errorBody(),
-                e,
-            )
+            throw IntegrationHttpException("Error registering device", e)
         }
         try {
             persistDeviceRegistration(deviceRegistration)
@@ -213,7 +209,7 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
                     response.code() == HTTP_NOT_FOUND -> notFoundResponse = response
                     else -> hasOtherHttpError = true
                 }
-                throw IntegrationException("Error calling webhook", response.code(), response.errorBody())
+                throw IntegrationHttpException("Error calling webhook", response)
             }
         } catch (e: IntegrationException) {
             notFoundResponse?.takeUnless { hasOtherHttpError } ?: throw e
@@ -384,7 +380,7 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
             ).rateLimits
         } catch (e: Exception) {
             Timber.e(e, "Unable to get notification rate limits")
-            throw IntegrationException(e)
+            throw IntegrationException("Unable to get notification rate limits", e)
         }
     }
 
@@ -730,11 +726,7 @@ class IntegrationRepositoryImpl @AssistedInject constructor(
         tryOnUrls("webhook") { url ->
             val response = integrationService.callWebhook(url, request)
             if (!isValidResponse(response)) {
-                throw IntegrationException(
-                    "Error calling webhook",
-                    response.code(),
-                    response.errorBody(),
-                )
+                throw IntegrationHttpException("Error calling webhook", response)
             }
         }
     }

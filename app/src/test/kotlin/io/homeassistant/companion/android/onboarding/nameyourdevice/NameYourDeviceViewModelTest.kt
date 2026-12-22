@@ -6,7 +6,7 @@ import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.authentication.AuthenticationRepository
 import io.homeassistant.companion.android.common.data.authentication.ServerRegistrationRepository
 import io.homeassistant.companion.android.common.data.integration.DeviceRegistration
-import io.homeassistant.companion.android.common.data.integration.IntegrationException
+import io.homeassistant.companion.android.common.data.integration.IntegrationHttpException
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.util.AppVersion
@@ -419,14 +419,14 @@ class NameYourDeviceViewModelTest {
     }
 
     @Test
-    fun `Given registerAuthorizationCode throws IntegrationException 404 when onSaveClick then sends error with error_with_registration message`() = runTest {
+    fun `Given registerAuthorizationCode throws IntegrationHttpException 404 when onSaveClick then sends error with error_with_registration message`() = runTest {
         coEvery {
             serverRegistrationRepository.registerAuthorizationCode(
                 url = route.url,
                 authorizationCode = route.authCode,
                 allowInsecureConnection = null,
             )
-        } throws IntegrationException("Not found", 404, null)
+        } throws IntegrationHttpException("Not found", 404)
 
         turbineScope {
             val navEvents = viewModel.navigationEventsFlow.testIn(backgroundScope)
@@ -437,14 +437,14 @@ class NameYourDeviceViewModelTest {
     }
 
     @Test
-    fun `Given registerAuthorizationCode throws IntegrationException not 404 when onSaveClick then sends generic webview_error message`() = runTest {
+    fun `Given registerAuthorizationCode throws IntegrationHttpException not 404 when onSaveClick then sends generic webview_error message`() = runTest {
         coEvery {
             serverRegistrationRepository.registerAuthorizationCode(
                 url = route.url,
                 authorizationCode = route.authCode,
                 allowInsecureConnection = null,
             )
-        } throws IntegrationException("Server error", 500, null)
+        } throws IntegrationHttpException("Server error", 500)
 
         turbineScope {
             val navEvents = viewModel.navigationEventsFlow.testIn(backgroundScope)

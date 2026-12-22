@@ -3,7 +3,7 @@ package io.homeassistant.companion.android.common.data.authentication
 import io.homeassistant.companion.android.common.data.authentication.impl.AuthenticationService
 import io.homeassistant.companion.android.common.data.authentication.impl.AuthenticationService.Companion.SEGMENT_AUTH_TOKEN
 import io.homeassistant.companion.android.common.data.authentication.impl.entities.Token
-import io.homeassistant.companion.android.common.data.integration.IntegrationException
+import io.homeassistant.companion.android.common.data.integration.IntegrationHttpException
 import io.homeassistant.companion.android.common.util.di.SuspendProvider
 import io.homeassistant.companion.android.database.server.ServerSessionInfo
 import io.homeassistant.companion.android.database.server.TemporaryServer
@@ -47,12 +47,7 @@ class ServerRegistrationRepository @Inject constructor(
                     AuthenticationService.CLIENT_ID,
                 )
             } catch (e: HttpException) {
-                throw IntegrationException(
-                    "Error registering authorization code",
-                    e.code(),
-                    e.response()?.errorBody(),
-                    e,
-                )
+                throw IntegrationHttpException("Error registering authorization code", e)
             }
             if (token.refreshToken == null) {
                 Timber.e("Missing refresh token in the retrieved token")
@@ -80,7 +75,7 @@ class ServerRegistrationRepository @Inject constructor(
      * Exchanges a refresh token for a new [Token] against [baseUrl].
      *
      * @throws AuthorizationException If the server returned an empty token body.
-     * @throws IntegrationException If the refresh request failed with a non-successful HTTP status.
+     * @throws IntegrationHttpException If the refresh request failed with a non-successful HTTP status.
      */
     suspend fun refreshToken(baseUrl: HttpUrl, refreshToken: String): Token {
         val response = authenticationServiceProvider().refreshToken(
@@ -92,11 +87,7 @@ class ServerRegistrationRepository @Inject constructor(
         if (response.isSuccessful) {
             return response.body() ?: throw AuthorizationException()
         } else {
-            throw IntegrationException(
-                "Error calling refresh token",
-                response.code(),
-                response.errorBody(),
-            )
+            throw IntegrationHttpException("Error calling refresh token", response)
         }
     }
 }

@@ -8,6 +8,7 @@ import io.homeassistant.companion.android.common.data.integration.Entity
 import io.homeassistant.companion.android.common.data.integration.EntityChange
 import io.homeassistant.companion.android.common.data.integration.EntityFilter
 import io.homeassistant.companion.android.common.data.integration.IntegrationException
+import io.homeassistant.companion.android.common.data.integration.IntegrationHttpException
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.integration.impl.IntegrationRepositoryImpl.Companion.PREF_ASK_NOTIFICATION_PERMISSION
 import io.homeassistant.companion.android.common.data.integration.impl.entities.EntityResponse
@@ -88,7 +89,7 @@ class IntegrationRepositoryImplTest {
     }
 
     @Test
-    fun `Given HTTP 404 when registering device then throws IntegrationException with httpCode`() = runTest {
+    fun `Given HTTP 404 when registering device then throws IntegrationHttpException with httpCode`() = runTest {
         val authRepository = mockk<AuthenticationRepository>()
         coEvery { localStorage.getString(any()) } returns null
         coEvery { serverManager.authenticationRepository(serverID) } returns authRepository
@@ -99,8 +100,8 @@ class IntegrationRepositoryImplTest {
 
         try {
             repository.registerDevice(DeviceRegistration(deviceName = "Pixel"))
-            fail("Expected IntegrationException to be thrown")
-        } catch (e: IntegrationException) {
+            fail("Expected IntegrationHttpException to be thrown")
+        } catch (e: IntegrationHttpException) {
             assertEquals(404, e.httpCode)
         }
     }

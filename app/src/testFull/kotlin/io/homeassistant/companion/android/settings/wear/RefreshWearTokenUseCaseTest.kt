@@ -4,6 +4,7 @@ import io.homeassistant.companion.android.common.data.authentication.Authorizati
 import io.homeassistant.companion.android.common.data.authentication.ServerRegistrationRepository
 import io.homeassistant.companion.android.common.data.authentication.impl.entities.Token
 import io.homeassistant.companion.android.common.data.integration.IntegrationException
+import io.homeassistant.companion.android.common.data.integration.IntegrationHttpException
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -71,18 +72,18 @@ class RefreshWearTokenUseCaseTest {
     }
 
     @Test
-    fun `Given IntegrationException from repository, when invoking use case, then throw IntegrationException`() = runTest {
+    fun `Given IntegrationHttpException from repository, when invoking use case, then throw IntegrationException`() = runTest {
         val server = createWearServer()
 
         coEvery {
             serverRegistrationRepository.refreshToken(any(), any())
-        } throws IntegrationException("Error calling refresh token", 401, null)
+        } throws IntegrationHttpException("Error calling refresh token", 401)
 
         try {
             useCase(server, "refresh_token")
             fail("Expected IntegrationException to be thrown")
         } catch (e: IntegrationException) {
-            val cause = assertInstanceOf(IntegrationException::class.java, e.cause)
+            val cause = assertInstanceOf(IntegrationHttpException::class.java, e.cause)
             assertEquals(401, cause.httpCode)
         }
     }

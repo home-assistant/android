@@ -1,35 +1,25 @@
 package io.homeassistant.companion.android.common.data.integration
 
 import okhttp3.ResponseBody
+import retrofit2.HttpException
+import retrofit2.Response
 
-open class IntegrationException : Exception {
-    val httpCode: Int?
+open class IntegrationException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
-    constructor() : super() {
-        httpCode = null
-    }
+/**
+ * The server answered with the HTTP error [httpCode].
+ */
+class IntegrationHttpException(message: String, val httpCode: Int, cause: Throwable? = null) :
+    IntegrationException("$message, httpCode: $httpCode", cause) {
 
-    constructor(message: String) : super(message) {
-        httpCode = null
-    }
+    internal constructor(message: String, response: Response<*>) :
+        this(message.withErrorBody(response.errorBody()), response.code())
 
-    constructor(cause: Throwable) : super(cause) {
-        httpCode = null
-    }
-
-    constructor(message: String, cause: Throwable) : super(message, cause) {
-        httpCode = null
-    }
-
-    constructor(
-        message: String,
-        httpCode: Int,
-        errorBody: ResponseBody?,
-        cause: Throwable? = null,
-    ) : super("$message, httpCode: $httpCode, errorBody: ${errorBody?.string()}", cause) {
-        this.httpCode = httpCode
-    }
+    internal constructor(message: String, cause: HttpException) :
+        this(message.withErrorBody(cause.response()?.errorBody()), cause.code(), cause)
 }
+
+private fun String.withErrorBody(errorBody: ResponseBody?): String = "$this, errorBody: ${errorBody?.string()}"
 
 class NoUrlAvailableException :
     IntegrationException("No URL available at the moment, check networks and URL configuration")

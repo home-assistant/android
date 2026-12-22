@@ -11,7 +11,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.authentication.ServerRegistrationRepository
 import io.homeassistant.companion.android.common.data.integration.DeviceRegistration
-import io.homeassistant.companion.android.common.data.integration.IntegrationException
+import io.homeassistant.companion.android.common.data.integration.IntegrationHttpException
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.util.AppVersion
 import io.homeassistant.companion.android.common.util.MessagingTokenProvider
@@ -115,7 +115,8 @@ internal class NameYourDeviceViewModel @VisibleForTesting constructor(
             } catch (e: Exception) {
                 Timber.e(e, "Error while adding server")
                 val messageRes = when (e) {
-                    is IntegrationException if e.httpCode == HTTP_NOT_FOUND -> commonR.string.error_with_registration
+                    is IntegrationHttpException if e.httpCode == HTTP_NOT_FOUND ->
+                        commonR.string.error_with_registration
                     is SSLHandshakeException -> commonR.string.webview_error_FAILED_SSL_HANDSHAKE
                     is SSLException -> commonR.string.webview_error_SSL_INVALID
                     else -> commonR.string.webview_error
