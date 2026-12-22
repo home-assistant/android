@@ -4,6 +4,7 @@ import androidx.room3.Dao
 import androidx.room3.Insert
 import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
+import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface NotificationDao {
@@ -15,10 +16,10 @@ interface NotificationDao {
     suspend fun get(id: Int): NotificationItem?
 
     @Query("SELECT * FROM notification_history ORDER BY received DESC")
-    suspend fun getAll(): Array<NotificationItem>
+    fun getAllFlow(): Flow<List<NotificationItem>>
 
     @Query("SELECT * FROM notification_history ORDER BY received DESC LIMIT (:amount)")
-    suspend fun getLastItems(amount: Int): Array<NotificationItem>
+    fun getLastItemsFlow(amount: Int): Flow<List<NotificationItem>>
 
     @Query("DELETE FROM notification_history WHERE id = :id")
     suspend fun delete(id: Int)
