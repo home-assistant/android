@@ -2,11 +2,13 @@ package io.homeassistant.companion.android.common.data.integration.impl
 
 import io.homeassistant.companion.android.common.data.HomeAssistantVersion
 import io.homeassistant.companion.android.common.data.LocalStorage
+import io.homeassistant.companion.android.common.data.authentication.AuthenticationRepository
 import io.homeassistant.companion.android.common.data.integration.DeviceRegistration
 import io.homeassistant.companion.android.common.data.integration.Entity
 import io.homeassistant.companion.android.common.data.integration.EntityChange
 import io.homeassistant.companion.android.common.data.integration.EntityFilter
 import io.homeassistant.companion.android.common.data.integration.IntegrationException
+import io.homeassistant.companion.android.common.data.integration.IntegrationHttpException
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.integration.impl.IntegrationRepositoryImpl.Companion.PREF_ASK_NOTIFICATION_PERMISSION
 import io.homeassistant.companion.android.common.data.integration.impl.entities.EntityResponse
@@ -47,6 +49,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertNull
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import retrofit2.HttpException
 import retrofit2.Response
 
 class IntegrationRepositoryImplTest {
@@ -83,6 +86,24 @@ class IntegrationRepositoryImplTest {
         val result = repository.renderTemplate("whatever", emptyMap())
 
         assertEquals(expectedResult, result)
+    }
+
+    @Test
+    fun `Given HTTP 404 when registering device then throws IntegrationHttpException with httpCode`() = runTest {
+        val authRepository = mockk<AuthenticationRepository>()
+        coEvery { localStorage.getString(any()) } returns null
+        coEvery { serverManager.authenticationRepository(serverID) } returns authRepository
+        coEvery { authRepository.buildBearerToken() } returns "Bearer token"
+        coEvery { integrationService.registerDevice(any(), any(), any()) } throws HttpException(
+            Response.error<Any>(404, mockk(relaxed = true)),
+        )
+
+        try {
+            repository.registerDevice(DeviceRegistration(deviceName = "Pixel"))
+            fail("Expected IntegrationHttpException to be thrown")
+        } catch (e: IntegrationHttpException) {
+            assertEquals(404, e.httpCode)
+        }
     }
 
     @Test
