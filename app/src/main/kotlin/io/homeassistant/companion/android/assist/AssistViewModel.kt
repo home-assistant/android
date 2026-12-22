@@ -87,8 +87,11 @@ class AssistViewModel @VisibleForTesting internal constructor(
     /** Detects the wake word said while the screen is open. */
     private var wakeWordJob: Job? = null
 
-    /** Whether the user left Assist to open a link, which stops listening until they return. */
+    /** Whether the user left Assist to open a link, which stops listening and speaking until they return. */
     private var isAwayForLink = false
+
+    override val canStartPlayback: Boolean
+        get() = !isAwayForLink
 
     init {
         detectWakeWord()
@@ -632,8 +635,9 @@ class AssistViewModel @VisibleForTesting internal constructor(
         wakeWordListeningUseCase.resumeListening()
     }
 
-    /** Listens for the wake word in Assist again after the user returns from a link. */
+    /** Listens for the wake word in Assist again if the user returns from a link, otherwise does nothing. */
     fun onReturnFromLink() {
+        if (!isAwayForLink) return
         isAwayForLink = false
         detectWakeWord()
         restartInactivityTimer()

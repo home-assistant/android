@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -131,6 +132,32 @@ class AssistActivityTest {
 
                 assertEquals(listOf(START, STOP, START), listenerEvents)
             }
+            commands.cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `Given a link opened when Assist is recreated before the user returns then it listens again`() = runTest {
+        hiltRule.inject()
+        grantMicrophone()
+        turbineScope {
+            val commands = wakeWordListeningUseCase.commands.testIn(backgroundScope)
+            val controller = Robolectric.buildActivity(AssistActivity::class.java, AssistActivity.newInstance(context))
+            controller.setup()
+            idleMainLooper()
+            controller.get().linkHandler.openUri("https://example.com")
+            controller.pause().stop()
+            idleMainLooper()
+            assertEquals(WakeWordCommand.Resume, commands.awaitItem())
+
+            // The user rotates the device in the browser, then returns: Android only recreates the stopped
+            // activity once it is shown again, so the old one is never started. The controller starts and
+            // resumes the new one like that, before stopping it again to restore the state it was in.
+            controller.recreate()
+            idleMainLooper()
+
+            assertEquals(listOf(START, STOP, START), listenerEvents.take(3))
+            controller.destroy()
             commands.cancelAndIgnoreRemainingEvents()
         }
     }

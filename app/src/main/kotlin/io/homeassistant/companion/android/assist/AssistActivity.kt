@@ -53,9 +53,6 @@ class AssistActivity : BaseActivity() {
     /** Whether a link from a response is being opened, which keeps the conversation when Assist is stopped. */
     private var isOpeningLink = false
 
-    /** Whether Assist was stopped to open a link, and listens again once it is started. */
-    private var isAwayForLink = false
-
     @VisibleForTesting
     internal val linkHandler = object : UriHandler {
         override fun openUri(uri: String) {
@@ -158,10 +155,8 @@ class AssistActivity : BaseActivity() {
 
     override fun onStart() {
         super.onStart()
-        if (isAwayForLink) {
-            isAwayForLink = false
-            viewModel.onReturnFromLink()
-        }
+        // Also after the activity was recreated while the user was away
+        viewModel.onReturnFromLink()
     }
 
     override fun onResume() {
@@ -187,7 +182,6 @@ class AssistActivity : BaseActivity() {
         // dialog also stops it, and while a link from a response is open, to return to the conversation.
         if (isOpeningLink) {
             isOpeningLink = false
-            isAwayForLink = true
             viewModel.onLeaveForLink()
         } else if (!isChangingConfigurations && !isFinishing && hasRecordingPermission()) {
             finish()

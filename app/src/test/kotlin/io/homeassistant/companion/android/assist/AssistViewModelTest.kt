@@ -676,6 +676,51 @@ class AssistViewModelTest {
         }
 
         @Test
+        fun `Given the user away for a link when the response is spoken at the end of the run then it is only displayed`() = runTest {
+            setupVoicePipelineWithTts(MutableSharedFlow())
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+            emitSttEnd()
+            viewModel.onLeaveForLink()
+            runCurrent()
+
+            emitIntentEnd()
+            emitTtsEnd()
+            runCurrent()
+
+            assertEquals("Hello there", viewModel.conversation.last().message)
+            verify(exactly = 0) { audioUrlPlayer.playAudio(any(), any(), any()) }
+        }
+
+        @Test
+        fun `Given the user away for a link when the run starts with streamed speech then it is not played`() = runTest {
+            setupVoicePipelineWithTts(MutableSharedFlow())
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+            viewModel.onLeaveForLink()
+            runCurrent()
+
+            pipelineEvents.emit(
+                AssistPipelineEvent(
+                    type = AssistPipelineEventType.RUN_START,
+                    data = AssistPipelineRunStart(
+                        pipeline = "test-pipeline",
+                        language = "en",
+                        runnerData = AssistPipelineRunnerData(sttBinaryHandlerId = 42, timeout = 300.seconds),
+                        ttsOutput = StreamTtsOutputResponse(
+                            mimeType = "audio/mpeg",
+                            url = "/api/tts_proxy/test.mp3",
+                            streamResponse = true,
+                        ),
+                    ),
+                ),
+            )
+            runCurrent()
+
+            verify(exactly = 0) { audioUrlPlayer.playAudio(any(), any(), any()) }
+        }
+
+        @Test
         fun `Given started with wake word and voice inactive mode and audio playing when playback stops then timer starts`() = runTest {
             val playbackStates = MutableSharedFlow<PlaybackState>()
             setupVoicePipelineWithTts(playbackStates)
