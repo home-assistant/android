@@ -9,6 +9,7 @@ import io.homeassistant.companion.android.common.util.VoiceAudioRecorder
 import io.homeassistant.companion.android.common.util.VoiceRecordingException
 import io.homeassistant.companion.android.microwakeword.MicroWakeWord
 import io.homeassistant.companion.android.util.sensitive
+import java.io.IOException
 import java.util.Random
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
@@ -109,9 +110,17 @@ class WakeWordListener(
             detectionJob = coroutineScope.launch {
                 // Run detection on background thread to avoid blocking Main
                 withContext(coroutineContext) {
-                    microWakeWordFactory(modelConfig).use { microWakeWord ->
+                    // A custom model can be removed while the listener starts. Stop instead of crashing:
+                    // removing the selected model restarts the listener with the default model
+                    val microWakeWord = try {
+                        microWakeWordFactory(modelConfig)
+                    } catch (e: IOException) {
+                        Timber.w(e, "Cannot load the wake word model")
+                        return@withContext
+                    }
+                    microWakeWord.use {
                         onListenerReady(modelConfig)
-                        runDetectionLoop(modelConfig, microWakeWord)
+                        runDetectionLoop(modelConfig, it)
                     }
                 }
             }.apply {

@@ -6,6 +6,7 @@ import androidx.annotation.VisibleForTesting
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.homeassistant.companion.android.common.util.kotlinJsonMapper
 import io.homeassistant.companion.android.microwakeword.MicroWakeWord
+import io.homeassistant.companion.android.util.sensitive
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -126,11 +127,20 @@ class CustomWakeWordModelStore @VisibleForTesting internal constructor(
      */
     private val mutex = Mutex()
 
+    /** Temporary directories of the imports running in this process. Guarded by [mutex]. */
+    private val activeImportDirs = mutableSetOf<File>()
+
+    /** Whether the temporary directories left by a process that was killed during an import were deleted. */
+    private var staleImportsDeleted = false
+
     /**
      * Returns the imported models. Models whose files are missing or unreadable are skipped.
      */
     suspend fun getModels(): List<MicroWakeWordModelConfig> = withContext(ioDispatcher) {
-        mutex.withLock { readModels() }
+        mutex.withLock {
+            deleteStaleImports()
+            readModels()
+        }
     }
 
     /**
@@ -146,6 +156,10 @@ class CustomWakeWordModelStore @VisibleForTesting internal constructor(
     suspend fun import(files: CustomWakeWordFiles, existingWakeWords: Set<String>): CustomWakeWordImportResult =
         withContext(ioDispatcher) {
             val importDir = File(rootDir, "$IMPORT_DIR_PREFIX${UUID.randomUUID()}")
+            mutex.withLock {
+                deleteStaleImports()
+                activeImportDirs += importDir
+            }
             try {
                 importInto(importDir, files, existingWakeWords)
             } catch (e: IOException) {
@@ -156,6 +170,7 @@ class CustomWakeWordModelStore @VisibleForTesting internal constructor(
                 CustomWakeWordImportResult.StorageError
             } finally {
                 importDir.deleteRecursively()
+                mutex.withLock { activeImportDirs -= importDir }
             }
         }
 
@@ -183,6 +198,19 @@ class CustomWakeWordModelStore @VisibleForTesting internal constructor(
     ): CustomWakeWordImportResult {
         if (!importDir.mkdirs()) throw IOException("Cannot create $importDir")
         return copyPickedFiles(files, importDir) ?: storeIfValid(importDir, existingWakeWords)
+    }
+
+    /**
+     * Deletes, once per process, the temporary directories of imports that never completed because Android
+     * killed the process. The directories of the imports running now are kept. Must hold [mutex].
+     */
+    private fun deleteStaleImports() {
+        if (staleImportsDeleted) return
+        staleImportsDeleted = true
+        rootDir.listFiles { file -> file.isDirectory && file.name.startsWith(IMPORT_DIR_PREFIX) }
+            .orEmpty()
+            .filterNot { it in activeImportDirs }
+            .forEach { it.deleteRecursively() }
     }
 
     private fun readModels(): List<MicroWakeWordModelConfig> =
@@ -295,10 +323,11 @@ private fun parseConfig(json: String): MicroWakeWordModelConfig? {
         kotlinJsonMapper.decodeFromJsonElement(MicroWakeWordModelConfig.serializer(), root)
             .takeIf { it.isValid() }
     } catch (e: SerializationException) {
-        Timber.w(e, "Invalid wake word model configuration")
+        // The message can contain the content of the file, such as the wake word
+        Timber.w("Invalid wake word model configuration: ${sensitive(e.message.orEmpty())}")
         null
     } catch (e: IllegalArgumentException) {
-        Timber.w(e, "Invalid wake word model configuration")
+        Timber.w("Invalid wake word model configuration: ${sensitive(e.message.orEmpty())}")
         null
     }
 }

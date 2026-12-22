@@ -193,6 +193,19 @@ class CustomWakeWordModelStoreTest {
     }
 
     @Test
+    fun `Given an import left behind by a killed process when getModels then it is deleted`() = runTest(testDispatcher) {
+        val staleImport = File(context.filesDir, "custom_wake_words/.import-stale").apply {
+            mkdirs()
+            File(this, "model.tflite").writeBytes(MODEL_BYTES)
+        }
+
+        assertEquals(emptyList<MicroWakeWordModelConfig>(), store.getModels())
+
+        assertFalse(staleImport.exists())
+        assertNothingStored()
+    }
+
+    @Test
     fun `Given the largest supported values when import then the configuration is accepted`() = runTest(testDispatcher) {
         val json = VALID_CONFIG
             .replace("\"sliding_window_size\": 5", "\"sliding_window_size\": ${MicroWakeWord.MAX_SLIDING_WINDOW_SIZE}")

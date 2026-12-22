@@ -9,6 +9,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import java.io.FileNotFoundException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -145,6 +146,24 @@ class WakeWordListenerTest {
             coEvery { voiceAudioRecorder.audioData } returns flow { throw VoiceRecordingException("No microphone") }
             var stopped = false
             val listener = createListener(onListenerStopped = { stopped = true })
+
+            listener.start(backgroundScope, testModelConfig, testScheduler)
+            runCurrent()
+
+            assertFalse(listener.isListening)
+            assertTrue(stopped)
+        }
+
+        @Test
+        fun `Given the model file was removed when start then it stops listening without crashing`() = runTest {
+            var stopped = false
+            val listener = WakeWordListener(
+                context = context,
+                voiceAudioRecorder = voiceAudioRecorder,
+                onWakeWordDetected = {},
+                onListenerStopped = { stopped = true },
+                microWakeWordFactory = { throw FileNotFoundException("model.tflite") },
+            )
 
             listener.start(backgroundScope, testModelConfig, testScheduler)
             runCurrent()

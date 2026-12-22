@@ -475,16 +475,23 @@ private fun WakeWordModelSelector(
 
 @Composable
 private fun RemoveCustomWakeWordDialog(wakeWord: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    // HATheme sets the dialog background only, so the text colors are set here to stay readable in dark mode
+    val colorScheme = LocalHAColorScheme.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
                 text = stringResource(commonR.string.assist_wake_word_delete_title, wakeWord),
                 style = HATextStyle.HeadlineMedium,
+                color = colorScheme.colorTextPrimary,
             )
         },
         text = {
-            Text(text = stringResource(commonR.string.assist_wake_word_delete_message), style = HATextStyle.Body)
+            Text(
+                text = stringResource(commonR.string.assist_wake_word_delete_message),
+                style = HATextStyle.Body,
+                color = colorScheme.colorTextSecondary,
+            )
         },
         confirmButton = {
             HAPlainButton(
