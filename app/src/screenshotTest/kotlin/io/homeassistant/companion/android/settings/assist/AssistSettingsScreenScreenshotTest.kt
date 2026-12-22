@@ -1,6 +1,7 @@
 package io.homeassistant.companion.android.settings.assist
 
 import androidx.compose.runtime.Composable
+import androidx.core.net.toUri
 import com.android.tools.screenshot.PreviewTest
 import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordImportResult
 import io.homeassistant.companion.android.assist.wakeword.MicroWakeWordModelConfig
@@ -240,7 +241,7 @@ class AssistSettingsScreenScreenshotTest {
             AddCustomWakeWordContent(
                 state = AddCustomWakeWordUiState(
                     link = "http://homeassistant.local:8123/local/hey_tomi.json",
-                    isConfigFilePicked = true,
+                    configFileUri = "content://picked/hey_test.json".toUri(),
                     error = CustomWakeWordImportResult.DownloadFailed,
                 ),
                 onLinkChange = {},

@@ -22,7 +22,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
@@ -31,6 +36,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import io.github.timoptr.mdiicons.Mdi
 import io.github.timoptr.mdiicons.generated.CheckCircle
 import io.github.timoptr.mdiicons.generated.FileDocumentOutline
@@ -57,6 +63,12 @@ private const val MICRO_WAKE_WORD_DOCS_URL = "https://esphome.io/components/micr
  * the pickers must allow any file. The import validates them.
  */
 private const val ANY_MIME_TYPE = "*/*"
+
+@VisibleForTesting
+internal const val ADD_CUSTOM_WAKE_WORD_ERROR_TAG = "add_custom_wake_word_error"
+
+@VisibleForTesting
+internal const val ADD_CUSTOM_WAKE_WORD_LOADING_TAG = "add_custom_wake_word_loading"
 
 /**
  * Shows [AddCustomWakeWordSheet] while [state] is not `null`. The file pickers stay registered while the
@@ -160,7 +172,7 @@ internal fun AddCustomWakeWordContent(
         )
 
         if (state.isImporting) {
-            HALoading(modifier = Modifier.align(Alignment.CenterHorizontally))
+            HALoading(modifier = Modifier.align(Alignment.CenterHorizontally).testTag(ADD_CUSTOM_WAKE_WORD_LOADING_TAG))
         }
 
         state.error?.let { error ->
@@ -168,6 +180,10 @@ internal fun AddCustomWakeWordContent(
                 text = stringResource(error.messageRes()),
                 style = HATextStyle.Body.copy(textAlign = TextAlign.Start),
                 color = LocalHAColorScheme.current.colorOnDangerNormal,
+                // Announced by screen readers when it appears, as the focus stays where it was
+                modifier = Modifier
+                    .testTag(ADD_CUSTOM_WAKE_WORD_ERROR_TAG)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
     }
@@ -270,11 +286,13 @@ private fun PickFileButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // The check icon is decorative: screen readers get the picked state from the button itself
+    val pickedDescription = stringResource(commonR.string.assist_wake_word_add_file_picked)
     HAFilledButton(
         text = text,
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier,
+        modifier = modifier.semantics { if (isPicked) stateDescription = pickedDescription },
         prefix = {
             Icon(
                 imageVector = if (isPicked) {
@@ -289,8 +307,9 @@ private fun PickFileButton(
     )
 }
 
+/** Message shown to the user for this import failure. */
 @StringRes
-private fun CustomWakeWordImportResult.Failure.messageRes(): Int = when (this) {
+internal fun CustomWakeWordImportResult.Failure.messageRes(): Int = when (this) {
     CustomWakeWordImportResult.InvalidLink -> commonR.string.assist_wake_word_import_error_link
     CustomWakeWordImportResult.DownloadFailed -> commonR.string.assist_wake_word_import_error_download
     CustomWakeWordImportResult.InvalidConfig -> commonR.string.assist_wake_word_import_error_config
@@ -321,7 +340,7 @@ private fun AddCustomWakeWordContentErrorPreview() {
         AddCustomWakeWordContent(
             state = AddCustomWakeWordUiState(
                 link = "https://example.com/hey_test.json",
-                isConfigFilePicked = true,
+                configFileUri = "content://picked/hey_test.json".toUri(),
                 error = CustomWakeWordImportResult.DownloadFailed,
             ),
             onLinkChange = {},

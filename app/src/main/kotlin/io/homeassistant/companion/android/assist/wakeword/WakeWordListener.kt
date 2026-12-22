@@ -8,6 +8,7 @@ import androidx.annotation.VisibleForTesting
 import io.homeassistant.companion.android.common.util.VoiceAudioRecorder
 import io.homeassistant.companion.android.common.util.VoiceRecordingException
 import io.homeassistant.companion.android.microwakeword.MicroWakeWord
+import io.homeassistant.companion.android.util.sensitive
 import java.util.Random
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
@@ -183,7 +184,7 @@ class WakeWordListener(
  */
 private suspend fun createMicroWakeWord(context: Context, modelConfig: MicroWakeWordModelConfig): MicroWakeWord =
     withContext(Dispatchers.IO) {
-        Timber.d("Loading wake word model: ${modelConfig.wakeWord} (custom: ${modelConfig.isCustom})")
+        Timber.d("Loading wake word model: ${sensitive(modelConfig.wakeWord)} (custom: ${modelConfig.isCustom})")
         val modelBuffer = loadModelBuffer(context, modelConfig)
         MicroWakeWord(
             modelBuffer = modelBuffer,

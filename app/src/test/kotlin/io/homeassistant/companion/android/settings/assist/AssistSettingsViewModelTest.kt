@@ -2,6 +2,7 @@ package io.homeassistant.companion.android.settings.assist
 
 import android.content.Intent
 import android.net.Uri
+import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
 import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordImportResult
@@ -15,6 +16,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -48,11 +50,12 @@ class AssistSettingsViewModelTest {
         every { defaultAssistantManager.isDefaultAssistant() } returns true
     }
 
-    private fun createViewModel(): AssistSettingsViewModel {
+    private fun createViewModel(savedStateHandle: SavedStateHandle = SavedStateHandle()): AssistSettingsViewModel {
         return AssistSettingsViewModel(
             defaultAssistantManager = defaultAssistantManager,
             assistConfigManager = assistConfigManager,
             wakeWordListeningUseCase = wakeWordListeningUseCase,
+            savedStateHandle = savedStateHandle,
         )
     }
 
@@ -492,6 +495,96 @@ class AssistSettingsViewModelTest {
             runCurrent()
 
             coVerify(exactly = 0) { assistConfigManager.importCustomWakeWordModel(any()) }
+        }
+
+        @Test
+        fun `Given a picked json file when the app is recreated then the tflite file still completes the import`() = runTest {
+            val savedStateHandle = SavedStateHandle()
+            viewModel = createViewModel(savedStateHandle)
+            runCurrent()
+            viewModel.onOpenAddCustomWakeWord()
+            viewModel.onCustomWakeWordLinkChange(link)
+            viewModel.onCustomWakeWordConfigFilePicked(configUri)
+
+            // Android stops the app while the picker is open, a new view model gets the saved state
+            viewModel = createViewModel(savedStateHandle)
+            runCurrent()
+            assertEquals(
+                AddCustomWakeWordUiState(link = link, configFileUri = configUri),
+                viewModel.uiState.value.addCustomWakeWord,
+            )
+            viewModel.onCustomWakeWordModelFilePicked(modelUri)
+            runCurrent()
+
+            coVerify {
+                assistConfigManager.importCustomWakeWordModel(
+                    CustomWakeWordSource.Files(configUri = configUri, modelUri = modelUri),
+                )
+            }
+        }
+
+        @Test
+        fun `Given a closed sheet when the app is recreated then the sheet stays closed`() = runTest {
+            val savedStateHandle = SavedStateHandle()
+            viewModel = createViewModel(savedStateHandle)
+            runCurrent()
+            viewModel.onOpenAddCustomWakeWord()
+            viewModel.onDismissAddCustomWakeWord()
+
+            viewModel = createViewModel(savedStateHandle)
+            runCurrent()
+
+            assertNull(viewModel.uiState.value.addCustomWakeWord)
+        }
+
+        @Test
+        fun `Given an import running when the sheet is dismissed and opened again then it shows the import`() = runTest {
+            val result = CompletableDeferred<CustomWakeWordImportResult>()
+            coEvery { assistConfigManager.importCustomWakeWordModel(any()) } coAnswers { result.await() }
+            viewModel = createViewModel()
+            runCurrent()
+            viewModel.onOpenAddCustomWakeWord()
+            viewModel.onCustomWakeWordLinkChange(link)
+            viewModel.onAddCustomWakeWordFromLink()
+            runCurrent()
+
+            viewModel.onDismissAddCustomWakeWord()
+            viewModel.onOpenAddCustomWakeWord()
+            assertTrue(viewModel.uiState.value.addCustomWakeWord!!.isImporting)
+            viewModel.onCustomWakeWordLinkChange("$link?other")
+            viewModel.onAddCustomWakeWordFromLink()
+            result.complete(CustomWakeWordImportResult.DownloadFailed)
+            runCurrent()
+
+            coVerify(exactly = 1) { assistConfigManager.importCustomWakeWordModel(any()) }
+            assertEquals(
+                AddCustomWakeWordUiState(link = "$link?other", error = CustomWakeWordImportResult.DownloadFailed),
+                viewModel.uiState.value.addCustomWakeWord,
+            )
+        }
+
+        @Test
+        fun `Given an import running when the sheet is dismissed and the import fails then notify the failure`() = runTest {
+            val result = CompletableDeferred<CustomWakeWordImportResult>()
+            coEvery { assistConfigManager.importCustomWakeWordModel(any()) } coAnswers { result.await() }
+            viewModel = createViewModel()
+            runCurrent()
+
+            viewModel.events.test {
+                viewModel.onOpenAddCustomWakeWord()
+                viewModel.onCustomWakeWordLinkChange(link)
+                viewModel.onAddCustomWakeWordFromLink()
+                runCurrent()
+                viewModel.onDismissAddCustomWakeWord()
+                result.complete(CustomWakeWordImportResult.DownloadFailed)
+                runCurrent()
+
+                assertEquals(
+                    AssistSettingsEvent.CustomWakeWordImportFailed(CustomWakeWordImportResult.DownloadFailed),
+                    awaitItem(),
+                )
+            }
+            assertNull(viewModel.uiState.value.addCustomWakeWord)
         }
 
         @Test

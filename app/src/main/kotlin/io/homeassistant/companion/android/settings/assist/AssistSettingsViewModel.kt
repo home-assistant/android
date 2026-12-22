@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.annotation.RequiresPermission
 import androidx.annotation.VisibleForTesting
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -45,16 +46,20 @@ data class AssistSettingsUiState(
  * UI state of the sheet to add a custom wake word.
  *
  * @param link the link to the `.json` configuration typed by the user
- * @param isConfigFilePicked whether the `.json` file was picked, so the `.tflite` file can be picked next
+ * @param configFileUri the `.json` file picked by the user, waiting for its `.tflite` file
  * @param isImporting whether a model is being imported
  * @param error why the last import failed, if it did
  */
 data class AddCustomWakeWordUiState(
     val link: String = "",
-    val isConfigFilePicked: Boolean = false,
+    val configFileUri: Uri? = null,
     val isImporting: Boolean = false,
     val error: CustomWakeWordImportResult.Failure? = null,
 ) {
+    /** Whether the `.json` file was picked, so the `.tflite` file can be picked next. */
+    val isConfigFilePicked: Boolean
+        get() = configFileUri != null
+
     /** Whether the model can be added from [link]. */
     val canAddFromLink: Boolean
         get() = link.isNotBlank() && !isImporting
@@ -80,7 +85,15 @@ sealed interface AssistSettingsEvent {
 
     /** A custom wake word could not be removed. */
     data class CustomWakeWordDeleteFailed(val wakeWord: String) : AssistSettingsEvent
+
+    /** A custom wake word could not be imported after the sheet was closed, so the sheet cannot show why. */
+    data class CustomWakeWordImportFailed(val error: CustomWakeWordImportResult.Failure) : AssistSettingsEvent
 }
+
+/** Keys of the add custom wake word sheet state kept in the [SavedStateHandle]. */
+private const val ADD_CUSTOM_WAKE_WORD_OPEN_KEY = "add_custom_wake_word_open"
+private const val ADD_CUSTOM_WAKE_WORD_LINK_KEY = "add_custom_wake_word_link"
+private const val ADD_CUSTOM_WAKE_WORD_CONFIG_URI_KEY = "add_custom_wake_word_config_uri"
 
 @VisibleForTesting
 val WAKE_WORD_TEST_DEBOUNCE = 3.seconds
@@ -92,9 +105,12 @@ class AssistSettingsViewModel @Inject internal constructor(
     private val defaultAssistantManager: DefaultAssistantManager,
     private val assistConfigManager: AssistConfigManager,
     private val wakeWordListeningUseCase: WakeWordListeningUseCase,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(AssistSettingsUiState())
+    // The sheet is restored if Android stopped the app while a file picker was open, so the picked file
+    // is still delivered to it
+    private val _uiState = MutableStateFlow(AssistSettingsUiState(addCustomWakeWord = restoreAddCustomWakeWord()))
     val uiState: StateFlow<AssistSettingsUiState> = _uiState.asStateFlow()
 
     private val _events = Channel<AssistSettingsEvent>(Channel.BUFFERED)
@@ -103,8 +119,8 @@ class AssistSettingsViewModel @Inject internal constructor(
     val events: Flow<AssistSettingsEvent> = _events.receiveAsFlow()
     private var wakeWordResetJob: Job? = null
 
-    /** The `.json` file picked in the add custom wake word sheet, waiting for its `.tflite` file. */
-    private var pickedConfigUri: Uri? = null
+    /** The running import of a custom wake word. It continues when the sheet is closed. */
+    private var importJob: Job? = null
 
     init {
         loadState()
@@ -203,16 +219,15 @@ class AssistSettingsViewModel @Inject internal constructor(
      * Open the sheet to add a custom wake word.
      */
     fun onOpenAddCustomWakeWord() {
-        pickedConfigUri = null
-        _uiState.update { it.copy(addCustomWakeWord = AddCustomWakeWordUiState()) }
+        setAddCustomWakeWord(AddCustomWakeWordUiState(isImporting = importJob?.isActive == true))
     }
 
     /**
-     * Close the sheet to add a custom wake word. An import in progress still completes.
+     * Close the sheet to add a custom wake word. An import in progress still completes: it selects the
+     * imported wake word, or reports the failure as an event if the sheet is still closed.
      */
     fun onDismissAddCustomWakeWord() {
-        pickedConfigUri = null
-        _uiState.update { it.copy(addCustomWakeWord = null) }
+        setAddCustomWakeWord(null)
     }
 
     /**
@@ -238,8 +253,7 @@ class AssistSettingsViewModel @Inject internal constructor(
      */
     fun onCustomWakeWordConfigFilePicked(uri: Uri?) {
         if (uri == null || _uiState.value.addCustomWakeWord?.canPickConfigFile != true) return
-        pickedConfigUri = uri
-        updateAddCustomWakeWord { it.copy(isConfigFilePicked = true, error = null) }
+        updateAddCustomWakeWord { it.copy(configFileUri = uri, error = null) }
     }
 
     /**
@@ -248,20 +262,29 @@ class AssistSettingsViewModel @Inject internal constructor(
      * A `null` uri (the picker was cancelled) is ignored.
      */
     fun onCustomWakeWordModelFilePicked(uri: Uri?) {
-        val configUri = pickedConfigUri
-        if (uri == null || configUri == null || _uiState.value.addCustomWakeWord?.canPickModelFile != true) return
+        val sheet = _uiState.value.addCustomWakeWord
+        val configUri = sheet?.configFileUri
+        if (uri == null || configUri == null || !sheet.canPickModelFile) return
         importCustomWakeWord(CustomWakeWordSource.Files(configUri = configUri, modelUri = uri))
     }
 
     @SuppressLint("MissingPermission")
     private fun importCustomWakeWord(source: CustomWakeWordSource) {
+        if (importJob?.isActive == true) return
         updateAddCustomWakeWord { it.copy(isImporting = true, error = null) }
-        viewModelScope.launch {
+        importJob = viewModelScope.launch {
             when (val result = assistConfigManager.importCustomWakeWordModel(source)) {
                 is CustomWakeWordImportResult.Success -> onCustomWakeWordImported(result.model)
-                is CustomWakeWordImportResult.Failure ->
-                    updateAddCustomWakeWord { it.copy(isImporting = false, error = result) }
+                is CustomWakeWordImportResult.Failure -> onCustomWakeWordImportFailed(result)
             }
+        }
+    }
+
+    private suspend fun onCustomWakeWordImportFailed(error: CustomWakeWordImportResult.Failure) {
+        if (_uiState.value.addCustomWakeWord == null) {
+            _events.send(AssistSettingsEvent.CustomWakeWordImportFailed(error))
+        } else {
+            updateAddCustomWakeWord { it.copy(isImporting = false, error = error) }
         }
     }
 
@@ -269,10 +292,9 @@ class AssistSettingsViewModel @Inject internal constructor(
     private suspend fun onCustomWakeWordImported(model: MicroWakeWordModelConfig) {
         assistConfigManager.setSelectedWakeWordModel(model)
         val models = assistConfigManager.getAvailableModels()
-        pickedConfigUri = null
+        setAddCustomWakeWord(null)
         _uiState.update {
             it.copy(
-                addCustomWakeWord = null,
                 availableModels = models,
                 selectedWakeWordModel = model,
                 isTestingWakeWord = false,
@@ -284,7 +306,24 @@ class AssistSettingsViewModel @Inject internal constructor(
 
     /** Updates the add custom wake word sheet, if it is open. */
     private fun updateAddCustomWakeWord(transform: (AddCustomWakeWordUiState) -> AddCustomWakeWordUiState) {
-        _uiState.update { state -> state.copy(addCustomWakeWord = state.addCustomWakeWord?.let(transform)) }
+        _uiState.value.addCustomWakeWord?.let { setAddCustomWakeWord(transform(it)) }
+    }
+
+    /** Opens, updates or closes (with `null`) the add custom wake word sheet, and saves what the user entered. */
+    private fun setAddCustomWakeWord(sheet: AddCustomWakeWordUiState?) {
+        _uiState.update { it.copy(addCustomWakeWord = sheet) }
+        savedStateHandle[ADD_CUSTOM_WAKE_WORD_OPEN_KEY] = sheet != null
+        savedStateHandle[ADD_CUSTOM_WAKE_WORD_LINK_KEY] = sheet?.link
+        savedStateHandle[ADD_CUSTOM_WAKE_WORD_CONFIG_URI_KEY] = sheet?.configFileUri
+    }
+
+    /** The add custom wake word sheet saved by [setAddCustomWakeWord], if it was open. */
+    private fun restoreAddCustomWakeWord(): AddCustomWakeWordUiState? {
+        if (savedStateHandle.get<Boolean>(ADD_CUSTOM_WAKE_WORD_OPEN_KEY) != true) return null
+        return AddCustomWakeWordUiState(
+            link = savedStateHandle.get<String>(ADD_CUSTOM_WAKE_WORD_LINK_KEY).orEmpty(),
+            configFileUri = savedStateHandle.get<Uri>(ADD_CUSTOM_WAKE_WORD_CONFIG_URI_KEY),
+        )
     }
 
     /**

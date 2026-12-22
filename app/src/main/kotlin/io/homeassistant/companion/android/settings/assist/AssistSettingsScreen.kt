@@ -182,6 +182,7 @@ private fun AssistSettingsEvent.message(resources: Resources): String = when (th
         resources.getString(commonR.string.assist_wake_word_delete_success, wakeWord)
     is AssistSettingsEvent.CustomWakeWordDeleteFailed ->
         resources.getString(commonR.string.assist_wake_word_delete_error, wakeWord)
+    is AssistSettingsEvent.CustomWakeWordImportFailed -> resources.getString(error.messageRes())
 }
 
 @Composable

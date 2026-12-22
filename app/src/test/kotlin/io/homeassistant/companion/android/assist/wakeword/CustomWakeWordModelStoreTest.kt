@@ -31,6 +31,7 @@ class CustomWakeWordModelStoreTest {
     private var validatorResult = true
     private var validatedConfig: MicroWakeWordModelConfig? = null
     private val remoteFiles = mutableMapOf<HttpUrl, ByteArray>()
+    private val redirects = mutableMapOf<HttpUrl, HttpUrl>()
     private val downloadedUrls = mutableListOf<HttpUrl>()
     private lateinit var store: CustomWakeWordModelStore
 
@@ -43,6 +44,7 @@ class CustomWakeWordModelStoreTest {
         File(context.filesDir, "custom_wake_words").deleteRecursively()
         store = CustomWakeWordModelStore(
             context = context,
+            rootDir = File(context.filesDir, "custom_wake_words"),
             validator = { modelFile, config ->
                 assertTrue("The validator must receive the copied model", modelFile.isFile)
                 validatedConfig = config
@@ -50,7 +52,9 @@ class CustomWakeWordModelStoreTest {
             },
             remoteFileOpener = { url ->
                 downloadedUrls += url
-                remoteFiles[url]?.inputStream() ?: throw IOException("HTTP 404")
+                val finalUrl = redirects[url] ?: url
+                val content = remoteFiles[finalUrl] ?: throw IOException("HTTP 404")
+                RemoteFile(url = finalUrl, content = content.inputStream())
             },
             ioDispatcher = testDispatcher,
         )
@@ -77,6 +81,8 @@ class CustomWakeWordModelStoreTest {
             VALID_CONFIG.replace("\"micro\",", "\"openwakeword\","),
             VALID_CONFIG.replace("\"version\": 2", "\"version\": 1"),
             VALID_CONFIG.replace("0.75", "1.5"),
+            // Rounded down to 0 by the engine, the model would never detect the wake word
+            VALID_CONFIG.replace("0.75", "0.003"),
             VALID_CONFIG.replace("\"Hey Test\"", "\" \""),
             VALID_CONFIG.replace("\"sliding_window_size\": 5", "\"sliding_window_size\": 0"),
             VALID_CONFIG.replace("\"sliding_window_size\": 5", "\"sliding_window_size\": 2147483647"),
@@ -99,6 +105,26 @@ class CustomWakeWordModelStoreTest {
         assertEquals(CustomWakeWordImportResult.DuplicateName, result)
         assertNull(validatedConfig)
         assertNothingStored()
+    }
+
+    @Test
+    fun `Given a model with the same name stored meanwhile when import then fail with duplicate name`() = runTest(testDispatcher) {
+        importValidModel()
+
+        // The caller's list of names does not contain the model stored by the other import yet
+        val result = store.import(files(pick("hey_test.json", VALID_CONFIG), pickModel()), emptySet())
+
+        assertEquals(CustomWakeWordImportResult.DuplicateName, result)
+        assertEquals(1, store.getModels().size)
+    }
+
+    @Test
+    fun `Given the smallest cutoff the engine supports when import then the model is stored`() = runTest(testDispatcher) {
+        val config = VALID_CONFIG.replace("0.75", "0.004")
+
+        val result = store.import(files(pick("hey_test.json", config), pickModel()), emptySet())
+
+        assertTrue(result is CustomWakeWordImportResult.Success)
     }
 
     @Test
@@ -154,6 +180,18 @@ class CustomWakeWordModelStoreTest {
 
         assertTrue(result is CustomWakeWordImportResult.Success)
         assertEquals("http://192.168.1.2:8123/local/other.tflite".toHttpUrl(), downloadedUrls.last())
+    }
+
+    @Test
+    fun `Given a link that redirects when import then the model is downloaded next to the final link`() = runTest(testDispatcher) {
+        redirects["https://short.example/model".toHttpUrl()] = "https://bucket.example/models/hey_test.json".toHttpUrl()
+        host("https://bucket.example/models/hey_test.json", VALID_CONFIG.toByteArray())
+        host("https://bucket.example/models/hey_test.tflite", MODEL_BYTES)
+
+        val result = store.import(CustomWakeWordSource.Link("https://short.example/model"), emptySet())
+
+        assertTrue(result is CustomWakeWordImportResult.Success)
+        assertEquals("https://bucket.example/models/hey_test.tflite".toHttpUrl(), downloadedUrls.last())
     }
 
     @Test
@@ -220,7 +258,7 @@ class CustomWakeWordModelStoreTest {
     }
 
     @Test
-    fun `Given a link that is not a GitHub file page when parseLink then it is kept`() {
+    fun `Given a link that is not a GitHub file page when import then it is downloaded as is`() = runTest(testDispatcher) {
         val links = listOf(
             "https://github.com/owner/repo",
             "https://github.com/owner/repo/tree/main/models",
@@ -228,7 +266,8 @@ class CustomWakeWordModelStoreTest {
         )
 
         for (link in links) {
-            assertEquals(link.toHttpUrl(), parseLink(link))
+            store.import(CustomWakeWordSource.Link(link), emptySet())
+            assertEquals(link.toHttpUrl(), downloadedUrls.last())
         }
     }
 
@@ -269,20 +308,23 @@ class CustomWakeWordModelStoreTest {
     }
 
     @Test
-    fun `Given the largest supported values when parseConfig then the configuration is accepted`() {
-        val config = parseConfig(
-            VALID_CONFIG
-                .replace("\"sliding_window_size\": 5", "\"sliding_window_size\": ${MicroWakeWord.MAX_SLIDING_WINDOW_SIZE}")
-                .replace("\"feature_step_size\": 10", "\"feature_step_size\": ${MicroWakeWord.MAX_FEATURE_STEP_SIZE_MS}"),
-        )
+    fun `Given the largest supported values when import then the configuration is accepted`() = runTest(testDispatcher) {
+        val json = VALID_CONFIG
+            .replace("\"sliding_window_size\": 5", "\"sliding_window_size\": ${MicroWakeWord.MAX_SLIDING_WINDOW_SIZE}")
+            .replace("\"feature_step_size\": 10", "\"feature_step_size\": ${MicroWakeWord.MAX_FEATURE_STEP_SIZE_MS}")
 
+        store.import(files(pick("hey_test.json", json), pickModel()), emptySet())
+
+        val config = validatedConfig
         assertEquals(MicroWakeWord.MAX_SLIDING_WINDOW_SIZE, config?.micro?.slidingWindowSize)
         assertEquals(MicroWakeWord.MAX_FEATURE_STEP_SIZE_MS, config?.micro?.featureStepSize)
     }
 
     @Test
-    fun `Given a real ESPHome configuration when parseConfig then all fields are read`() {
-        val config = parseConfig(VALID_CONFIG)
+    fun `Given a real ESPHome configuration when import then all fields are read`() = runTest(testDispatcher) {
+        store.import(files(pick("hey_test.json", VALID_CONFIG), pickModel()), emptySet())
+
+        val config = validatedConfig
 
         assertEquals("Hey Test", config?.wakeWord)
         assertEquals("tester", config?.author)

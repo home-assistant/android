@@ -1319,6 +1319,7 @@
     <string name="assist_wake_word_add_files_title">Or use files on this device</string>
     <string name="assist_wake_word_add_pick_config">1. .json file</string>
     <string name="assist_wake_word_add_pick_model">2. .tflite file</string>
+    <string name="assist_wake_word_add_file_picked">Picked</string>
     <string name="assist_wake_word_import_success">"%s" was added and selected</string>
     <string name="assist_wake_word_import_error_link">Enter a link that starts with http:// or https://</string>
     <string name="assist_wake_word_import_error_download">The model could not be downloaded. Check the link and your connection.</string>

@@ -43,8 +43,15 @@ class TLSHelper @Inject constructor(private val clientCertificateManager: Client
      * Runs on [Dispatchers.IO] because it may read keystores from disk, and awaits the mTLS client
      * certificate load (see [ClientCertificateManager.getClientCertProvider]) so it is available
      * before the first handshake.
+     *
+     * @param includeClientCertificate whether to present the mTLS client certificate. Set it to `false` for
+     * a client that can connect to hosts other than the Home Assistant server, so the user's client
+     * identity is never sent to them.
      */
-    suspend fun setupOkHttpClientSSLSocketFactory(builder: OkHttpClient.Builder) = withContext(Dispatchers.IO) {
+    suspend fun setupOkHttpClientSSLSocketFactory(
+        builder: OkHttpClient.Builder,
+        includeClientCertificate: Boolean = true,
+    ) = withContext(Dispatchers.IO) {
         val platformTrustManager = defaultX509TrustManager() ?: run {
             FailFast.fail { "No default X509 trust manager available" }
             return@withContext
@@ -52,7 +59,8 @@ class TLSHelper @Inject constructor(private val clientCertificateManager: Client
         val handshakeTrustManager = withUserInstalledCaFallback(platformTrustManager)
 
         val sslContext = SSLContext.getInstance("TLS")
-        sslContext.init(arrayOf(getMTLSKeyManagerForOKHTTP()), arrayOf(handshakeTrustManager), null)
+        val keyManagers = if (includeClientCertificate) arrayOf(getMTLSKeyManagerForOKHTTP()) else null
+        sslContext.init(keyManagers, arrayOf(handshakeTrustManager), null)
 
         builder.sslSocketFactory(sslContext.socketFactory, platformTrustManager)
     }

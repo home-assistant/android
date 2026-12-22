@@ -6,8 +6,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.homeassistant.companion.android.microwakeword.MicroWakeWord
 import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
-import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,6 +20,9 @@ import org.junit.runner.RunWith
 /**
  * Imports the models bundled with the app as if they were custom models, to validate the import
  * with the real native engine.
+ *
+ * The store uses its own directory in the cache, so the custom models of the app under test are never
+ * touched.
  */
 @RunWith(AndroidJUnit4::class)
 class CustomWakeWordModelStoreInstrumentedTest {
@@ -27,6 +31,7 @@ class CustomWakeWordModelStoreInstrumentedTest {
         get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     private lateinit var pickedDir: File
+    private lateinit var storeDir: File
     private lateinit var store: CustomWakeWordModelStore
 
     @Before
@@ -35,12 +40,18 @@ class CustomWakeWordModelStoreInstrumentedTest {
             deleteRecursively()
             mkdirs()
         }
-        store = CustomWakeWordModelStore(context) { OkHttpClient() }
+        storeDir = File(context.cacheDir, "test_custom_wake_words").apply { deleteRecursively() }
+        store = CustomWakeWordModelStore(
+            context = context,
+            rootDir = storeDir,
+            remoteFileOpener = { throw IOException("Links are not used by this test") },
+            ioDispatcher = Dispatchers.IO,
+        )
     }
 
     @After
-    fun tearDown() = runTest {
-        store.getModels().forEach { store.delete(it) }
+    fun tearDown() {
+        storeDir.deleteRecursively()
         pickedDir.deleteRecursively()
     }
 
