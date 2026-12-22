@@ -750,13 +750,17 @@ class AssistViewModelTest {
 
         @Test
         fun `Given a response arriving late when the conversation was cleared for the lock screen then it is not continued`() = runTest {
-            val newRunEvents = MutableSharedFlow<AssistPipelineEvent>()
             coEvery {
-                webSocketRepository.runAssistPipelineForVoice(any(), any(), anyNullable(), anyNullable(), anyNullable())
-            } returns pipelineEvents andThen newRunEvents
-            viewModel = createAndInitialize(hasPermission = true)
+                integrationRepository.getAssistResponse(any(), anyNullable(), anyNullable())
+            } returns pipelineEvents andThen MutableSharedFlow()
+            viewModel = createAndInitialize(hasPermission = false)
+            runCurrent()
+            viewModel.onPermissionResult(granted = false)
+            viewModel.onTextInput("hello")
             runCurrent()
 
+            viewModel.onPause() // Always called before a new intent
+            // Without the permission the wake word does not listen, so no new run replaces the previous one
             viewModel.onNewIntent(
                 clearConversation = true,
                 serverId = null,
@@ -767,13 +771,11 @@ class AssistViewModelTest {
             runCurrent()
             emitIntentEnd() // The previous run would give the conversation its id
             runCurrent()
-            viewModel.onMicrophoneInput(AssistTrigger.ScreenUi) // Stops listening
-            viewModel.onMicrophoneInput(AssistTrigger.ScreenUi) // Listens again, with a new run
+            viewModel.onTextInput("hello again")
             runCurrent()
 
-            coVerify(exactly = 0) {
-                webSocketRepository.runAssistPipelineForVoice(any(), any(), anyNullable(), "test-conv", anyNullable())
-            }
+            coVerify(exactly = 1) { integrationRepository.getAssistResponse("hello again", anyNullable(), null) }
+            coVerify(exactly = 0) { integrationRepository.getAssistResponse(any(), anyNullable(), "test-conv") }
         }
 
         @Test

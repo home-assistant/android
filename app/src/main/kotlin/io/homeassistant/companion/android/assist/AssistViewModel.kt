@@ -687,13 +687,10 @@ class AssistViewModel @VisibleForTesting internal constructor(
         wakeWordJob = viewModelScope.launch { audioStrategy.wakeWordDetected.collect(::onWakeWordDetected) }
     }
 
-    /**
-     * Updates whether the microphone permission is granted, e.g. after it changed in the settings.
-     * The wake word detection only checks the permission when it starts, so a new grant restarts it.
-     */
-    fun updatePermission(granted: Boolean) {
+    /** The wake word detection only checks the permission when it starts, so a new grant restarts it. */
+    override fun updatePermission(granted: Boolean) {
         val isNewGrant = granted && !hasPermission
-        hasPermission = granted
+        super.updatePermission(granted)
         if (isNewGrant) detectWakeWord()
     }
 
