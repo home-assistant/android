@@ -78,6 +78,26 @@ class DisplayedMessageTest {
     }
 
     @Test
+    fun `Given the conversation is cleared while it is being parsed then its messages are no longer displayed`() {
+        parseConversation()
+        conversation[2] = conversation[2].copy(message = "**Two** are *on*")
+        composeTestRule.waitForIdle()
+
+        conversation.clear()
+        conversation += AssistMessage("How can I *assist*?", isInput = false)
+        composeTestRule.waitForIdle()
+        assertEquals(listOf("How can I *assist*?"), displayedTexts())
+
+        // The parsing of the cleared conversation finishes first
+        dispatcher.scheduler.runCurrent()
+        composeTestRule.waitForIdle()
+        assertEquals(conversation.toList(), displayedMessages.map { it.message })
+
+        parseConversation()
+        assertEquals(listOf("How can I assist?"), displayedTexts())
+    }
+
+    @Test
     fun `Given a new question when it is parsed then it is added to the messages`() {
         parseConversation()
 

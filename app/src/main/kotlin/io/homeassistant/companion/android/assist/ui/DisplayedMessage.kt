@@ -1,6 +1,7 @@
 package io.homeassistant.companion.android.assist.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -23,9 +24,10 @@ internal data class DisplayedMessage(val message: AssistMessage, val content: Ma
  * Remembers the messages of the [conversation] with the Markdown that agents use in their responses
  * parsed on the [dispatcher].
  *
- * The list as a whole follows the [conversation], shortly after it changes, so a response that is
- * being streamed never appears unformatted in between. Only the first frame, before anything has
- * been parsed, shows the messages as plain text.
+ * Only the messages of the [conversation] are ever returned, also while the parsing of messages that
+ * were removed from it is still going. A message that has not been parsed yet is displayed like the
+ * earlier part of it that was displayed before, so a response that is being streamed never appears
+ * unformatted in between, or as plain text otherwise.
  *
  * This is not part of the ViewModel because the result has Compose types and depends on the theme.
  */
@@ -42,28 +44,35 @@ internal fun rememberDisplayedMessages(
         ),
     )
     val currentConversation by rememberUpdatedState(conversation)
-    // Effects don't run in inspection mode (previews and screenshot tests)
-    val isInspecting = LocalInspectionMode.current
-    val messages by produceState(
-        initialValue = remember {
-            conversation.map { message ->
-                DisplayedMessage(message, if (isInspecting) message.parse(linkStyles) else message.asPlainText())
-            }
-        },
-        linkStyles,
-    ) {
-        var parsed = emptyMap<AssistMessage, MarkdownContent>()
+    val parsed by produceState(initialValue = emptyMap<AssistMessage, MarkdownContent>(), linkStyles) {
         // Unlike a key, this does not cancel parsing when the next part of a response is received.
         // Copying the list also observes changes inside a snapshot state list.
         snapshotFlow { currentConversation.toList() }.collect { messages ->
-            parsed = withContext(dispatcher) {
-                messages.associateWith { parsed[it] ?: it.parse(linkStyles) }
-            }
-            value = messages.map { DisplayedMessage(it, parsed.getValue(it)) }
+            val previous = value
+            value = withContext(dispatcher) { messages.associateWith { previous[it] ?: it.parse(linkStyles) } }
         }
     }
+    // Effects don't run in inspection mode (previews and screenshot tests)
+    val isInspecting = LocalInspectionMode.current
+    val displayed = remember { DisplayedMessages() }
+    val messages = conversation.mapIndexed { index, message ->
+        val content = parsed[message]
+            ?: displayed.messages.getOrNull(index)?.takeIf { it.message.isEarlierPartOf(message) }?.content
+            ?: if (isInspecting) message.parse(linkStyles) else message.asPlainText()
+        DisplayedMessage(message, content)
+    }
+    SideEffect { displayed.messages = messages }
     return messages
 }
+
+/** The messages that were displayed last. */
+private class DisplayedMessages {
+    var messages = emptyList<DisplayedMessage>()
+}
+
+/** Whether this message is displayed before [other] replaces it, while it is being received. */
+private fun AssistMessage.isEarlierPartOf(other: AssistMessage): Boolean =
+    isInput == other.isInput && (isPlaceholder || other.message.trim().startsWith(message.trim()))
 
 private fun AssistMessage.parse(linkStyles: TextLinkStyles): MarkdownContent =
     if (isInput || isError) asPlainText() else parseMarkdown(message, linkStyles, isStreaming = isStreaming)
