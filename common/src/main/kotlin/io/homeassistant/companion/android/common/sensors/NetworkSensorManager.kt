@@ -31,9 +31,11 @@ import io.homeassistant.companion.android.common.util.STATE_UNKNOWN
 import io.homeassistant.companion.android.common.util.SdkVersion
 import io.homeassistant.companion.android.common.util.fromHaName
 import io.homeassistant.companion.android.common.util.getStringOrElse
+import io.homeassistant.companion.android.common.util.kotlinJsonMapper
 import io.homeassistant.companion.android.common.util.toJsonObjectOrNull
 import io.homeassistant.companion.android.database.sensor.SensorSetting
 import io.homeassistant.companion.android.database.sensor.SensorSettingType
+import io.homeassistant.companion.android.util.sensitive
 import java.lang.reflect.Method
 import java.net.Inet6Address
 import javax.inject.Inject
@@ -47,6 +49,8 @@ import okhttp3.Request
 import okhttp3.Response
 import okio.IOException
 import timber.log.Timber
+
+private const val ATTRIBUTE_IP6_ADDRESSES = "ip6_addresses"
 
 @Singleton
 class NetworkSensorManager @Inject constructor(
@@ -429,9 +433,37 @@ class NetworkSensorManager @Inject constructor(
             totalAddresses,
             ip6Addresses.statelessIcon,
             mapOf(
-                "ip6_addresses" to ipAddressList,
+                ATTRIBUTE_IP6_ADDRESSES to ipAddressList,
             ),
+            forceUpdate = hasIp6AddressesChanged(ipAddressList),
         )
+    }
+
+    private suspend fun hasIp6AddressesChanged(currentAddresses: List<String>): Boolean {
+        val enabledSensorsWithAttributes = sensorRepository
+            .getFull(ip6Addresses.id)
+            .filterKeys { it.enabled }
+        if (enabledSensorsWithAttributes.isEmpty()) {
+            return false
+        }
+        val currentAddressSet = currentAddresses.toSet()
+        return enabledSensorsWithAttributes.values.any { attributes ->
+            val storedRaw = attributes
+                .firstOrNull { it.name == ATTRIBUTE_IP6_ADDRESSES }
+                ?.value
+                ?: return@any true
+            val storedAddresses = try {
+                kotlinJsonMapper.decodeFromString<List<String>>(storedRaw)
+            } catch (e: SerializationException) {
+                Timber.w(
+                    "Unable to parse stored $ATTRIBUTE_IP6_ADDRESSES attribute: ${sensitive {
+                        e.message.orEmpty()
+                    }}",
+                )
+                return@any true
+            }
+            storedAddresses.toSet() != currentAddressSet
+        }
     }
 
     private suspend fun updateWifiLinkSpeedSensor() {
