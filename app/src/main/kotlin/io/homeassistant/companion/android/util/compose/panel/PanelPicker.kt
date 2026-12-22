@@ -308,7 +308,8 @@ private fun PanelList(
     panels: List<PanelDisplay>,
     searchQuery: String,
     onPanelSelected: (PanelDisplay) -> Unit,
-    placeholderModifier: Modifier,
+    modifier: Modifier = Modifier,
+    placeholderModifier: Modifier = Modifier,
 ) {
     val filteredPanels = remember(panels, searchQuery) { panels.filterByQuery(searchQuery) }
 
@@ -325,7 +326,7 @@ private fun PanelList(
         return
     }
 
-    LazyColumn(modifier = Modifier.fillMaxWidth()) {
+    LazyColumn(modifier = modifier.fillMaxWidth()) {
         items(items = filteredPanels, key = { it.urlPath }) { panel ->
             Row(
                 modifier = Modifier
