@@ -93,7 +93,11 @@ class WakeWordAssistAudioStrategy @Inject constructor(
         }
     }
 
-    /** The setting stays enabled when the assistant role or the permission is lost, so they are checked too. */
+    /**
+     * @return `true` if wake word functionality is enabled, the app has the assistant role and
+     * permission to use the microphone. The setting stays enabled when the assistant role or the
+     * permission is lost, so they are checked too.
+     */
     private suspend fun canDetectWakeWord(): Boolean = assistConfigManager.isWakeWordEnabled() &&
         defaultAssistantManager.isDefaultAssistant() &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==

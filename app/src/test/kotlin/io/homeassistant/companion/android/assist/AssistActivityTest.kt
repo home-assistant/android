@@ -71,17 +71,7 @@ class AssistActivityTest {
     }
 
     @Test
-    fun `Given Assist shown when the configuration changes then its wake word listener keeps running`() {
-        launchAssist { scenario ->
-            scenario.recreate()
-            idleMainLooper()
-
-            assertEquals(listOf(START), listenerEvents)
-        }
-    }
-
-    @Test
-    fun `Given Assist shown when the configuration changes then the background listener is not resumed`() = runTest {
+    fun `Given Assist shown when the configuration changes then no listener is stopped or resumed`() = runTest {
         hiltRule.inject()
         turbineScope {
             val commands = wakeWordListeningUseCase.commands.testIn(backgroundScope)
@@ -89,6 +79,7 @@ class AssistActivityTest {
                 scenario.recreate()
                 idleMainLooper()
 
+                assertEquals(listOf(START), listenerEvents)
                 commands.expectNoEvents()
             }
             // Closing Assist resumes the background listener
