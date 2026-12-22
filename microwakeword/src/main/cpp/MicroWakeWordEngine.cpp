@@ -83,20 +83,6 @@ bool MicroWakeWordEngine::loadModel() {
         return false;
     }
 
-    // Both MicroAllocator and MicroResourceVariables are placement-allocated into varArena_,
-    // so they do not require explicit deallocation
-    auto* microAllocator = tflite::MicroAllocator::Create(varArena_.data(), VARIABLE_ARENA_SIZE);
-    if (microAllocator == nullptr) {
-        LOGE(LOG_TAG, "Could not create MicroAllocator for variable arena");
-        return false;
-    }
-    // 20 is the max number of resource variable slots, matching ESPHome's hardcoded value
-    auto* resourceVariables = tflite::MicroResourceVariables::Create(microAllocator, 20);
-    if (resourceVariables == nullptr) {
-        LOGE(LOG_TAG, "Could not create MicroResourceVariables");
-        return false;
-    }
-
     // Verify the flatbuffer is a valid TFLite model before parsing
     flatbuffers::Verifier verifier(modelCopy_.get(), modelSize_);
     if (!tflite::VerifyModelBuffer(verifier)) {
@@ -110,12 +96,17 @@ bool MicroWakeWordEngine::loadModel() {
         return false;
     }
 
-    auto interpreter = std::make_unique<tflite::MicroInterpreter>(
-        model, opResolver_, tensorArena_.data(), TENSOR_ARENA_SIZE, resourceVariables
-    );
-
-    if (interpreter->AllocateTensors() != kTfLiteOk) {
-        LOGE(LOG_TAG, "Failed to allocate tensors");
+    std::unique_ptr<tflite::MicroInterpreter> interpreter;
+    for (size_t arenaSize = MIN_TENSOR_ARENA_SIZE;
+         interpreter == nullptr && arenaSize <= MAX_TENSOR_ARENA_SIZE;
+         arenaSize *= 2) {
+        interpreter = createInterpreter(model, arenaSize);
+    }
+    if (interpreter == nullptr) {
+        tensorArena_.clear();
+        tensorArena_.shrink_to_fit();
+        LOGE(LOG_TAG, "Failed to create the interpreter with any tensor arena size up to %zu bytes",
+             MAX_TENSOR_ARENA_SIZE);
         return false;
     }
 
@@ -175,9 +166,39 @@ bool MicroWakeWordEngine::loadModel() {
     interpreter_ = std::move(interpreter);
 
     LOGD(LOG_TAG, "Engine initialized: stride=%d, inputScale=%.6f, inputZeroPoint=%d, arena=%zu bytes",
-         stride_, inputScale_, inputZeroPoint_, TENSOR_ARENA_SIZE);
+         stride_, inputScale_, inputZeroPoint_, tensorArena_.size());
 
     return true;
+}
+
+std::unique_ptr<tflite::MicroInterpreter> MicroWakeWordEngine::createInterpreter(
+    const tflite::Model* model,
+    size_t arenaSize
+) {
+    // Start every attempt from clean arenas. Both MicroAllocator and MicroResourceVariables are
+    // placement-allocated into varArena_, so they do not require explicit deallocation.
+    varArena_.fill(0);
+    auto* microAllocator = tflite::MicroAllocator::Create(varArena_.data(), VARIABLE_ARENA_SIZE);
+    if (microAllocator == nullptr) {
+        LOGE(LOG_TAG, "Could not create MicroAllocator for variable arena");
+        return nullptr;
+    }
+    // 20 is the max number of resource variable slots, matching ESPHome's hardcoded value
+    auto* resourceVariables = tflite::MicroResourceVariables::Create(microAllocator, 20);
+    if (resourceVariables == nullptr) {
+        LOGE(LOG_TAG, "Could not create MicroResourceVariables");
+        return nullptr;
+    }
+
+    tensorArena_.assign(arenaSize, 0);
+    auto interpreter = std::make_unique<tflite::MicroInterpreter>(
+        model, opResolver_, tensorArena_.data(), tensorArena_.size(), resourceVariables
+    );
+    if (interpreter->AllocateTensors() != kTfLiteOk) {
+        LOGD(LOG_TAG, "Model does not fit in a %zu byte tensor arena", arenaSize);
+        return nullptr;
+    }
+    return interpreter;
 }
 
 bool MicroWakeWordEngine::processAudio(const int16_t* samples, size_t numSamples) {

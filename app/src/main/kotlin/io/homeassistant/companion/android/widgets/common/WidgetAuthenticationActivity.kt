@@ -13,6 +13,7 @@ import timber.log.Timber
 
 class WidgetAuthenticationActivity : AppCompatActivity() {
 
+    private val authenticator = Authenticator(this, ::authenticationResult)
     private var authenticating = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -23,7 +24,6 @@ class WidgetAuthenticationActivity : AppCompatActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && !isFinishing && !authenticating) {
-            val authenticator = Authenticator(this, ::authenticationResult)
             authenticator.authenticate(getString(R.string.biometric_set_title))
             authenticating = true
         }

@@ -2,6 +2,7 @@ package io.homeassistant.companion.android.nfc
 
 import android.net.Uri
 import androidx.annotation.VisibleForTesting
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -30,27 +31,43 @@ import timber.log.Timber
 @VisibleForTesting
 internal val MIN_SCANNING_DURATION = 1.5.seconds
 
+/** Saved state key indicating that the launching intent was received. */
+@VisibleForTesting
+internal const val KEY_INTENT_RECEIVED = "tag_reader_intent_received"
+
 /**
  * Drives the NFC / QR tag reader flow.
  *
  * Reads the tag id from the incoming URL, decides whether it can be auto-scanned
  * based on whether it is already present in the allowed tags preference, or requires
  * manual user approval when it is not yet allowed, and exposes the result as [uiState].
+ * Handles the launching intent at most once. A recreated or restored reader never handles it
+ * again; after process death it starts in Done, even if approval was pending.
  */
 @HiltViewModel
 class TagReaderViewModel @Inject constructor(
     private val serverManager: ServerManager,
     private val prefsRepository: PrefsRepository,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow<TagReaderUiState>(TagReaderUiState.Initial)
+    private val _uiState = MutableStateFlow<TagReaderUiState>(
+        if (KEY_INTENT_RECEIVED in savedStateHandle) TagReaderUiState.Done else TagReaderUiState.Initial,
+    )
     val uiState: StateFlow<TagReaderUiState> = _uiState.asStateFlow()
 
     /**
      * Called by the activity once the launching intent has been parsed. Drives
-     * a single tag-handling cycle and updates [uiState] accordingly.
+     * a single tag-handling cycle and updates [uiState] accordingly. Handles the intent
+     * at most once; a recreated or restored reader never handles it again, even if approval
+     * was pending when the process died.
      */
     fun onIntentReceived(url: Uri?, isNfcTag: Boolean) {
+        if (KEY_INTENT_RECEIVED in savedStateHandle) {
+            Timber.d("Tag reader launching intent already handled")
+            return
+        }
+        savedStateHandle[KEY_INTENT_RECEIVED] = true
         viewModelScope.launch {
             val tagId = UrlUtil.splitNfcTagId(url)
             if (tagId == null) {

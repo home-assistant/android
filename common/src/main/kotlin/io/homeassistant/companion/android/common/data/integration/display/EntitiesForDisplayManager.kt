@@ -88,23 +88,25 @@ class EntitiesForDisplayManager @VisibleForTesting constructor(
         val webSocketRepository = serverManager.webSocketRepositoryOrNull(serverId)
         var registryEntries = webSocketRepository.fetchEntityRegistryEntries(filter)
 
-        val entities = fetchEntities(serverId, filter).orEmpty().associateByTo(LinkedHashMap()) { it.entityId }
+        val entities = fetchEntities(serverId, filter).orEmpty()
         if (entities.isEmpty()) {
             emit(EntityDisplayState.Error)
             return@flow
         }
 
-        fun snapshot() = EntityDisplayState.Loaded(entities.values.map { registryEntries.itemFor(it) })
-
-        emit(snapshot())
+        val resolved = ResolvedEntities(entities) { registryEntries.itemFor(it) }
+        emit(resolved.toLoaded())
 
         observeEntityEvents(serverId, webSocketRepository, filter).collect { event ->
             when (event) {
-                is ObserveEvent.EntityEvent.StateChanged -> entities[event.entity.entityId] = event.entity
-                is ObserveEvent.EntityEvent.Removed -> entities.remove(event.entityId)
-                is ObserveEvent.EntityEvent.EntityRegistryRefreshed -> registryEntries = event.entries
+                is ObserveEvent.EntityEvent.StateChanged -> resolved.update(event.entity)
+                is ObserveEvent.EntityEvent.Removed -> resolved.remove(event.entityId)
+                is ObserveEvent.EntityEvent.EntityRegistryRefreshed -> {
+                    registryEntries = event.entries
+                    resolved.resolveAll()
+                }
             }
-            emit(snapshot())
+            emit(resolved.toLoaded())
         }
     }.flowOn(backgroundDispatcher)
 
@@ -155,28 +157,32 @@ class EntitiesForDisplayManager @VisibleForTesting constructor(
         serverId: Int,
         filter: EntityFilter = EntityFilter(),
     ): Flow<EntityDisplayState<EntityDisplayWithContext>> = flow {
-        val initial = loadEntities(serverId, filter) ?: return@flow
-
-        val entities = initial.associateByTo(LinkedHashMap()) { it.entityId }
+        val entities = loadEntities(serverId, filter) ?: return@flow
 
         val webSocketRepository = serverManager.webSocketRepositoryOrNull(serverId)
         var snapshot = fetchRegistrySnapshot(webSocketRepository, filter)
-        var lastItems = resolveEntityDisplayItems(entities = entities.values.toList(), snapshot = snapshot)
-        emit(EntityDisplayState.Loaded(lastItems))
+        val resolved = ResolvedEntities(entities) { resolveInContext(it, snapshot) }
+        var lastLoaded = resolved.toLoaded()
+        emit(lastLoaded)
+
+        fun refresh(refreshed: RegistrySnapshot) {
+            snapshot = refreshed
+            resolved.resolveAll()
+        }
 
         observeContextEvents(serverId, webSocketRepository, filter).collect { event ->
             when (event) {
-                is ObserveEvent.EntityEvent.StateChanged -> entities[event.entity.entityId] = event.entity
-                is ObserveEvent.EntityEvent.Removed -> entities.remove(event.entityId)
+                is ObserveEvent.EntityEvent.StateChanged -> resolved.update(event.entity)
+                is ObserveEvent.EntityEvent.Removed -> resolved.remove(event.entityId)
                 is ObserveEvent.AreaRegistryRefreshed ->
-                    snapshot = snapshot.copy(areas = event.areas, floors = event.floors)
-                is ObserveEvent.DeviceRegistryRefreshed -> snapshot = snapshot.copy(devices = event.devices)
-                is ObserveEvent.EntityEvent.EntityRegistryRefreshed -> snapshot = snapshot.copy(entries = event.entries)
+                    refresh(snapshot.copy(areas = event.areas, floors = event.floors))
+                is ObserveEvent.DeviceRegistryRefreshed -> refresh(snapshot.copy(devices = event.devices))
+                is ObserveEvent.EntityEvent.EntityRegistryRefreshed -> refresh(snapshot.copy(entries = event.entries))
             }
-            val items = resolveEntityDisplayItems(entities = entities.values.toList(), snapshot = snapshot)
-            if (items != lastItems) {
-                lastItems = items
-                emit(EntityDisplayState.Loaded(items))
+            val loaded = resolved.toLoaded()
+            if (loaded != lastLoaded) {
+                lastLoaded = loaded
+                emit(loaded)
             }
         }
     }.flowOn(backgroundDispatcher)
@@ -323,12 +329,11 @@ class EntitiesForDisplayManager @VisibleForTesting constructor(
             filter,
         )
 
-        return EntityDisplayState.Loaded(resolveEntityDisplayItems(entities = entities, snapshot = snapshot))
+        return EntityDisplayState.Loaded(entities.map { resolveInContext(it, snapshot) })
     }
 
     /**
-     * Merges entities with the registry snapshot into fully resolved [EntityDisplayWithoutContext]s,
-     * returning one item per input entity in the same order.
+     * Merges [entity] with the registry snapshot into a fully resolved [EntityDisplayWithContext].
      *
      * Each field is resolved from the registry entry of the entity (the display entry on
      * servers >= 2024.10, the classic entry otherwise, [RegistrySnapshot] carries only one
@@ -351,10 +356,7 @@ class EntitiesForDisplayManager @VisibleForTesting constructor(
      *   the integration-suggested precision (classic)
      * - labels: only available from the display entry, empty otherwise
      */
-    private fun resolveEntityDisplayItems(
-        entities: List<Entity>,
-        snapshot: RegistrySnapshot,
-    ): List<EntityDisplayWithContext> = entities.map { entity ->
+    private fun resolveInContext(entity: Entity, snapshot: RegistrySnapshot): EntityDisplayWithContext {
         val displayEntry = snapshot.entries.displayEntry(entity.entityId)
         val classicEntry = snapshot.entries.classicEntry(entity.entityId)
 
@@ -368,7 +370,7 @@ class EntitiesForDisplayManager @VisibleForTesting constructor(
             device = device,
             parentDevice = parentDevice,
         )
-        EntityDisplayWithContext(
+        return EntityDisplayWithContext(
             item = snapshot.entries.itemFor(entity),
             areaName = area?.name,
             floorName = floor?.name,
@@ -459,6 +461,38 @@ class EntitiesForDisplayManager @VisibleForTesting constructor(
         webSocketRepository: WebSocketRepository,
         filter: EntityFilter,
     ) = copy(entries = webSocketRepository.fetchEntityRegistryEntries(filter))
+}
+
+/**
+ * Keeps the display items of the observed entities up to date without resolving them all on each change.
+ *
+ * Changes are received one entity at a time, even when a subscription starts with the state of all of
+ * them, and resolving an item is costly. The resolved items are kept, so [update] only resolves the entity
+ * that changed. The entities are kept too, for [resolveAll] to resolve them again when the registries used
+ * by [resolve] change.
+ */
+private class ResolvedEntities<T : EntityDisplay>(entities: List<Entity>, private val resolve: (Entity) -> T) {
+    private val entitiesById = entities.associateByTo(LinkedHashMap()) { it.entityId }
+    private val itemsById = entitiesById.mapValuesTo(LinkedHashMap()) { resolve(it.value) }
+
+    /** Adds [entity], or replaces its previous state. */
+    fun update(entity: Entity) {
+        entitiesById[entity.entityId] = entity
+        itemsById[entity.entityId] = resolve(entity)
+    }
+
+    fun remove(entityId: String) {
+        entitiesById.remove(entityId)
+        itemsById.remove(entityId)
+    }
+
+    /** Resolves every entity again, for when what [resolve] depends on changed. */
+    fun resolveAll() {
+        entitiesById.mapValuesTo(itemsById) { resolve(it.value) }
+    }
+
+    /** The current items, as a copy the next changes don't affect. */
+    fun toLoaded() = EntityDisplayState.Loaded(itemsById.toMap())
 }
 
 /**

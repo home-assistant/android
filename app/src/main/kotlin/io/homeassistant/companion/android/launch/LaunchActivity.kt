@@ -8,6 +8,10 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Parcelable
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
@@ -28,7 +32,6 @@ import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowInsetsCompat.Type.systemBars
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavController
@@ -37,8 +40,8 @@ import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.withCreationCallback
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
-import io.homeassistant.companion.android.authenticator.Authenticator
 import io.homeassistant.companion.android.authenticator.Authenticator.Companion.AuthenticationResult
+import io.homeassistant.companion.android.authenticator.rememberAuthenticator
 import io.homeassistant.companion.android.changelog.navigation.ChangelogAutoShowEffect
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.compose.theme.HATheme
@@ -55,6 +58,7 @@ import io.homeassistant.companion.android.util.PlayServicesAvailability
 import io.homeassistant.companion.android.util.compose.HAApp
 import io.homeassistant.companion.android.util.compose.navigateToUri
 import io.homeassistant.companion.android.util.enableEdgeToEdgeCompat
+import io.homeassistant.companion.android.util.endTextInput
 import io.homeassistant.companion.android.util.setRecentsScreenshotProtection
 import io.homeassistant.companion.android.websocket.WebsocketManager
 import javax.inject.Inject
@@ -195,16 +199,14 @@ class LaunchActivity : AppCompatActivity() {
 
         enableEdgeToEdgeCompat()
 
-        lifecycleScope.launch {
-            viewModel.isAppLockEnabled.collect(::setRecentsScreenshotProtection)
-        }
+        observeAppLock()
 
         setContent {
             HATheme {
                 val navController = rememberNavController()
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
                 val isFullScreen by viewModel.isFullScreen.collectAsStateWithLifecycle()
-                val isAppLocked by viewModel.isAppLocked.collectAsStateWithLifecycle()
+                val appLockState by viewModel.appLockState.collectAsStateWithLifecycle()
                 val hazeState = rememberHazeState()
                 val snackbarHostState = remember { SnackbarHostState() }
 
@@ -228,7 +230,7 @@ class LaunchActivity : AppCompatActivity() {
                 )
 
                 // We don't apply the overlay on top of the dialogs
-                if (isAppLocked) {
+                if (appLockState.isCovered) {
                     HazeLockOverlay(hazeState)
                 }
 
@@ -239,7 +241,7 @@ class LaunchActivity : AppCompatActivity() {
 
                     LaunchUiState.Loading, is LaunchUiState.Ready -> {
                         AppLockEffect(
-                            isAppLocked = isAppLocked,
+                            isAppLocked = appLockState is AppLockUiState.Locked,
                             onAuthSucceeded = viewModel::onAuthenticated,
                         )
                     }
@@ -287,6 +289,31 @@ class LaunchActivity : AppCompatActivity() {
         super.onStop()
         viewModel.onAppPaused()
     }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        // While covered, consume events for non-system keys so it doesn't reach the content
+        viewModel.appLockState.value.isCovered && !event.isSystem || super.dispatchKeyEvent(event)
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+        viewModel.appLockState.value.isCovered || super.dispatchTouchEvent(event)
+
+    private fun observeAppLock() {
+        lifecycleScope.launch {
+            viewModel.isAppLockEnabled.collect(::setRecentsScreenshotProtection)
+        }
+        // While covered, the content is hidden from accessibility services, which act on views without touches
+        val content = findViewById<ViewGroup>(android.R.id.content)
+        lifecycleScope.launch {
+            viewModel.appLockState.collect { state ->
+                content.importantForAccessibility = if (state.isCovered) {
+                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                } else {
+                    View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                }
+                if (state.isCovered) content.endTextInput()
+            }
+        }
+    }
 }
 
 /**
@@ -297,15 +324,13 @@ class LaunchActivity : AppCompatActivity() {
  */
 @Composable
 private fun AppLockEffect(isAppLocked: Boolean, onAuthSucceeded: () -> Unit) {
-    val activity = LocalActivity.current as? FragmentActivity ?: return
+    val activity = LocalActivity.current ?: return
     val biometricTitle = stringResource(commonR.string.biometric_title)
-    val authenticator = remember {
-        Authenticator(activity) { result ->
-            when (result) {
-                AuthenticationResult.ERROR, AuthenticationResult.CANCELED -> activity.finishAffinity()
-                AuthenticationResult.SUCCESS -> onAuthSucceeded()
-                AuthenticationResult.FAILED -> Unit
-            }
+    val authenticator = rememberAuthenticator { result ->
+        when (result) {
+            AuthenticationResult.ERROR, AuthenticationResult.CANCELED -> activity.finishAffinity()
+            AuthenticationResult.SUCCESS -> onAuthSucceeded()
+            AuthenticationResult.FAILED -> Unit
         }
     }
 

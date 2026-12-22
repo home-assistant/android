@@ -1,6 +1,7 @@
 package io.homeassistant.companion.android.nfc
 
 import android.net.Uri
+import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
@@ -13,6 +14,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -27,10 +29,101 @@ class TagReaderViewModelTest {
     private val serverManager: ServerManager = mockk(relaxed = true)
     private val prefsRepository: PrefsRepository = mockk(relaxed = true)
 
-    private fun createViewModel(): TagReaderViewModel = TagReaderViewModel(serverManager = serverManager, prefsRepository = prefsRepository)
+    private fun createViewModel(savedStateHandle: SavedStateHandle = SavedStateHandle()): TagReaderViewModel = TagReaderViewModel(
+        serverManager = serverManager,
+        prefsRepository = prefsRepository,
+        savedStateHandle = savedStateHandle,
+    )
 
     private fun uri(value: String): Uri = mockk(relaxed = true) {
         every { this@mockk.toString() } returns value
+    }
+
+    @Test
+    fun `Given an allowed tag and two servers, when onIntentReceived is called twice, then each server is scanned once without a second Scanning`() = runTest {
+        val server1: Server = mockk(relaxed = true) { every { id } returns 1 }
+        val server2: Server = mockk(relaxed = true) { every { id } returns 2 }
+        val repo1: IntegrationRepository = mockk(relaxed = true)
+        val repo2: IntegrationRepository = mockk(relaxed = true)
+        val url = uri("https://www.home-assistant.io/tag/custom-tag-foo")
+
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.servers() } returns listOf(server1, server2)
+        coEvery { serverManager.integrationRepository(1) } returns repo1
+        coEvery { serverManager.integrationRepository(2) } returns repo2
+        coEvery { prefsRepository.getAllowedTags() } returns setOf("custom-tag-foo")
+
+        val viewModel = createViewModel()
+        viewModel.uiState.test {
+            assertEquals(TagReaderUiState.Initial, awaitItem())
+            viewModel.onIntentReceived(url = url, isNfcTag = true)
+            assertEquals(TagReaderUiState.Scanning, awaitItem())
+            assertEquals(TagReaderUiState.Done, awaitItem())
+
+            viewModel.onIntentReceived(url = url, isNfcTag = true)
+            advanceUntilIdle()
+            expectNoEvents()
+        }
+
+        coVerify(exactly = 1) { repo1.scanTag(mapOf("tag_id" to "custom-tag-foo")) }
+        coVerify(exactly = 1) { repo2.scanTag(mapOf("tag_id" to "custom-tag-foo")) }
+    }
+
+    @Test
+    fun `Given a handled intent restored after process death, when onIntentReceived, then state stays Done and no tag is scanned`() = runTest {
+        val savedStateHandle = SavedStateHandle(mapOf(KEY_INTENT_RECEIVED to true))
+        val repo: IntegrationRepository = mockk(relaxed = true)
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.integrationRepository(any()) } returns repo
+        coEvery { prefsRepository.getAllowedTags() } returns setOf("custom-tag-foo")
+
+        val viewModel = createViewModel(savedStateHandle)
+        viewModel.uiState.test {
+            assertEquals(TagReaderUiState.Done, awaitItem())
+            viewModel.onIntentReceived(
+                url = uri("https://www.home-assistant.io/tag/custom-tag-foo"),
+                isNfcTag = true,
+            )
+            advanceUntilIdle()
+            expectNoEvents()
+        }
+
+        coVerify(exactly = 0) { serverManager.servers() }
+        coVerify(exactly = 0) { repo.scanTag(any()) }
+    }
+
+    @Test
+    fun `Given a fresh ViewModel, when onIntentReceived, then the handled flag is saved synchronously`() = runTest {
+        val savedStateHandle = SavedStateHandle()
+        val viewModel = createViewModel(savedStateHandle)
+
+        viewModel.onIntentReceived(
+            url = uri("https://www.home-assistant.io/tag/custom-tag-foo"),
+            isNfcTag = true,
+        )
+
+        assertEquals(true, savedStateHandle.get<Boolean>(KEY_INTENT_RECEIVED))
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `Given a tag awaiting approval, when onIntentReceived a second time, then state stays ApprovingTag and allowed tags are queried once`() = runTest {
+        val url = uri("https://www.home-assistant.io/tag/custom-tag-foo")
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { prefsRepository.getAllowedTags() } returns emptySet()
+
+        val viewModel = createViewModel()
+        viewModel.uiState.test {
+            assertEquals(TagReaderUiState.Initial, awaitItem())
+            viewModel.onIntentReceived(url = url, isNfcTag = true)
+            assertEquals(TagReaderUiState.ApprovingTag("custom-tag-foo"), awaitItem())
+
+            viewModel.onIntentReceived(url = url, isNfcTag = true)
+            advanceUntilIdle()
+            expectNoEvents()
+        }
+
+        coVerify(exactly = 1) { prefsRepository.getAllowedTags() }
     }
 
     @Test

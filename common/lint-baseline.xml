@@ -129,7 +129,7 @@
         errorLine2="                                                    ~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/io/homeassistant/companion/android/common/data/websocket/impl/WebSocketCoreImpl.kt"
-            line="303"
+            line="255"
             column="53"/>
     </issue>
 
@@ -140,7 +140,7 @@
         errorLine2="                ~~~~~~~~~~~~~~~~">
         <location
             file="src/main/kotlin/io/homeassistant/companion/android/common/data/websocket/impl/WebSocketCoreImpl.kt"
-            line="583"
+            line="476"
             column="17"/>
     </issue>
 

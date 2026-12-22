@@ -129,6 +129,22 @@ class NotificationListenerSensorManagerTest {
         verifyNotificationReported(NotificationListenerSensorManager.lastRemovedNotification, reported)
     }
 
+    @Test
+    fun `Given no active notifications available when posted then only last notification is updated`() = runTest {
+        enableNotificationSensor(NotificationListenerSensorManager.lastNotification)
+        enableNotificationSensor(NotificationListenerSensorManager.activeNotificationCount)
+        val manager = createManager(this)
+        manager.onListenerConnectionChanged(connected = true)
+
+        manager.onNotificationPosted(statusBarNotification(group = null, flags = 0), activeNotifications = null)
+        awaitLaunchedWork()
+
+        verifyNotificationReported(NotificationListenerSensorManager.lastNotification, reported = true)
+        coVerify(exactly = 0) {
+            sensorRepository.update(match { it.id == NotificationListenerSensorManager.activeNotificationCount.id })
+        }
+    }
+
     companion object {
         @JvmStatic
         fun groupSummaryCases() = listOf(

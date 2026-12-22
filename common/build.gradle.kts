@@ -18,6 +18,8 @@ android {
         buildConfigField("String", "PUSH_URL", "\"$homeAssistantAndroidPushUrl\"")
         buildConfigField("String", "RATE_LIMIT_URL", "\"$homeAssistantAndroidRateLimitUrl\"")
         buildConfigField("String", "VERSION_NAME", "\"$versionName-$versionCode\"")
+
+        consumerProguardFiles("consumer-rules.pro")
     }
 
     sourceSets {
@@ -49,9 +51,8 @@ dependencies {
 
     api(libs.androidx.work.runtime.ktx)
 
-    // TODO should not expose retrofit outside of common https://github.com/home-assistant/android/issues/5421
-    api(platform(libs.retrofit.bom))
-    api(libs.retrofit)
+    implementation(platform(libs.retrofit.bom))
+    implementation(libs.retrofit)
     implementation(libs.retrofit.converter.kotlinx.serialization)
     implementation(platform(libs.okhttp.bom))
     implementation(libs.okhttp.android)
