@@ -59,8 +59,9 @@ class AssistActivity : BaseActivity() {
             try {
                 startActivity(Intent(Intent.ACTION_VIEW, uri.toUri()))
                 isOpeningLink = true
-            } catch (e: ActivityNotFoundException) {
-                Timber.w(e, "No app can open a link from an Assist response")
+            } catch (_: ActivityNotFoundException) {
+                // The exception's message holds the link, which can name the user's server
+                Timber.w("No app can open a link from an Assist response")
             }
         }
     }

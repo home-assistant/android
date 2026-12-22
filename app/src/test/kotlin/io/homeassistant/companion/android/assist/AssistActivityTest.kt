@@ -35,6 +35,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import timber.log.Timber
 
 private const val START = "start"
 private const val STOP = "stop"
@@ -159,6 +160,37 @@ class AssistActivityTest {
             assertEquals(listOf(START, STOP, START), listenerEvents.take(3))
             controller.destroy()
             commands.cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `Given no app opens links when a link is tapped then the failure is logged without the link`() = runTest {
+        hiltRule.inject()
+        grantMicrophone()
+        shadowOf(context as Application).checkActivities(true)
+        val logs = mutableListOf<Pair<String, Throwable?>>()
+        val tree = object : Timber.Tree() {
+            override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
+                logs += message to t
+            }
+        }
+        Timber.plant(tree)
+        try {
+            launchAssist { scenario ->
+                val activity = scenario.activity()
+                activity.linkHandler.openUri("https://private.example")
+
+                // The exception's message can hold the link, which can name the user's server
+                assertTrue(logs.isNotEmpty())
+                assertTrue(logs.none { (message, throwable) -> "private.example" in message || throwable != null })
+
+                // Nothing was opened, so leaving Assist closes it as usual
+                scenario.moveToState(Lifecycle.State.CREATED)
+                idleMainLooper()
+                assertTrue(activity.isFinishing)
+            }
+        } finally {
+            Timber.uproot(tree)
         }
     }
 
