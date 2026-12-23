@@ -1,8 +1,14 @@
 package io.homeassistant.companion.android.settings.assist
 
 import android.content.Intent
+import android.net.Uri
+import androidx.lifecycle.SavedStateHandle
+import app.cash.turbine.test
 import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
+import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordFiles
+import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordImportResult
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
+import io.homeassistant.companion.android.util.customMicroWakeWordModelConfig
 import io.homeassistant.companion.android.util.microWakeWordModelConfigs
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -10,6 +16,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -43,11 +50,12 @@ class AssistSettingsViewModelTest {
         every { defaultAssistantManager.isDefaultAssistant() } returns true
     }
 
-    private fun createViewModel(): AssistSettingsViewModel {
+    private fun createViewModel(savedStateHandle: SavedStateHandle = SavedStateHandle()): AssistSettingsViewModel {
         return AssistSettingsViewModel(
             defaultAssistantManager = defaultAssistantManager,
             assistConfigManager = assistConfigManager,
             wakeWordListeningUseCase = wakeWordListeningUseCase,
+            savedStateHandle = savedStateHandle,
         )
     }
 
@@ -327,6 +335,282 @@ class AssistSettingsViewModelTest {
             runCurrent()
 
             assertFalse(viewModel.uiState.value.wakeWordDetected)
+        }
+    }
+
+    @Nested
+    inner class CustomWakeWordTest {
+
+        private val configUri = mockk<Uri>()
+        private val modelUri = mockk<Uri>()
+        private val pickedFiles = CustomWakeWordFiles(configUri = configUri, modelUri = modelUri)
+
+        private fun pickFiles() {
+            viewModel.onCustomWakeWordConfigFilePicked(configUri)
+            viewModel.onCustomWakeWordModelFilePicked(modelUri)
+        }
+
+        @Test
+        fun `Given the sheet is closed when onOpenAddCustomWakeWord then open an empty sheet`() = runTest {
+            viewModel = createViewModel()
+            runCurrent()
+
+            viewModel.onOpenAddCustomWakeWord()
+
+            assertEquals(AddCustomWakeWordUiState(), viewModel.uiState.value.addCustomWakeWord)
+        }
+
+        @Test
+        fun `Given picked files when imported then select it, close the sheet and notify`() = runTest {
+            val modelsAfterImport = microWakeWordModelConfigs + customMicroWakeWordModelConfig
+            coEvery { assistConfigManager.importCustomWakeWordModel(pickedFiles) } returns
+                CustomWakeWordImportResult.Success(customMicroWakeWordModelConfig)
+            viewModel = createViewModel()
+            runCurrent()
+            coEvery { assistConfigManager.getAvailableModels() } returns modelsAfterImport
+
+            viewModel.events.test {
+                viewModel.onOpenAddCustomWakeWord()
+                pickFiles()
+                runCurrent()
+
+                assertEquals(AssistSettingsEvent.CustomWakeWordImported("Hey Custom"), awaitItem())
+            }
+            coVerify { assistConfigManager.setSelectedWakeWordModel(customMicroWakeWordModelConfig) }
+            val state = viewModel.uiState.value
+            assertEquals(customMicroWakeWordModelConfig, state.selectedWakeWordModel)
+            assertEquals(modelsAfterImport, state.availableModels)
+            assertNull(state.addCustomWakeWord)
+        }
+
+        @Test
+        fun `Given an invalid model when imported then keep the sheet open with the error and keep the selection`() = runTest {
+            coEvery { assistConfigManager.importCustomWakeWordModel(any()) } returns
+                CustomWakeWordImportResult.IncompatibleModel
+            viewModel = createViewModel()
+            runCurrent()
+
+            viewModel.events.test {
+                viewModel.onOpenAddCustomWakeWord()
+                pickFiles()
+                runCurrent()
+
+                expectNoEvents()
+            }
+            coVerify(exactly = 0) { assistConfigManager.setSelectedWakeWordModel(any()) }
+            val state = viewModel.uiState.value
+            assertEquals(microWakeWordModelConfigs[0], state.selectedWakeWordModel)
+            assertEquals(
+                AddCustomWakeWordUiState(configFileUri = configUri, error = CustomWakeWordImportResult.IncompatibleModel),
+                state.addCustomWakeWord,
+            )
+        }
+
+        @Test
+        fun `Given an error when another json file is picked then the error is cleared`() = runTest {
+            coEvery { assistConfigManager.importCustomWakeWordModel(any()) } returns
+                CustomWakeWordImportResult.IncompatibleModel
+            viewModel = createViewModel()
+            runCurrent()
+            viewModel.onOpenAddCustomWakeWord()
+            pickFiles()
+            runCurrent()
+
+            viewModel.onCustomWakeWordConfigFilePicked(mockk())
+
+            assertNull(viewModel.uiState.value.addCustomWakeWord?.error)
+        }
+
+        @Test
+        fun `Given the json file picked when the tflite file is picked then import both files`() = runTest {
+            coEvery { assistConfigManager.importCustomWakeWordModel(any()) } returns
+                CustomWakeWordImportResult.Success(customMicroWakeWordModelConfig)
+            viewModel = createViewModel()
+            runCurrent()
+            viewModel.onOpenAddCustomWakeWord()
+
+            viewModel.onCustomWakeWordConfigFilePicked(configUri)
+            assertTrue(viewModel.uiState.value.addCustomWakeWord!!.canPickModelFile)
+            viewModel.onCustomWakeWordModelFilePicked(modelUri)
+            runCurrent()
+
+            coVerify {
+                assistConfigManager.importCustomWakeWordModel(pickedFiles)
+            }
+            assertNull(viewModel.uiState.value.addCustomWakeWord)
+        }
+
+        @Test
+        fun `Given no json file picked when a tflite file is picked then nothing is imported`() = runTest {
+            viewModel = createViewModel()
+            runCurrent()
+            viewModel.onOpenAddCustomWakeWord()
+
+            assertFalse(viewModel.uiState.value.addCustomWakeWord!!.canPickModelFile)
+            viewModel.onCustomWakeWordModelFilePicked(modelUri)
+            runCurrent()
+
+            coVerify(exactly = 0) { assistConfigManager.importCustomWakeWordModel(any()) }
+        }
+
+        @Test
+        fun `Given the pickers were cancelled when files are picked then nothing changes`() = runTest {
+            viewModel = createViewModel()
+            runCurrent()
+            viewModel.onOpenAddCustomWakeWord()
+
+            viewModel.onCustomWakeWordConfigFilePicked(null)
+            viewModel.onCustomWakeWordModelFilePicked(null)
+            runCurrent()
+
+            assertEquals(AddCustomWakeWordUiState(), viewModel.uiState.value.addCustomWakeWord)
+            coVerify(exactly = 0) { assistConfigManager.importCustomWakeWordModel(any()) }
+        }
+
+        @Test
+        fun `Given a picked json file when the sheet is dismissed and opened again then it starts over`() = runTest {
+            viewModel = createViewModel()
+            runCurrent()
+            viewModel.onOpenAddCustomWakeWord()
+            viewModel.onCustomWakeWordConfigFilePicked(configUri)
+
+            viewModel.onDismissAddCustomWakeWord()
+            assertNull(viewModel.uiState.value.addCustomWakeWord)
+            viewModel.onOpenAddCustomWakeWord()
+            viewModel.onCustomWakeWordModelFilePicked(modelUri)
+            runCurrent()
+
+            coVerify(exactly = 0) { assistConfigManager.importCustomWakeWordModel(any()) }
+        }
+
+        @Test
+        fun `Given a picked json file when the app is recreated then the tflite file still completes the import`() = runTest {
+            val savedStateHandle = SavedStateHandle()
+            viewModel = createViewModel(savedStateHandle)
+            runCurrent()
+            viewModel.onOpenAddCustomWakeWord()
+            viewModel.onCustomWakeWordConfigFilePicked(configUri)
+
+            // Android stops the app while the picker is open, a new view model gets the saved state
+            viewModel = createViewModel(savedStateHandle)
+            runCurrent()
+            assertEquals(
+                AddCustomWakeWordUiState(configFileUri = configUri),
+                viewModel.uiState.value.addCustomWakeWord,
+            )
+            viewModel.onCustomWakeWordModelFilePicked(modelUri)
+            runCurrent()
+
+            coVerify {
+                assistConfigManager.importCustomWakeWordModel(pickedFiles)
+            }
+        }
+
+        @Test
+        fun `Given a closed sheet when the app is recreated then the sheet stays closed`() = runTest {
+            val savedStateHandle = SavedStateHandle()
+            viewModel = createViewModel(savedStateHandle)
+            runCurrent()
+            viewModel.onOpenAddCustomWakeWord()
+            viewModel.onDismissAddCustomWakeWord()
+
+            viewModel = createViewModel(savedStateHandle)
+            runCurrent()
+
+            assertNull(viewModel.uiState.value.addCustomWakeWord)
+        }
+
+        @Test
+        fun `Given an import running when the sheet is dismissed and opened again then it shows the import`() = runTest {
+            val result = CompletableDeferred<CustomWakeWordImportResult>()
+            coEvery { assistConfigManager.importCustomWakeWordModel(any()) } coAnswers { result.await() }
+            viewModel = createViewModel()
+            runCurrent()
+            viewModel.onOpenAddCustomWakeWord()
+            pickFiles()
+            runCurrent()
+
+            viewModel.onDismissAddCustomWakeWord()
+            viewModel.onOpenAddCustomWakeWord()
+            assertTrue(viewModel.uiState.value.addCustomWakeWord!!.isImporting)
+            // The pickers are disabled while the import runs
+            pickFiles()
+            result.complete(CustomWakeWordImportResult.IncompatibleModel)
+            runCurrent()
+
+            coVerify(exactly = 1) { assistConfigManager.importCustomWakeWordModel(any()) }
+            assertEquals(
+                AddCustomWakeWordUiState(error = CustomWakeWordImportResult.IncompatibleModel),
+                viewModel.uiState.value.addCustomWakeWord,
+            )
+        }
+
+        @Test
+        fun `Given an import running when the sheet is dismissed and the import fails then notify the failure`() = runTest {
+            val result = CompletableDeferred<CustomWakeWordImportResult>()
+            coEvery { assistConfigManager.importCustomWakeWordModel(any()) } coAnswers { result.await() }
+            viewModel = createViewModel()
+            runCurrent()
+
+            viewModel.events.test {
+                viewModel.onOpenAddCustomWakeWord()
+                pickFiles()
+                runCurrent()
+                viewModel.onDismissAddCustomWakeWord()
+                result.complete(CustomWakeWordImportResult.IncompatibleModel)
+                runCurrent()
+
+                assertEquals(
+                    AssistSettingsEvent.CustomWakeWordImportFailed(CustomWakeWordImportResult.IncompatibleModel),
+                    awaitItem(),
+                )
+            }
+            assertNull(viewModel.uiState.value.addCustomWakeWord)
+        }
+
+        @Test
+        fun `Given the selected custom model when onDeleteCustomWakeWord then show the new selection and notify`() = runTest {
+            coEvery { assistConfigManager.getSelectedWakeWordModel() } returns customMicroWakeWordModelConfig
+            viewModel = createViewModel()
+            runCurrent()
+            coEvery { assistConfigManager.getSelectedWakeWordModel() } returns microWakeWordModelConfigs[0]
+            coEvery { assistConfigManager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig) } returns true
+
+            viewModel.events.test {
+                viewModel.onDeleteCustomWakeWord(customMicroWakeWordModelConfig)
+                runCurrent()
+
+                assertEquals(AssistSettingsEvent.CustomWakeWordDeleted("Hey Custom"), awaitItem())
+            }
+            coVerify { assistConfigManager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig) }
+            assertEquals(microWakeWordModelConfigs[0], viewModel.uiState.value.selectedWakeWordModel)
+        }
+
+        @Test
+        fun `Given deleting fails when onDeleteCustomWakeWord then keep the selection and notify the failure`() = runTest {
+            coEvery { assistConfigManager.getSelectedWakeWordModel() } returns customMicroWakeWordModelConfig
+            coEvery { assistConfigManager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig) } returns false
+            viewModel = createViewModel()
+            runCurrent()
+
+            viewModel.events.test {
+                viewModel.onDeleteCustomWakeWord(customMicroWakeWordModelConfig)
+                runCurrent()
+
+                assertEquals(AssistSettingsEvent.CustomWakeWordDeleteFailed("Hey Custom"), awaitItem())
+            }
+            assertEquals(customMicroWakeWordModelConfig, viewModel.uiState.value.selectedWakeWordModel)
+        }
+
+        @Test
+        fun `Given a bundled model when onDeleteCustomWakeWord then nothing is deleted`() = runTest {
+            viewModel = createViewModel()
+            runCurrent()
+
+            viewModel.onDeleteCustomWakeWord(microWakeWordModelConfigs[0])
+            runCurrent()
+
+            coVerify(exactly = 0) { assistConfigManager.deleteCustomWakeWordModel(any()) }
         }
     }
 }

@@ -22,6 +22,12 @@ internal val currentChangelog = Changelog(
             action = ChangelogAction.OpenSettings(SettingsActivity.Deeplink.Gestures),
         ),
         ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_assist_custom_wake_word,
+            platforms = setOf(ChangelogPlatform.APP),
+            action = ChangelogAction.OpenSettings(SettingsActivity.Deeplink.AssistSettings),
+            actionRequiresPlatform = true,
+        ),
+        ChangelogEntry(
             contentRes = commonR.string.changelog_entry_assist_listening_chime,
             platforms = setOf(ChangelogPlatform.APP),
             action = ChangelogAction.OpenSettings(SettingsActivity.Deeplink.AssistSettings),

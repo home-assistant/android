@@ -9,6 +9,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import java.io.FileNotFoundException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -251,6 +252,24 @@ class WakeWordListenerTest {
             assertEquals(3, attempts)
             assertTrue(listener.isListening)
             assertTrue(stopReasons.isEmpty())
+        }
+
+        @Test
+        fun `Given the model file was removed when start then it stops listening without crashing`() = runTest {
+            val stopReasons = mutableListOf<WakeWordListenerStopReason>()
+            val listener = WakeWordListener(
+                context = context,
+                voiceAudioRecorder = voiceAudioRecorder,
+                onWakeWordDetected = {},
+                onListenerStopped = { stopReasons += it },
+                microWakeWordFactory = { throw FileNotFoundException("model.tflite") },
+            )
+
+            listener.start(backgroundScope, testModelConfig, testScheduler)
+            runCurrent()
+
+            assertFalse(listener.isListening)
+            assertEquals(listOf<WakeWordListenerStopReason>(WakeWordListenerStopReason.Stopped), stopReasons)
         }
     }
 

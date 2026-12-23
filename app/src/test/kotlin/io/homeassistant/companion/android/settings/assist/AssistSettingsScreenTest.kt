@@ -3,6 +3,7 @@ package io.homeassistant.companion.android.settings.assist
 import androidx.annotation.StringRes
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -14,6 +15,7 @@ import io.homeassistant.companion.android.assist.wakeword.MicroWakeWordModelConf
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.compose.theme.HAThemeForPreview
 import io.homeassistant.companion.android.testing.unit.stringResource
+import io.homeassistant.companion.android.util.customMicroWakeWordModelConfig
 import io.homeassistant.companion.android.util.microWakeWordModelConfigs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -240,6 +242,114 @@ class AssistSettingsScreenTest {
         assertEquals(microWakeWordModelConfigs[1], selected)
     }
 
+    @Test
+    fun `Given a custom model with the same file name as a bundled one when chosen then onSelectWakeWord is invoked with it`() {
+        var selected: MicroWakeWordModelConfig? = null
+        val sameFileName = customMicroWakeWordModelConfig.copy(model = microWakeWordModelConfigs[0].model)
+        setContent(
+            AssistSettingsUiState(
+                isLoading = false,
+                isDefaultAssistant = true,
+                isWakeWordEnabled = true,
+                selectedWakeWordModel = microWakeWordModelConfigs[0],
+                availableModels = microWakeWordModelConfigs + sameFileName,
+            ),
+            onSelectWakeWord = { selected = it },
+        )
+
+        composeTestRule.onNodeWithText(microWakeWordModelConfigs[0].wakeWord).performScrollTo().performClick()
+        composeTestRule.onNodeWithText(sameFileName.wakeWord).performClick()
+
+        assertEquals(sameFileName, selected)
+    }
+
+    @Test
+    fun `Given wake word enabled when add custom wake word is chosen in the dropdown then onAddCustomWakeWord is invoked`() {
+        var addClicked = false
+        var selected: MicroWakeWordModelConfig? = null
+        setContent(
+            wakeWordEnabledState(selectedModel = microWakeWordModelConfigs[0]),
+            onSelectWakeWord = { selected = it },
+            onAddCustomWakeWord = { addClicked = true },
+        )
+
+        composeTestRule.onNodeWithText(string(commonR.string.assist_wake_word_import)).assertDoesNotExist()
+        composeTestRule.onNodeWithText(microWakeWordModelConfigs[0].wakeWord).performScrollTo().performClick()
+        composeTestRule.onNodeWithText(string(commonR.string.assist_wake_word_import)).performScrollTo().performClick()
+
+        assertEquals(true, addClicked)
+        assertNull(selected)
+    }
+
+    @Test
+    fun `Given a bundled wake word selected then the remove button and custom label are hidden`() {
+        setContent(wakeWordEnabledState(selectedModel = microWakeWordModelConfigs[0]))
+
+        removeButton().assertDoesNotExist()
+        composeTestRule.onNodeWithText(string(commonR.string.assist_wake_word_custom)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `Given a custom wake word selected then it is labeled as custom`() {
+        setContent(wakeWordEnabledState(selectedModel = customMicroWakeWordModelConfig))
+
+        composeTestRule.onNodeWithText(string(commonR.string.assist_wake_word_custom)).assertIsDisplayed()
+    }
+
+    @Test
+    fun `Given a custom wake word selected when remove is confirmed then onDeleteCustomWakeWord is invoked with it`() {
+        var deleted: MicroWakeWordModelConfig? = null
+        setContent(
+            wakeWordEnabledState(selectedModel = customMicroWakeWordModelConfig),
+            onDeleteCustomWakeWord = { deleted = it },
+        )
+
+        removeButton().performScrollTo().performClick()
+        assertNull("Removing must be confirmed first", deleted)
+        composeTestRule.onNodeWithText(
+            composeTestRule.activity.getString(
+                commonR.string.assist_wake_word_delete_title,
+                customMicroWakeWordModelConfig.wakeWord,
+            ),
+        ).assertIsDisplayed()
+        composeTestRule.onNodeWithText(string(commonR.string.assist_wake_word_delete)).performClick()
+
+        assertEquals(customMicroWakeWordModelConfig, deleted)
+    }
+
+    @Test
+    fun `Given the remove dialog when cancel is clicked then nothing is removed`() {
+        var deleted: MicroWakeWordModelConfig? = null
+        setContent(
+            wakeWordEnabledState(selectedModel = customMicroWakeWordModelConfig),
+            onDeleteCustomWakeWord = { deleted = it },
+        )
+
+        removeButton().performScrollTo().performClick()
+        composeTestRule.onNodeWithText(string(commonR.string.cancel)).performClick()
+
+        assertNull(deleted)
+        composeTestRule.onNodeWithText(string(commonR.string.assist_wake_word_delete_message)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `Given wake word disabled then the custom wake word actions are hidden`() {
+        setContent(wakeWordEnabledState(selectedModel = customMicroWakeWordModelConfig).copy(isWakeWordEnabled = false))
+
+        composeTestRule.onNodeWithText(customMicroWakeWordModelConfig.wakeWord).assertDoesNotExist()
+        removeButton().assertDoesNotExist()
+    }
+
+    private fun removeButton() = composeTestRule.onNodeWithContentDescription(string(commonR.string.assist_wake_word_delete))
+
+    private fun wakeWordEnabledState(selectedModel: MicroWakeWordModelConfig) = AssistSettingsUiState(
+        isLoading = false,
+        isDefaultAssistant = true,
+        isWakeWordEnabled = true,
+        selectedWakeWordModel = selectedModel,
+        availableModels = microWakeWordModelConfigs + customMicroWakeWordModelConfig,
+    )
+
     private fun string(@StringRes id: Int): String = composeTestRule.stringResource(id)
 
     private fun setContent(
@@ -251,6 +361,8 @@ class AssistSettingsScreenTest {
         onSelectWakeWord: (MicroWakeWordModelConfig) -> Unit = {},
         onStartTestWakeWord: () -> Unit = {},
         onStopTestWakeWord: () -> Unit = {},
+        onAddCustomWakeWord: () -> Unit = {},
+        onDeleteCustomWakeWord: (MicroWakeWordModelConfig) -> Unit = {},
     ) {
         composeTestRule.setContent {
             HAThemeForPreview {
@@ -263,6 +375,8 @@ class AssistSettingsScreenTest {
                     onSelectWakeWord = onSelectWakeWord,
                     onStartTestWakeWord = onStartTestWakeWord,
                     onStopTestWakeWord = onStopTestWakeWord,
+                    onAddCustomWakeWord = onAddCustomWakeWord,
+                    onDeleteCustomWakeWord = onDeleteCustomWakeWord,
                 )
             }
         }

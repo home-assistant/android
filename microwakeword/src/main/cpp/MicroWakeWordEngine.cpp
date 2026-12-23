@@ -253,6 +253,7 @@ bool MicroWakeWordEngine::processFeatureFrame(const int8_t* features) {
         return false;
     }
     uint8_t probability = output->data.uint8[0];
+    ++successfulInferenceCount_;
 
     // Update sliding window
     ++lastNIndex_;
