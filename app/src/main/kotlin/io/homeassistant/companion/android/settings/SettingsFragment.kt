@@ -27,6 +27,7 @@ import com.google.android.material.snackbar.Snackbar
 import io.homeassistant.companion.android.BuildConfig
 import io.homeassistant.companion.android.R
 import io.homeassistant.companion.android.authenticator.Authenticator.Companion.AuthenticationResult
+import io.homeassistant.companion.android.calendar.supportsCalendarCreateEvent
 import io.homeassistant.companion.android.changelog.ChangelogFragment
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.util.SdkVersion
@@ -111,6 +112,7 @@ class SettingsFragment(
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 presenter.getServersFlow().collect {
                     updateServers(it)
+                    updateCalendarIntentPref(it)
                 }
             }
         }
@@ -474,6 +476,12 @@ class SettingsFragment(
                 }
             }
         }
+    }
+
+    private fun updateCalendarIntentPref(servers: List<Server>) {
+        findPreference<PreferenceCategory>("calendar_category")?.isVisible =
+            !requireContext().isAutomotive() &&
+            servers.any { it.supportsCalendarCreateEvent() }
     }
 
     private suspend fun updateServers(servers: List<Server>) = serverMutex.withLock {
