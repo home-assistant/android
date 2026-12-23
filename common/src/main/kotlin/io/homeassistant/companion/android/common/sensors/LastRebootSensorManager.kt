@@ -1,6 +1,5 @@
 package io.homeassistant.companion.android.common.sensors
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.os.SystemClock
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -15,6 +14,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.GregorianCalendar
+import java.util.Locale
 import java.util.TimeZone
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -66,7 +66,6 @@ class LastRebootSensorManager @Inject constructor(
         updateLastReboot(applicationContext)
     }
 
-    @SuppressLint("SimpleDateFormat")
     private suspend fun updateLastReboot(applicationContext: Context) {
         if (!isEnabled(lastRebootSensor)) {
             return
@@ -92,7 +91,7 @@ class LastRebootSensorManager @Inject constructor(
             local = cal.time.toString()
 
             val dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
-            val sdf = SimpleDateFormat(dateFormat)
+            val sdf = SimpleDateFormat(dateFormat, Locale.ROOT)
             sdf.timeZone = TimeZone.getTimeZone("UTC")
             utc = sdf.format(Date(timeInMillis))
         } catch (e: Exception) {
