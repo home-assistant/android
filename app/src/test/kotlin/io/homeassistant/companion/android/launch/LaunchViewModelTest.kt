@@ -918,12 +918,13 @@ class LaunchViewModelTest {
             advanceUntilIdle()
 
             assertEquals(LaunchUiState.Ready(FrontendRoute(target, serverId = 1)), viewModel.uiState.value)
+            assertEquals(FrontendRoute(target, serverId = 1), awaitItem())
             expectNoEvents()
         }
     }
 
     @Test
-    fun `Given ready state when onNewDeepLink receives OpenOnboarding then updates uiState with onboarding parameters`() = runTest {
+    fun `Given ready state when onNewDeepLink receives OpenOnboarding then updates uiState and increments graphKey`() = runTest {
         val server = mockk<Server>(relaxed = true) { every { id } returns 1 }
         every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
         coEvery { serverManager.getServer(any<Int>()) } returns server
@@ -933,31 +934,64 @@ class LaunchViewModelTest {
 
         createViewModel(hasLocationTrackingSupport = true)
         advanceUntilIdle()
+        assertEquals(0, viewModel.graphKey.value)
 
+        val deepLink = LaunchActivity.DeepLink.OpenOnboarding(
+            urlToOnboard = "https://ha.local:8123",
+            hideExistingServers = true,
+            skipWelcome = true,
+        )
         viewModel.navigationEvents.test {
-            viewModel.onNewDeepLink(
-                LaunchActivity.DeepLink.OpenOnboarding(
-                    urlToOnboard = "https://ha.local:8123",
-                    hideExistingServers = true,
-                    skipWelcome = true,
-                ),
-            )
+            viewModel.onNewDeepLink(deepLink)
             advanceUntilIdle()
 
-            assertEquals(
-                LaunchUiState.Ready(
-                    OnboardingRoute(
-                        hasLocationTracking = true,
-                        urlToOnboard = "https://ha.local:8123",
-                        hideExistingServers = true,
-                        skipWelcome = true,
-                        fromInvitation = false,
-                    ),
-                ),
-                viewModel.uiState.value,
+            val expectedRoute = OnboardingRoute(
+                hasLocationTracking = true,
+                urlToOnboard = "https://ha.local:8123",
+                hideExistingServers = true,
+                skipWelcome = true,
+                fromInvitation = false,
             )
+            assertEquals(LaunchUiState.Ready(expectedRoute), viewModel.uiState.value)
+            assertEquals(1, viewModel.graphKey.value)
+
+            // Repeated identical onboarding request after completing onboarding still increments graphKey
+            viewModel.onNewDeepLink(deepLink)
+            advanceUntilIdle()
+
+            assertEquals(LaunchUiState.Ready(expectedRoute), viewModel.uiState.value)
+            assertEquals(2, viewModel.graphKey.value)
             expectNoEvents()
         }
+    }
+
+    @Test
+    fun `Given startup cleanup in progress when onNewDeepLink arrives then cleanup completes once and new deep link resolves`() = runTest {
+        val invalidServer = mockk<Server>(relaxed = true) { every { id } returns 99 }
+        val activeServer = mockk<Server>(relaxed = true) { every { id } returns 1 }
+        val cleanupGate = CompletableDeferred<SessionState>()
+        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        coEvery { serverManager.servers() } returns listOf(invalidServer)
+        coEvery { serverManager.authenticationRepository(99).getSessionState() } coAnswers { cleanupGate.await() }
+        coEvery { serverManager.getServer(any<Int>()) } returns activeServer
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns MutableStateFlow(NetworkState.READY_NET_LOCAL)
+
+        createViewModel()
+        advanceUntilIdle()
+        assertEquals(LaunchUiState.Loading, viewModel.uiState.value)
+
+        val target = FrontendTarget.EntityMoreInfo("media_player.living_room")
+        viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(target, serverId = 1))
+        advanceUntilIdle()
+        assertEquals(LaunchUiState.Loading, viewModel.uiState.value)
+
+        cleanupGate.complete(SessionState.ANONYMOUS)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { serverManager.removeServer(99) }
+        assertEquals(LaunchUiState.Ready(FrontendRoute(target, serverId = 1)), viewModel.uiState.value)
     }
 
     @Test

@@ -16,6 +16,7 @@ import android.view.ViewTreeObserver
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -24,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
@@ -191,37 +193,41 @@ class LaunchActivity : AppCompatActivity() {
 
         setContent {
             HATheme {
-                val navController = rememberNavController()
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+                val graphKey by viewModel.graphKey.collectAsStateWithLifecycle()
                 val isFullScreen by viewModel.isFullScreen.collectAsStateWithLifecycle()
                 val appLockState by viewModel.appLockState.collectAsStateWithLifecycle()
                 val hazeState = rememberHazeState()
                 val snackbarHostState = remember { SnackbarHostState() }
 
-                NavigationEventsEffect(
-                    navigationEvents = viewModel.navigationEvents,
-                    navController = navController,
-                    isReady = uiState is LaunchUiState.Ready,
-                )
-
                 FullscreenEffect(isFullScreen = isFullScreen)
 
-                MissingPlayServicesNotice(
-                    isMissingRequiredPlayServices = playServicesAvailability.isMissingRequiredPlayServices(),
-                    snackbarHostState = snackbarHostState,
-                    navController = navController,
-                )
+                key(graphKey) {
+                    val navController = rememberNavController()
 
-                ChangelogAutoShowEffect(navController)
+                    NavigationEventsEffect(
+                        navigationEvents = viewModel.navigationEvents,
+                        navController = navController,
+                        isReady = uiState is LaunchUiState.Ready,
+                    )
 
-                HAApp(
-                    navController = navController,
-                    startDestination = (uiState as? LaunchUiState.Ready)?.startDestination,
-                    snackbarHostState = snackbarHostState,
-                    onRequestFullscreen = viewModel::onFullscreenRequested,
-                    onPipReadinessChanged = viewModel::onPipReadinessChanged,
-                    modifier = Modifier.hazeSource(hazeState),
-                )
+                    MissingPlayServicesNotice(
+                        isMissingRequiredPlayServices = playServicesAvailability.isMissingRequiredPlayServices(),
+                        snackbarHostState = snackbarHostState,
+                        navController = navController,
+                    )
+
+                    ChangelogAutoShowEffect(navController)
+
+                    HAApp(
+                        navController = navController,
+                        startDestination = (uiState as? LaunchUiState.Ready)?.startDestination,
+                        snackbarHostState = snackbarHostState,
+                        onRequestFullscreen = viewModel::onFullscreenRequested,
+                        onPipReadinessChanged = viewModel::onPipReadinessChanged,
+                        modifier = Modifier.hazeSource(hazeState),
+                    )
+                }
 
                 // We don't apply the overlay on top of the dialogs
                 if (appLockState.isCovered) {
@@ -357,8 +363,9 @@ private fun AppLockEffect(isAppLocked: Boolean, onAuthSucceeded: () -> Unit) {
     }
 }
 
+@VisibleForTesting
 @Composable
-private fun NavigationEventsEffect(
+internal fun NavigationEventsEffect(
     navigationEvents: Flow<HAStartDestinationRoute>,
     navController: NavController,
     isReady: Boolean,

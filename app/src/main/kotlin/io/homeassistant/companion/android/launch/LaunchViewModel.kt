@@ -154,6 +154,20 @@ internal class LaunchViewModel @VisibleForTesting constructor(
      */
     val navigationEvents: Flow<HAStartDestinationRoute> = _navigationEvents.receiveAsFlow()
 
+    private val _graphKey = MutableStateFlow(0)
+
+    /**
+     * Increments when a deep link requires rebuilding the navigation graph with a new start
+     * destination (such as repeated [OnboardingRoute] or [WearOnboardingRoute] requests).
+     */
+    val graphKey: StateFlow<Int> = _graphKey.asStateFlow()
+
+    /** One-time startup cleanup job, awaited by every deep-link resolution so it is never cancelled or raced. */
+    private val cleanupJob: Job
+
+    /** Tracks whether the initial start destination has already been resolved. */
+    private var hasResolvedInitialRoute = false
+
     /** The active deep-link resolution job, replaced whenever a newer deep link arrives. */
     private var deepLinkJob: Job? = null
 
@@ -198,8 +212,12 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     val pipReadiness: StateFlow<PipReadiness?> = _pipReadiness.asStateFlow()
 
     init {
-        deepLinkJob = viewModelScope.launch {
+        cleanupJob = viewModelScope.launch {
             cleanupServers()
+        }
+        deepLinkJob = viewModelScope.launch {
+            cleanupJob.join()
+            ensureActive()
             handleDeepLink(initialDeepLink)
         }
     }
@@ -207,14 +225,16 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     /**
      * Handles a [deepLink] delivered to an already-running [LaunchActivity] via `onNewIntent`.
      *
-     * Cancels any in-flight deep-link resolution and resolves [deepLink]. If the initial start
-     * destination has already been resolved and the target is a frontend/automotive route, emits
-     * it on [navigationEvents] so the active navigation graph navigates without recreating the
-     * activity; otherwise updates [uiState] directly.
+     * Cancels any in-flight deep-link resolution, awaits the one-time startup cleanup, and
+     * resolves [deepLink]. Frontend/automotive routes emitted after initial resolution are sent on
+     * [navigationEvents], while onboarding/wear-onboarding routes increment [graphKey] and update
+     * [uiState] so the nested graph rebuilds even for repeated identical requests.
      */
     fun onNewDeepLink(deepLink: LaunchActivity.DeepLink) {
         deepLinkJob?.cancel()
         deepLinkJob = viewModelScope.launch {
+            cleanupJob.join()
+            ensureActive()
             handleDeepLink(deepLink)
         }
     }
@@ -344,7 +364,7 @@ internal class LaunchViewModel @VisibleForTesting constructor(
             _uiState.value = LaunchUiState.WearUnsupported
             return
         }
-        _uiState.value = LaunchUiState.Ready(
+        deliverStartDestination(
             WearOnboardingRoute(wearName = wearName, urlToOnboard = urlToOnboard),
         )
     }
@@ -355,7 +375,7 @@ internal class LaunchViewModel @VisibleForTesting constructor(
         skipWelcome: Boolean = false,
         fromInvitation: Boolean = false,
     ) {
-        _uiState.value = LaunchUiState.Ready(
+        deliverStartDestination(
             OnboardingRoute(
                 hasLocationTracking = hasLocationTrackingSupport,
                 urlToOnboard = urlToOnboard,
@@ -364,6 +384,14 @@ internal class LaunchViewModel @VisibleForTesting constructor(
                 fromInvitation = fromInvitation,
             ),
         )
+    }
+
+    private fun deliverStartDestination(route: HAStartDestinationRoute) {
+        if (hasResolvedInitialRoute) {
+            _graphKey.value++
+        }
+        hasResolvedInitialRoute = true
+        _uiState.value = LaunchUiState.Ready(route)
     }
 
     private suspend fun cleanupServers() {
@@ -410,11 +438,15 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     }
 
     private suspend fun deliverRoute(route: HAStartDestinationRoute) {
-        if (_uiState.value is LaunchUiState.Ready) {
-            _navigationEvents.send(route)
-        } else {
+        if (!hasResolvedInitialRoute) {
+            hasResolvedInitialRoute = true
+            _uiState.value = LaunchUiState.Ready(route)
+            return
+        }
+        if (_uiState.value !is LaunchUiState.Ready) {
             _uiState.value = LaunchUiState.Ready(route)
         }
+        _navigationEvents.send(route)
     }
 }
 
