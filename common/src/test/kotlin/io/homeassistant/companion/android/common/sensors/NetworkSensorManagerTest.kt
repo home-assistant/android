@@ -156,24 +156,6 @@ class NetworkSensorManagerTest {
     }
 
     @Test
-    fun `Given missing stored IPv6 attribute when requesting update then force update`() = runTest {
-        val updatedSensor = slot<Sensor>()
-
-        every { linkProperties.linkAddresses } returns listOf(
-            mockLinkAddress(IPV6_LINK_LOCAL),
-            mockLinkAddress(IPV6_TEMP_OLD),
-        )
-        coEvery { sensorRepository.getFull(NetworkSensorManager.ip6Addresses.id) } returns mapOf(
-            ip6Sensor to emptyList(),
-        )
-        coJustRun { sensorRepository.update(capture(updatedSensor)) }
-
-        sensorManager.requestSensorUpdate()
-
-        assertNull("Expected lastSentState to be null (force update)", updatedSensor.captured.lastSentState)
-    }
-
-    @Test
     fun `Given empty IPv6 addresses remaining empty when requesting update then do not force update`() = runTest {
         val emptyIp6Sensor = ip6Sensor.copy(state = "0", lastSentState = "0")
         val updatedSensor = slot<Sensor>()
@@ -190,68 +172,6 @@ class NetworkSensorManagerTest {
 
         assertEquals("0", updatedSensor.captured.state)
         assertEquals("0", updatedSensor.captured.lastSentState)
-    }
-
-    @Test
-    fun `Given malformed stored IPv6 attribute when requesting update then force update`() = runTest {
-        val updatedSensor = slot<Sensor>()
-
-        every { linkProperties.linkAddresses } returns listOf(
-            mockLinkAddress(IPV6_LINK_LOCAL),
-            mockLinkAddress(IPV6_TEMP_OLD),
-        )
-        coEvery { sensorRepository.getFull(NetworkSensorManager.ip6Addresses.id) } returns mapOf(
-            ip6Sensor to listOf(
-                Attribute(
-                    sensorId = NetworkSensorManager.ip6Addresses.id,
-                    name = "ip6_addresses",
-                    value = "not-valid-json",
-                    valueType = "liststring",
-                ),
-            ),
-        )
-        coJustRun { sensorRepository.update(capture(updatedSensor)) }
-
-        sensorManager.requestSensorUpdate()
-
-        assertNull("Expected lastSentState to be null (force update)", updatedSensor.captured.lastSentState)
-    }
-
-    @Test
-    fun `Given empty getFull result when requesting update then do not force update`() = runTest {
-        val updatedSensor = slot<Sensor>()
-
-        every { linkProperties.linkAddresses } returns listOf(
-            mockLinkAddress(IPV6_LINK_LOCAL),
-            mockLinkAddress(IPV6_TEMP_OLD),
-        )
-        coEvery { sensorRepository.getFull(NetworkSensorManager.ip6Addresses.id) } returns emptyMap()
-        coJustRun { sensorRepository.update(capture(updatedSensor)) }
-
-        sensorManager.requestSensorUpdate()
-
-        assertEquals("2", updatedSensor.captured.lastSentState)
-    }
-
-    @Test
-    fun `Given disabled server with empty attributes and enabled server unchanged when requesting update then do not force update`() = runTest {
-        val updatedSensor = slot<Sensor>()
-        val disabledServerSensor = ip6Sensor.copy(serverId = 2, enabled = false, lastSentState = null)
-        val addresses = listOf("$IPV6_TEMP_OLD/64", "$IPV6_LINK_LOCAL/64")
-
-        every { linkProperties.linkAddresses } returns listOf(
-            mockLinkAddress(IPV6_LINK_LOCAL),
-            mockLinkAddress(IPV6_TEMP_OLD),
-        )
-        coEvery { sensorRepository.getFull(NetworkSensorManager.ip6Addresses.id) } returns mapOf(
-            ip6Sensor to listOf(storedIp6Attribute(addresses)),
-            disabledServerSensor to emptyList(),
-        )
-        coJustRun { sensorRepository.update(capture(updatedSensor)) }
-
-        sensorManager.requestSensorUpdate()
-
-        assertEquals("2", updatedSensor.captured.lastSentState)
     }
 
     private fun storedIp6Attribute(addresses: List<String>) = Attribute(

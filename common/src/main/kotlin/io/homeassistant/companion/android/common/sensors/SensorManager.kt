@@ -364,19 +364,18 @@ interface SensorManager {
      * from [attributes]. Useful for sensors that need to pass `forceUpdate = true` to
      * [onSensorUpdated] when attributes change without a state change.
      */
-    suspend fun haveAttributesChanged(basicSensor: BasicSensor, attributes: Map<String, Any?>): Boolean =
-        withContext(Dispatchers.Default) {
-            val enabledSensorsWithAttributes = sensorRepository
-                .getFull(basicSensor.id)
-                .filterKeys { it.enabled }
-            if (enabledSensorsWithAttributes.isEmpty()) {
-                return@withContext false
-            }
-            val newAttributes = mapAttributes(basicSensor.id, attributes).toSet()
-            enabledSensorsWithAttributes.values.any { storedAttributes ->
-                storedAttributes.toSet() != newAttributes
-            }
+    suspend fun haveAttributesChanged(basicSensor: BasicSensor, attributes: Map<String, Any?>): Boolean {
+        val enabledSensorsWithAttributes = sensorRepository
+            .getFull(basicSensor.id)
+            .filterKeys { it.enabled }
+        if (enabledSensorsWithAttributes.isEmpty()) {
+            return false
         }
+        val newAttributes = mapAttributes(basicSensor.id, attributes).toSet()
+        return enabledSensorsWithAttributes.values.any { storedAttributes ->
+            storedAttributes.toSet() != newAttributes
+        }
+    }
 
     private fun mapAttributes(sensorId: String, attributes: Map<String, Any?>): List<Attribute> {
         return attributes.map { item ->
