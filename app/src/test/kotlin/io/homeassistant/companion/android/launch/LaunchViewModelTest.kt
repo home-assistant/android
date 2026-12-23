@@ -4,6 +4,7 @@ import android.graphics.Rect
 import android.util.Rational
 import androidx.work.OneTimeWorkRequest
 import androidx.work.WorkManager
+import app.cash.turbine.test
 import io.homeassistant.companion.android.applock.AppLockStateManager
 import io.homeassistant.companion.android.automotive.navigation.AutomotiveRoute
 import io.homeassistant.companion.android.common.data.authentication.SessionState
@@ -815,5 +816,172 @@ class LaunchViewModelTest {
         advanceUntilIdle()
 
         assertNull(viewModel.pipReadiness.value)
+    }
+
+    @Test
+    fun `Given ready state when onNewDeepLink receives NavigateTo then emits navigation event`() = runTest {
+        val server = mockk<Server>(relaxed = true) { every { id } returns 1 }
+        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        coEvery { serverManager.getServer(any<Int>()) } returns server
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns MutableStateFlow(NetworkState.READY_NET_LOCAL)
+
+        createViewModel()
+        advanceUntilIdle()
+        assertEquals(
+            LaunchUiState.Ready(FrontendRoute(FrontendTarget.Default, ServerManager.SERVER_ID_ACTIVE)),
+            viewModel.uiState.value,
+        )
+
+        val target = FrontendTarget.EntityMoreInfo("media_player.living_room")
+        viewModel.navigationEvents.test {
+            viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(target, serverId = 1))
+            advanceUntilIdle()
+
+            assertEquals(FrontendRoute(target, serverId = 1), awaitItem())
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `Given ready state when onNewDeepLink receives same NavigateTo twice then emits navigation event both times`() = runTest {
+        val server = mockk<Server>(relaxed = true) { every { id } returns 1 }
+        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        coEvery { serverManager.getServer(any<Int>()) } returns server
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns MutableStateFlow(NetworkState.READY_NET_LOCAL)
+
+        createViewModel()
+        advanceUntilIdle()
+
+        val target = FrontendTarget.EntityMoreInfo("media_player.living_room")
+        viewModel.navigationEvents.test {
+            viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(target, serverId = 1))
+            advanceUntilIdle()
+            assertEquals(FrontendRoute(target, serverId = 1), awaitItem())
+
+            viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(target, serverId = 1))
+            advanceUntilIdle()
+            assertEquals(FrontendRoute(target, serverId = 1), awaitItem())
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `Given loading state when onNewDeepLink receives NavigateTo then replaces initial resolution`() = runTest {
+        val server = mockk<Server>(relaxed = true) { every { id } returns 1 }
+        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        coEvery { serverManager.getServer(any<Int>()) } returns server
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        val networkStateFlow = MutableStateFlow(NetworkState.CONNECTING)
+        coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
+
+        createViewModel()
+        advanceUntilIdle()
+        assertEquals(LaunchUiState.Loading, viewModel.uiState.value)
+
+        val target = FrontendTarget.EntityMoreInfo("media_player.living_room")
+        viewModel.navigationEvents.test {
+            viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(target, serverId = 1))
+            networkStateFlow.value = NetworkState.READY_NET_LOCAL
+            advanceUntilIdle()
+
+            assertEquals(LaunchUiState.Ready(FrontendRoute(target, serverId = 1)), viewModel.uiState.value)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `Given ready state when onNewDeepLink hits NetworkUnavailable then recovers to Ready`() = runTest {
+        val server = mockk<Server>(relaxed = true) { every { id } returns 1 }
+        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        coEvery { serverManager.getServer(any<Int>()) } returns server
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        val networkStateFlow = MutableStateFlow(NetworkState.READY_NET_LOCAL)
+        coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
+
+        createViewModel()
+        advanceUntilIdle()
+
+        val target = FrontendTarget.EntityMoreInfo("media_player.living_room")
+        networkStateFlow.value = NetworkState.UNAVAILABLE
+        viewModel.navigationEvents.test {
+            viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(target, serverId = 1))
+            advanceUntilIdle()
+            assertEquals(LaunchUiState.NetworkUnavailable, viewModel.uiState.value)
+
+            networkStateFlow.value = NetworkState.READY_NET_LOCAL
+            advanceUntilIdle()
+
+            assertEquals(LaunchUiState.Ready(FrontendRoute(target, serverId = 1)), viewModel.uiState.value)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `Given ready state when onNewDeepLink receives OpenOnboarding then updates uiState with onboarding parameters`() = runTest {
+        val server = mockk<Server>(relaxed = true) { every { id } returns 1 }
+        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        coEvery { serverManager.getServer(any<Int>()) } returns server
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns MutableStateFlow(NetworkState.READY_NET_LOCAL)
+
+        createViewModel(hasLocationTrackingSupport = true)
+        advanceUntilIdle()
+
+        viewModel.navigationEvents.test {
+            viewModel.onNewDeepLink(
+                LaunchActivity.DeepLink.OpenOnboarding(
+                    urlToOnboard = "https://ha.local:8123",
+                    hideExistingServers = true,
+                    skipWelcome = true,
+                ),
+            )
+            advanceUntilIdle()
+
+            assertEquals(
+                LaunchUiState.Ready(
+                    OnboardingRoute(
+                        hasLocationTracking = true,
+                        urlToOnboard = "https://ha.local:8123",
+                        hideExistingServers = true,
+                        skipWelcome = true,
+                        fromInvitation = false,
+                    ),
+                ),
+                viewModel.uiState.value,
+            )
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `Given in-flight session state check when onNewDeepLink cancels it then does not redirect to onboarding`() = runTest {
+        val server = mockk<Server>(relaxed = true) { every { id } returns 1 }
+        val firstCheckGate = CompletableDeferred<SessionState>()
+        var checkCalls = 0
+        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        coEvery { serverManager.getServer(any<Int>()) } returns server
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.authenticationRepository().getSessionState() } coAnswers {
+            checkCalls++
+            if (checkCalls == 1) firstCheckGate.await() else SessionState.CONNECTED
+        }
+        coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns MutableStateFlow(NetworkState.READY_NET_LOCAL)
+
+        createViewModel()
+        advanceUntilIdle()
+        assertEquals(LaunchUiState.Loading, viewModel.uiState.value)
+
+        val target = FrontendTarget.EntityMoreInfo("media_player.living_room")
+        viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(target, serverId = 1))
+        advanceUntilIdle()
+
+        assertEquals(LaunchUiState.Ready(FrontendRoute(target, serverId = 1)), viewModel.uiState.value)
     }
 }

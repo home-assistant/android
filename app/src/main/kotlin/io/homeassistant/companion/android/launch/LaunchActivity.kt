@@ -62,6 +62,7 @@ import io.homeassistant.companion.android.util.endTextInput
 import io.homeassistant.companion.android.util.setRecentsScreenshotProtection
 import io.homeassistant.companion.android.websocket.WebsocketManager
 import javax.inject.Inject
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
 
@@ -183,20 +184,7 @@ class LaunchActivity : AppCompatActivity() {
         }
 
         super.onCreate(savedInstanceState)
-        val splashScreen = installSplashScreen()
-
-        splashScreen.setKeepOnScreenCondition {
-            viewModel.shouldShowSplashScreen()
-        }
-
-        // Skip the system's default splash exit animation for a seamless transition to
-        // the icon on the loading screen.
-        if (SdkVersion.isAtLeast(Build.VERSION_CODES.S)) {
-            splashScreen.setOnExitAnimationListener { splashScreenViewProvider ->
-                splashScreenViewProvider.remove()
-            }
-        }
-
+        configureSplashScreen()
         enableEdgeToEdgeCompat()
 
         observeAppLock()
@@ -209,6 +197,12 @@ class LaunchActivity : AppCompatActivity() {
                 val appLockState by viewModel.appLockState.collectAsStateWithLifecycle()
                 val hazeState = rememberHazeState()
                 val snackbarHostState = remember { SnackbarHostState() }
+
+                NavigationEventsEffect(
+                    navigationEvents = viewModel.navigationEvents,
+                    navController = navController,
+                    isReady = uiState is LaunchUiState.Ready,
+                )
 
                 FullscreenEffect(isFullScreen = isFullScreen)
 
@@ -247,6 +241,14 @@ class LaunchActivity : AppCompatActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        IntentCompat.getParcelableExtra(intent, DEEP_LINK_KEY, DeepLink::class.java)?.let { deepLink ->
+            viewModel.onNewDeepLink(deepLink)
         }
     }
 
@@ -297,6 +299,20 @@ class LaunchActivity : AppCompatActivity() {
     override fun dispatchTouchEvent(event: MotionEvent): Boolean =
         viewModel.appLockState.value.isCovered || super.dispatchTouchEvent(event)
 
+    private fun configureSplashScreen() {
+        val splashScreen = installSplashScreen()
+        splashScreen.setKeepOnScreenCondition {
+            viewModel.shouldShowSplashScreen()
+        }
+        // Skip the system's default splash exit animation for a seamless transition to
+        // the icon on the loading screen.
+        if (SdkVersion.isAtLeast(Build.VERSION_CODES.S)) {
+            splashScreen.setOnExitAnimationListener { splashScreenViewProvider ->
+                splashScreenViewProvider.remove()
+            }
+        }
+    }
+
     private fun observeAppLock() {
         lifecycleScope.launch {
             viewModel.isAppLockEnabled.collect(::setRecentsScreenshotProtection)
@@ -337,6 +353,22 @@ private fun AppLockEffect(isAppLocked: Boolean, onAuthSucceeded: () -> Unit) {
     LaunchedEffect(isAppLocked) {
         if (isAppLocked) {
             authenticator.authenticate(biometricTitle)
+        }
+    }
+}
+
+@Composable
+private fun NavigationEventsEffect(
+    navigationEvents: Flow<HAStartDestinationRoute>,
+    navController: NavController,
+    isReady: Boolean,
+) {
+    LaunchedEffect(navController, isReady) {
+        if (!isReady) return@LaunchedEffect
+        navigationEvents.collect { route ->
+            navController.navigate(route) {
+                popUpTo(navController.graph.id) { inclusive = true }
+            }
         }
     }
 }

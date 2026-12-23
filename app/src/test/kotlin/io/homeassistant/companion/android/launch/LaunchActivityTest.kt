@@ -29,6 +29,7 @@ import io.homeassistant.companion.android.common.sensors.SensorWorker
 import io.homeassistant.companion.android.common.util.DisabledLocationHandler
 import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.di.ServerManagerModule
+import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.mediacontrols.HaMediaSessionService
 import io.homeassistant.companion.android.sensors.SensorReceiver
 import io.homeassistant.companion.android.websocket.WebsocketManager
@@ -365,6 +366,46 @@ class LaunchActivityTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         shadowOf(context.packageManager)
             .setSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE, available)
+    }
+
+    @Test
+    fun `Given running activity when onNewIntent receives NavigateTo deep link then updates intent and forwards to viewModel`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val target = FrontendTarget.EntityMoreInfo("media_player.living_room")
+        val deepLink = LaunchActivity.DeepLink.NavigateTo(target, serverId = 42)
+        val newIntent = LaunchActivity.newInstance(context, deepLink)
+
+        ActivityScenario.launch<LaunchActivity>(LaunchActivity.newInstance(context)).use { scenario ->
+            scenario.onActivity { activity ->
+                invokeOnNewIntent(activity, newIntent)
+
+                assertEquals(newIntent, activity.intent)
+            }
+        }
+        coVerify { serverManager.getServer(42) }
+    }
+
+    @Test
+    fun `Given running activity when onNewIntent receives intent without deep link then updates intent without crashing`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val plainIntent = LaunchActivity.newInstance(context)
+
+        ActivityScenario.launch<LaunchActivity>(LaunchActivity.newInstance(context)).use { scenario ->
+            scenario.onActivity { activity ->
+                val initialState = viewModelOf(activity).uiState.value
+
+                invokeOnNewIntent(activity, plainIntent)
+
+                assertEquals(plainIntent, activity.intent)
+                assertEquals(initialState, viewModelOf(activity).uiState.value)
+            }
+        }
+    }
+
+    private fun invokeOnNewIntent(activity: Activity, intent: Intent) {
+        val method = Activity::class.java.getDeclaredMethod("onNewIntent", Intent::class.java)
+        method.isAccessible = true
+        method.invoke(activity, intent)
     }
 
     private fun viewModelOf(activity: LaunchActivity): LaunchViewModel = ViewModelProvider(activity)[LaunchViewModel::class.java]

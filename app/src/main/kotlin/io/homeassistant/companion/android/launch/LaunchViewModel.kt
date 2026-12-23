@@ -24,8 +24,11 @@ import io.homeassistant.companion.android.frontend.navigation.FrontendRoute
 import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.onboarding.OnboardingRoute
 import io.homeassistant.companion.android.onboarding.WearOnboardingRoute
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -34,6 +37,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
@@ -142,6 +146,17 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     private val _uiState = MutableStateFlow<LaunchUiState>(LaunchUiState.Loading)
     val uiState = _uiState.asStateFlow()
 
+    private val _navigationEvents = Channel<HAStartDestinationRoute>(Channel.BUFFERED)
+
+    /**
+     * One-shot routes to navigate to when a deep link arrives after the initial start destination
+     * has already been resolved (for example via [LaunchActivity.onNewIntent]).
+     */
+    val navigationEvents: Flow<HAStartDestinationRoute> = _navigationEvents.receiveAsFlow()
+
+    /** The active deep-link resolution job, replaced whenever a newer deep link arrives. */
+    private var deepLinkJob: Job? = null
+
     private val fullscreenRequested = MutableStateFlow(false)
 
     /**
@@ -183,9 +198,24 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     val pipReadiness: StateFlow<PipReadiness?> = _pipReadiness.asStateFlow()
 
     init {
-        viewModelScope.launch {
+        deepLinkJob = viewModelScope.launch {
             cleanupServers()
-            handleInitialState(initialDeepLink)
+            handleDeepLink(initialDeepLink)
+        }
+    }
+
+    /**
+     * Handles a [deepLink] delivered to an already-running [LaunchActivity] via `onNewIntent`.
+     *
+     * Cancels any in-flight deep-link resolution and resolves [deepLink]. If the initial start
+     * destination has already been resolved and the target is a frontend/automotive route, emits
+     * it on [navigationEvents] so the active navigation graph navigates without recreating the
+     * activity; otherwise updates [uiState] directly.
+     */
+    fun onNewDeepLink(deepLink: LaunchActivity.DeepLink) {
+        deepLinkJob?.cancel()
+        deepLinkJob = viewModelScope.launch {
+            handleDeepLink(deepLink)
         }
     }
 
@@ -247,25 +277,25 @@ internal class LaunchViewModel @VisibleForTesting constructor(
         _pipReadiness.value = readiness
     }
 
-    private suspend fun handleInitialState(initialDeepLink: LaunchActivity.DeepLink?) {
-        when (initialDeepLink) {
+    private suspend fun handleDeepLink(deepLink: LaunchActivity.DeepLink?) {
+        when (deepLink) {
             is LaunchActivity.DeepLink.OpenOnboarding -> navigateToOnboarding(
-                initialDeepLink.urlToOnboard,
-                hideExistingServers = initialDeepLink.hideExistingServers,
-                skipWelcome = initialDeepLink.skipWelcome,
+                deepLink.urlToOnboard,
+                hideExistingServers = deepLink.hideExistingServers,
+                skipWelcome = deepLink.skipWelcome,
             )
 
             is LaunchActivity.DeepLink.OpenInvitation -> navigateToOnboarding(
-                initialDeepLink.serverUrl,
+                deepLink.serverUrl,
                 fromInvitation = true,
             )
 
             is LaunchActivity.DeepLink.NavigateTo,
-            -> connectToServer(initialDeepLink.serverId, initialDeepLink.target)
+            -> connectToServer(deepLink.serverId, deepLink.target)
 
             is LaunchActivity.DeepLink.OpenWearOnboarding -> navigateToWearOnboarding(
-                wearName = initialDeepLink.wearName,
-                urlToOnboard = initialDeepLink.urlToOnboard,
+                wearName = deepLink.wearName,
+                urlToOnboard = deepLink.urlToOnboard,
             )
 
             null -> connectToServer(ServerManager.SERVER_ID_ACTIVE, FrontendTarget.Default)
@@ -283,6 +313,8 @@ internal class LaunchViewModel @VisibleForTesting constructor(
                         !handleNetworkState(state, target, serverId)
                     }.collect()
             } ?: navigateToOnboarding()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: IllegalStateException) {
             Timber.e(
                 e,
@@ -297,6 +329,8 @@ internal class LaunchViewModel @VisibleForTesting constructor(
             try {
                 serverManager.isRegistered() &&
                     serverManager.authenticationRepository().getSessionState() == SessionState.CONNECTED
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: IllegalStateException) {
                 Timber.e(e, "Failed to get server state")
                 false
@@ -339,6 +373,8 @@ internal class LaunchViewModel @VisibleForTesting constructor(
                 try {
                     serverManager.authenticationRepository(it.id)
                         .getSessionState() == SessionState.ANONYMOUS
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: IllegalStateException) {
                     Timber.w(e, "Failed to get server ${it.id} state")
                     false
@@ -347,12 +383,12 @@ internal class LaunchViewModel @VisibleForTesting constructor(
             .forEach { serverManager.removeServer(it.id) }
     }
 
-    private fun handleNetworkState(state: NetworkState, target: FrontendTarget, serverId: Int): Boolean {
+    private suspend fun handleNetworkState(state: NetworkState, target: FrontendTarget, serverId: Int): Boolean {
         Timber.i("Current network state $state")
         return when (state) {
             NetworkState.READY_INTERNAL, NetworkState.READY_NET_VALIDATED, NetworkState.READY_NET_LOCAL -> {
                 workManager.enqueueResyncRegistration()
-                _uiState.value = LaunchUiState.Ready(
+                deliverRoute(
                     if (shouldNavigateToAutomotive) {
                         AutomotiveRoute
                     } else {
@@ -370,6 +406,14 @@ internal class LaunchViewModel @VisibleForTesting constructor(
                 _uiState.value = LaunchUiState.NetworkUnavailable
                 false
             }
+        }
+    }
+
+    private suspend fun deliverRoute(route: HAStartDestinationRoute) {
+        if (_uiState.value is LaunchUiState.Ready) {
+            _navigationEvents.send(route)
+        } else {
+            _uiState.value = LaunchUiState.Ready(route)
         }
     }
 }
