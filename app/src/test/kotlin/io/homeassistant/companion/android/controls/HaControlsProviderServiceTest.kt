@@ -22,9 +22,13 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import java.util.concurrent.Flow
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -39,6 +43,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -46,6 +51,7 @@ import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 
 private const val SERVER_ID = 1
+private const val SERVER_ID_2 = 2
 private const val SWITCH_A = "switch.a"
 private const val SWITCH_B = "switch.b"
 private const val CAMERA_A = "camera.front_door"
@@ -302,8 +308,104 @@ class HaControlsProviderServiceTest {
         assertEquals(listOf("$SERVER_ID.$SWITCH_A"), subscriber.controlIds())
     }
 
+    @Test
+    fun `Given control creation that cancels subscription before returning when snapshot arrives then control is not emitted`() = runTest {
+        val service = createService(
+            controlsByDomain = mapOf(
+                CAMERA_DOMAIN to suspendingControl { subscriber.subscription.cancel() },
+                "ha_failed" to HaFailedControl,
+            ),
+        )
+
+        service.createPublisherFor(mutableListOf("$SERVER_ID.$CAMERA_A")).subscribe(subscriber)
+        subscriber.subscription.request(Long.MAX_VALUE)
+        displayStates.subscriptionCount.first { it > 0 }
+
+        val emitJob = launch {
+            displayStates.emit(loaded(cameraItem(CAMERA_A)))
+        }
+        advanceUntilIdle()
+        emitJob.join()
+
+        assertEquals(emptyList<String>(), subscriber.controlIds())
+    }
+
+    @Test
+    fun `Given missing server when subscriber cancels during first failed control then remaining failed controls are not emitted`() = runTest {
+        val service = createService()
+        coEvery { serverManager.getServer(SERVER_ID) } returns null
+        val cancellingSubscriber = RecordingSubscriber(onNextCallback = { it.subscription.cancel() })
+
+        service.createPublisherFor(mutableListOf("$SERVER_ID.$SWITCH_A", "$SERVER_ID.$SWITCH_B"))
+            .subscribe(cancellingSubscriber)
+        cancellingSubscriber.subscription.request(Long.MAX_VALUE)
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf("$SERVER_ID.$SWITCH_A" to Control.STATUS_ERROR),
+            cancellingSubscriber.controls.map { it.controlId to it.status },
+        )
+    }
+
+    @Test
+    fun `Given two servers sharing a subscription when snapshots publish concurrently then onNext calls do not overlap`() = runTest {
+        val server1 = mockServer(url = null, name = "Home", serverId = SERVER_ID)
+        val server2 = mockServer(url = null, name = "Cabin", serverId = SERVER_ID_2)
+        val server1States = MutableSharedFlow<EntityDisplayState<EntityDisplayWithContext>>()
+        val server2States = MutableSharedFlow<EntityDisplayState<EntityDisplayWithContext>>()
+        val service = createService(dispatcher = Dispatchers.Default)
+        coEvery { serverManager.servers() } returns listOf(server1, server2)
+        coEvery { serverManager.getServer(SERVER_ID) } returns server1
+        coEvery { serverManager.getServer(SERVER_ID_2) } returns server2
+        coEvery { serverManager.connectionStateProvider(SERVER_ID_2) } returns mockk<ServerConnectionStateProvider> {
+            every { urlFlow(any()) } returns flowOf(UrlState.HasUrl(null))
+        }
+        every { entitiesForDisplayManager.observeInContext(SERVER_ID, any()) } returns server1States
+        every { entitiesForDisplayManager.observeInContext(SERVER_ID_2, any()) } returns server2States
+
+        val activeInOnNext = AtomicInteger(0)
+        val overlapDetected = AtomicBoolean(false)
+        val allReceived = CompletableDeferred<Unit>()
+        val expectedControlIds = setOf(
+            "$SERVER_ID.$SWITCH_A",
+            "$SERVER_ID.$SWITCH_B",
+            "$SERVER_ID_2.$SWITCH_A",
+            "$SERVER_ID_2.$SWITCH_B",
+        )
+        val multiServerSubscriber = RecordingSubscriber(
+            onNextCallback = { recording ->
+                if (activeInOnNext.incrementAndGet() > 1) {
+                    overlapDetected.set(true)
+                }
+                if (recording.controls.size == expectedControlIds.size) {
+                    allReceived.complete(Unit)
+                }
+                activeInOnNext.decrementAndGet()
+            },
+        )
+
+        service.createPublisherFor(expectedControlIds.toMutableList()).subscribe(multiServerSubscriber)
+        multiServerSubscriber.subscription.request(Long.MAX_VALUE)
+        server1States.subscriptionCount.first { it > 0 }
+        server2States.subscriptionCount.first { it > 0 }
+        val emit1 = launch(Dispatchers.Default) {
+            server1States.emit(loaded(switchItem(SWITCH_A), switchItem(SWITCH_B)))
+        }
+        val emit2 = launch(Dispatchers.Default) {
+            server2States.emit(loaded(switchItem(SWITCH_A), switchItem(SWITCH_B)))
+        }
+        allReceived.await()
+        emit1.join()
+        emit2.join()
+        multiServerSubscriber.subscription.cancel()
+
+        assertFalse(overlapDetected.get())
+        assertEquals(expectedControlIds, multiServerSubscriber.controlIds().toSet())
+    }
+
     private fun TestScope.createService(
         controlsByDomain: Map<String, HaControl>? = null,
+        dispatcher: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
     ): HaControlsProviderService {
         val server = mockServer(url = null, name = "Home", serverId = SERVER_ID)
         coEvery { serverManager.isRegistered() } returns true
@@ -316,7 +418,6 @@ class HaControlsProviderServiceTest {
         coEvery { prefsRepository.getControlsAuthRequired() } returns ControlsAuthRequiredSetting.NONE
         every { entitiesForDisplayManager.observeInContext(any(), any()) } returns displayStates
 
-        val dispatcher = StandardTestDispatcher(testScheduler)
         val instance = if (controlsByDomain != null) {
             HaControlsProviderService(dispatcher, controlsByDomain)
         } else {
@@ -355,7 +456,9 @@ class HaControlsProviderServiceTest {
 
     private fun loaded(vararg items: EntityDisplayWithContext) = EntityDisplayState.Loaded(items.toList())
 
-    private class RecordingSubscriber : Flow.Subscriber<Control> {
+    private class RecordingSubscriber(
+        private val onNextCallback: ((RecordingSubscriber) -> Unit)? = null,
+    ) : Flow.Subscriber<Control> {
         val controls = mutableListOf<Control>()
         lateinit var subscription: Flow.Subscription
 
@@ -367,6 +470,7 @@ class HaControlsProviderServiceTest {
 
         override fun onNext(item: Control) {
             controls += item
+            onNextCallback?.invoke(this)
         }
 
         override fun onError(throwable: Throwable) = throw throwable

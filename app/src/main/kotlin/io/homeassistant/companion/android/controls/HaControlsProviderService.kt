@@ -188,7 +188,7 @@ class HaControlsProviderService @VisibleForTesting internal constructor(
                     val webSocketScope = CoroutineScope(ioDispatcher)
                     val emitter = SerializedControlEmitter(subscriber)
                     override fun request(n: Long) {
-                        ioScope.launch {
+                        webSocketScope.launch {
                             if (!serverManager.isRegistered()) return@launch else Timber.d("request $n")
 
                             controlIds
