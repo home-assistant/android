@@ -135,6 +135,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".todo.TodoListActivity"
+            android:icon="@mipmap/ic_todo_launcher"
+            android:label="@string/todo_lists"
+            android:theme="@style/Theme.HomeAssistant"
+            android:exported="true"
+            android:taskAffinity="io.homeassistant.companion.android.todo">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
         <activity-alias
             android:name=".conversation.AssistantActivity"
             android:targetActivity=".conversation.ConversationActivity"

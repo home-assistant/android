@@ -13,6 +13,7 @@ internal object WebSocketConstants {
     const val SUBSCRIBE_TYPE_SUBSCRIBE_ENTITIES = "subscribe_entities"
     const val SUBSCRIBE_TYPE_SUBSCRIBE_TRIGGER = "subscribe_trigger"
     const val SUBSCRIBE_TYPE_RENDER_TEMPLATE = "render_template"
+    const val SUBSCRIBE_TYPE_TODO_ITEMS = "todo/item/subscribe"
     const val SUBSCRIBE_TYPE_PUSH_NOTIFICATION_CHANNEL =
         "mobile_app/push_notification_channel"
 }
