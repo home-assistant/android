@@ -31,11 +31,9 @@ import io.homeassistant.companion.android.common.util.STATE_UNKNOWN
 import io.homeassistant.companion.android.common.util.SdkVersion
 import io.homeassistant.companion.android.common.util.fromHaName
 import io.homeassistant.companion.android.common.util.getStringOrElse
-import io.homeassistant.companion.android.common.util.kotlinJsonMapper
 import io.homeassistant.companion.android.common.util.toJsonObjectOrNull
 import io.homeassistant.companion.android.database.sensor.SensorSetting
 import io.homeassistant.companion.android.database.sensor.SensorSettingType
-import io.homeassistant.companion.android.util.sensitive
 import java.lang.reflect.Method
 import java.net.Inet6Address
 import javax.inject.Inject
@@ -422,48 +420,19 @@ class NetworkSensorManager @Inject constructor(
             if (!ipAddresses.isNullOrEmpty()) {
                 val ip6Addresses = ipAddresses.filter { linkAddress -> linkAddress.address is Inet6Address }
                 if (ip6Addresses.isNotEmpty()) {
-                    ipAddressList =
-                        ipAddressList.plus(elements = ip6Addresses.map { linkAddress -> linkAddress.toString() })
+                    ipAddressList = ip6Addresses.map { linkAddress -> linkAddress.toString() }.sorted()
                     totalAddresses += ip6Addresses.size
                 }
             }
         }
+        val attributes = mapOf(ATTRIBUTE_IP6_ADDRESSES to ipAddressList)
         onSensorUpdated(
             ip6Addresses,
             totalAddresses,
             ip6Addresses.statelessIcon,
-            mapOf(
-                ATTRIBUTE_IP6_ADDRESSES to ipAddressList,
-            ),
-            forceUpdate = hasIp6AddressesChanged(ipAddressList),
+            attributes,
+            forceUpdate = haveAttributesChanged(ip6Addresses, attributes),
         )
-    }
-
-    private suspend fun hasIp6AddressesChanged(currentAddresses: List<String>): Boolean {
-        val enabledSensorsWithAttributes = sensorRepository
-            .getFull(ip6Addresses.id)
-            .filterKeys { it.enabled }
-        if (enabledSensorsWithAttributes.isEmpty()) {
-            return false
-        }
-        val currentAddressSet = currentAddresses.toSet()
-        return enabledSensorsWithAttributes.values.any { attributes ->
-            val storedRaw = attributes
-                .firstOrNull { it.name == ATTRIBUTE_IP6_ADDRESSES }
-                ?.value
-                ?: return@any true
-            val storedAddresses = try {
-                kotlinJsonMapper.decodeFromString<List<String>>(storedRaw)
-            } catch (e: SerializationException) {
-                Timber.w(
-                    "Unable to parse stored $ATTRIBUTE_IP6_ADDRESSES attribute: ${sensitive {
-                        e.message.orEmpty()
-                    }}",
-                )
-                return@any true
-            }
-            storedAddresses.toSet() != currentAddressSet
-        }
     }
 
     private suspend fun updateWifiLinkSpeedSensor() {

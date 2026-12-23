@@ -92,8 +92,8 @@ class NetworkSensorManagerTest {
     fun `Given rotated IPv6 address with same count when requesting update then force update with new addresses`() = runTest {
         val updatedSensor = slot<Sensor>()
         val updatedAttributes = slot<List<Attribute>>()
-        val previousAddresses = listOf("$IPV6_LINK_LOCAL/64", "$IPV6_TEMP_OLD/64")
-        val rotatedAddresses = listOf("$IPV6_LINK_LOCAL/64", "$IPV6_TEMP_NEW/64")
+        val previousAddresses = listOf("$IPV6_TEMP_OLD/64", "$IPV6_LINK_LOCAL/64")
+        val rotatedAddresses = listOf("$IPV6_TEMP_NEW/64", "$IPV6_LINK_LOCAL/64")
 
         every { linkProperties.linkAddresses } returns listOf(
             mockLinkAddress(IPV4_ADDR, 24),
@@ -119,11 +119,11 @@ class NetworkSensorManagerTest {
     @Test
     fun `Given unchanged IPv6 addresses when requesting update then do not force update`() = runTest {
         val updatedSensor = slot<Sensor>()
-        val addresses = listOf("$IPV6_LINK_LOCAL/64", "$IPV6_TEMP_OLD/64")
+        val addresses = listOf("$IPV6_TEMP_OLD/64", "$IPV6_LINK_LOCAL/64")
 
         every { linkProperties.linkAddresses } returns listOf(
-            mockLinkAddress(IPV6_LINK_LOCAL),
             mockLinkAddress(IPV6_TEMP_OLD),
+            mockLinkAddress(IPV6_LINK_LOCAL),
         )
         coEvery { sensorRepository.getFull(NetworkSensorManager.ip6Addresses.id) } returns mapOf(
             ip6Sensor to listOf(storedIp6Attribute(addresses)),
@@ -139,11 +139,11 @@ class NetworkSensorManagerTest {
     @Test
     fun `Given reordered identical IPv6 addresses when requesting update then do not force update`() = runTest {
         val updatedSensor = slot<Sensor>()
-        val storedAddresses = listOf("$IPV6_LINK_LOCAL/64", "$IPV6_TEMP_OLD/64")
+        val storedAddresses = listOf("$IPV6_TEMP_OLD/64", "$IPV6_LINK_LOCAL/64")
 
         every { linkProperties.linkAddresses } returns listOf(
-            mockLinkAddress(IPV6_TEMP_OLD),
             mockLinkAddress(IPV6_LINK_LOCAL),
+            mockLinkAddress(IPV6_TEMP_OLD),
         )
         coEvery { sensorRepository.getFull(NetworkSensorManager.ip6Addresses.id) } returns mapOf(
             ip6Sensor to listOf(storedIp6Attribute(storedAddresses)),
@@ -237,7 +237,7 @@ class NetworkSensorManagerTest {
     fun `Given disabled server with empty attributes and enabled server unchanged when requesting update then do not force update`() = runTest {
         val updatedSensor = slot<Sensor>()
         val disabledServerSensor = ip6Sensor.copy(serverId = 2, enabled = false, lastSentState = null)
-        val addresses = listOf("$IPV6_LINK_LOCAL/64", "$IPV6_TEMP_OLD/64")
+        val addresses = listOf("$IPV6_TEMP_OLD/64", "$IPV6_LINK_LOCAL/64")
 
         every { linkProperties.linkAddresses } returns listOf(
             mockLinkAddress(IPV6_LINK_LOCAL),
