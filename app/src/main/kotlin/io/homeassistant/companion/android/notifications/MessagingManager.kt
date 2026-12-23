@@ -71,6 +71,7 @@ import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.servers.UrlState
+import io.homeassistant.companion.android.common.modes.HomeAssistantModeManager
 import io.homeassistant.companion.android.common.notifications.DeviceCommandData
 import io.homeassistant.companion.android.common.notifications.NotificationData
 import io.homeassistant.companion.android.common.notifications.clearNotification
@@ -144,6 +145,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonElement
@@ -151,6 +154,36 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okio.sink
 import timber.log.Timber
+
+// The `command_dnd` values for the Home Assistant mode, see HomeAssistantModeManager
+private const val DND_MODE_ON = "mode_on"
+private const val DND_MODE_OFF = "mode_off"
+private val DND_MODE_COMMANDS = listOf(DND_MODE_ON, DND_MODE_OFF)
+private val modeCommandMutex = Mutex()
+
+/**
+ * Turns the Home Assistant mode on for [DND_MODE_ON] and off for [DND_MODE_OFF].
+ * Logs when the mode did not change, for example because the user did not add it. Unlike the other `command_dnd`
+ * values, this never asks for a missing Do Not Disturb access: the user opts in to the mode with its setting in the
+ * app, which asks for the access, and a command sent to several devices must not bother the ones that did not.
+ */
+private suspend fun applyHomeAssistantModeCommand(
+    command: String?,
+    homeAssistantModeManager: HomeAssistantModeManager,
+) {
+    val result = homeAssistantModeManager.setActive(command == DND_MODE_ON)
+    when (result) {
+        HomeAssistantModeManager.ChangeResult.Applied -> Unit
+        // Expected where the user did not add the mode, or turned it off in Android
+        HomeAssistantModeManager.ChangeResult.NotAdded,
+        HomeAssistantModeManager.ChangeResult.NoAccess,
+        HomeAssistantModeManager.ChangeResult.DisabledInAndroid,
+        -> Timber.d("The Home Assistant mode did not change for $command: $result")
+        HomeAssistantModeManager.ChangeResult.NotApplied,
+        HomeAssistantModeManager.ChangeResult.Failed,
+        -> Timber.w("The Home Assistant mode did not change for $command: $result")
+    }
+}
 
 class MessagingManager @Inject constructor(
     @ApplicationContext val context: Context,
@@ -166,6 +199,7 @@ class MessagingManager @Inject constructor(
     private val assistConfigManager: AssistConfigManager,
     private val defaultAssistantManager: DefaultAssistantManager,
     private val bluetoothSensorManager: BluetoothSensorManager,
+    private val homeAssistantModeManager: HomeAssistantModeManager,
     private val clock: Clock,
 ) {
     companion object {
@@ -302,7 +336,7 @@ class MessagingManager @Inject constructor(
             COMMAND_FLASHLIGHT,
             COMMAND_WAKE_WORD_DETECTION,
         )
-        private val DND_COMMANDS = listOf(DND_ALARMS_ONLY, DND_ALL, DND_NONE, DND_PRIORITY_ONLY)
+        private val DND_COMMANDS = listOf(DND_ALARMS_ONLY, DND_ALL, DND_NONE, DND_PRIORITY_ONLY) + DND_MODE_COMMANDS
         private val RM_COMMANDS = listOf(RM_NORMAL, RM_SILENT, RM_VIBRATE)
         private val CHANNEL_VOLUME_STREAM = listOf(
             NotificationData.ALARM_STREAM,
@@ -351,8 +385,32 @@ class MessagingManager @Inject constructor(
 
     private val mainScope: CoroutineScope = CoroutineScope(Dispatchers.Main + Job())
 
-    fun handleMessage(notificationData: Map<String, String>, source: String) {
+    // Preserve arrival order across suspending history writes and trust checks.
+    private fun launchMessage(isModeCommand: Boolean, handle: suspend CoroutineScope.() -> Unit) {
         mainScope.launch {
+            if (isModeCommand) {
+                modeCommandMutex.withLock { handle() }
+            } else {
+                handle()
+            }
+        }
+    }
+
+    private suspend fun confirmReceipt(serverId: Int, data: Map<String, String>) {
+        try {
+            serverManager.integrationRepository(serverId).fireEvent("mobile_app_notification_received", data)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e(e, "Unable to send notification received event")
+        }
+    }
+
+    /** Record an incoming notification and dispatch its command or display it to the user. */
+    fun handleMessage(notificationData: Map<String, String>, source: String) {
+        val isModeCommand = notificationData[NotificationData.MESSAGE] == COMMAND_DND &&
+            notificationData[NotificationData.COMMAND] in DND_MODE_COMMANDS
+        launchMessage(isModeCommand) {
             var now = System.currentTimeMillis()
             var jsonData = notificationData
             val notificationId: Long
@@ -364,7 +422,7 @@ class MessagingManager @Inject constructor(
 
                     now = it.received // Allow for updating the existing notification without a tag
                     jsonData = jsonData + dbData // Add the notificationData, this contains the reply text
-                } ?: return@launch
+                } ?: return@launchMessage
             } else {
                 val jsonObject = jsonData.toJsonObject()
                 val receivedServerId = jsonData[NotificationData.WEBHOOK_ID]?.let {
@@ -380,16 +438,6 @@ class MessagingManager @Inject constructor(
                         receivedServerId,
                     )
                 notificationId = notificationDao.add(notificationRow)
-
-                val confirmation = jsonData[CONFIRMATION]?.toBoolean() ?: false
-                if (confirmation) {
-                    try {
-                        serverManager.integrationRepository(receivedServerId ?: ServerManager.SERVER_ID_ACTIVE)
-                            .fireEvent("mobile_app_notification_received", jsonData)
-                    } catch (e: Exception) {
-                        Timber.e(e, "Unable to send notification received event")
-                    }
-                }
             }
 
             val webhookServerId = jsonData[NotificationData.WEBHOOK_ID]?.let { webhookId ->
@@ -402,21 +450,31 @@ class MessagingManager @Inject constructor(
                             )
                         } but no matching server, ignoring",
                     )
-                    return@launch
+                    return@launchMessage
                 }
 
                 serverForWebhook.id
             } ?: ServerManager.SERVER_ID_ACTIVE
 
-            if (serverManager.getServer(webhookServerId) == null) {
+            val confirm = !source.startsWith(SOURCE_REPLY) && notificationData[CONFIRMATION].toBoolean()
+            // Other notifications still wait for confirmation before checking that the server is available.
+            if (confirm && !isModeCommand) confirmReceipt(webhookServerId, notificationData)
+
+            val sender = serverManager.getServer(webhookServerId)
+            if (sender == null) {
                 Timber.w("Received notification but no server available, ignoring")
-                return@launch
+                return@launchMessage
             }
 
-            jsonData =
-                jsonData + mutableMapOf<String, String>().apply { put(THIS_SERVER_ID, webhookServerId.toString()) }
+            if (confirm && isModeCommand) {
+                // Keep the receipt tied to this sender without holding up the next mode change.
+                launch { confirmReceipt(sender.id, notificationData) }
+            }
 
-            val allowCommands = serverManager.integrationRepository(webhookServerId).isTrusted()
+            val serverId = if (isModeCommand) sender.id else webhookServerId
+            jsonData = jsonData + (THIS_SERVER_ID to serverId.toString())
+
+            val allowCommands = serverManager.integrationRepository(serverId).isTrusted()
             when {
                 jsonData[NotificationData.MESSAGE] == REQUEST_LOCATION_UPDATE && allowCommands -> {
                     Timber.d("Request location update")
@@ -444,13 +502,17 @@ class MessagingManager @Inject constructor(
                     Timber.d("Processing device command")
                     when (jsonData[NotificationData.MESSAGE]) {
                         COMMAND_DND -> {
-                            if (jsonData[NotificationData.COMMAND] in DND_COMMANDS) {
-                                handleDeviceCommands(jsonData)
-                            } else {
-                                Timber.d(
-                                    "Invalid DND command received, posting notification to device",
+                            val command = jsonData[NotificationData.COMMAND]
+                            when {
+                                // Not a notification on the devices without the mode, when sent to several devices
+                                command in DND_MODE_COMMANDS && !homeAssistantModeManager.isSupported() -> Timber.i(
+                                    "Ignoring $command, this device does not support the Home Assistant mode",
                                 )
-                                sendNotification(jsonData)
+                                command in DND_COMMANDS -> handleDeviceCommands(jsonData)
+                                else -> {
+                                    Timber.d("Invalid DND command received, posting notification to device")
+                                    sendNotification(jsonData)
+                                }
                             }
                         }
 
@@ -700,7 +762,12 @@ class MessagingManager @Inject constructor(
 
                 else -> {
                     Timber.d("Creating notification with following data: ${sensitive { jsonData.toString() }}")
-                    sendNotification(jsonData, notificationId, now)
+                    if (isModeCommand) {
+                        // An untrusted command is displayed as a notification. Its media can take time to load.
+                        launch { sendNotification(jsonData, notificationId, now) }
+                    } else {
+                        sendNotification(jsonData, notificationId, now)
+                    }
                 }
             }
         }
@@ -728,7 +795,9 @@ class MessagingManager @Inject constructor(
             COMMAND_DND -> {
                 val notificationManager =
                     context.getSystemService<NotificationManager>()
-                if (notificationManager?.isNotificationPolicyAccessGranted == false) {
+                if (command in DND_MODE_COMMANDS) {
+                    applyHomeAssistantModeCommand(command, homeAssistantModeManager)
+                } else if (notificationManager?.isNotificationPolicyAccessGranted == false) {
                     notifyMissingPermission(message, serverId)
                 } else {
                     when (command) {

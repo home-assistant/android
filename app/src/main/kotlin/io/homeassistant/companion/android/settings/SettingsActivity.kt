@@ -9,6 +9,7 @@ import android.view.View
 import androidx.activity.viewModels
 import androidx.core.content.IntentCompat
 import androidx.fragment.app.commit
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -23,6 +24,7 @@ import io.homeassistant.companion.android.authenticator.Authenticator
 import io.homeassistant.companion.android.authenticator.Authenticator.Companion.AuthenticationResult
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.modes.HomeAssistantModeFragment
 import io.homeassistant.companion.android.settings.assist.AssistSettingsFragment
 import io.homeassistant.companion.android.settings.developer.DeveloperSettingsFragment
 import io.homeassistant.companion.android.settings.gestures.GesturesFragment
@@ -36,6 +38,8 @@ import io.homeassistant.companion.android.settings.websocket.WebsocketSettingFra
 import io.homeassistant.companion.android.util.applySafeDrawingInsets
 import io.homeassistant.companion.android.util.setRecentsScreenshotProtection
 import javax.inject.Inject
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
 import timber.log.Timber
@@ -54,6 +58,7 @@ class SettingsActivity : BaseActivity() {
     private lateinit var blurView: BlurView
 
     private var authenticating = false
+    private var focusLockCheck: Job? = null
     private var externalAuthCallback: ((AuthenticationResult) -> Boolean)? = null
 
     companion object {
@@ -79,6 +84,9 @@ class SettingsActivity : BaseActivity() {
         data object AssistSettings : Deeplink
         data object Gestures : Deeplink
         data object MediaControls : Deeplink
+
+        /** Opens the Modes settings. */
+        data object HomeAssistantMode : Deeplink
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -130,6 +138,8 @@ class SettingsActivity : BaseActivity() {
 
                             Deeplink.MediaControls -> MediaControlsSettingsFragment::class.java
 
+                            Deeplink.HomeAssistantMode -> HomeAssistantModeFragment::class.java
+
                             null -> SettingsFragment::class.java
                         },
                         when (settingsNavigation) {
@@ -171,31 +181,41 @@ class SettingsActivity : BaseActivity() {
     }
 
     override fun onPause() {
+        focusLockCheck?.cancel()
         super.onPause()
         setAppActive(false)
     }
 
     override fun onResume() {
         super.onResume()
-        lifecycleScope.launch {
-            setRecentsScreenshotProtection(isAppLockEnabled())
-            blurView.setBlurEnabled(isAppLocked())
-        }
+        // Focus can return before resume, or remain unchanged throughout a pause.
+        refreshAppLock(hasWindowFocus())
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && !isFinishing) {
-            lifecycleScope.launch {
-                setRecentsScreenshotProtection(isAppLockEnabled())
-                if (isAppLocked()) {
-                    authenticating = true
-                    authenticator.authenticate(getString(commonR.string.biometric_title))
-                    blurView.setBlurEnabled(true)
-                } else {
-                    setAppActive(true)
-                    blurView.setBlurEnabled(false)
-                }
+        focusLockCheck?.cancel()
+        viewModel.setUnlockedInForeground(false)
+        if (hasFocus && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            refreshAppLock(hasFocus = true)
+        }
+    }
+
+    private fun refreshAppLock(hasFocus: Boolean) {
+        if (isFinishing) return
+        focusLockCheck = lifecycleScope.launch {
+            val lockEnabled = checkEitherServer(viewModel::isAppLockEnabled)
+            ensureActive()
+            setRecentsScreenshotProtection(lockEnabled)
+            val locked = checkEitherServer(viewModel::isAppLocked)
+            ensureActive()
+            blurView.setBlurEnabled(locked)
+            if (!hasFocus) return@launch
+            if (locked) {
+                authenticating = true
+                authenticator.authenticate(getString(commonR.string.biometric_title))
+            } else {
+                setAppActive(true)
             }
         }
     }
@@ -220,6 +240,7 @@ class SettingsActivity : BaseActivity() {
             when (result) {
                 AuthenticationResult.SUCCESS -> {
                     Timber.d("Authentication successful, unlocking app")
+                    focusLockCheck?.cancel()
                     blurView.setBlurEnabled(false)
                     setAppActive(true)
                 }
@@ -236,36 +257,25 @@ class SettingsActivity : BaseActivity() {
         }
     }
 
-    /**
-     * @return `true` if the app is locked for the active server or the currently visible server
-     */
-    private suspend fun isAppLocked(): Boolean {
-        val serverFragment = supportFragmentManager.findFragmentByTag(ServerSettingsFragment.TAG)
-        val serverLocked = serverFragment?.let {
-            viewModel.isAppLocked((it as ServerSettingsFragment).getServerId())
-        } ?: false
-        return serverLocked || viewModel.isAppLocked(ServerManager.SERVER_ID_ACTIVE)
-    }
-
-    /**
-     * @return `true` if app lock is enabled for the active server or the currently visible server
-     */
-    private suspend fun isAppLockEnabled(): Boolean {
-        val serverFragment = supportFragmentManager.findFragmentByTag(ServerSettingsFragment.TAG)
-        val serverEnabled = serverFragment?.let {
-            viewModel.isAppLockEnabled((it as ServerSettingsFragment).getServerId())
-        } ?: false
-        return serverEnabled || viewModel.isAppLockEnabled(ServerManager.SERVER_ID_ACTIVE)
+    /** Both the visible server and the active server can require protection. */
+    private suspend fun checkEitherServer(check: suspend (Int?) -> Boolean): Boolean {
+        val visible = supportFragmentManager.findFragmentByTag(ServerSettingsFragment.TAG) as? ServerSettingsFragment
+        return (visible != null && check(visible.getServerId())) || check(ServerManager.SERVER_ID_ACTIVE)
     }
 
     /**
      * Set the app active for the currently active server, and the currently visible server if
-     * different
+     * different. The app is active once it is unlocked, or when no unlock was needed.
      */
     private fun setAppActive(active: Boolean) {
         val serverFragment = supportFragmentManager.findFragmentByTag(ServerSettingsFragment.TAG)
         serverFragment?.let { viewModel.setAppActive((it as ServerSettingsFragment).getServerId(), active) }
         viewModel.setAppActive(ServerManager.SERVER_ID_ACTIVE, active)
+        // An unlock can arrive after the user left the settings again, or before the window has the focus back, where
+        // it waits for the check that the focus starts. That check can end before the settings count as resumed.
+        viewModel.setUnlockedInForeground(
+            active && hasWindowFocus() && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+        )
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
