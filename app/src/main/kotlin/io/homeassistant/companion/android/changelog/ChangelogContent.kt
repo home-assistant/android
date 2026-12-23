@@ -11,8 +11,8 @@ import io.homeassistant.companion.android.common.R as commonR
  * result.
  */
 internal val currentChangelog = Changelog(
-    new = listOf(),
-    improved = listOf(),
+    new = emptyList(),
+    improved = emptyList(),
     fixed = listOf(
         ChangelogEntry(
             contentRes = commonR.string.changelog_entry_odometer,
