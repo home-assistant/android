@@ -3,6 +3,8 @@
 
     <application>
         <!-- The activity Compose tests show their content in, see createComposeRule. -->
-        <activity android:name="androidx.activity.ComponentActivity" />
+        <activity
+            android:name="androidx.activity.ComponentActivity"
+            android:taskAffinity="" />
     </application>
 </manifest>

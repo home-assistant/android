@@ -39,6 +39,8 @@ private val NOW_REFRESH_INTERVAL = 1.minutes
  * The to-do lists of the active server and the items of the list that is open, both kept up to date between [onStart]
  * and [onStop]. A change is only sent to the server and shows once the server reports it, like a change made elsewhere.
  */
+// One small function for each action of the screens, splitting them up would not make it easier to follow
+@Suppress("TooManyFunctions")
 @HiltViewModel
 internal class TodoListViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,

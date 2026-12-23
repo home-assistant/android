@@ -5,12 +5,8 @@ import android.app.RemoteInput
 import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.StringRes
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,12 +21,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.ScalingLazyListState
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
@@ -39,31 +31,22 @@ import androidx.wear.compose.foundation.pager.rememberPagerState
 import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.Button
-import androidx.wear.compose.material3.FilledIconButton
 import androidx.wear.compose.material3.HorizontalPageIndicator
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.OutlinedButton
-import androidx.wear.compose.material3.SwitchButton
 import androidx.wear.compose.material3.Text
 import androidx.wear.input.RemoteInputIntentHelper
 import androidx.wear.tooling.preview.devices.WearDevices
 import io.github.timoptr.mdiicons.Mdi
-import io.github.timoptr.mdiicons.generated.AlertCircleOutline
-import io.github.timoptr.mdiicons.generated.Cog
 import io.github.timoptr.mdiicons.generated.DeleteSweep
 import io.github.timoptr.mdiicons.generated.Plus
-import io.github.timoptr.mdiicons.generated.Refresh
 import io.github.timoptr.mdiicons.rememberImageVector
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
 import io.homeassistant.companion.android.common.util.TodoDueDateFormatter
 import io.homeassistant.companion.android.theme.WearAppTheme
-import io.homeassistant.companion.android.theme.getFilledTonalButtonColors
-import io.homeassistant.companion.android.theme.getSwitchButtonColors
 import io.homeassistant.companion.android.todo.DisplayedTodoItem
 import io.homeassistant.companion.android.todo.TodoListUiState
-import io.homeassistant.companion.android.todo.TodoListsUiState
 import io.homeassistant.companion.android.todo.TodoLoadStatus
 import io.homeassistant.companion.android.todo.withUniqueKeys
 import io.homeassistant.companion.android.util.KeepScreenOn
@@ -79,68 +62,6 @@ private const val REMOTE_INPUT_KEY = "todo_item"
 /** The page of a list with its open items, the completed ones are on the page after it. */
 const val OPEN_PAGE = 0
 const val COMPLETED_PAGE = 1
-
-// Items and actions share one width, a little narrower than the screen so they stay clear of its round edge
-private const val ROW_WIDTH_FRACTION = 0.9f
-private val rowModifier = Modifier.fillMaxWidth(ROW_WIDTH_FRACTION)
-
-// The lists start right below the time, where the round screen leaves less width for the title
-private val LIST_VERTICAL_PADDING = 26.dp
-private const val TITLE_WIDTH_FRACTION = 0.6f
-
-private val LOAD_ERROR_SPACING = 4.dp
-
-/** The to-do lists (entities of the `todo` domain) of the server, to pick one to open, with the settings after them. */
-@Composable
-internal fun TodoListsView(
-    state: TodoListsUiState,
-    onSelectList: (entityId: String) -> Unit,
-    onRetry: () -> Unit,
-    onOpenSettings: () -> Unit,
-    listState: ScalingLazyListState = rememberScalingLazyListState(),
-) {
-    WearAppTheme {
-        ThemeLazyColumn(state = listState, verticalPadding = LIST_VERTICAL_PADDING) {
-            item { Title(stringResource(commonR.string.todo_lists)) }
-            when (state.status) {
-                TodoLoadStatus.Loading -> item { Message(commonR.string.loading) }
-                TodoLoadStatus.Error -> item { LoadError(commonR.string.todo_lists_load_failed, onRetry) }
-                TodoLoadStatus.Loaded -> {
-                    if (state.lists.isEmpty()) item { Message(commonR.string.todo_lists_empty) }
-                    items(state.lists, key = { it.entityId }) { list ->
-                        Button(
-                            modifier = rowModifier,
-                            label = { Text(list.name) },
-                            onClick = { onSelectList(list.entityId) },
-                            colors = getFilledTonalButtonColors(),
-                        )
-                    }
-                    item { SettingsButton(onOpenSettings) }
-                }
-            }
-        }
-    }
-}
-
-/** The settings of the to-do lists. */
-@Composable
-internal fun TodoListSettingsView(isKeepScreenOnEnabled: Boolean, onKeepScreenOnChange: (Boolean) -> Unit) {
-    WearAppTheme {
-        ThemeLazyColumn(verticalPadding = LIST_VERTICAL_PADDING) {
-            item { Title(stringResource(commonR.string.settings)) }
-            item {
-                SwitchButton(
-                    modifier = rowModifier,
-                    checked = isKeepScreenOnEnabled,
-                    onCheckedChange = onKeepScreenOnChange,
-                    label = { Text(stringResource(commonR.string.keep_screen_on)) },
-                    secondaryLabel = { Text(stringResource(commonR.string.todo_list_keep_screen_on_description)) },
-                    colors = getSwitchButtonColors(),
-                )
-            }
-        }
-    }
-}
 
 /**
  * The items of one to-do list below its name, on two pages with dots to tell there is a second one. The first page has the open
@@ -247,7 +168,7 @@ private fun TodoListEntryRow(
             checked = checked,
             onSetCompleted = { _, next -> onSetCompleted(next) },
             onLongClick = onLongClick,
-            modifier = rowModifier,
+            modifier = todoRowModifier,
             dueDate = dueDate,
         )
     }
@@ -270,11 +191,13 @@ private fun TodoListPages(
     Box(modifier = Modifier.fillMaxSize()) {
         HorizontalPager(state = pagerState) { page ->
             if (page == OPEN_PAGE) {
-                ThemeLazyColumn(state = listState, verticalPadding = LIST_VERTICAL_PADDING) {
-                    state.name?.let { name -> item { Title(name) } }
+                ThemeLazyColumn(state = listState, verticalPadding = TODO_LIST_VERTICAL_PADDING) {
+                    state.name?.let { name -> item { TodoTitle(name) } }
                     when (state.status) {
-                        TodoLoadStatus.Loading -> item { Message(commonR.string.loading) }
-                        TodoLoadStatus.Error -> item { LoadError(commonR.string.todo_list_items_load_failed, onRetry) }
+                        TodoLoadStatus.Loading -> item { TodoMessage(commonR.string.loading) }
+                        TodoLoadStatus.Error -> item {
+                            TodoLoadError(commonR.string.todo_list_items_load_failed, onRetry)
+                        }
                         TodoLoadStatus.Loaded -> {
                             if (state.hasActionError) item { ActionError() }
                             items(open, key = { "open.${it.key}" }) { entry -> row(entry) }
@@ -283,8 +206,8 @@ private fun TodoListPages(
                     }
                 }
             } else {
-                ThemeLazyColumn(verticalPadding = LIST_VERTICAL_PADDING) {
-                    state.name?.let { name -> item { Title(name) } }
+                ThemeLazyColumn(verticalPadding = TODO_LIST_VERTICAL_PADDING) {
+                    state.name?.let { name -> item { TodoTitle(name) } }
                     if (state.hasActionError) item { ActionError() }
                     items(completed, key = { "done.${it.key}" }) { entry -> row(entry) }
                     item { ClearCompletedButton(onClearCompleted) }
@@ -319,12 +242,6 @@ private fun RemoveItemDialog(item: TodoItem?, onConfirm: () -> Unit, onDismiss: 
     )
 }
 
-/** A text in place of the lists or the items while there are none to show. */
-@Composable
-private fun Message(@StringRes text: Int) {
-    Text(text = stringResource(text), textAlign = TextAlign.Center)
-}
-
 /** Tells that the server did not accept the last change. */
 @Composable
 private fun ActionError() {
@@ -332,58 +249,6 @@ private fun ActionError() {
         text = stringResource(commonR.string.todo_list_action_failed),
         color = MaterialTheme.colorScheme.error,
         textAlign = TextAlign.Center,
-    )
-}
-
-/** A title on a single line, more compact than a list header to leave the room to the items. */
-@Composable
-private fun Title(text: String) {
-    Text(
-        text = text,
-        modifier = Modifier.fillMaxWidth(TITLE_WIDTH_FRACTION).semantics { heading() },
-        color = MaterialTheme.colorScheme.onBackground,
-        style = MaterialTheme.typography.titleSmall,
-        textAlign = TextAlign.Center,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
-}
-
-/** Tells with [message] what could not be loaded, with a button to try again. */
-@Composable
-private fun LoadError(@StringRes message: Int, onRetry: () -> Unit) {
-    Column(
-        modifier = rowModifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(LOAD_ERROR_SPACING),
-    ) {
-        Icon(
-            imageVector = Mdi.AlertCircleOutline.rememberImageVector(),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.error,
-        )
-        Text(
-            text = stringResource(message),
-            color = MaterialTheme.colorScheme.error,
-            textAlign = TextAlign.Center,
-        )
-        FilledIconButton(onClick = onRetry) {
-            Icon(
-                imageVector = Mdi.Refresh.rememberImageVector(),
-                contentDescription = stringResource(commonR.string.refresh),
-            )
-        }
-    }
-}
-
-/** The button to the settings, outlined to stand apart from the lists. */
-@Composable
-private fun SettingsButton(onClick: () -> Unit) {
-    OutlinedButton(
-        modifier = rowModifier,
-        icon = { Icon(imageVector = Mdi.Cog.rememberImageVector(), contentDescription = null) },
-        label = { Text(stringResource(commonR.string.settings)) },
-        onClick = onClick,
     )
 }
 
@@ -400,7 +265,7 @@ private fun AddItemButton(onAddItem: (String) -> Unit) {
     }
     // Filled in the primary color, the main action of the list stands apart from the items
     Button(
-        modifier = rowModifier,
+        modifier = todoRowModifier,
         icon = { Icon(imageVector = Mdi.Plus.rememberImageVector(), contentDescription = null) },
         label = { Text(stringResource(commonR.string.todo_list_add_item)) },
         onClick = {
@@ -418,7 +283,7 @@ private fun AddItemButton(onAddItem: (String) -> Unit) {
 @Composable
 private fun ClearCompletedButton(onClearCompleted: () -> Unit) {
     Button(
-        modifier = rowModifier,
+        modifier = todoRowModifier,
         icon = { Icon(imageVector = Mdi.DeleteSweep.rememberImageVector(), contentDescription = null) },
         label = { Text(stringResource(commonR.string.todo_list_clear_completed)) },
         onClick = onClearCompleted,
@@ -449,16 +314,5 @@ private fun PreviewTodoListView() {
         onClearCompleted = {},
         onRetry = {},
         now = previewNow,
-    )
-}
-
-@Preview(device = WearDevices.LARGE_ROUND)
-@Composable
-private fun PreviewTodoListsViewEmpty() {
-    TodoListsView(
-        state = TodoListsUiState(status = TodoLoadStatus.Loaded),
-        onSelectList = {},
-        onRetry = {},
-        onOpenSettings = {},
     )
 }
