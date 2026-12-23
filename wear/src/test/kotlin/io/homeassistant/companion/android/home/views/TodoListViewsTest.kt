@@ -2,10 +2,9 @@ package io.homeassistant.companion.android.home.views
 
 import android.app.Activity
 import android.app.RemoteInput
-import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import android.view.View
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.ActivityResultRegistry
@@ -15,6 +14,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -32,35 +32,28 @@ import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
 import dagger.hilt.android.testing.HiltTestApplication
 import io.homeassistant.companion.android.common.R as commonR
+import io.homeassistant.companion.android.common.data.todo.TodoList
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
-import io.homeassistant.companion.android.home.TodoListViewModel
 import io.homeassistant.companion.android.theme.WearAppTheme
+import io.homeassistant.companion.android.todo.TodoListUiState
+import io.homeassistant.companion.android.todo.TodoListsUiState
+import io.homeassistant.companion.android.todo.TodoLoadStatus
+import io.homeassistant.companion.android.todo.withUniqueKeys
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TestWatcher
-import org.junit.runner.Description
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = HiltTestApplication::class)
 class TodoListViewsTest {
 
-    @get:Rule(order = 0)
-    val registerComponentActivityRule = object : TestWatcher() {
-        override fun starting(description: Description) {
-            val context = ApplicationProvider.getApplicationContext<HiltTestApplication>()
-            shadowOf(context.packageManager).addActivityIfNotPresent(
-                ComponentName(context, ComponentActivity::class.java),
-            )
-        }
-    }
-
-    @get:Rule(order = 1)
+    @get:Rule
     val composeRule = createComposeRule()
 
     private val context: HiltTestApplication
@@ -132,7 +125,7 @@ class TodoListViewsTest {
 
         composeRule.setContent {
             TodoListView(
-                state = TodoListViewModel.UiState(entityId = "todo.shopping", items = items),
+                state = TodoListUiState(entityId = "todo.shopping", items = items.withUniqueKeys(), status = TodoLoadStatus.Loaded),
                 onSetCompleted = { _, _ -> },
                 onAddItem = {},
                 onRemoveItem = {},
@@ -154,7 +147,7 @@ class TodoListViewsTest {
 
         composeRule.setContent {
             TodoListView(
-                state = TodoListViewModel.UiState(entityId = "todo.shopping", items = items),
+                state = TodoListUiState(entityId = "todo.shopping", items = items.withUniqueKeys(), status = TodoLoadStatus.Loaded),
                 onSetCompleted = { _, _ -> },
                 onAddItem = {},
                 onRemoveItem = {},
@@ -171,9 +164,9 @@ class TodoListViewsTest {
     fun `Given completed page with action error when rendering then action failure message is displayed`() {
         composeRule.setContent {
             TodoListView(
-                state = TodoListViewModel.UiState(
+                state = TodoListUiState(
                     entityId = "todo.shopping",
-                    items = listOf(TodoItem(uid = "1", summary = "Eggs", status = TodoItem.COMPLETED_STATUS)),
+                    items = listOf(TodoItem(uid = "1", summary = "Eggs", status = TodoItem.COMPLETED_STATUS)).withUniqueKeys(),
                     hasActionError = true,
                 ),
                 onSetCompleted = { _, _ -> },
@@ -189,47 +182,140 @@ class TodoListViewsTest {
     }
 
     @Test
-    fun `Given completed page with load error when rendering then error and retry button are displayed`() {
+    fun `Given lists that failed to load when rendering overview then only the error and a retry button show`() {
+        var retried = false
+
+        composeRule.setContent {
+            TodoListsView(
+                state = TodoListsUiState(
+                    lists = listOf(TodoList(entityId = "todo.groceries", name = "Groceries")),
+                    status = TodoLoadStatus.Error,
+                ),
+                onSelectList = {},
+                onRetry = { retried = true },
+                onOpenSettings = {},
+            )
+        }
+
+        composeRule.onNodeWithText("Groceries").assertDoesNotExist()
+        composeRule.onNodeWithText(context.getString(commonR.string.todo_lists_load_failed)).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(context.getString(commonR.string.refresh)).performClick()
+        assertEquals(true, retried)
+    }
+
+    @Test
+    fun `Given a list that failed to load when rendering then only its name, the error and a retry button show`() {
         var retried = false
 
         composeRule.setContent {
             TodoListView(
-                state = TodoListViewModel.UiState(
-                    entityId = "todo.shopping",
-                    items = listOf(TodoItem(uid = "1", summary = "Eggs", status = TodoItem.COMPLETED_STATUS)),
-                    hasLoadError = true,
-                ),
+                state = TodoListUiState(entityId = "todo.shopping", name = "Shopping", status = TodoLoadStatus.Error),
                 onSetCompleted = { _, _ -> },
                 onAddItem = {},
                 onRemoveItem = {},
                 onClearCompleted = {},
                 onRetry = { retried = true },
-                initialPage = COMPLETED_PAGE,
             )
         }
 
-        composeRule.onNodeWithText(context.getString(commonR.string.todo_lists_load_failed)).assertIsDisplayed()
-        composeRule.onNodeWithText(context.getString(commonR.string.refresh)).performClick()
+        composeRule.onNodeWithText("Shopping").assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(commonR.string.todo_list_items_load_failed)).assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(commonR.string.todo_list_add_item)).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(context.getString(commonR.string.refresh)).performClick()
         assertEquals(true, retried)
     }
 
     @Test
-    fun `Given loaded lists and error status when rendering overview then lists stay visible with retry button`() {
-        var retried = false
+    fun `Given keep screen on when a list loads, fails and closes then the screen only stays on while it is loaded`() {
+        var status by mutableStateOf<TodoLoadStatus>(TodoLoadStatus.Loading)
+        var isOpen by mutableStateOf(true)
+        var keepScreenOn by mutableStateOf(true)
+        lateinit var view: View
+
+        composeRule.setContent {
+            view = LocalView.current
+            if (isOpen) {
+                TodoListView(
+                    state = TodoListUiState(entityId = "todo.shopping", status = status),
+                    onSetCompleted = { _, _ -> },
+                    onAddItem = {},
+                    onRemoveItem = {},
+                    onClearCompleted = {},
+                    onRetry = {},
+                    keepScreenOn = keepScreenOn,
+                )
+            }
+        }
+        composeRule.runOnIdle { assertFalse(view.keepScreenOn) }
+
+        status = TodoLoadStatus.Loaded
+        composeRule.runOnIdle { assertTrue(view.keepScreenOn) }
+
+        status = TodoLoadStatus.Error
+        composeRule.runOnIdle { assertFalse(view.keepScreenOn) }
+
+        status = TodoLoadStatus.Loaded
+        composeRule.runOnIdle { assertTrue(view.keepScreenOn) }
+
+        keepScreenOn = false
+        composeRule.runOnIdle { assertFalse(view.keepScreenOn) }
+
+        keepScreenOn = true
+        composeRule.runOnIdle { assertTrue(view.keepScreenOn) }
+
+        isOpen = false
+        composeRule.runOnIdle { assertFalse(view.keepScreenOn) }
+    }
+
+    @Test
+    fun `Given loaded lists when clicking settings then the settings open`() {
+        var opened = false
 
         composeRule.setContent {
             TodoListsView(
-                lists = listOf(TodoListViewModel.TodoList(entityId = "todo.groceries", name = "Groceries")),
-                status = TodoListViewModel.ListsStatus.Error,
+                state = TodoListsUiState(status = TodoLoadStatus.Loaded),
                 onSelectList = {},
-                onRetry = { retried = true },
+                onRetry = {},
+                onOpenSettings = { opened = true },
             )
         }
 
-        composeRule.onNodeWithText("Groceries").assertIsDisplayed()
-        composeRule.onNodeWithText(context.getString(commonR.string.todo_lists_load_failed)).assertIsDisplayed()
-        composeRule.onNodeWithText(context.getString(commonR.string.refresh)).performClick()
-        assertEquals(true, retried)
+        composeRule.onNodeWithText(context.getString(commonR.string.settings)).performClick()
+        assertTrue(opened)
+    }
+
+    @Test
+    fun `Given the settings when clicking keep screen on then it is asked to turn on`() {
+        var enabled: Boolean? = null
+
+        composeRule.setContent {
+            TodoListSettingsView(isKeepScreenOnEnabled = false, onKeepScreenOnChange = { enabled = it })
+        }
+
+        composeRule.onNodeWithText(context.getString(commonR.string.keep_screen_on)).performClick()
+        assertEquals(true, enabled)
+    }
+
+    @Test
+    fun `Given completed page when rendering then the name of the list shows`() {
+        composeRule.setContent {
+            TodoListView(
+                state = TodoListUiState(
+                    entityId = "todo.shopping",
+                    name = "Shopping",
+                    items = listOf(TodoItem(uid = "1", summary = "Eggs", status = TodoItem.COMPLETED_STATUS)).withUniqueKeys(),
+                    status = TodoLoadStatus.Loaded,
+                ),
+                onSetCompleted = { _, _ -> },
+                onAddItem = {},
+                onRemoveItem = {},
+                onClearCompleted = {},
+                onRetry = {},
+                initialPage = COMPLETED_PAGE,
+            )
+        }
+
+        composeRule.onNodeWithText("Shopping").assertIsDisplayed()
     }
 
     @Test
@@ -239,7 +325,7 @@ class TodoListViewsTest {
 
         composeRule.setContent {
             TodoListView(
-                state = TodoListViewModel.UiState(entityId = "todo.shopping", items = listOf(milk)),
+                state = TodoListUiState(entityId = "todo.shopping", items = listOf(milk).withUniqueKeys(), status = TodoLoadStatus.Loaded),
                 onSetCompleted = { _, _ -> },
                 onAddItem = {},
                 onRemoveItem = { removedItem = it },
@@ -270,9 +356,9 @@ class TodoListViewsTest {
 
         composeRule.setContent {
             TodoListView(
-                state = TodoListViewModel.UiState(
+                state = TodoListUiState(
                     entityId = "todo.shopping",
-                    items = listOf(TodoItem(uid = "1", summary = "Eggs", status = TodoItem.COMPLETED_STATUS)),
+                    items = listOf(TodoItem(uid = "1", summary = "Eggs", status = TodoItem.COMPLETED_STATUS)).withUniqueKeys(),
                 ),
                 onSetCompleted = { _, _ -> },
                 onAddItem = {},
@@ -312,7 +398,7 @@ class TodoListViewsTest {
         composeRule.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
                 TodoListView(
-                    state = TodoListViewModel.UiState(entityId = "todo.shopping", items = emptyList()),
+                    state = TodoListUiState(entityId = "todo.shopping", status = TodoLoadStatus.Loaded),
                     onSetCompleted = { _, _ -> },
                     onAddItem = { addedText = it },
                     onRemoveItem = {},
@@ -333,7 +419,7 @@ class TodoListViewsTest {
 
         composeRule.setContent {
             TodoListView(
-                state = TodoListViewModel.UiState(entityId = "todo.shopping", items = listOf(milk)),
+                state = TodoListUiState(entityId = "todo.shopping", items = listOf(milk).withUniqueKeys(), status = TodoLoadStatus.Loaded),
                 onSetCompleted = { _, _ -> },
                 onAddItem = {},
                 onRemoveItem = {},
@@ -363,7 +449,7 @@ class TodoListViewsTest {
 
         composeRule.setContent {
             TodoListView(
-                state = TodoListViewModel.UiState(entityId = "todo.shopping", items = items),
+                state = TodoListUiState(entityId = "todo.shopping", items = items.withUniqueKeys(), status = TodoLoadStatus.Loaded),
                 onSetCompleted = { _, _ -> },
                 onAddItem = {},
                 onRemoveItem = {},
@@ -389,7 +475,7 @@ class TodoListViewsTest {
 
         composeRule.setContent {
             TodoListView(
-                state = TodoListViewModel.UiState(entityId = "todo.shopping", items = items),
+                state = TodoListUiState(entityId = "todo.shopping", items = items.withUniqueKeys(), status = TodoLoadStatus.Loaded),
                 onSetCompleted = { target, completed ->
                     val nextStatus = if (completed) TodoItem.COMPLETED_STATUS else TodoItem.NEEDS_ACTION_STATUS
                     items = items.map { if (it.uid == target.uid) it.copy(status = nextStatus) else it }
@@ -408,5 +494,38 @@ class TodoListViewsTest {
 
         assertEquals(0, composeRule.onAllNodesWithText("Milk").fetchSemanticsNodes().size)
         composeRule.onNodeWithText("Bread").assertIsDisplayed()
+    }
+
+    @Test
+    fun `Given open list when an item is completed elsewhere then it shows ticked for a moment before it moves`() {
+        val milk = TodoItem(uid = "1", summary = "Milk", status = TodoItem.NEEDS_ACTION_STATUS)
+        var items by mutableStateOf(listOf(milk))
+        composeRule.mainClock.autoAdvance = false
+
+        composeRule.setContent {
+            TodoListView(
+                state = TodoListUiState(entityId = "todo.shopping", items = items.withUniqueKeys(), status = TodoLoadStatus.Loaded),
+                onSetCompleted = { _, _ -> },
+                onAddItem = {},
+                onRemoveItem = {},
+                onClearCompleted = {},
+                onRetry = {},
+                initialPage = OPEN_PAGE,
+            )
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+
+        items = listOf(milk.copy(status = TodoItem.COMPLETED_STATUS))
+        composeRule.mainClock.advanceTimeBy(TICK_SHOWN_MILLIS / 2)
+
+        val node = composeRule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+        node.assertIsDisplayed()
+        assertEquals(
+            ToggleableState.On,
+            node.fetchSemanticsNode().config.getOrNull(SemanticsProperties.ToggleableState),
+        )
+
+        composeRule.mainClock.advanceTimeBy(TICK_SHOWN_MILLIS + LEAVE_MILLIS)
+        node.assertDoesNotExist()
     }
 }

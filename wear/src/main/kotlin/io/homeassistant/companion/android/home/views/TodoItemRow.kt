@@ -51,6 +51,7 @@ import io.homeassistant.companion.android.common.compose.theme.DarkHAColorScheme
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
 import io.homeassistant.companion.android.common.util.FormattedDueDate
 import io.homeassistant.companion.android.theme.getFilledTonalButtonColors
+import io.homeassistant.companion.android.todo.DisplayedTodoItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -74,76 +75,55 @@ private val DUE_DATE_ICON_GAP = 4.dp
 private const val PULSE_SCALE = 1.4f
 private const val PULSE_MILLIS = 150
 
-/** A [TodoItem] paired with a display [key] that is unique within its list. */
-internal data class DisplayedTodoItem(val key: String, val item: TodoItem)
-
-/**
- * Pairs each item with a display key that is unique within the list, even when UID-less items share a summary. Every
- * key ends with its occurrence, so a summary that itself ends like one, `Milk#1`, cannot match the key of another.
- */
-internal fun List<TodoItem>.withUniqueKeys(): List<DisplayedTodoItem> {
-    val seen = mutableMapOf<String, Int>()
-    return map { item ->
-        val base = item.uid?.let { "uid:$it" } ?: "summary:${item.summary.orEmpty()}"
-        val occurrence = seen.getOrDefault(base, 0)
-        seen[base] = occurrence + 1
-        DisplayedTodoItem(key = "$base#$occurrence", item = item)
-    }
-}
-
-internal fun TodoItem.isCompleted(): Boolean = status == TodoItem.COMPLETED_STATUS
-
 /**
  * Keeps an item that was just ticked or unticked on the page it was on for a moment, so the tick can be seen, then
  * lets it slide out to the other page. [moved] counts the items that went to the other page.
  */
 @Stable
 internal class ItemMoves(private val scope: CoroutineScope) {
-    // The items on their way to the other page, with whether they are still on the completed page
-    private val staying = mutableStateMapOf<String, Boolean>()
+    // The page each item shows on: whether it is the completed one
+    private val pages = mutableStateMapOf<String, Boolean>()
     private val leaving = mutableStateMapOf<String, Unit>()
     private val jobs = mutableMapOf<String, Job>()
 
     var moved by mutableIntStateOf(0)
         private set
 
-    var tickSequence by mutableIntStateOf(0)
-        private set
-
-    fun isOnCompletedPage(entry: DisplayedTodoItem): Boolean = staying[entry.key] ?: entry.item.isCompleted()
+    fun isOnCompletedPage(entry: DisplayedTodoItem): Boolean = pages[entry.key] ?: entry.isCompleted
 
     fun isLeaving(entry: DisplayedTodoItem): Boolean = entry.key in leaving
 
-    fun ticked(entry: DisplayedTodoItem) {
-        tickSequence++
-        val key = entry.key
+    /** Moves the items whose status is no longer the one of the page they show on, given all the [entries]. */
+    fun follow(entries: List<DisplayedTodoItem>) {
+        val keys = entries.mapTo(mutableSetOf()) { it.key }
+        (pages.keys - keys).forEach { key ->
+            stay(key)
+            pages.remove(key)
+        }
+        entries.forEach { entry ->
+            val page = pages.getOrPut(entry.key) { entry.isCompleted }
+            when {
+                // Ticked back before it left: it is already on the right page
+                page == entry.isCompleted -> stay(entry.key)
+                entry.key !in jobs -> move(entry.key, entry.isCompleted)
+            }
+        }
+    }
+
+    private fun stay(key: String) {
         jobs.remove(key)?.cancel()
         leaving.remove(key)
-        // Ticked back before it left: it is already on the right page
-        if (staying.remove(key) != null) return
-        staying[key] = entry.item.isCompleted()
+    }
+
+    private fun move(key: String, toCompletedPage: Boolean) {
         jobs[key] = scope.launch {
             delay(TICK_SHOWN_MILLIS)
             leaving[key] = Unit
             delay(LEAVE_MILLIS.toLong())
-            staying.remove(key)
+            pages[key] = toCompletedPage
             leaving.remove(key)
             jobs.remove(key)
             moved++
-        }
-    }
-
-    /**
-     * Cancels the move of each item whose status went back to the page it is held on, as when the server refused the
-     * change, so it does not leave and come back.
-     */
-    fun settle(entries: List<DisplayedTodoItem>) {
-        entries.forEach { entry ->
-            if (staying[entry.key] == entry.item.isCompleted()) {
-                jobs.remove(entry.key)?.cancel()
-                leaving.remove(entry.key)
-                staying.remove(entry.key)
-            }
         }
     }
 }

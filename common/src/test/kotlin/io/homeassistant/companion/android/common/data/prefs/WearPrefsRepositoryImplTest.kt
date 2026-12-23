@@ -12,6 +12,7 @@ import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class WearPrefsRepositoryImplTest {
@@ -54,6 +55,18 @@ class WearPrefsRepositoryImplTest {
             ),
             result,
         )
+    }
+
+    @Test
+    fun `Given keep screen on for to-do lists when setting and getting it then it uses the local storage`() = runTest {
+        initRepository()
+        coJustRun { localStorage.putBoolean(any(), any()) }
+        coEvery { localStorage.getBoolean(PREF_TODO_LIST_KEEP_SCREEN_ON) } returns true
+
+        repository.setTodoListKeepScreenOnEnabled(true)
+
+        coVerify { localStorage.putBoolean(PREF_TODO_LIST_KEEP_SCREEN_ON, true) }
+        assertTrue(repository.isTodoListKeepScreenOnEnabled())
     }
 
     @Test

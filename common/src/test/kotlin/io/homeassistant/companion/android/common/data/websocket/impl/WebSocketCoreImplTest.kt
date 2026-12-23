@@ -13,7 +13,9 @@ import io.homeassistant.companion.android.common.data.websocket.WebSocketState
 import io.homeassistant.companion.android.common.data.websocket.impl.WebSocketConstants.SUBSCRIBE_TYPE_CAMERA_WEBRTC_OFFER
 import io.homeassistant.companion.android.common.data.websocket.impl.WebSocketConstants.SUBSCRIBE_TYPE_SUBSCRIBE_ENTITIES
 import io.homeassistant.companion.android.common.data.websocket.impl.WebSocketConstants.SUBSCRIBE_TYPE_SUBSCRIBE_EVENTS
+import io.homeassistant.companion.android.common.data.websocket.impl.WebSocketConstants.SUBSCRIBE_TYPE_TODO_ITEMS
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.CompressedStateChangedEvent
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.MessageSocketResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.StateChangedEvent
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.WebRtcCandidate
@@ -1829,6 +1831,35 @@ class WebSocketCoreImplTest {
                             candidate = "candidate:1 1 UDP 2130706431 192.168.1.2 54400 typ host",
                             sdpMid = "0",
                             sdpMLineIndex = 0,
+                        ),
+                    ),
+                    awaitItem(),
+                )
+            }
+        }
+
+        @Test
+        fun `Given a to-do items subscription When an event arrives Then it is decoded to the items of the list`() = runTest {
+            setupServer()
+            prepareAuthenticationAnswer()
+            assertTrue(webSocketCore.connect())
+
+            // Message sent by subscribeTo to request for events
+            mockResultSuccessForId(2)
+
+            webSocketCore.subscribeTo<GetTodosResponse.TodoResponse>(
+                SUBSCRIBE_TYPE_TODO_ITEMS,
+                mapOf("entity_id" to "todo.shopping"),
+            ).test {
+                establishSubscription()
+                webSocketListener.onMessage(
+                    mockConnection,
+                    """{"id":2, "type":"event", "event":{"items":[{"uid":"1", "summary":"Milk", "status":"needs_action", "due":"2026-12-24", "description":null}]}}""",
+                )
+                assertEquals(
+                    GetTodosResponse.TodoResponse(
+                        listOf(
+                            GetTodosResponse.TodoItem(uid = "1", summary = "Milk", status = "needs_action", due = "2026-12-24"),
                         ),
                     ),
                     awaitItem(),

@@ -1,6 +1,8 @@
 package io.homeassistant.companion.android.home.views
 
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
+import io.homeassistant.companion.android.todo.DisplayedTodoItem
+import io.homeassistant.companion.android.todo.withUniqueKeys
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -20,7 +22,8 @@ class ItemMovesTest {
         val openItem = DisplayedTodoItem("uid:1", TodoItem(uid = "1", summary = "Milk", status = TodoItem.NEEDS_ACTION_STATUS))
         val completedItem = openItem.copy(item = openItem.item.copy(status = TodoItem.COMPLETED_STATUS))
 
-        moves.ticked(openItem)
+        moves.follow(listOf(openItem))
+        moves.follow(listOf(completedItem))
         runCurrent()
 
         assertFalse(moves.isOnCompletedPage(completedItem))
@@ -62,7 +65,8 @@ class ItemMovesTest {
         val completedItem = DisplayedTodoItem("uid:1", TodoItem(uid = "1", summary = "Eggs", status = TodoItem.COMPLETED_STATUS))
         val openItem = completedItem.copy(item = completedItem.item.copy(status = TodoItem.NEEDS_ACTION_STATUS))
 
-        moves.ticked(completedItem)
+        moves.follow(listOf(completedItem))
+        moves.follow(listOf(openItem))
         runCurrent()
 
         assertTrue(moves.isOnCompletedPage(openItem))
@@ -90,12 +94,13 @@ class ItemMovesTest {
         val openItem = DisplayedTodoItem("uid:1", TodoItem(uid = "1", summary = "Milk", status = TodoItem.NEEDS_ACTION_STATUS))
         val completedItem = openItem.copy(item = openItem.item.copy(status = TodoItem.COMPLETED_STATUS))
 
-        moves.ticked(openItem)
+        moves.follow(listOf(openItem))
+        moves.follow(listOf(completedItem))
         runCurrent()
         advanceTimeBy(TICK_SHOWN_MILLIS / 2)
         runCurrent()
 
-        moves.ticked(completedItem)
+        moves.follow(listOf(openItem))
         runCurrent()
 
         assertFalse(moves.isLeaving(openItem))
@@ -114,14 +119,15 @@ class ItemMovesTest {
         val openItem = DisplayedTodoItem("uid:1", TodoItem(uid = "1", summary = "Milk", status = TodoItem.NEEDS_ACTION_STATUS))
         val completedItem = openItem.copy(item = openItem.item.copy(status = TodoItem.COMPLETED_STATUS))
 
-        moves.ticked(openItem)
+        moves.follow(listOf(openItem))
+        moves.follow(listOf(completedItem))
         runCurrent()
         advanceTimeBy(TICK_SHOWN_MILLIS + LEAVE_MILLIS / 2)
         runCurrent()
 
         assertTrue(moves.isLeaving(completedItem))
 
-        moves.ticked(completedItem)
+        moves.follow(listOf(openItem))
         runCurrent()
 
         assertFalse(moves.isLeaving(openItem))
@@ -135,40 +141,31 @@ class ItemMovesTest {
     }
 
     @Test
-    fun `Given ticked item when the change is rolled back before leaving then it stays and never leaves`() = runTest {
+    fun `Given items when one is added and another removed then none of them moves`() = runTest {
+        val moves = ItemMoves(this)
+        val openItem = DisplayedTodoItem("uid:1", TodoItem(uid = "1", summary = "Milk", status = TodoItem.NEEDS_ACTION_STATUS))
+        val completedItem = DisplayedTodoItem("uid:2", TodoItem(uid = "2", summary = "Eggs", status = TodoItem.COMPLETED_STATUS))
+
+        moves.follow(listOf(openItem))
+        moves.follow(listOf(completedItem))
+        advanceUntilIdle()
+
+        assertTrue(moves.isOnCompletedPage(completedItem))
+        assertEquals(0, moves.moved)
+    }
+
+    @Test
+    fun `Given ticked item when it is removed before it leaves then its move is cancelled`() = runTest {
         val moves = ItemMoves(this)
         val openItem = DisplayedTodoItem("uid:1", TodoItem(uid = "1", summary = "Milk", status = TodoItem.NEEDS_ACTION_STATUS))
         val completedItem = openItem.copy(item = openItem.item.copy(status = TodoItem.COMPLETED_STATUS))
 
-        moves.ticked(openItem)
-        moves.settle(listOf(completedItem))
-        advanceTimeBy(TICK_SHOWN_MILLIS / 2)
-        runCurrent()
-
-        moves.settle(listOf(openItem))
-        advanceUntilIdle()
-
-        assertFalse(moves.isLeaving(openItem))
-        assertFalse(moves.isOnCompletedPage(openItem))
-        assertEquals(0, moves.moved)
-    }
-
-    @Test
-    fun `Given ticked item when the change is rolled back during leave animation then it comes back without a move`() = runTest {
-        val moves = ItemMoves(this)
-        val completedItem = DisplayedTodoItem("uid:1", TodoItem(uid = "1", summary = "Eggs", status = TodoItem.COMPLETED_STATUS))
-        val openItem = completedItem.copy(item = completedItem.item.copy(status = TodoItem.NEEDS_ACTION_STATUS))
-
-        moves.ticked(completedItem)
-        advanceTimeBy(TICK_SHOWN_MILLIS + LEAVE_MILLIS / 2)
-        runCurrent()
-        assertTrue(moves.isLeaving(openItem))
-
-        moves.settle(listOf(completedItem))
+        moves.follow(listOf(openItem))
+        moves.follow(listOf(completedItem))
+        moves.follow(emptyList())
         advanceUntilIdle()
 
         assertFalse(moves.isLeaving(completedItem))
-        assertTrue(moves.isOnCompletedPage(completedItem))
         assertEquals(0, moves.moved)
     }
 

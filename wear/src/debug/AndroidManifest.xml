@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- The activity Compose tests show their content in, see createComposeRule. -->
+        <activity android:name="androidx.activity.ComponentActivity" />
+    </application>
+</manifest>
