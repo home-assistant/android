@@ -673,4 +673,53 @@ class AssistVoiceInteractionServiceTest {
         coVerify(exactly = 1) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
         assertFalse(isListening())
     }
+
+    @Test
+    fun `Given wake word handoff waiting on stop when duplicate resume arrives then does not cancel Assist launch`() = runTest {
+        val shadow = Shadows.shadowOf(service) as ShadowVoiceInteractionService
+        stubTrackableListening()
+
+        readyService()
+        coVerify(exactly = 1) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
+
+        val stopGate = CompletableDeferred<Unit>()
+        coEvery { wakeWordListener.stop() } coAnswers {
+            stopGate.await()
+        }
+
+        onWakeWordDetectedSlot.captured.invoke(microWakeWordModelConfigs[0])
+        runCurrent()
+
+        // A delayed duplicate Resume from a previous Assist session must not abort the in-flight launch
+        wakeWordListeningUseCase.resumeListening()
+        runCurrent()
+
+        stopGate.complete(Unit)
+        runCurrent()
+
+        assertNotNull(shadow.lastSessionBundle)
+        coVerify(exactly = 1) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
+    }
+
+    @Test
+    fun `Given listener stopped when stale wake word detection arrives then does not launch Assist or resume listening`() = runTest {
+        val shadow = Shadows.shadowOf(service) as ShadowVoiceInteractionService
+        val isListening = stubTrackableListening()
+
+        readyService()
+        coVerify(exactly = 1) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
+
+        wakeWordListeningUseCase.stopListening()
+        runCurrent()
+        assertFalse(isListening())
+
+        // Simulate a stale callback from the stopped listener arriving on Main after Stop
+        onWakeWordDetectedSlot.captured.invoke(microWakeWordModelConfigs[0])
+        advanceTimeBy(ASSIST_LAUNCH_TIMEOUT)
+        advanceUntilIdle()
+
+        assertNull(shadow.lastSessionBundle)
+        coVerify(exactly = 1) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
+        assertFalse(isListening())
+    }
 }

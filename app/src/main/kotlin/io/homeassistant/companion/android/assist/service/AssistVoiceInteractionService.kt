@@ -84,6 +84,13 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
     /** One-way latch set once the service has begun tearing down (via [onShutdown] or [onDestroy]). */
     private var isTornDown = false
 
+    /**
+     * Whether listening is currently active and expecting a wake word detection (confined to Main).
+     * Cleared on [WakeWordCommand.Stop] and once a detection is accepted so a stale callback from
+     * a stopped listener cannot launch Assist or arm a watchdog after a stop.
+     */
+    private var listeningRequested = false
+
     /** In-flight handoff job that stops the listener and launches Assist after a wake word detection. */
     private var wakeWordLaunchJob: Job? = null
 
@@ -151,19 +158,36 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
     }
 
     private suspend fun handleCommand(command: WakeWordCommand) {
-        wakeWordLaunchJob?.cancel()
-        wakeWordLaunchJob = null
-        assistLaunchWatchdogJob?.cancel()
-        assistLaunchWatchdogJob = null
         when (command) {
-            WakeWordCommand.Start -> startListening()
+            WakeWordCommand.Start -> {
+                cancelPendingAssistLaunch()
+                startListening()
+            }
             is WakeWordCommand.Stop -> {
+                listeningRequested = false
+                cancelPendingAssistLaunch()
                 cancelFailureNotification()
                 wakeWordListener.stop()
                 command.stopped.complete(Unit)
             }
-            WakeWordCommand.Resume -> resumeListening()
+            WakeWordCommand.Resume -> {
+                if (wakeWordLaunchJob?.isActive == true) {
+                    // A fresh wake word detection is already stopping the listener to launch Assist;
+                    // ignore a stale/duplicate Resume from the previous Assist session.
+                    return
+                }
+                assistLaunchWatchdogJob?.cancel()
+                assistLaunchWatchdogJob = null
+                resumeListening()
+            }
         }
+    }
+
+    private fun cancelPendingAssistLaunch() {
+        wakeWordLaunchJob?.cancel()
+        wakeWordLaunchJob = null
+        assistLaunchWatchdogJob?.cancel()
+        assistLaunchWatchdogJob = null
     }
 
     /**
@@ -191,6 +215,7 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
         cancelFailureNotification()
         wakeWordListener.stop()
         val model = loadWakeWordModel()
+        listeningRequested = true
         wakeWordListener.start(serviceScope, model)
     }
 
@@ -251,13 +276,12 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
         // Confine all mutable service state access to Dispatchers.Main (onWakeWordDetected is
         // called from WakeWordListener's background thread).
         serviceScope.launch {
-            if (!isServiceReady) {
-                Timber.w("Cannot launch Assist: VoiceInteractionService is not ready yet")
+            if (!isServiceReady || !listeningRequested) {
+                Timber.w("Ignoring wake word detection (ready=$isServiceReady, listeningRequested=$listeningRequested)")
                 return@launch
             }
-            wakeWordLaunchJob?.cancel()
-            assistLaunchWatchdogJob?.cancel()
-            assistLaunchWatchdogJob = null
+            listeningRequested = false
+            cancelPendingAssistLaunch()
             wakeWordLaunchJob = coroutineContext[Job]
 
             // Stop the listener before launching Assist to release the microphone.
