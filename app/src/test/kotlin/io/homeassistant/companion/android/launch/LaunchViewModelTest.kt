@@ -1245,11 +1245,54 @@ class LaunchViewModelTest {
         assertFalse(viewModel.isAppLockEnabled.value)
         assertEquals(AppLockUiState.Unlocked, viewModel.appLockState.value)
 
-        // Return to server 1 before frontend activates server 2: must re-lock server 1 and restore Recents protection
+        // Return to server 1 before frontend activates server 2: must cover with Unknown while lock check is pending
+        val returnLockGate = CompletableDeferred<Boolean>()
+        coEvery { appLockStateManager.isAppLocked(ServerManager.SERVER_ID_ACTIVE) } coAnswers { returnLockGate.await() }
         viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 1))
+        runCurrent()
+        assertEquals(AppLockUiState.Unknown, viewModel.appLockState.value)
+
+        returnLockGate.complete(true)
         advanceUntilIdle()
         assertTrue(viewModel.isAppLockEnabled.value)
         assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+    }
+
+    @Test
+    fun `Given warm cross-server switch when frontend activates and switches servers then releases Recents protection override`() = runTest {
+        val server1 = mockk<Server>(relaxed = true) { every { id } returns 1 }
+        val server2 = mockk<Server>(relaxed = true) { every { id } returns 2 }
+        val server3 = mockk<Server>(relaxed = true) { every { id } returns 3 }
+        var activeServer = server1
+        val serversFlow = MutableStateFlow(listOf(server1, server2, server3))
+        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        every { serverManager.serversFlow } returns serversFlow
+        coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } answers { activeServer }
+        coEvery { serverManager.getServer(2) } returns server2
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns MutableStateFlow(NetworkState.READY_NET_LOCAL)
+        coEvery { appLockStateManager.isAppLocked(any()) } returns false
+        every { appLockStateManager.isAppLockEnabledFlow(2) } returns MutableStateFlow(false)
+        appLockEnabledFlow.value = false
+
+        createViewModel()
+        viewModel.refreshAppLockState()
+        advanceUntilIdle()
+        assertFalse(viewModel.isAppLockEnabled.value)
+
+        // Warm cross-server switch to lock-disabled server 2
+        viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 2))
+        advanceUntilIdle()
+        assertFalse(viewModel.isAppLockEnabled.value)
+
+        // Frontend activates server 2 and later user switches to lock-enabled server 3 inside the frontend
+        activeServer = server3
+        appLockEnabledFlow.value = true
+        viewModel.refreshAppLockState()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.isAppLockEnabled.value)
     }
 
     @Test

@@ -198,6 +198,9 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     /** Server whose app-lock setting drives [isAppLockEnabled] (`null` = active server). */
     private val appLockServerId = MutableStateFlow<Int?>(null)
 
+    /** Active server ID at the time [appLockServerId] was overridden, used to release the override once frontend activates. */
+    private var appLockOverrideBaseServerId: Int? = null
+
     private val _appLockState = MutableStateFlow<AppLockUiState>(AppLockUiState.Unknown)
     val appLockState: StateFlow<AppLockUiState> = _appLockState.asStateFlow()
 
@@ -225,6 +228,11 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     init {
         cleanupJob = viewModelScope.launch {
             cleanupServers()
+        }
+        viewModelScope.launch {
+            serverManager.serversFlow.collect {
+                releaseAppLockOverrideIfActivated()
+            }
         }
         deepLinkJob = viewModelScope.launch {
             cleanupJob.join()
@@ -262,23 +270,33 @@ internal class LaunchViewModel @VisibleForTesting constructor(
         val resolvedServerId = serverId ?: lockCheckServerId.takeIf { _appLockState.value !is AppLockUiState.Unlocked }
         val supersededAuthCleanup = cancelSupersededAuthentication(previousServerId, resolvedServerId)
         lockCheckServerId = resolvedServerId
-        if (serverId == null && resolvedServerId == null && authenticatedServerId == null) {
-            appLockServerId.value = null
-        }
         // Locked stays known until the user authenticates, leaving it would prompt again.
-        val isCrossServerSwitch = resolvedServerId != null && resolvedServerId != ServerManager.SERVER_ID_ACTIVE
-        if ((isCrossServerSwitch || isAppLockEnabled.value) && _appLockState.value is AppLockUiState.Unlocked) {
+        val isExplicitServerSwitch = serverId != null
+        if ((isExplicitServerSwitch || isAppLockEnabled.value) && _appLockState.value is AppLockUiState.Unlocked) {
             _appLockState.value = AppLockUiState.Unknown
         }
         lockCheck?.cancel()
         lockCheck = viewModelScope.launch {
             supersededAuthCleanup?.join()
+            if (serverId == null && resolvedServerId == null) {
+                releaseAppLockOverrideIfActivated()
+            }
             val locked = appLockStateManager.isAppLocked(resolvedServerId)
             ensureActive()
             if (!locked) {
                 lockCheckServerId = null
             }
             _appLockState.value = if (locked) AppLockUiState.Locked else AppLockUiState.Unlocked
+        }
+    }
+
+    private suspend fun releaseAppLockOverrideIfActivated() {
+        val baseServerId = appLockOverrideBaseServerId ?: return
+        val currentActiveId = serverManager.getServer(ServerManager.SERVER_ID_ACTIVE)?.id
+        if (currentActiveId != baseServerId) {
+            appLockOverrideBaseServerId = null
+            appLockServerId.value = null
+            authenticatedServerId = null
         }
     }
 
@@ -509,6 +527,7 @@ internal class LaunchViewModel @VisibleForTesting constructor(
                 setOfNotNull(activeServerId, previousAuthenticatedId)
                     .filter { it != route.serverId }
                     .forEach { appLockStateManager.setAppActive(serverId = it, active = false) }
+                appLockOverrideBaseServerId = activeServerId
                 appLockServerId.value = route.serverId
                 refreshAppLockState(route.serverId)
             } else {
@@ -519,6 +538,7 @@ internal class LaunchViewModel @VisibleForTesting constructor(
                 val switchingFromDifferentServer =
                     (appLockServerId.value != null && appLockServerId.value != activeServerId) ||
                         (previousAuthenticatedId != null && previousAuthenticatedId != activeServerId)
+                appLockOverrideBaseServerId = null
                 appLockServerId.value = null
                 if (lockCheckServerId != null || switchingFromDifferentServer) {
                     refreshAppLockState(ServerManager.SERVER_ID_ACTIVE)
