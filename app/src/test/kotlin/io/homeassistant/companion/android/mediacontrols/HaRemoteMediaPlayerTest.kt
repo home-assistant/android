@@ -1,6 +1,7 @@
 package io.homeassistant.companion.android.mediacontrols
 
 import android.os.Looper
+import androidx.media3.common.DeviceInfo
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import dagger.hilt.android.testing.HiltTestApplication
@@ -125,6 +126,7 @@ class HaRemoteMediaPlayerTest {
 
         assertEquals(Player.STATE_IDLE, player.playbackState)
         assertFalse(player.playWhenReady)
+        assertEquals(DeviceInfo.PLAYBACK_TYPE_LOCAL, player.deviceInfo.playbackType)
     }
 
     @Test
@@ -134,6 +136,7 @@ class HaRemoteMediaPlayerTest {
 
         assertEquals(Player.STATE_READY, player.playbackState)
         assertTrue(player.playWhenReady)
+        assertEquals(DeviceInfo.PLAYBACK_TYPE_REMOTE, player.deviceInfo.playbackType)
     }
 
     @Test
@@ -170,6 +173,18 @@ class HaRemoteMediaPlayerTest {
         idleMainLooper()
 
         assertEquals(Player.STATE_IDLE, player.playbackState)
+        assertEquals(DeviceInfo.PLAYBACK_TYPE_LOCAL, player.deviceInfo.playbackType)
+    }
+
+    @Test
+    fun `Given playing state when updated to null then resets deviceInfo to local`() {
+        player.updateState(state = createState(playbackState = MediaPlaybackState.Playing), artworkBytes = null)
+        idleMainLooper()
+        assertEquals(DeviceInfo.PLAYBACK_TYPE_REMOTE, player.deviceInfo.playbackType)
+
+        player.updateState(state = null, artworkBytes = null)
+        idleMainLooper()
+        assertEquals(DeviceInfo.PLAYBACK_TYPE_LOCAL, player.deviceInfo.playbackType)
     }
 
     @Test
