@@ -1234,7 +1234,11 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         when (result) {
             is DownloadResult.Forwarded -> {
                 // No UI feedback needed — success notification is handled by
-                // the system DownloadManager or DataUriDownloadManager
+                // the system DownloadManager or DownloadFileWriter
+            }
+
+            is DownloadResult.Completed -> {
+                _events.send(FrontendEvent.ShowSnackbar(commonR.string.downloads_complete))
             }
 
             is DownloadResult.OpenWithSystem -> {

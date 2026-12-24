@@ -2921,14 +2921,16 @@ class FrontendViewModelTest {
     @Nested
     inner class DownloadHandling {
 
-        @Test
-        fun `Given download error result when download requested then sends ShowSnackbar UI event`() = runTest {
+        @ParameterizedTest
+        @ValueSource(booleans = [true, false])
+        fun `Given a download requiring feedback when it finishes then shows the corresponding snackbar`(completed: Boolean) = runTest {
+            val message = if (completed) commonR.string.downloads_complete else commonR.string.downloads_failed
             every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
                 UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
             )
             coEvery {
                 downloadManager.downloadFile(any(), any(), any(), any())
-            } returns DownloadResult.Error(messageResId = commonR.string.downloads_failed)
+            } returns if (completed) DownloadResult.Completed else DownloadResult.Error(messageResId = message)
 
             val viewModel = createViewModel()
             advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
@@ -2942,7 +2944,7 @@ class FrontendViewModelTest {
                 advanceUntilIdle()
 
                 val event = assertInstanceOf(FrontendEvent.ShowSnackbar::class.java, awaitItem())
-                assertEquals(commonR.string.downloads_failed, event.messageResId)
+                assertEquals(message, event.messageResId)
                 cancelAndIgnoreRemainingEvents()
             }
         }

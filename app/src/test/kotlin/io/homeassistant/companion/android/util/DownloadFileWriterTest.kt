@@ -21,12 +21,16 @@ import io.mockk.every
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.assertNotNull
 import org.junit.runner.RunWith
@@ -36,17 +40,18 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = HiltTestApplication::class, sdk = [Build.VERSION_CODES.Q])
-class DataUriDownloadManagerTest {
+class DownloadFileWriterTest {
 
+    private val dispatcher = StandardTestDispatcher()
     private lateinit var app: Application
-    private lateinit var manager: DataUriDownloadManager
+    private lateinit var manager: DownloadFileWriter
     private lateinit var notificationManager: NotificationManager
     private lateinit var contentResolver: ContentResolver
 
     @Before
     fun setUp() {
         app = ApplicationProvider.getApplicationContext()
-        manager = DataUriDownloadManager(app)
+        manager = DownloadFileWriter(app, dispatcher)
         notificationManager = app.getSystemService(NotificationManager::class.java)
         contentResolver = app.contentResolver
 
@@ -63,7 +68,7 @@ class DataUriDownloadManagerTest {
     // region MIME type resolution
 
     @Test
-    fun `Given provided mimetype when saving data URI then uses provided mimetype`() = runTest {
+    fun `Given provided mimetype when saving data URI then uses provided mimetype`() = runTest(dispatcher) {
         val data = Base64.encodeToString("hello".toByteArray(), Base64.DEFAULT)
         val url = "data:application/octet-stream;base64,$data"
 
@@ -73,7 +78,7 @@ class DataUriDownloadManagerTest {
     }
 
     @Test
-    fun `Given blank mimetype when saving data URI then extracts mimetype from URI`() = runTest {
+    fun `Given blank mimetype when saving data URI then extracts mimetype from URI`() = runTest(dispatcher) {
         val data = Base64.encodeToString("content".toByteArray(), Base64.DEFAULT)
         val url = "data:image/png;base64,$data"
 
@@ -83,7 +88,7 @@ class DataUriDownloadManagerTest {
     }
 
     @Test
-    fun `Given blank mimetype and no mimetype in URI when saving data URI then defaults to text plain`() = runTest {
+    fun `Given blank mimetype and no mimetype in URI when saving data URI then defaults to text plain`() = runTest(dispatcher) {
         val data = Base64.encodeToString("fallback".toByteArray(), Base64.DEFAULT)
         val url = "data:;base64,$data"
 
@@ -97,7 +102,7 @@ class DataUriDownloadManagerTest {
     // region Data decoding
 
     @Test
-    fun `Given base64 data URI when saving then decodes base64 content correctly`() = runTest {
+    fun `Given base64 data URI when saving then decodes base64 content correctly`() = runTest(dispatcher) {
         val originalContent = "Hello, World! 🏠"
         val data = Base64.encodeToString(originalContent.toByteArray(), Base64.DEFAULT)
         val url = "data:text/plain;base64,$data"
@@ -110,7 +115,7 @@ class DataUriDownloadManagerTest {
     }
 
     @Test
-    fun `Given non-base64 data URI when saving then url-decodes content correctly`() = runTest {
+    fun `Given non-base64 data URI when saving then url-decodes content correctly`() = runTest(dispatcher) {
         val url = "data:text/plain,Hello%20World"
 
         manager.saveDataUri(url = url, mimetype = "text/plain", filename = "plain.txt")
@@ -122,7 +127,7 @@ class DataUriDownloadManagerTest {
 
     @Config(sdk = [Build.VERSION_CODES.P])
     @Test
-    fun `Given binary base64 data URI when saving then writes binary content`() = runTest {
+    fun `Given binary base64 data URI when saving then writes binary content`() = runTest(dispatcher) {
         // Use pre-Q path because Robolectric's FakeMediaProvider rejects application/octet-stream
         mockkStatic(MediaScannerConnection::class)
         every {
@@ -155,7 +160,7 @@ class DataUriDownloadManagerTest {
     // region Filename handling
 
     @Test
-    fun `Given provided filename when saving then notification title uses filename`() = runTest {
+    fun `Given provided filename when saving then notification title uses filename`() = runTest(dispatcher) {
         val data = Base64.encodeToString("test".toByteArray(), Base64.DEFAULT)
         val url = "data:text/plain;base64,$data"
         val filename = "my_document.txt"
@@ -169,7 +174,7 @@ class DataUriDownloadManagerTest {
     }
 
     @Test
-    fun `Given null filename when saving then notification title uses unnamed file label`() = runTest {
+    fun `Given null filename when saving then notification title uses unnamed file label`() = runTest(dispatcher) {
         val data = Base64.encodeToString("test".toByteArray(), Base64.DEFAULT)
         val url = "data:text/plain;base64,$data"
 
@@ -182,7 +187,7 @@ class DataUriDownloadManagerTest {
     }
 
     @Test
-    fun `Given blank filename when saving then notification title is blank`() = runTest {
+    fun `Given blank filename when saving then notification title is blank`() = runTest(dispatcher) {
         val data = Base64.encodeToString("test".toByteArray(), Base64.DEFAULT)
         val url = "data:text/plain;base64,$data"
 
@@ -200,7 +205,7 @@ class DataUriDownloadManagerTest {
     // region Notification content
 
     @Test
-    fun `Given successful save when notification is posted then shows download complete`() = runTest {
+    fun `Given successful save when notification is posted then shows download complete`() = runTest(dispatcher) {
         val data = Base64.encodeToString("success".toByteArray(), Base64.DEFAULT)
         val url = "data:text/plain;base64,$data"
 
@@ -216,7 +221,7 @@ class DataUriDownloadManagerTest {
     }
 
     @Test
-    fun `Given successful save when notification is posted then has ACTION_VIEW content intent`() = runTest {
+    fun `Given successful save when notification is posted then has ACTION_VIEW content intent`() = runTest(dispatcher) {
         val data = Base64.encodeToString("view".toByteArray(), Base64.DEFAULT)
         val url = "data:text/plain;base64,$data"
 
@@ -228,7 +233,7 @@ class DataUriDownloadManagerTest {
     }
 
     @Test
-    fun `Given successful save when notification is posted then content intent grants read access to the file`() = runTest {
+    fun `Given successful save when notification is posted then content intent grants read access to the file`() = runTest(dispatcher) {
         val data = Base64.encodeToString("readable".toByteArray(), Base64.DEFAULT)
         val url = "data:text/plain;base64,$data"
 
@@ -256,7 +261,7 @@ class DataUriDownloadManagerTest {
 
     @Config(sdk = [Build.VERSION_CODES.P])
     @Test
-    fun `Given pre-Q device when saving then writes file to external downloads directory`() = runTest {
+    fun `Given pre-Q device when saving then writes file to external downloads directory`() = runTest(dispatcher) {
         // MediaScannerConnection.scanFile callback is never invoked by Robolectric,
         // so we mock it to immediately call back with a fake URI.
         mockkStatic(MediaScannerConnection::class)
@@ -287,10 +292,92 @@ class DataUriDownloadManagerTest {
 
     // endregion
 
+    @Test
+    fun `Given a MediaStore write failure when streaming then removes the pending download`() = runTest(dispatcher) {
+        val failure = IOException("Interrupted download")
+        val result = runCatching {
+            manager.writeDownload("broken.txt", "text/plain") { output ->
+                output.write("partial".toByteArray())
+                throw failure
+            }
+        }
+
+        assertEquals(failure.message, (result.exceptionOrNull() as? IOException)?.message)
+        assertEquals(0, downloadCount())
+    }
+
+    @Test
+    fun `Given cancellation when streaming to MediaStore then removes the pending download`() = runTest(dispatcher) {
+        val cancellation = CancellationException("Cancelled download")
+        val result = runCatching {
+            manager.writeDownload("cancelled.txt", "text/plain") { output ->
+                output.write("partial".toByteArray())
+                throw cancellation
+            }
+        }
+
+        assertEquals(cancellation.message, (result.exceptionOrNull() as? CancellationException)?.message)
+        assertEquals(0, downloadCount())
+    }
+
+    @Config(sdk = [Build.VERSION_CODES.P])
+    @Test
+    fun `Given an existing legacy download when a write fails then preserves the existing file and removes the partial`() = runTest(dispatcher) {
+        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        assertTrue(downloads.mkdirs() || downloads.isDirectory)
+        val existing = File(downloads, "existing.txt").apply { writeText("original") }
+        val failure = IOException("Interrupted download")
+
+        val result = runCatching {
+            manager.writeDownload(existing.name, "text/plain") { output ->
+                output.write("partial".toByteArray())
+                throw failure
+            }
+        }
+
+        assertEquals(failure.message, (result.exceptionOrNull() as? IOException)?.message)
+        assertEquals(listOf(existing.name), downloads.list()?.toList())
+        assertEquals("original", existing.readText())
+    }
+
+    @Config(sdk = [Build.VERSION_CODES.P])
+    @Test
+    fun `Given a name collision when indexing fails then removes only the new legacy download`() = runTest(dispatcher) {
+        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        assertTrue(downloads.mkdirs() || downloads.isDirectory)
+        val existing = File(downloads, "existing.txt").apply { writeText("original") }
+        mockkStatic(MediaScannerConnection::class)
+        try {
+            every { MediaScannerConnection.scanFile(any(), any(), any(), any()) } answers {
+                val path = arg<Array<String>>(1).single()
+                assertEquals("new", File(path).readText())
+                arg<MediaScannerConnection.OnScanCompletedListener>(3).onScanCompleted(path, null)
+            }
+
+            val result = runCatching {
+                manager.writeDownload("../existing.txt", "text/plain") { it.write("new".toByteArray()) }
+            }
+
+            assertTrue(result.exceptionOrNull() is IOException)
+            assertEquals(listOf(existing.name), downloads.list()?.toList())
+            assertEquals("original", existing.readText())
+        } finally {
+            unmockkStatic(MediaScannerConnection::class)
+        }
+    }
+
+    private fun downloadCount(): Int? = contentResolver.query(
+        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+        arrayOf(MediaStore.Downloads._ID),
+        null,
+        null,
+        null,
+    )?.use { it.count }
+
     // region Error handling
 
     @Test
-    fun `Given unsupported mimetype when saving on Q+ then shows failure notification`() = runTest {
+    fun `Given unsupported mimetype when saving on Q+ then shows failure notification`() = runTest(dispatcher) {
         // Robolectric's FakeMediaProvider rejects unsupported MIME types,
         // which triggers the exception catch path and results in a failed download notification
         val data = Base64.encodeToString("content".toByteArray(), Base64.DEFAULT)
@@ -306,10 +393,20 @@ class DataUriDownloadManagerTest {
 
     // endregion
 
+    @Test
+    fun `Given app notifications are blocked when showing completion then reports that no notification was posted`() = runTest(dispatcher) {
+        shadowOf(notificationManager).setNotificationsEnabled(false)
+        val file = manager.writeDownload("blocked.txt", "text/plain") { it.write("saved".toByteArray()) }
+
+        assertFalse(manager.showDownloadNotification(123, "blocked.txt", "text/plain", file))
+        assertTrue(shadowOf(notificationManager).allNotifications.isEmpty())
+        assertEquals("saved", contentResolver.openInputStream(file)?.bufferedReader()?.use { it.readText() })
+    }
+
     // region Notification channel
 
     @Test
-    fun `Given save is called when notification is posted then downloads channel is created`() = runTest {
+    fun `Given save is called when notification is posted then downloads channel is created`() = runTest(dispatcher) {
         val data = Base64.encodeToString("channel".toByteArray(), Base64.DEFAULT)
         val url = "data:text/plain;base64,$data"
 
