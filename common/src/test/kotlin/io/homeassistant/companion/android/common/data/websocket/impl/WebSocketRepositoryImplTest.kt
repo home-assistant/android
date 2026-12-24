@@ -5,6 +5,7 @@ import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.servers.ServerUpdater
 import io.homeassistant.companion.android.common.data.websocket.SubscriptionReconnectPolicy
 import io.homeassistant.companion.android.common.data.websocket.WebSocketCore
+import io.homeassistant.companion.android.common.data.websocket.WebSocketRequest
 import io.homeassistant.companion.android.common.data.websocket.impl.WebSocketConstants.SUBSCRIBE_TYPE_ASSIST_PIPELINE_RUN
 import io.homeassistant.companion.android.common.data.websocket.impl.WebSocketConstants.SUBSCRIBE_TYPE_CAMERA_WEBRTC_OFFER
 import io.homeassistant.companion.android.common.data.websocket.impl.WebSocketConstants.SUBSCRIBE_TYPE_SUBSCRIBE_ENTITIES
@@ -14,6 +15,7 @@ import io.homeassistant.companion.android.common.data.websocket.impl.entities.Ca
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.CompressedEntityState
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.CompressedStateChangedEvent
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.EntityRegistryDisplayEntry
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.MatterCommissionResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.MessageSocketResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.PanelResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.WebRtcCandidate
@@ -55,6 +57,7 @@ import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
 
 class WebSocketRepositoryImplTest {
 
@@ -814,6 +817,59 @@ class WebSocketRepositoryImplTest {
             coEvery { webSocketCore.sendMessage(any<Map<String, Any?>>()) } returns null
 
             assertNull(repository.getPanels())
+        }
+    }
+
+    @Nested
+    inner class MatterCommissioning {
+
+        private suspend fun assertCommissionResponse(
+            socketResponse: MessageSocketResponse?,
+            expected: MatterCommissionResponse?,
+        ) {
+            coEvery { webSocketCore.server() } returns createServer(version = "2026.12.0")
+            coEvery { webSocketCore.sendMessage(any<WebSocketRequest>()) } returns socketResponse
+
+            assertEquals(expected, repository.commissionMatterDevice("34970112332"))
+            assertEquals(expected, repository.commissionMatterDeviceOnNetwork(pin = 20202021, ip = "192.0.2.1"))
+        }
+
+        @Test
+        fun `Given a server returning the device When commissioning Then the device id is returned`() = runTest {
+            assertCommissionResponse(
+                MessageSocketResponse(
+                    id = 1,
+                    success = true,
+                    result = kotlinJsonMapper.parseToJsonElement("""{"node_id": 12, "device_id": "abc123"}"""),
+                ),
+                MatterCommissionResponse(success = true, deviceId = "abc123"),
+            )
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = ["null", """{"node_id": 12, "device_id": null}"""])
+        fun `Given a server not returning a device When commissioning Then it succeeds without device id`(result: String) = runTest {
+            assertCommissionResponse(
+                MessageSocketResponse(id = 1, success = true, result = kotlinJsonMapper.parseToJsonElement(result)),
+                MatterCommissionResponse(success = true),
+            )
+        }
+
+        @Test
+        fun `Given a failed request When commissioning Then the error code is returned`() = runTest {
+            assertCommissionResponse(
+                MessageSocketResponse(
+                    id = 1,
+                    success = false,
+                    error = kotlinJsonMapper.parseToJsonElement("""{"code": "9", "message": "Failed"}"""),
+                ),
+                MatterCommissionResponse(success = false, errorCode = 9),
+            )
+        }
+
+        @Test
+        fun `Given no response When commissioning Then null is returned`() = runTest {
+            assertCommissionResponse(socketResponse = null, expected = null)
         }
     }
 

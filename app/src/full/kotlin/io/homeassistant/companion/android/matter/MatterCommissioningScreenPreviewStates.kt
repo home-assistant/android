@@ -11,7 +11,7 @@ class MatterCommissioningScreenPreviewStates :
         MatterCommissioningViewModel.CommissioningFlowStep.NotSupported,
         MatterCommissioningViewModel.CommissioningFlowStep.Confirmation,
         MatterCommissioningViewModel.CommissioningFlowStep.Working,
-        MatterCommissioningViewModel.CommissioningFlowStep.Success,
+        MatterCommissioningViewModel.CommissioningFlowStep.Success(),
         MatterCommissioningViewModel.CommissioningFlowStep.Failure(errorCode = 99),
     )
 }

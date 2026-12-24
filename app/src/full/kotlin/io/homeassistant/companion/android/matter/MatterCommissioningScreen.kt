@@ -176,7 +176,7 @@ private fun StepStatusText(step: CommissioningFlowStep, deviceName: String?, mod
                     stringResource(commonR.string.matter_shared_status_confirmation)
                 }
             }
-            CommissioningFlowStep.Success -> stringResource(
+            is CommissioningFlowStep.Success -> stringResource(
                 commonR.string.matter_shared_status_success,
             )
             is CommissioningFlowStep.Failure -> {
@@ -237,7 +237,7 @@ private fun StepButtons(
                     modifier = buttonModifier,
                 )
             }
-            CommissioningFlowStep.Success -> {
+            is CommissioningFlowStep.Success -> {
                 HAAccentButton(
                     text = stringResource(commonR.string.continue_connect),
                     onClick = onContinue,
