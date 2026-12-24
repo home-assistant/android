@@ -21,7 +21,10 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.Flow
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
@@ -30,6 +33,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
@@ -348,59 +352,163 @@ class HaControlsProviderServiceTest {
     }
 
     @Test
-    fun `Given two servers sharing a subscription when snapshots publish concurrently then onNext calls do not overlap`() = runTest {
+    fun `Given more cameras than concurrency limit when snapshot arrives then camera creation is bounded and non-camera controls are not delayed`() = runTest {
+        val totalCameras = MAX_CONCURRENT_CAMERA_CONTROLS + 2
+        val cameraEntityIds = (1..totalCameras).map { "camera.cam_$it" }
+        val cameraGates = cameraEntityIds.associateWith { CompletableDeferred<Unit>() }
+        val inFlightCameras = AtomicInteger(0)
+        val maxInFlightCameras = AtomicInteger(0)
+        val startedCameras = mutableListOf<String>()
+
+        val service = createService(
+            controlsByDomain = mapOf(
+                CAMERA_DOMAIN to suspendingControl { item ->
+                    startedCameras += item.entityId
+                    val active = inFlightCameras.incrementAndGet()
+                    maxInFlightCameras.accumulateAndGet(active, ::maxOf)
+                    try {
+                        cameraGates.getValue(item.entityId).await()
+                    } finally {
+                        inFlightCameras.decrementAndGet()
+                    }
+                },
+                "switch" to DefaultSwitchControl,
+                "ha_failed" to HaFailedControl,
+            ),
+        )
+
+        val controlIds = (cameraEntityIds + SWITCH_A).map { "$SERVER_ID.$it" }.toMutableList()
+        service.createPublisherFor(controlIds).subscribe(subscriber)
+        subscriber.subscription.request(Long.MAX_VALUE)
+        displayStates.subscriptionCount.first { it > 0 }
+
+        val emitJob = launch {
+            displayStates.emit(
+                EntityDisplayState.Loaded(cameraEntityIds.map(::cameraItem) + switchItem(SWITCH_A)),
+            )
+        }
+        runCurrent()
+
+        assertEquals(listOf("$SERVER_ID.$SWITCH_A"), subscriber.controlIds())
+        assertEquals(MAX_CONCURRENT_CAMERA_CONTROLS, inFlightCameras.get())
+        assertEquals(MAX_CONCURRENT_CAMERA_CONTROLS, maxInFlightCameras.get())
+
+        // Release the first batch so the remaining queued cameras acquire permits
+        startedCameras.toList().forEach { cameraGates.getValue(it).complete(Unit) }
+        runCurrent()
+
+        assertEquals(totalCameras - MAX_CONCURRENT_CAMERA_CONTROLS, inFlightCameras.get())
+        assertEquals(MAX_CONCURRENT_CAMERA_CONTROLS, maxInFlightCameras.get())
+
+        cameraGates.values.forEach { it.complete(Unit) }
+        advanceUntilIdle()
+        emitJob.join()
+
+        assertEquals(MAX_CONCURRENT_CAMERA_CONTROLS, maxInFlightCameras.get())
+        assertEquals(controlIds.toSet(), subscriber.controlIds().toSet())
+    }
+
+    @Test
+    fun `Given two servers sharing a subscription when second emission arrives during active onNext then onNext calls do not overlap`() = runTest {
         val server1 = mockServer(url = null, name = "Home", serverId = SERVER_ID)
         val server2 = mockServer(url = null, name = "Cabin", serverId = SERVER_ID_2)
         val server1States = MutableSharedFlow<EntityDisplayState<EntityDisplayWithContext>>()
         val server2States = MutableSharedFlow<EntityDisplayState<EntityDisplayWithContext>>()
-        val service = createService(dispatcher = Dispatchers.Default)
-        coEvery { serverManager.servers() } returns listOf(server1, server2)
-        coEvery { serverManager.getServer(SERVER_ID) } returns server1
-        coEvery { serverManager.getServer(SERVER_ID_2) } returns server2
-        coEvery { serverManager.connectionStateProvider(SERVER_ID_2) } returns mockk<ServerConnectionStateProvider> {
-            every { urlFlow(any()) } returns flowOf(UrlState.HasUrl(null))
-        }
-        every { entitiesForDisplayManager.observeInContext(SERVER_ID, any()) } returns server1States
-        every { entitiesForDisplayManager.observeInContext(SERVER_ID_2, any()) } returns server2States
+        val secondControlReady = CompletableDeferred<Unit>()
+        val releaseFirstOnNext = CountDownLatch(1)
+        val twoThreadDispatcher = Executors.newFixedThreadPool(2).asCoroutineDispatcher()
+        try {
+            val service = createService(
+                controlsByDomain = mapOf(
+                    "switch" to suspendingControl { item ->
+                        if (item.entityId == SWITCH_B) {
+                            secondControlReady.complete(Unit)
+                        }
+                    },
+                    "ha_failed" to HaFailedControl,
+                ),
+                dispatcher = twoThreadDispatcher,
+            )
+            coEvery { serverManager.servers() } returns listOf(server1, server2)
+            coEvery { serverManager.getServer(SERVER_ID) } returns server1
+            coEvery { serverManager.getServer(SERVER_ID_2) } returns server2
+            coEvery { serverManager.connectionStateProvider(SERVER_ID_2) } returns mockk<ServerConnectionStateProvider> {
+                every { urlFlow(any()) } returns flowOf(UrlState.HasUrl(null))
+            }
+            every { entitiesForDisplayManager.observeInContext(SERVER_ID, any()) } returns server1States
+            every { entitiesForDisplayManager.observeInContext(SERVER_ID_2, any()) } returns server2States
 
-        val activeInOnNext = AtomicInteger(0)
-        val overlapDetected = AtomicBoolean(false)
-        val allReceived = CompletableDeferred<Unit>()
-        val expectedControlIds = setOf(
-            "$SERVER_ID.$SWITCH_A",
-            "$SERVER_ID.$SWITCH_B",
-            "$SERVER_ID_2.$SWITCH_A",
-            "$SERVER_ID_2.$SWITCH_B",
-        )
-        val multiServerSubscriber = RecordingSubscriber(
-            onNextCallback = { recording ->
-                if (activeInOnNext.incrementAndGet() > 1) {
-                    overlapDetected.set(true)
+            val activeInOnNext = AtomicInteger(0)
+            val overlapDetected = AtomicBoolean(false)
+            val firstOnNextEntered = CompletableDeferred<Unit>()
+            val secondOnNextEntered = CountDownLatch(1)
+            val allReceived = CompletableDeferred<Unit>()
+            val receivedIds = mutableListOf<String>()
+            lateinit var subscription: Flow.Subscription
+
+            val subscriber = object : Flow.Subscriber<Control> {
+                override fun onSubscribe(s: Flow.Subscription) {
+                    subscription = s
                 }
-                if (recording.controls.size == expectedControlIds.size) {
-                    allReceived.complete(Unit)
+
+                override fun onNext(item: Control) {
+                    if (activeInOnNext.incrementAndGet() > 1) {
+                        overlapDetected.set(true)
+                    }
+                    try {
+                        val isFirst = synchronized(receivedIds) {
+                            receivedIds += item.controlId
+                            receivedIds.size == 1
+                        }
+                        if (isFirst) {
+                            firstOnNextEntered.complete(Unit)
+                            assertTrue(releaseFirstOnNext.await(5, TimeUnit.SECONDS))
+                        } else {
+                            secondOnNextEntered.countDown()
+                            allReceived.complete(Unit)
+                        }
+                    } finally {
+                        activeInOnNext.decrementAndGet()
+                    }
                 }
-                activeInOnNext.decrementAndGet()
-            },
-        )
 
-        service.createPublisherFor(expectedControlIds.toMutableList()).subscribe(multiServerSubscriber)
-        multiServerSubscriber.subscription.request(Long.MAX_VALUE)
-        server1States.subscriptionCount.first { it > 0 }
-        server2States.subscriptionCount.first { it > 0 }
-        val emit1 = launch(Dispatchers.Default) {
-            server1States.emit(loaded(switchItem(SWITCH_A), switchItem(SWITCH_B)))
-        }
-        val emit2 = launch(Dispatchers.Default) {
-            server2States.emit(loaded(switchItem(SWITCH_A), switchItem(SWITCH_B)))
-        }
-        allReceived.await()
-        emit1.join()
-        emit2.join()
-        multiServerSubscriber.subscription.cancel()
+                override fun onError(throwable: Throwable) = throw throwable
 
-        assertFalse(overlapDetected.get())
-        assertEquals(expectedControlIds, multiServerSubscriber.controlIds().toSet())
+                override fun onComplete() = Unit
+            }
+
+            val expectedControlIds = setOf("$SERVER_ID.$SWITCH_A", "$SERVER_ID_2.$SWITCH_B")
+            service.createPublisherFor(expectedControlIds.toMutableList()).subscribe(subscriber)
+            subscription.request(Long.MAX_VALUE)
+            server1States.subscriptionCount.first { it > 0 }
+            server2States.subscriptionCount.first { it > 0 }
+
+            val emit1 = launch(Dispatchers.Default) {
+                server1States.emit(loaded(switchItem(SWITCH_A)))
+            }
+            firstOnNextEntered.await()
+
+            val emit2 = launch(Dispatchers.Default) {
+                server2States.emit(loaded(switchItem(SWITCH_B)))
+            }
+            secondControlReady.await()
+
+            // While the first onNext is blocked, the second emission must wait on the mutex
+            assertFalse(secondOnNextEntered.await(100, TimeUnit.MILLISECONDS))
+            assertFalse(overlapDetected.get())
+
+            releaseFirstOnNext.countDown()
+            allReceived.await()
+            emit1.join()
+            emit2.join()
+            subscription.cancel()
+
+            assertFalse(overlapDetected.get())
+            assertEquals(expectedControlIds, receivedIds.toSet())
+        } finally {
+            releaseFirstOnNext.countDown()
+            twoThreadDispatcher.close()
+        }
     }
 
     private fun TestScope.createService(

@@ -42,12 +42,21 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 private const val FAILED_STATE_NOT_FOUND = "notfound"
 private const val FAILED_STATE_EXCEPTION = "exception"
+
+/**
+ * Limits concurrent camera thumbnail creations per server so queued requests do not wait in
+ * OkHttp's per-host pool while [CameraControl]'s timeout is already running.
+ */
+@VisibleForTesting
+internal const val MAX_CONCURRENT_CAMERA_CONTROLS = 4
 
 @RequiresApi(Build.VERSION_CODES.R)
 @AndroidEntryPoint
@@ -310,6 +319,7 @@ class HaControlsProviderService @VisibleForTesting internal constructor(
     ) {
         private val systemIdByEntityId = controlIds.associateBy { it.toEntityId(serverId) }
         private val entityIds = systemIdByEntityId.keys.toList()
+        private val cameraControlSemaphore = Semaphore(MAX_CONCURRENT_CAMERA_CONTROLS)
         private var sentInitial = false
 
         // Each snapshot is complete, so only the items that differ from the last sent ones are
@@ -371,25 +381,38 @@ class HaControlsProviderService @VisibleForTesting internal constructor(
                 baseUrl = baseUrl,
                 splitMultiServerIntoStructure = splitMultiServersIntoStructures,
             )
-            val control = try {
-                controlsByDomain[if (failed) "ha_failed" else item.domain]?.createControl(
-                    applicationContext,
-                    item,
-                    info,
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Timber.e(e, "Unable to create control for ${item.domain} entity, sending error entity")
-                controlsByDomain["ha_failed"]?.createControl(
-                    applicationContext,
-                    failedItem(item.entityId, notFound = false),
-                    info,
-                )
+            val domain = if (failed) "ha_failed" else item.domain
+            val control = if (domain == CAMERA_DOMAIN) {
+                cameraControlSemaphore.withPermit {
+                    createControlOrFailed(domain, item, info)
+                }
+            } else {
+                createControlOrFailed(domain, item, info)
             }
             if (control != null) {
                 emitter.emit(control)
             }
+        }
+
+        private suspend fun createControlOrFailed(
+            domain: String,
+            item: EntityDisplayWithContext,
+            info: HaControlInfo,
+        ): Control? = try {
+            controlsByDomain[domain]?.createControl(
+                applicationContext,
+                item,
+                info,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e(e, "Unable to create control for ${item.domain} entity, sending error entity")
+            controlsByDomain["ha_failed"]?.createControl(
+                applicationContext,
+                failedItem(item.entityId, notFound = false),
+                info,
+            )
         }
     }
 
