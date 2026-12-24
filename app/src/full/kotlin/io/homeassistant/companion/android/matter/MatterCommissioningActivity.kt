@@ -15,7 +15,6 @@ import com.google.android.gms.home.matter.Matter
 import com.google.android.gms.home.matter.commissioning.SharedDeviceData
 import dagger.hilt.android.AndroidEntryPoint
 import io.homeassistant.companion.android.common.compose.theme.HATheme
-import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.launch.intentLaunchWithNavigateTo
 import io.homeassistant.companion.android.util.enableEdgeToEdgeCompat
 import kotlinx.coroutines.launch
@@ -103,7 +102,7 @@ class MatterCommissioningActivity : AppCompatActivity() {
         // This activity has its own task, so NEW_TASK is needed to open the frontend in the main app task.
         // CLEAR_TOP makes sure the intent is delivered instead of only bringing that task to the front.
         startActivity(
-            intentLaunchWithNavigateTo(FrontendTarget.Default, viewModel.serverId)
+            intentLaunchWithNavigateTo(viewModel.continueTarget, viewModel.serverId)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
         )
         finish()

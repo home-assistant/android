@@ -4,5 +4,6 @@
      Escaped inline HTML (like &lt;b&gt;) is rendered as styling. -->
 <resources>
     <string name="changelog_entry_bug_fixes">Small bug fixes and dependency updates everywhere</string>
+    <string name="changelog_entry_matter_open_device">Adding a &lt;b&gt;Matter device&lt;/b&gt; from Android now takes you to the new device when you continue to the app (requires a recent Home Assistant version)</string>
     <string name="changelog_entry_odometer">The &lt;b&gt;Car odometer&lt;/b&gt; sensor now always reports in meters</string>
 </resources>

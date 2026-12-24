@@ -61,6 +61,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.intOrNull
@@ -445,12 +446,7 @@ class WebSocketRepositoryImpl internal constructor(
             ),
         )
 
-        return response?.let {
-            MatterCommissionResponse(
-                success = response.success == true,
-                errorCode = ((response.error as? JsonObject)?.get("code") as? JsonPrimitive)?.intOrNull,
-            )
-        }
+        return response?.toMatterCommissionResponse()
     }
 
     override suspend fun commissionMatterDeviceOnNetwork(pin: Long, ip: String): MatterCommissionResponse? {
@@ -468,13 +464,14 @@ class WebSocketRepositoryImpl internal constructor(
             ),
         )
 
-        return response?.let {
-            MatterCommissionResponse(
-                success = response.success == true,
-                errorCode = ((response.error as? JsonObject)?.get("code") as? JsonPrimitive)?.intOrNull,
-            )
-        }
+        return response?.toMatterCommissionResponse()
     }
+
+    private fun RawMessageSocketResponse.toMatterCommissionResponse() = MatterCommissionResponse(
+        success = success == true,
+        errorCode = ((error as? JsonObject)?.get("code") as? JsonPrimitive)?.intOrNull,
+        deviceId = ((result as? JsonObject)?.get("device_id") as? JsonPrimitive)?.contentOrNull,
+    )
 
     override suspend fun getThreadDatasets(): List<ThreadDatasetResponse>? {
         val response = webSocketCore.sendMessage(

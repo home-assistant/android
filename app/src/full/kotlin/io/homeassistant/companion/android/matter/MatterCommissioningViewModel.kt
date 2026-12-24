@@ -11,11 +11,14 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.settings.server.ServerChooserItem
 import io.homeassistant.companion.android.settings.server.ServerChooserItemsUseCase
 import io.homeassistant.companion.android.thread.ThreadManager
 import javax.inject.Inject
 import kotlinx.coroutines.launch
+
+private const val DEVICE_PAGE_PATH = "/config/devices/device/"
 
 @HiltViewModel
 class MatterCommissioningViewModel @Inject constructor(
@@ -34,7 +37,9 @@ class MatterCommissioningViewModel @Inject constructor(
         object NotSupported : CommissioningFlowStep()
         object Confirmation : CommissioningFlowStep()
         object Working : CommissioningFlowStep()
-        object Success : CommissioningFlowStep()
+
+        /** The device was commissioned. [deviceId] is `null` when the server did not return it. */
+        data class Success(val deviceId: String? = null) : CommissioningFlowStep()
         class Failure(val errorCode: Int? = null) : CommissioningFlowStep()
     }
 
@@ -46,6 +51,15 @@ class MatterCommissioningViewModel @Inject constructor(
 
     var serverChooserItems by mutableStateOf<List<ServerChooserItem>>(emptyList())
         private set
+
+    /**
+     * The frontend destination to open when leaving the flow: the page of the commissioned device
+     * if known, otherwise the default dashboard.
+     */
+    val continueTarget: FrontendTarget
+        get() = (step as? CommissioningFlowStep.Success)?.deviceId
+            ?.let { FrontendTarget.Path("$DEVICE_PAGE_PATH$it") }
+            ?: FrontendTarget.Default
 
     fun checkSetup(isNewDevice: Boolean) {
         viewModelScope.launch {
@@ -116,7 +130,7 @@ class MatterCommissioningViewModel @Inject constructor(
             val result = matterManager.commissionDevice(code, serverId)
             step =
                 if (result?.success == true) {
-                    CommissioningFlowStep.Success
+                    CommissioningFlowStep.Success(deviceId = result.deviceId)
                 } else {
                     CommissioningFlowStep.Failure(result?.errorCode)
                 }
