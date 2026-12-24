@@ -25,7 +25,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
@@ -193,8 +192,8 @@ class LaunchActivity : AppCompatActivity() {
 
         setContent {
             HATheme {
+                val navController = rememberNavController()
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-                val graphKey by viewModel.graphKey.collectAsStateWithLifecycle()
                 val isFullScreen by viewModel.isFullScreen.collectAsStateWithLifecycle()
                 val appLockState by viewModel.appLockState.collectAsStateWithLifecycle()
                 val hazeState = rememberHazeState()
@@ -202,32 +201,28 @@ class LaunchActivity : AppCompatActivity() {
 
                 FullscreenEffect(isFullScreen = isFullScreen)
 
-                key(graphKey) {
-                    val navController = rememberNavController()
+                NavigationEventsEffect(
+                    navigationEvents = viewModel.navigationEvents,
+                    navController = navController,
+                    isReady = uiState is LaunchUiState.Ready,
+                )
 
-                    NavigationEventsEffect(
-                        navigationEvents = viewModel.navigationEvents,
-                        navController = navController,
-                        isReady = uiState is LaunchUiState.Ready,
-                    )
+                MissingPlayServicesNotice(
+                    isMissingRequiredPlayServices = playServicesAvailability.isMissingRequiredPlayServices(),
+                    snackbarHostState = snackbarHostState,
+                    navController = navController,
+                )
 
-                    MissingPlayServicesNotice(
-                        isMissingRequiredPlayServices = playServicesAvailability.isMissingRequiredPlayServices(),
-                        snackbarHostState = snackbarHostState,
-                        navController = navController,
-                    )
+                ChangelogAutoShowEffect(navController)
 
-                    ChangelogAutoShowEffect(navController)
-
-                    HAApp(
-                        navController = navController,
-                        startDestination = (uiState as? LaunchUiState.Ready)?.startDestination,
-                        snackbarHostState = snackbarHostState,
-                        onRequestFullscreen = viewModel::onFullscreenRequested,
-                        onPipReadinessChanged = viewModel::onPipReadinessChanged,
-                        modifier = Modifier.hazeSource(hazeState),
-                    )
-                }
+                HAApp(
+                    navController = navController,
+                    startDestination = (uiState as? LaunchUiState.Ready)?.startDestination,
+                    snackbarHostState = snackbarHostState,
+                    onRequestFullscreen = viewModel::onFullscreenRequested,
+                    onPipReadinessChanged = viewModel::onPipReadinessChanged,
+                    modifier = Modifier.hazeSource(hazeState),
+                )
 
                 // We don't apply the overlay on top of the dialogs
                 if (appLockState.isCovered) {
@@ -370,7 +365,7 @@ internal fun NavigationEventsEffect(
     navController: NavController,
     isReady: Boolean,
 ) {
-    LaunchedEffect(navController, isReady) {
+    LaunchedEffect(navigationEvents, navController, isReady) {
         if (!isReady) return@LaunchedEffect
         navigationEvents.collect { route ->
             navController.navigate(route) {

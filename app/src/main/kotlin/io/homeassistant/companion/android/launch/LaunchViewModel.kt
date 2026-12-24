@@ -154,19 +154,14 @@ internal class LaunchViewModel @VisibleForTesting constructor(
      */
     val navigationEvents: Flow<HAStartDestinationRoute> = _navigationEvents.receiveAsFlow()
 
-    private val _graphKey = MutableStateFlow(0)
-
-    /**
-     * Increments when a deep link requires rebuilding the navigation graph with a new start
-     * destination (such as repeated [OnboardingRoute] or [WearOnboardingRoute] requests).
-     */
-    val graphKey: StateFlow<Int> = _graphKey.asStateFlow()
-
     /** One-time startup cleanup job, awaited by every deep-link resolution so it is never cancelled or raced. */
     private val cleanupJob: Job
 
     /** Tracks whether the initial start destination has already been resolved. */
     private var hasResolvedInitialRoute = false
+
+    /** The last start destination delivered to [uiState], used to detect identical re-deliveries after transient states. */
+    private var lastStartDestination: HAStartDestinationRoute? = null
 
     /** The active deep-link resolution job, replaced whenever a newer deep link arrives. */
     private var deepLinkJob: Job? = null
@@ -188,6 +183,9 @@ internal class LaunchViewModel @VisibleForTesting constructor(
 
     /** The running lock check, replaced by each refresh so the late result of an older one is never applied. */
     private var lockCheck: Job? = null
+
+    /** The server whose lock state is currently being checked or authenticated (`null` = active server). */
+    private var lockCheckServerId: Int? = null
 
     private val _appLockState = MutableStateFlow<AppLockUiState>(AppLockUiState.Unknown)
     val appLockState: StateFlow<AppLockUiState> = _appLockState.asStateFlow()
@@ -225,13 +223,12 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     /**
      * Handles a [deepLink] delivered to an already-running [LaunchActivity] via `onNewIntent`.
      *
-     * Cancels any in-flight deep-link resolution, awaits the one-time startup cleanup, and
-     * resolves [deepLink]. Frontend/automotive routes emitted after initial resolution are sent on
-     * [navigationEvents], while onboarding/wear-onboarding routes increment [graphKey] and update
-     * [uiState] so the nested graph rebuilds even for repeated identical requests.
+     * Cancels any in-flight deep-link resolution, discards any superseded buffered navigation
+     * events, awaits the one-time startup cleanup, and resolves [deepLink].
      */
     fun onNewDeepLink(deepLink: LaunchActivity.DeepLink) {
         deepLinkJob?.cancel()
+        drainPendingNavigationEvents()
         deepLinkJob = viewModelScope.launch {
             cleanupJob.join()
             ensureActive()
@@ -245,38 +242,53 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     fun shouldShowSplashScreen(): Boolean = _uiState.value is LaunchUiState.Loading
 
     /**
-     * Refresh the [appLockState], called when the app becomes visible.
+     * Refresh the [appLockState], called when the app becomes visible or switches to [serverId].
      */
-    fun refreshAppLockState() {
+    fun refreshAppLockState(serverId: Int? = null) {
+        val resolvedServerId = serverId ?: lockCheckServerId.takeIf { _appLockState.value !is AppLockUiState.Unlocked }
+        lockCheckServerId = resolvedServerId
         // Locked stays known until the user authenticates, leaving it would prompt again.
-        if (isAppLockEnabled.value && _appLockState.value is AppLockUiState.Unlocked) {
+        val isCrossServerSwitch = resolvedServerId != null && resolvedServerId != ServerManager.SERVER_ID_ACTIVE
+        if ((isCrossServerSwitch || isAppLockEnabled.value) && _appLockState.value is AppLockUiState.Unlocked) {
             _appLockState.value = AppLockUiState.Unknown
         }
         lockCheck?.cancel()
         lockCheck = viewModelScope.launch {
-            val locked = appLockStateManager.isAppLocked()
+            val locked = appLockStateManager.isAppLocked(resolvedServerId)
             ensureActive()
+            if (!locked) {
+                lockCheckServerId = null
+            }
             _appLockState.value = if (locked) AppLockUiState.Locked else AppLockUiState.Unlocked
         }
     }
 
     /**
-     * Mark the app as inactive for the active server.
+     * Mark the app as inactive for the active server and any pending cross-server lock target.
      */
     fun onAppPaused() {
+        val pendingServerId = lockCheckServerId
         viewModelScope.launch {
             appLockStateManager.setAppActive(active = false)
+            if (pendingServerId != null && pendingServerId != ServerManager.SERVER_ID_ACTIVE) {
+                appLockStateManager.setAppActive(serverId = pendingServerId, active = false)
+            }
         }
     }
 
     /**
-     * Mark the app as active for the active server and unlock the UI after a successful
+     * Mark the app as active for the authenticated server and unlock the UI after a successful
      * authentication.
      */
     fun onAuthenticated() {
+        val serverId = lockCheckServerId
+        lockCheck?.cancel()
         viewModelScope.launch {
-            appLockStateManager.setAppActive(active = true)
-            _appLockState.value = AppLockUiState.Unlocked
+            appLockStateManager.setAppActive(serverId = serverId, active = true)
+            if (lockCheckServerId == serverId) {
+                lockCheckServerId = null
+                _appLockState.value = AppLockUiState.Unlocked
+            }
         }
     }
 
@@ -358,9 +370,10 @@ internal class LaunchViewModel @VisibleForTesting constructor(
         }
     }
 
-    private fun navigateToWearOnboarding(wearName: String, urlToOnboard: String? = null) {
+    private suspend fun navigateToWearOnboarding(wearName: String, urlToOnboard: String? = null) {
         if (!hasLocationTrackingSupport) {
             // Wear OS requires Google Play Services for communication, which is only available in full flavor
+            drainPendingNavigationEvents()
             _uiState.value = LaunchUiState.WearUnsupported
             return
         }
@@ -369,7 +382,7 @@ internal class LaunchViewModel @VisibleForTesting constructor(
         )
     }
 
-    private fun navigateToOnboarding(
+    private suspend fun navigateToOnboarding(
         urlToOnboard: String? = null,
         hideExistingServers: Boolean = false,
         skipWelcome: Boolean = false,
@@ -386,12 +399,19 @@ internal class LaunchViewModel @VisibleForTesting constructor(
         )
     }
 
-    private fun deliverStartDestination(route: HAStartDestinationRoute) {
-        if (hasResolvedInitialRoute) {
-            _graphKey.value++
-        }
+    private suspend fun deliverStartDestination(route: HAStartDestinationRoute) {
+        drainPendingNavigationEvents()
+        val alreadySameStartDestination = hasResolvedInitialRoute && lastStartDestination == route
         hasResolvedInitialRoute = true
-        _uiState.value = LaunchUiState.Ready(route)
+        lastStartDestination = route
+        if (_uiState.value != LaunchUiState.Ready(route)) {
+            _uiState.value = LaunchUiState.Ready(route)
+        }
+        if (alreadySameStartDestination) {
+            // The NavGraph already holds this start destination's parameters, so re-entering it
+            // via navigationEvents avoids StateFlow deduplication without abandoning NavController.
+            _navigationEvents.send(route)
+        }
     }
 
     private suspend fun cleanupServers() {
@@ -440,13 +460,24 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     private suspend fun deliverRoute(route: HAStartDestinationRoute) {
         if (!hasResolvedInitialRoute) {
             hasResolvedInitialRoute = true
+            lastStartDestination = route
             _uiState.value = LaunchUiState.Ready(route)
             return
         }
+        if (route is FrontendRoute) {
+            refreshAppLockState(route.serverId)
+        }
         if (_uiState.value !is LaunchUiState.Ready) {
+            lastStartDestination = route
             _uiState.value = LaunchUiState.Ready(route)
         }
         _navigationEvents.send(route)
+    }
+
+    private fun drainPendingNavigationEvents() {
+        while (_navigationEvents.tryReceive().isSuccess) {
+            // Discard superseded navigation events before delivering a newer deep link.
+        }
     }
 }
 
