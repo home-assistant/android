@@ -26,6 +26,7 @@ import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.servers.firstUrlOrNull
 import io.homeassistant.companion.android.common.util.SdkVersion
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Flow
 import java.util.function.Consumer
 import javax.inject.Inject
@@ -36,18 +37,33 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 private const val FAILED_STATE_NOT_FOUND = "notfound"
 private const val FAILED_STATE_EXCEPTION = "exception"
 
+/**
+ * Limits concurrent camera thumbnail creations per server so queued requests do not wait in
+ * OkHttp's per-host pool while [CameraControl]'s timeout is already running.
+ */
+@VisibleForTesting
+internal const val MAX_CONCURRENT_CAMERA_CONTROLS = 4
+
 @RequiresApi(Build.VERSION_CODES.R)
 @AndroidEntryPoint
 class HaControlsProviderService @VisibleForTesting internal constructor(
     private val ioDispatcher: CoroutineDispatcher,
+    private val controlsByDomain: Map<String, HaControl> = domainToHaControl,
 ) : ControlsProviderService() {
 
     constructor() : this(Dispatchers.IO)
@@ -99,6 +115,9 @@ class HaControlsProviderService @VisibleForTesting internal constructor(
     lateinit var entitiesForDisplayManager: EntitiesForDisplayManager
 
     private val ioScope: CoroutineScope = CoroutineScope(ioDispatcher)
+
+    /** Shared per-server camera creation budgets across all active subscriptions/publishers. */
+    private val cameraControlSemaphores = ConcurrentHashMap<Int, Semaphore>()
 
     override fun createPublisherForAllAvailable(): Flow.Publisher<Control> {
         return Flow.Publisher { subscriber ->
@@ -180,8 +199,9 @@ class HaControlsProviderService @VisibleForTesting internal constructor(
             subscriber.onSubscribe(
                 object : Flow.Subscription {
                     val webSocketScope = CoroutineScope(ioDispatcher)
+                    val emitter = SerializedControlEmitter(subscriber)
                     override fun request(n: Long) {
-                        ioScope.launch {
+                        webSocketScope.launch {
                             if (!serverManager.isRegistered()) return@launch else Timber.d("request $n")
 
                             controlIds
@@ -195,7 +215,7 @@ class HaControlsProviderService @VisibleForTesting internal constructor(
                                         serverId,
                                         serverControlIds,
                                         webSocketScope,
-                                        subscriber,
+                                        emitter,
                                     )
                                 }
                         }
@@ -251,11 +271,11 @@ class HaControlsProviderService @VisibleForTesting internal constructor(
         serverId: Int,
         controlIds: List<String>,
         webSocketScope: CoroutineScope,
-        subscriber: Flow.Subscriber<in Control>,
+        emitter: SerializedControlEmitter,
     ) {
         val server = serverManager.getServer(serverId)
         val publisher = ControlPublisher(
-            subscriber = subscriber,
+            emitter = emitter,
             serverId = serverId,
             controlIds = controlIds,
             serverName = server?.friendlyName?.takeIf { serverManager.servers().size > 1 },
@@ -275,11 +295,26 @@ class HaControlsProviderService @VisibleForTesting internal constructor(
     }
 
     /**
-     * Publishes the controls of [controlIds] of one server to [subscriber], as they display or fail.
-     * Its state is confined to the coroutine running [publishUpdates].
+     * Serializes [Flow.Subscriber.onNext] calls for one subscription per Reactive Streams §1.3.
+     */
+    private class SerializedControlEmitter(private val subscriber: Flow.Subscriber<in Control>) {
+        private val mutex = Mutex()
+
+        suspend fun emit(control: Control) {
+            mutex.withLock {
+                currentCoroutineContext().ensureActive()
+                subscriber.onNext(control)
+            }
+        }
+    }
+
+    /**
+     * Publishes the controls of [controlIds] of one server through [emitter], as they display or fail.
+     * Snapshot tracking state is confined to the coroutine running [publishUpdates], while
+     * [sendControl] fans out concurrently per snapshot and serializes emissions through [emitter].
      */
     private inner class ControlPublisher(
-        private val subscriber: Flow.Subscriber<in Control>,
+        private val emitter: SerializedControlEmitter,
         private val serverId: Int,
         controlIds: List<String>,
         private val serverName: String?,
@@ -288,6 +323,9 @@ class HaControlsProviderService @VisibleForTesting internal constructor(
     ) {
         private val systemIdByEntityId = controlIds.associateBy { it.toEntityId(serverId) }
         private val entityIds = systemIdByEntityId.keys.toList()
+        private val cameraControlSemaphore = cameraControlSemaphores.computeIfAbsent(serverId) {
+            Semaphore(MAX_CONCURRENT_CAMERA_CONTROLS)
+        }
         private var sentInitial = false
 
         // Each snapshot is complete, so only the items that differ from the last sent ones are
@@ -332,7 +370,11 @@ class HaControlsProviderService @VisibleForTesting internal constructor(
             val changedItems = state.entities.filter { sentItems[it.entityId] != it }
             sentItems = state.entitiesById
             Timber.d("Sending ${changedItems.size} of ${state.entities.size} entities to subscriber")
-            changedItems.forEach { sendControl(it) }
+            coroutineScope {
+                changedItems.forEach { item ->
+                    launch { sendControl(item) }
+                }
+            }
         }
 
         private suspend fun sendControl(item: EntityDisplayWithContext, failed: Boolean = false) {
@@ -345,25 +387,38 @@ class HaControlsProviderService @VisibleForTesting internal constructor(
                 baseUrl = baseUrl,
                 splitMultiServerIntoStructure = splitMultiServersIntoStructures,
             )
-            val control = try {
-                domainToHaControl[if (failed) "ha_failed" else item.domain]?.createControl(
-                    applicationContext,
-                    item,
-                    info,
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Timber.e(e, "Unable to create control for ${item.domain} entity, sending error entity")
-                domainToHaControl["ha_failed"]?.createControl(
-                    applicationContext,
-                    failedItem(item.entityId, notFound = false),
-                    info,
-                )
+            val domain = if (failed) "ha_failed" else item.domain
+            val control = if (domain == CAMERA_DOMAIN) {
+                cameraControlSemaphore.withPermit {
+                    createControlOrFailed(domain, item, info)
+                }
+            } else {
+                createControlOrFailed(domain, item, info)
             }
             if (control != null) {
-                subscriber.onNext(control)
+                emitter.emit(control)
             }
+        }
+
+        private suspend fun createControlOrFailed(
+            domain: String,
+            item: EntityDisplayWithContext,
+            info: HaControlInfo,
+        ): Control? = try {
+            controlsByDomain[domain]?.createControl(
+                applicationContext,
+                item,
+                info,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e(e, "Unable to create control for ${item.domain} entity, sending error entity")
+            controlsByDomain["ha_failed"]?.createControl(
+                applicationContext,
+                failedItem(item.entityId, notFound = false),
+                info,
+            )
         }
     }
 
