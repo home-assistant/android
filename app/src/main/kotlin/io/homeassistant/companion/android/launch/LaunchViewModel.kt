@@ -459,6 +459,10 @@ internal class LaunchViewModel @VisibleForTesting constructor(
             val isCrossServerSwitch = route.serverId != ServerManager.SERVER_ID_ACTIVE &&
                 route.serverId != activeServerId
             if (isCrossServerSwitch) {
+                // Deactivate the outgoing active server so returning to it later enforces its app lock.
+                if (activeServerId != null) {
+                    appLockStateManager.setAppActive(serverId = activeServerId, active = false)
+                }
                 refreshAppLockState(route.serverId)
             } else if (lockCheckServerId != null) {
                 refreshAppLockState(ServerManager.SERVER_ID_ACTIVE)

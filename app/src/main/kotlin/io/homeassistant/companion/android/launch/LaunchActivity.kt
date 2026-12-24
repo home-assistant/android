@@ -184,11 +184,7 @@ class LaunchActivity : AppCompatActivity() {
         // Must run before super.onCreate so the window flag is set before the platform decides
         // whether to draw over the keyguard. Gated on the non-exported [LOCK_SCREEN_ALIAS_CLASS]
         // so external apps reaching the public LAUNCHER intent-filter cannot force this on.
-        if (SdkVersion.isAtLeast(Build.VERSION_CODES.O_MR1) &&
-            intent.component?.className == LOCK_SCREEN_ALIAS_CLASS
-        ) {
-            setShowWhenLocked(true)
-        }
+        updateShowWhenLocked(intent)
 
         super.onCreate(savedInstanceState)
         configureSplashScreen()
@@ -255,6 +251,7 @@ class LaunchActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        updateShowWhenLocked(intent)
         IntentCompat.getParcelableExtra(intent, DEEP_LINK_KEY, DeepLink::class.java)?.let { deepLink ->
             viewModel.onNewDeepLink(deepLink)
         }
@@ -362,6 +359,12 @@ private fun AppLockEffect(isAppLocked: Boolean, onAuthSucceeded: () -> Unit) {
         if (isAppLocked) {
             authenticator.authenticate(biometricTitle)
         }
+    }
+}
+
+private fun AppCompatActivity.updateShowWhenLocked(intent: Intent) {
+    if (SdkVersion.isAtLeast(Build.VERSION_CODES.O_MR1)) {
+        setShowWhenLocked(intent.component?.className == LOCK_SCREEN_ALIAS_CLASS)
     }
 }
 

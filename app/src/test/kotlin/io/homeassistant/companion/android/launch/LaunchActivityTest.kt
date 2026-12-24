@@ -51,6 +51,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -399,6 +400,29 @@ class LaunchActivityTest {
                 assertEquals(plainIntent, activity.intent)
                 assertEquals(initialState, viewModelOf(activity).uiState.value)
             }
+        }
+    }
+
+    @Test
+    fun `Given activity launched over lock screen when onNewIntent receives public LaunchActivity intent then clears showWhenLocked`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val lockScreenIntent = LaunchActivity.newInstance(context, showWhenLocked = true)
+        val publicIntent = LaunchActivity.newInstance(
+            context,
+            LaunchActivity.DeepLink.NavigateTo(FrontendTarget.EntityMoreInfo("light.kitchen"), serverId = 1),
+            showWhenLocked = false,
+        )
+
+        val controller = Robolectric.buildActivity(LaunchActivity::class.java, lockScreenIntent).setup()
+        try {
+            val activity = controller.get()
+            assertTrue(shadowOf(activity).showWhenLocked)
+
+            controller.newIntent(publicIntent)
+
+            assertFalse(shadowOf(activity).showWhenLocked)
+        } finally {
+            controller.pause().stop().destroy()
         }
     }
 

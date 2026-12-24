@@ -1085,6 +1085,7 @@ class LaunchViewModelTest {
 
         viewModel.onAuthenticated()
         advanceUntilIdle()
+        coVerify { appLockStateManager.setAppActive(serverId = 1, active = false) }
         coVerify { appLockStateManager.setAppActive(serverId = 2, active = true) }
         assertEquals(AppLockUiState.Unlocked, viewModel.appLockState.value)
     }
