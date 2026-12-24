@@ -21,6 +21,8 @@ import io.homeassistant.companion.android.common.data.integration.IntegrationRep
 import io.homeassistant.companion.android.common.data.keychain.ClientCertProvider
 import io.homeassistant.companion.android.common.data.keychain.ClientCertificate
 import io.homeassistant.companion.android.common.data.keychain.KeyChainRepository
+import io.homeassistant.companion.android.common.data.network.ActiveNetwork
+import io.homeassistant.companion.android.common.data.network.NetworkChangeObserver
 import io.homeassistant.companion.android.common.data.prefs.NightModeTheme
 import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.data.prefs.ScreenOrientation
@@ -128,6 +130,10 @@ class FrontendViewModelTest {
     private val externalBusRepository: FrontendExternalBusRepository = mockk(relaxed = true)
     private val urlManager: FrontendUrlManager = mockk(relaxed = true)
     private val connectivityCheckRepository: ConnectivityCheckRepository = mockk(relaxed = true)
+    private val activeNetworkChange = MutableSharedFlow<ActiveNetwork>()
+    private val networkChangeObserver: NetworkChangeObserver = mockk {
+        every { activeNetworkChange } returns this@FrontendViewModelTest.activeNetworkChange
+    }
     private val permissionManager: PermissionManager = mockk(relaxed = true)
     private val frontendJsBridgeFactory: FrontendJsBridgeFactory = mockk(relaxed = true)
     private val downloadManager: FrontendDownloadManager = mockk(relaxed = true)
@@ -216,6 +222,7 @@ class FrontendViewModelTest {
             webRtcHandler = webRtcHandler,
             keyChainRepository = keyChainRepository,
             nightModeManager = nightModeManager,
+            networkChangeObserver = networkChangeObserver,
         )
     }
 
@@ -1705,6 +1712,57 @@ class FrontendViewModelTest {
             advanceUntilIdle()
 
             verify(exactly = 2) { urlManager.serverUrlFlow(serverId, target) }
+        }
+
+        @Test
+        fun `Given an unreachable error when switching to another network and checks pass then server is loaded again`() = runTest {
+            every { connectivityCheckRepository.runChecks(any()) } returns flowOf(passingChecks)
+            createViewModelWithUnreachableError()
+
+            activeNetworkChange.emit(ActiveNetwork(handle = WIFI_NETWORK, isValidated = true))
+            activeNetworkChange.emit(ActiveNetwork(handle = MOBILE_NETWORK, isValidated = true))
+            advanceUntilIdle()
+
+            verify(exactly = 2) { urlManager.serverUrlFlow(any(), any()) }
+        }
+
+        @Test
+        fun `Given an unreachable error when only the starting network is emitted then server is not loaded again`() = runTest {
+            every { connectivityCheckRepository.runChecks(any()) } returns flowOf(passingChecks)
+            createViewModelWithUnreachableError()
+
+            activeNetworkChange.emit(ActiveNetwork(handle = WIFI_NETWORK, isValidated = true))
+            advanceUntilIdle()
+
+            verify(exactly = 1) { urlManager.serverUrlFlow(any(), any()) }
+        }
+
+        @Test
+        fun `Given an unreachable error when the network is lost then server is not loaded again`() = runTest {
+            every { connectivityCheckRepository.runChecks(any()) } returns flowOf(passingChecks)
+            createViewModelWithUnreachableError()
+
+            activeNetworkChange.emit(ActiveNetwork(handle = WIFI_NETWORK, isValidated = true))
+            activeNetworkChange.emit(ActiveNetwork(handle = null, isValidated = false))
+            advanceUntilIdle()
+
+            verify(exactly = 1) { urlManager.serverUrlFlow(any(), any()) }
+        }
+
+        @Test
+        fun `Given an authentication error when switching to another network then server is not loaded again`() = runTest {
+            every { connectivityCheckRepository.runChecks(any()) } returns flowOf(passingChecks)
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(UrlLoadResult.SessionNotConnected(serverId))
+            val viewModel = createViewModel()
+            advanceUntilIdle()
+            val errorState = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+
+            activeNetworkChange.emit(ActiveNetwork(handle = WIFI_NETWORK, isValidated = true))
+            activeNetworkChange.emit(ActiveNetwork(handle = MOBILE_NETWORK, isValidated = true))
+            advanceUntilIdle()
+
+            assertEquals(errorState, viewModel.viewState.value)
+            verify(exactly = 1) { urlManager.serverUrlFlow(any(), any()) }
         }
 
         @Test
@@ -4399,3 +4457,6 @@ class FrontendViewModelTest {
         }
     }
 }
+
+private const val WIFI_NETWORK = 100L
+private const val MOBILE_NETWORK = 101L
