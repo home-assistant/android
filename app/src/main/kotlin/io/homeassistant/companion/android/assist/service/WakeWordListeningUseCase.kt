@@ -60,6 +60,14 @@ class WakeWordListeningUseCase @Inject constructor() {
     /** Emits each time the service detects a wake word. */
     val detections: SharedFlow<Unit> = _detections.asSharedFlow()
 
+    private val _assistOpened = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    /** Emits when the Assist screen opens or receives a new intent, confirming launch handoff. */
+    val assistOpened: SharedFlow<Unit> = _assistOpened.asSharedFlow()
+
     /**
      * Starts listening for wake words. If already listening, the listener is restarted with the
      * currently selected model: call this after changing the wake word selection.
@@ -93,5 +101,10 @@ class WakeWordListeningUseCase @Inject constructor() {
     /** Tells the collectors of [detections] that a wake word was detected. */
     fun notifyWakeWordDetected() {
         _detections.tryEmit(Unit)
+    }
+
+    /** Tells the collectors of [assistOpened] that the Assist screen opened. */
+    fun notifyAssistOpened() {
+        _assistOpened.tryEmit(Unit)
     }
 }

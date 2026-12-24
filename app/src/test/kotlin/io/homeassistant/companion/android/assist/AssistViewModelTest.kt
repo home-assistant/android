@@ -985,4 +985,27 @@ class AssistViewModelTest {
             assertEquals(listOf(CHIME, CAPTURE), events)
         }
     }
+
+    @Test
+    fun `Given Assist opens when initialize and onNewIntent are called then notifyAssistOpened emits`() = runTest {
+        wakeWordListeningUseCase.assistOpened.test {
+            viewModel = createViewModel()
+            viewModel.initialize(
+                hasPermission = true,
+                serverId = null,
+                pipelineId = null,
+                startListening = false,
+                launchTrigger = AssistTrigger.WakeWord("Hey Jarvis"),
+            )
+            awaitItem()
+
+            viewModel.onNewIntent(
+                intent = mockk(relaxed = true),
+                lockedMatches = true,
+                launchTrigger = AssistTrigger.WakeWord("Hey Jarvis"),
+            )
+            awaitItem()
+            expectNoEvents()
+        }
+    }
 }

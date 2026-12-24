@@ -28,6 +28,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -586,5 +587,90 @@ class AssistVoiceInteractionServiceTest {
         advanceUntilIdle()
 
         coVerify(exactly = 0) { wakeWordListener.start(any(), any()) }
+    }
+
+    /** Stubs [wakeWordListener] to track [WakeWordListener.isListening] and enables wake word with the first model. */
+    private fun stubTrackableListening(isEnabled: () -> Boolean = { true }): () -> Boolean {
+        coEvery { assistConfigManager.isWakeWordEnabled() } answers { isEnabled() }
+        coEvery { assistConfigManager.getSelectedWakeWordModel() } returns microWakeWordModelConfigs[0]
+        var listening = false
+        every { wakeWordListener.isListening } answers { listening }
+        coEvery { wakeWordListener.start(any(), any()) } answers { listening = true }
+        coEvery { wakeWordListener.stop() } answers { listening = false }
+        return { listening }
+    }
+
+    @Test
+    fun `Given wake word detected when Assist never opens within timeout then resume listening`() = runTest {
+        val isListening = stubTrackableListening()
+
+        readyService()
+        coVerify(exactly = 1) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
+
+        onWakeWordDetectedSlot.captured.invoke(microWakeWordModelConfigs[0])
+        runCurrent()
+        assertFalse(isListening())
+
+        advanceTimeBy(ASSIST_LAUNCH_TIMEOUT)
+        runCurrent()
+
+        coVerify(exactly = 2) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
+        assertTrue(isListening())
+    }
+
+    @Test
+    fun `Given wake word detected when Assist opens before timeout then do not resume listening`() = runTest {
+        val isListening = stubTrackableListening()
+
+        readyService()
+        coVerify(exactly = 1) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
+
+        onWakeWordDetectedSlot.captured.invoke(microWakeWordModelConfigs[0])
+        runCurrent()
+        assertFalse(isListening())
+
+        wakeWordListeningUseCase.notifyAssistOpened()
+        advanceTimeBy(ASSIST_LAUNCH_TIMEOUT)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
+        assertFalse(isListening())
+    }
+
+    @Test
+    fun `Given wake word detected when stop command arrives before timeout then do not resume listening`() = runTest {
+        val isListening = stubTrackableListening()
+
+        readyService()
+        coVerify(exactly = 1) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
+
+        onWakeWordDetectedSlot.captured.invoke(microWakeWordModelConfigs[0])
+        runCurrent()
+
+        wakeWordListeningUseCase.stopListening()
+        advanceTimeBy(ASSIST_LAUNCH_TIMEOUT)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
+        assertFalse(isListening())
+    }
+
+    @Test
+    fun `Given wake word detected when wake word disabled before timeout then do not resume listening`() = runTest {
+        var enabled = true
+        val isListening = stubTrackableListening(isEnabled = { enabled })
+
+        readyService()
+        coVerify(exactly = 1) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
+
+        onWakeWordDetectedSlot.captured.invoke(microWakeWordModelConfigs[0])
+        runCurrent()
+        enabled = false
+
+        advanceTimeBy(ASSIST_LAUNCH_TIMEOUT)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
+        assertFalse(isListening())
     }
 }

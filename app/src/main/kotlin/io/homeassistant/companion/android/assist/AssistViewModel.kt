@@ -152,6 +152,7 @@ class AssistViewModel @VisibleForTesting internal constructor(
         startListening: Boolean?,
         launchTrigger: AssistTrigger,
     ) {
+        wakeWordListeningUseCase.notifyAssistOpened()
         this.hasPermission = hasPermission
         wakeWordPhrase = (launchTrigger as? AssistTrigger.WakeWord)?.phrase
         sessionTrigger = launchTrigger
@@ -240,6 +241,7 @@ class AssistViewModel @VisibleForTesting internal constructor(
      * the initial launch so a reused session keeps its real trigger (e.g. a wake word)
      */
     fun onNewIntent(intent: Intent, lockedMatches: Boolean, launchTrigger: AssistTrigger) {
+        wakeWordListeningUseCase.notifyAssistOpened()
         val broughtToFront = intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT != 0
         if (broughtToFront || launchTrigger != AssistTrigger.ScreenUi) {
             if (!lockedMatches && inputMode != AssistInputMode.BLOCKED) {

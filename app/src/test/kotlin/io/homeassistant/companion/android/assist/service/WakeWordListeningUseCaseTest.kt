@@ -78,4 +78,22 @@ class WakeWordListeningUseCaseTest {
             expectNoEvents()
         }
     }
+
+    @Test
+    fun `Given collector when Assist opens then emit assistOpened`() = runTest {
+        useCase.assistOpened.test {
+            useCase.notifyAssistOpened()
+
+            awaitItem()
+        }
+    }
+
+    @Test
+    fun `Given no collector when Assist opens then drop it`() = runTest {
+        useCase.notifyAssistOpened()
+
+        useCase.assistOpened.test {
+            expectNoEvents()
+        }
+    }
 }
