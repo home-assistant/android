@@ -1146,6 +1146,113 @@ class LaunchViewModelTest {
     }
 
     @Test
+    fun `Given authenticated cross-server target when app pauses before frontend activation then deactivates authenticated server`() = runTest {
+        val server1 = mockk<Server>(relaxed = true) { every { id } returns 1 }
+        val server2 = mockk<Server>(relaxed = true) { every { id } returns 2 }
+        val server2LockEnabled = MutableStateFlow(true)
+        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server1
+        coEvery { serverManager.getServer(2) } returns server2
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns MutableStateFlow(NetworkState.READY_NET_LOCAL)
+        coEvery { appLockStateManager.isAppLocked(null) } returns false
+        coEvery { appLockStateManager.isAppLocked(2) } returns true
+        every { appLockStateManager.isAppLockEnabledFlow(2) } returns server2LockEnabled
+
+        createViewModel()
+        viewModel.refreshAppLockState()
+        advanceUntilIdle()
+        assertFalse(viewModel.isAppLockEnabled.value)
+
+        viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 2))
+        advanceUntilIdle()
+        assertTrue(viewModel.isAppLockEnabled.value)
+        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+
+        viewModel.onAuthenticated()
+        advanceUntilIdle()
+        assertEquals(AppLockUiState.Unlocked, viewModel.appLockState.value)
+
+        // Pause before FrontendViewModel activates server 2 in ServerManager
+        viewModel.onAppPaused()
+        advanceUntilIdle()
+        coVerify { appLockStateManager.setAppActive(active = false) }
+        coVerify { appLockStateManager.setAppActive(serverId = 2, active = false) }
+    }
+
+    @Test
+    fun `Given authenticated cross-server target when same-server deep link arrives then pause still deactivates it`() = runTest {
+        val server1 = mockk<Server>(relaxed = true) { every { id } returns 1 }
+        val server2 = mockk<Server>(relaxed = true) { every { id } returns 2 }
+        var server2Locked = true
+        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server1
+        coEvery { serverManager.getServer(2) } returns server2
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns MutableStateFlow(NetworkState.READY_NET_LOCAL)
+        coEvery { appLockStateManager.isAppLocked(null) } returns false
+        coEvery { appLockStateManager.isAppLocked(2) } answers { server2Locked }
+        coEvery { appLockStateManager.setAppActive(serverId = 2, active = true) } answers { server2Locked = false }
+
+        createViewModel()
+        viewModel.refreshAppLockState()
+        advanceUntilIdle()
+
+        viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 2))
+        advanceUntilIdle()
+        viewModel.onAuthenticated()
+        advanceUntilIdle()
+
+        // Second deep link for the same cross-server target before frontend activation must preserve cleanup ID
+        viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.EntityMoreInfo("light.office"), serverId = 2))
+        advanceUntilIdle()
+
+        viewModel.onAppPaused()
+        advanceUntilIdle()
+        coVerify { appLockStateManager.setAppActive(serverId = 2, active = false) }
+    }
+
+    @Test
+    fun `Given unlocked cross-server switch when returning to deactivated locked active server then locks active server and resets Recents protection`() = runTest {
+        val server1 = mockk<Server>(relaxed = true) { every { id } returns 1 }
+        val server2 = mockk<Server>(relaxed = true) { every { id } returns 2 }
+        var server1Locked = false
+        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server1
+        coEvery { serverManager.getServer(1) } returns server1
+        coEvery { serverManager.getServer(2) } returns server2
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns MutableStateFlow(NetworkState.READY_NET_LOCAL)
+        coEvery { appLockStateManager.isAppLocked(null) } answers { server1Locked }
+        coEvery { appLockStateManager.isAppLocked(ServerManager.SERVER_ID_ACTIVE) } answers { server1Locked }
+        coEvery { appLockStateManager.isAppLocked(2) } returns false
+        coEvery { appLockStateManager.setAppActive(serverId = 1, active = false) } answers { server1Locked = true }
+        every { appLockStateManager.isAppLockEnabledFlow(2) } returns MutableStateFlow(false)
+        appLockEnabledFlow.value = true
+
+        createViewModel()
+        viewModel.refreshAppLockState()
+        advanceUntilIdle()
+        assertTrue(viewModel.isAppLockEnabled.value)
+        assertEquals(AppLockUiState.Unlocked, viewModel.appLockState.value)
+
+        // Switch to unlocked server 2 (deactivates server 1 and drops Recents protection to server 2's setting)
+        viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 2))
+        advanceUntilIdle()
+        assertFalse(viewModel.isAppLockEnabled.value)
+        assertEquals(AppLockUiState.Unlocked, viewModel.appLockState.value)
+
+        // Return to server 1 before frontend activates server 2: must re-lock server 1 and restore Recents protection
+        viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 1))
+        advanceUntilIdle()
+        assertTrue(viewModel.isAppLockEnabled.value)
+        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+    }
+
+    @Test
     fun `Given unlocked active server with app lock disabled when warm NavigateTo targets active server concrete ID then stays unlocked without Unknown flash`() = runTest {
         val server = mockk<Server>(relaxed = true) { every { id } returns 1 }
         every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()

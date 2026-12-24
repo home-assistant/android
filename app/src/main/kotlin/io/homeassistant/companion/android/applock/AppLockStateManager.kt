@@ -56,21 +56,22 @@ class AppLockStateManager @Inject constructor(private val serverManager: ServerM
     }
 
     /**
-     * Emits whether app lock is enabled for the active server, re-emitting whenever that setting or
-     * the registered servers change, and emitting the current value immediately on collection.
+     * Emits whether app lock is enabled for [serverId] (or the active server when `null`),
+     * re-emitting whenever that setting or the registered servers change, and emitting the current
+     * value immediately on collection.
      *
      * Emits `false` while no server can be resolved. Switching the active server is reflected once the
      * server list changes.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun isAppLockEnabledFlow(): Flow<Boolean> = serverManager.serversFlow
-        .map { serverManager.getServer()?.id }
+    fun isAppLockEnabledFlow(serverId: Int? = null): Flow<Boolean> = serverManager.serversFlow
+        .map { serverManager.getServer(serverId ?: ServerManager.SERVER_ID_ACTIVE)?.id }
         .distinctUntilChanged()
-        .flatMapLatest { serverId ->
-            if (serverId == null) {
+        .flatMapLatest { resolvedId ->
+            if (resolvedId == null) {
                 flowOf(false)
             } else {
-                serverManager.authenticationRepository(serverId).lockEnabledRawFlow()
+                serverManager.authenticationRepository(resolvedId).lockEnabledRawFlow()
             }
         }
 

@@ -25,6 +25,7 @@ import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.onboarding.OnboardingRoute
 import io.homeassistant.companion.android.onboarding.WearOnboardingRoute
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.ensureActive
@@ -36,6 +37,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -187,15 +189,26 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     /** The server whose lock state is currently being checked or authenticated (`null` = active server). */
     private var lockCheckServerId: Int? = null
 
+    /**
+     * Concrete cross-server ID authenticated before frontend activation completes, retained so
+     * [onAppPaused] or a subsequent cross-server switch still deactivates it.
+     */
+    private var authenticatedServerId: Int? = null
+
+    /** Server whose app-lock setting drives [isAppLockEnabled] (`null` = active server). */
+    private val appLockServerId = MutableStateFlow<Int?>(null)
+
     private val _appLockState = MutableStateFlow<AppLockUiState>(AppLockUiState.Unknown)
     val appLockState: StateFlow<AppLockUiState> = _appLockState.asStateFlow()
 
     /**
-     * Emits whether app lock is turned on for the active server, so the app content must stay out of
+     * Emits whether app lock is turned on for the current server, so the app content must stay out of
      * the Recents screen. Reacts to the setting changing while the app is running (e.g. toggled from
-     * settings) without needing a lifecycle refresh.
+     * settings) and follows warm cross-server deep links immediately.
      */
-    val isAppLockEnabled: StateFlow<Boolean> = appLockStateManager.isAppLockEnabledFlow()
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val isAppLockEnabled: StateFlow<Boolean> = appLockServerId
+        .flatMapLatest { serverId -> appLockStateManager.isAppLockEnabledFlow(serverId) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, initialValue = false)
 
     private val _pipReadiness = MutableStateFlow<PipReadiness?>(null)
@@ -247,17 +260,11 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     fun refreshAppLockState(serverId: Int? = null) {
         val previousServerId = lockCheckServerId
         val resolvedServerId = serverId ?: lockCheckServerId.takeIf { _appLockState.value !is AppLockUiState.Unlocked }
-        val serverChanged = (resolvedServerId ?: ServerManager.SERVER_ID_ACTIVE) !=
-            (previousServerId ?: ServerManager.SERVER_ID_ACTIVE)
-        val supersededAuthCleanup = authenticationJob?.takeIf { it.isActive && serverChanged }?.let { supersededAuth ->
-            authenticationJob = null
-            supersededAuth.cancel()
-            viewModelScope.launch {
-                supersededAuth.join()
-                appLockStateManager.setAppActive(serverId = previousServerId, active = false)
-            }
-        }
+        val supersededAuthCleanup = cancelSupersededAuthentication(previousServerId, resolvedServerId)
         lockCheckServerId = resolvedServerId
+        if (serverId == null && resolvedServerId == null && authenticatedServerId == null) {
+            appLockServerId.value = null
+        }
         // Locked stays known until the user authenticates, leaving it would prompt again.
         val isCrossServerSwitch = resolvedServerId != null && resolvedServerId != ServerManager.SERVER_ID_ACTIVE
         if ((isCrossServerSwitch || isAppLockEnabled.value) && _appLockState.value is AppLockUiState.Unlocked) {
@@ -275,20 +282,34 @@ internal class LaunchViewModel @VisibleForTesting constructor(
         }
     }
 
+    private fun cancelSupersededAuthentication(previousServerId: Int?, resolvedServerId: Int?): Job? {
+        val serverChanged = (resolvedServerId ?: ServerManager.SERVER_ID_ACTIVE) !=
+            (previousServerId ?: ServerManager.SERVER_ID_ACTIVE)
+        val supersededAuth = authenticationJob?.takeIf { it.isActive && serverChanged } ?: return null
+        authenticationJob = null
+        supersededAuth.cancel()
+        return viewModelScope.launch {
+            supersededAuth.join()
+            appLockStateManager.setAppActive(serverId = previousServerId, active = false)
+        }
+    }
+
     /**
      * Mark the app as inactive for the active server and any pending cross-server lock target.
      */
     fun onAppPaused() {
         val pendingServerId = lockCheckServerId
+        val lastAuthenticatedServerId = authenticatedServerId
+        authenticatedServerId = null
         val inFlightAuthJob = authenticationJob
         authenticationJob = null
         inFlightAuthJob?.cancel()
         viewModelScope.launch {
             inFlightAuthJob?.join()
             appLockStateManager.setAppActive(active = false)
-            if (pendingServerId != null && pendingServerId != ServerManager.SERVER_ID_ACTIVE) {
-                appLockStateManager.setAppActive(serverId = pendingServerId, active = false)
-            }
+            setOfNotNull(pendingServerId, lastAuthenticatedServerId)
+                .filter { it != ServerManager.SERVER_ID_ACTIVE }
+                .forEach { appLockStateManager.setAppActive(serverId = it, active = false) }
         }
     }
 
@@ -304,6 +325,7 @@ internal class LaunchViewModel @VisibleForTesting constructor(
             appLockStateManager.setAppActive(serverId = serverId, active = true)
             ensureActive()
             if (lockCheckServerId == serverId) {
+                authenticatedServerId = serverId?.takeIf { it != ServerManager.SERVER_ID_ACTIVE }
                 lockCheckServerId = null
                 _appLockState.value = AppLockUiState.Unlocked
             }
@@ -479,14 +501,28 @@ internal class LaunchViewModel @VisibleForTesting constructor(
             val activeServerId = serverManager.getServer(ServerManager.SERVER_ID_ACTIVE)?.id
             val isCrossServerSwitch = route.serverId != ServerManager.SERVER_ID_ACTIVE &&
                 route.serverId != activeServerId
+            val previousAuthenticatedId = authenticatedServerId
             if (isCrossServerSwitch) {
-                // Deactivate the outgoing active server so returning to it later enforces its app lock.
-                if (activeServerId != null) {
-                    appLockStateManager.setAppActive(serverId = activeServerId, active = false)
-                }
+                // Deactivate the outgoing active and previously authenticated servers so returning to
+                // them later enforces their app lock, and switch Recents protection to the destination.
+                authenticatedServerId = previousAuthenticatedId?.takeIf { it == route.serverId }
+                setOfNotNull(activeServerId, previousAuthenticatedId)
+                    .filter { it != route.serverId }
+                    .forEach { appLockStateManager.setAppActive(serverId = it, active = false) }
+                appLockServerId.value = route.serverId
                 refreshAppLockState(route.serverId)
-            } else if (lockCheckServerId != null) {
-                refreshAppLockState(ServerManager.SERVER_ID_ACTIVE)
+            } else {
+                authenticatedServerId = null
+                if (previousAuthenticatedId != null && previousAuthenticatedId != activeServerId) {
+                    appLockStateManager.setAppActive(serverId = previousAuthenticatedId, active = false)
+                }
+                val switchingFromDifferentServer =
+                    (appLockServerId.value != null && appLockServerId.value != activeServerId) ||
+                        (previousAuthenticatedId != null && previousAuthenticatedId != activeServerId)
+                appLockServerId.value = null
+                if (lockCheckServerId != null || switchingFromDifferentServer) {
+                    refreshAppLockState(ServerManager.SERVER_ID_ACTIVE)
+                }
             }
         }
         if (!hasResolvedInitialRoute) {
