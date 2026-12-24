@@ -131,6 +131,11 @@ abstract class AssistViewModelBase(
 
     suspend fun isRegistered(): Boolean = serverManager.isRegistered()
 
+    /** Updates whether the microphone permission is granted, e.g. after it changed in the settings. */
+    open fun updatePermission(granted: Boolean) {
+        hasPermission = granted
+    }
+
     abstract fun getInput(): AssistInputMode?
     abstract fun setInput(inputMode: AssistInputMode)
 

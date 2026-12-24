@@ -99,6 +99,8 @@ class ConversationActivity : ComponentActivity() {
         super.onNewIntent(intent)
         this.intent = intent
 
+        // The permission can have changed in the settings, and onResume only comes after the new intent
+        conversationViewModel.updatePermission(hasRecordingPermission())
         val launchIntent = conversationViewModel.onNewIntent(intent)
         if (launchIntent) {
             launchVoiceInputIntent()
