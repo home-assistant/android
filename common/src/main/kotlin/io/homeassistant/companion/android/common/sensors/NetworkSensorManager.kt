@@ -48,6 +48,8 @@ import okhttp3.Response
 import okio.IOException
 import timber.log.Timber
 
+private const val ATTRIBUTE_IP6_ADDRESSES = "ip6_addresses"
+
 @Singleton
 class NetworkSensorManager @Inject constructor(
     @ApplicationContext override val applicationContext: Context,
@@ -418,19 +420,18 @@ class NetworkSensorManager @Inject constructor(
             if (!ipAddresses.isNullOrEmpty()) {
                 val ip6Addresses = ipAddresses.filter { linkAddress -> linkAddress.address is Inet6Address }
                 if (ip6Addresses.isNotEmpty()) {
-                    ipAddressList =
-                        ipAddressList.plus(elements = ip6Addresses.map { linkAddress -> linkAddress.toString() })
+                    ipAddressList = ip6Addresses.map { linkAddress -> linkAddress.toString() }.sorted()
                     totalAddresses += ip6Addresses.size
                 }
             }
         }
+        val attributes = mapOf(ATTRIBUTE_IP6_ADDRESSES to ipAddressList)
         onSensorUpdated(
             ip6Addresses,
             totalAddresses,
             ip6Addresses.statelessIcon,
-            mapOf(
-                "ip6_addresses" to ipAddressList,
-            ),
+            attributes,
+            forceUpdate = haveAttributesChanged(ip6Addresses, attributes),
         )
     }
 

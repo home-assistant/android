@@ -355,44 +355,66 @@ interface SensorManager {
         }
         sensorRepository.replaceAllAttributes(
             basicSensor.id,
-            attributes = attributes.map { item ->
-                val valueType = when (item.value) {
-                    is Boolean -> "boolean"
-                    is Int -> "int"
-                    is Long -> "long"
-                    is Number -> "float"
-                    is List<*> -> {
-                        when {
-                            (item.value as List<*>).all { it is Boolean } -> "listboolean"
-                            (item.value as List<*>).all { it is Int } -> "listint"
-                            (item.value as List<*>).all { it is Long } -> "listlong"
-                            (item.value as List<*>).all { it is Number } -> "listfloat"
-                            else -> "liststring"
-                        }
-                    }
-
-                    else -> "string" // Always default to String for attributes
-                }
-                val value =
-                    when {
-                        valueType == "liststring" ->
-                            kotlinJsonMapper.encodeToString((item.value as List<*>).map { it.toString() })
-
-                        valueType.startsWith("list") ->
-                            kotlinJsonMapper.encodeToString(AnySerializer, item.value)
-
-                        else ->
-                            item.value.toString()
-                    }
-
-                Attribute(
-                    basicSensor.id,
-                    item.key,
-                    value,
-                    valueType,
-                )
-            },
+            attributes = mapAttributes(basicSensor.id, attributes),
         )
+    }
+
+    /**
+     * Returns whether the persisted attributes for any enabled instance of [basicSensor] differ
+     * from [attributes]. Useful for sensors that need to pass `forceUpdate = true` to
+     * [onSensorUpdated] when attributes change without a state change.
+     */
+    suspend fun haveAttributesChanged(basicSensor: BasicSensor, attributes: Map<String, Any?>): Boolean {
+        val enabledSensorsWithAttributes = sensorRepository
+            .getFull(basicSensor.id)
+            .filterKeys { it.enabled }
+        if (enabledSensorsWithAttributes.isEmpty()) {
+            return false
+        }
+        val newAttributes = mapAttributes(basicSensor.id, attributes).toSet()
+        return enabledSensorsWithAttributes.values.any { storedAttributes ->
+            storedAttributes.toSet() != newAttributes
+        }
+    }
+
+    private fun mapAttributes(sensorId: String, attributes: Map<String, Any?>): List<Attribute> {
+        return attributes.map { item ->
+            val valueType = attributeValueType(item.value)
+            val value =
+                when {
+                    valueType == "liststring" ->
+                        kotlinJsonMapper.encodeToString((item.value as List<*>).map { it.toString() })
+
+                    valueType.startsWith("list") ->
+                        kotlinJsonMapper.encodeToString(AnySerializer, item.value)
+
+                    else ->
+                        item.value.toString()
+                }
+
+            Attribute(
+                sensorId,
+                item.key,
+                value,
+                valueType,
+            )
+        }
+    }
+
+    private fun attributeValueType(value: Any?): String = when (value) {
+        is Boolean -> "boolean"
+        is Int -> "int"
+        is Long -> "long"
+        is Number -> "float"
+        is List<*> -> when {
+            value.all { it is Boolean } -> "listboolean"
+            value.all { it is Int } -> "listint"
+            value.all { it is Long } -> "listlong"
+            value.all { it is Number } -> "listfloat"
+            else -> "liststring"
+        }
+
+        else -> "string" // Always default to String for attributes
     }
 }
 
