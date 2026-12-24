@@ -85,13 +85,6 @@ class AssistViewModel @VisibleForTesting internal constructor(
         Dispatchers.Default,
     )
 
-    /** Detects the wake word said while the screen is open. */
-    private var wakeWordJob: Job? = null
-
-    init {
-        detectWakeWord()
-    }
-
     private var filteredServerId: Int? = null
     private val allPipelines = mutableMapOf<Int, List<AssistPipelineResponse>>()
     private var selectedPipeline: AssistPipelineResponse? = null
@@ -148,8 +141,21 @@ class AssistViewModel @VisibleForTesting internal constructor(
     /** Change of pipeline asked from the screen, which only applies to the current session. */
     private var changePipelineJob: Job? = null
 
+    /** Listens for the wake word while the screen is visible. */
+    private var wakeWordJob: Job? = null
+
+    /** Resumes the background listener once the listener of a hidden screen has stopped. */
+    private var resumeBackgroundListenerJob: Job? = null
+
+    /** Whether a response is being streamed: its last message is not complete yet. */
+    private var isResponseStreaming = false
+
+    /** Whether the screen is hidden: the conversation is kept, but the microphone must not open on its own. */
+    private var isHidden = false
+
     /**
-     * Sets up the session from what launched Assist: its server, pipeline and input.
+     * Sets up the session from what launched Assist: its server, pipeline and input. Does nothing
+     * when there is already one, e.g. when the activity is recreated.
      *
      * @param serverId server to limit Assist to, or `null` for the pipelines of all servers
      * @param pipelineId pipeline to use, [PIPELINE_LAST_USED] or [PIPELINE_PREFERRED]
@@ -162,6 +168,7 @@ class AssistViewModel @VisibleForTesting internal constructor(
         startListening: Boolean?,
         launchTrigger: AssistTrigger,
     ) {
+        if (setupJob != null) return
         this.hasPermission = hasPermission
         startSession(serverId, pipelineId, startListening, launchTrigger)
     }
@@ -259,8 +266,11 @@ class AssistViewModel @VisibleForTesting internal constructor(
         val asksToListen = pipelineId == PIPELINE_LAST_USED && recorderAutoStart
         val canListen = hasPermission && canRecord()
         if (asksToListen && canListen && lastUsedPipelineSupportsStt()) {
-            pendingWakeWordConfirmation = awaitConfirmation
-            onMicrophoneInput(proactive = true, trigger = sessionTrigger)
+            // The checks above suspend, the screen can be hidden by now
+            if (!isHidden) {
+                pendingWakeWordConfirmation = awaitConfirmation
+                onMicrophoneInput(proactive = true, trigger = sessionTrigger)
+            }
         }
     }
 
@@ -297,17 +307,23 @@ class AssistViewModel @VisibleForTesting internal constructor(
         startListening: Boolean?,
         launchTrigger: AssistTrigger,
     ) {
+        // A hidden screen gets the new intent before it is resumed
+        val wasHidden = isHidden
+        isHidden = false
         if (launchTrigger == AssistTrigger.ScreenUi || inputMode == AssistInputMode.BLOCKED) {
             replaceSession(serverId, pipelineId, startListening, launchTrigger)
             return
         }
         // The conversation kept by the server must not cross the lock screen either
         if (clearConversation && inputMode != null) resetConversation()
-        continueSession(launchTrigger)
+        continueSession(launchTrigger, awaitConfirmation = wasHidden)
     }
 
-    /** Listens in the current session for a hands-free [trigger], if its pipeline supports voice. */
-    private fun continueSession(trigger: AssistTrigger) {
+    /**
+     * Listens in the current session for a hands-free [trigger], if its pipeline supports voice. With
+     * [awaitConfirmation], the screen is not shown until the server confirms the wake word.
+     */
+    private fun continueSession(trigger: AssistTrigger, awaitConfirmation: Boolean = false) {
         if (trigger is AssistTrigger.WakeWord) heardWakeWord = true
         if (inputMode == null) {
             // Still setting up: the setup listens for this trigger once the pipeline is ready
@@ -329,6 +345,7 @@ class AssistViewModel @VisibleForTesting internal constructor(
             sessionTrigger = trigger
             if (trigger is AssistTrigger.WakeWord && inputMode == AssistInputMode.VOICE_INACTIVE) {
                 wakeWordPhrase = trigger.phrase
+                pendingWakeWordConfirmation = awaitConfirmation && hasPermission
             }
             onMicrophoneInput(trigger = trigger)
         }
@@ -377,6 +394,7 @@ class AssistViewModel @VisibleForTesting internal constructor(
         _conversation.clear()
         _conversation.add(startMessage)
         clearPipelineData()
+        isResponseStreaming = false
     }
 
     /**
@@ -403,11 +421,11 @@ class AssistViewModel @VisibleForTesting internal constructor(
      * placeholder (assistant finished processing).
      *
      * Disabled for non wake word sessions to avoid auto-closing the dialog while the user
-     * is interacting with hands.
+     * is interacting with hands, and while the screen is hidden to keep its conversation.
      */
     private fun restartInactivityTimer() {
         inactivityTimerJob?.cancel()
-        if (sessionTrigger !is AssistTrigger.WakeWord) return
+        if (isHidden || sessionTrigger !is AssistTrigger.WakeWord) return
         fun isInactive(): Boolean {
             val shouldRun = when (inputMode) {
                 AssistInputMode.VOICE_INACTIVE -> true
@@ -418,7 +436,7 @@ class AssistViewModel @VisibleForTesting internal constructor(
                 null,
                 -> false
             }
-            if (!shouldRun || isPlayingAudio) return false
+            if (!shouldRun || isPlayingAudio || isResponseStreaming) return false
 
             val lastMessage = _conversation.lastOrNull()
             return !(lastMessage == null || lastMessage.isPlaceholder)
@@ -527,7 +545,12 @@ class AssistViewModel @VisibleForTesting internal constructor(
             if (canRecord() && it.sttEngine != null) {
                 if (recorderAutoStart && (hasPermission || requestSilently)) {
                     inputMode = AssistInputMode.VOICE_INACTIVE
-                    onMicrophoneInput(proactive = null, trigger = trigger)
+                    if (isHidden) {
+                        // The pipeline finished loading after the screen was hidden
+                        abandonWakeWordLaunch()
+                    } else {
+                        onMicrophoneInput(proactive = null, trigger = trigger)
+                    }
                 } else { // already requested permission once and was denied
                     inputMode = AssistInputMode.TEXT
                 }
@@ -626,6 +649,7 @@ class AssistViewModel @VisibleForTesting internal constructor(
     private fun runAssistPipeline(text: String?) {
         val isVoice = text == null
         stopPlayback()
+        isResponseStreaming = false
         // Nothing will fill what a previous run still going was about to answer
         _conversation.removeAll { it.isPlaceholder }
 
@@ -661,6 +685,7 @@ class AssistViewModel @VisibleForTesting internal constructor(
                             stopRecording()
                         }
                     }
+                    isResponseStreaming = false
                     restartInactivityTimer()
                 }
 
@@ -668,12 +693,17 @@ class AssistViewModel @VisibleForTesting internal constructor(
 
                 is AssistEvent.PipelineStarted -> { /* handled below */ }
 
-                is AssistEvent.PipelineEnded,
-                is AssistEvent.PlaybackFinished,
-                -> restartInactivityTimer()
+                is AssistEvent.PipelineEnded -> {
+                    isResponseStreaming = false
+                    restartInactivityTimer()
+                }
 
-                is AssistEvent.ContinueConversation -> onMicrophoneInput(trigger = AssistTrigger.ContinueConversation)
-                is AssistEvent.Dismiss -> shouldFinish = true
+                is AssistEvent.PlaybackFinished -> restartInactivityTimer()
+
+                is AssistEvent.ContinueConversation -> if (!isHidden) {
+                    onMicrophoneInput(trigger = AssistTrigger.ContinueConversation)
+                }
+                is AssistEvent.Dismiss -> onDismissed()
             }
             if (!shouldFinish && pendingWakeWordConfirmation) {
                 // Any event confirms this is not a duplicate wake-up, so the UI can be shown.
@@ -683,8 +713,19 @@ class AssistViewModel @VisibleForTesting internal constructor(
         }
     }
 
+    /** A hidden screen is not in the way: it stays open to keep its conversation, without the dismissed run. */
+    private fun onDismissed() {
+        if (isHidden) {
+            // A placeholder left at the end would prevent the inactivity timer from running
+            _conversation.removeAll { it.isPlaceholder }
+        } else {
+            shouldFinish = true
+        }
+    }
+
     /** Adds a streamed [chunk] to the response, which replaces its [placeholder] on the first one. */
     private fun onResponseChunk(chunk: String, placeholder: AssistMessage) {
+        isResponseStreaming = true
         val lastMessage = _conversation.last()
         _conversation[_conversation.lastIndex] = if (lastMessage == placeholder) {
             lastMessage.copy(message = chunk)
@@ -702,7 +743,7 @@ class AssistViewModel @VisibleForTesting internal constructor(
     override fun updatePermission(granted: Boolean) {
         val isNewGrant = granted && !hasPermission
         super.updatePermission(granted)
-        if (isNewGrant) detectWakeWord()
+        if (isNewGrant && !isHidden) detectWakeWord()
     }
 
     fun setPermissionInfo(hasPermission: Boolean, callback: () -> Unit) {
@@ -727,6 +768,43 @@ class AssistViewModel @VisibleForTesting internal constructor(
         }
         restartInactivityTimer()
         if (!proactive) requestSilently = false
+    }
+
+    /**
+     * Listens for the wake word again, now that the screen is visible.
+     */
+    fun onStart() {
+        // The listener of this screen takes over again
+        resumeBackgroundListenerJob?.cancel()
+        if (wakeWordJob?.isActive != true) detectWakeWord()
+    }
+
+    /** The user is back on the screen. Not done in [onStart], which comes before a new intent. */
+    fun onResume() {
+        isHidden = false
+        restartInactivityTimer()
+    }
+
+    /**
+     * Stops listening while the screen is hidden. The conversation and a running pipeline are kept,
+     * so they are still there when the screen is shown again.
+     */
+    fun onStop() {
+        isHidden = true
+        // Only a new launch waits for a confirmation, not the user coming back
+        pendingWakeWordConfirmation = false
+        val screenListenerJob = wakeWordJob?.apply { cancel() }
+        // Both can have started again between the screen being paused and stopped
+        inactivityTimerJob?.cancel()
+        // onPause already stopped the recording and may still be sending its audio: stop again only
+        // if a follow-up question restarted it since
+        if (inputMode == AssistInputMode.VOICE_ACTIVE) stopRecording()
+        // The background listener stops itself when it opens Assist. It is resumed once the listener
+        // of this screen has stopped, which may not have started, e.g. hidden right after it was opened.
+        resumeBackgroundListenerJob = viewModelScope.launch {
+            screenListenerJob?.join()
+            wakeWordListeningUseCase.resumeListening()
+        }
     }
 
     fun onPause() {

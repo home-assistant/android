@@ -41,7 +41,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
@@ -205,6 +207,8 @@ abstract class AssistViewModelBase(
     ) {
         val isVoice = text == null
         cancelPreviousRun(isVoice)
+        // Not ahead of the pipeline anymore
+        recorderProactive = false
         pipelineRun = viewModelScope.launch {
             val flow = try {
                 if (isVoice) {
@@ -276,6 +280,7 @@ abstract class AssistViewModelBase(
             // A run that ended cancelled this job, so getting here means the pipeline could not be
             // started, or its connection was lost before it ended
             ensureActive()
+            stopRecording(sendRecorded = false)
             onEvent(AssistEvent.Message.Output(app.getString(R.string.assist_error)))
         }
     }
@@ -299,21 +304,17 @@ abstract class AssistViewModelBase(
                 currentPathBeingPlayed = audioPath
                 stopPlayback()
                 currentPlayAudioJob = viewModelScope.launch {
-                    try {
-                        playAudio(audioPath, pipelineTimeout).collect { state ->
-                            when (state) {
-                                PlaybackState.PLAYING -> isPlayingAudio = true
-                                PlaybackState.STOP_PLAYING -> {
-                                    isPlayingAudio = false
-                                    onEvent(AssistEvent.PlaybackFinished)
-                                    notifyContinueConversationIfNeeded(onEvent)
-                                }
-                                PlaybackState.READY -> { /* No op */ }
-                            }
-                        }
+                    val finalState = try {
+                        // Not collecting anymore once played releases the player and its audio focus
+                        playAudio(audioPath, pipelineTimeout)
+                            .onEach { state -> if (state == PlaybackState.PLAYING) isPlayingAudio = true }
+                            .firstOrNull { state -> state == PlaybackState.STOP_PLAYING }
                     } finally {
                         isPlayingAudio = false
                     }
+                    if (finalState == null) return@launch
+                    onEvent(AssistEvent.PlaybackFinished)
+                    notifyContinueConversationIfNeeded(onEvent)
                 }
             }
         }
@@ -497,8 +498,9 @@ abstract class AssistViewModelBase(
     protected fun stopRecording(sendRecorded: Boolean = true) {
         stopAudioCapture()
 
-        val handlerId = binaryHandlerId
-        if (sendRecorded && handlerId != null) finalizeRecording(handlerId) else clearRecorderState()
+        // A run that is still starting gives the handler later, what was recorded is kept until then
+        val isRunStarting = sttReady != null && pipelineRun?.isActive == true
+        if (sendRecorded && (binaryHandlerId != null || isRunStarting)) finalizeRecording() else clearRecorderState()
 
         updateInputModeAfterRecording()
     }
@@ -509,13 +511,16 @@ abstract class AssistViewModelBase(
         producerJob = null
     }
 
-    /** Sends what is left of the current recording, then its end marker. */
-    private fun finalizeRecording(handlerId: Int) {
+    /** Sends what is left of the current recording once the server is ready, then its end marker. */
+    private fun finalizeRecording() {
+        val knownHandlerId = binaryHandlerId
         val serverId = selectedServerId
+        val recording = sttReady
         val sendingJob = recorderJob
         finalizeJob?.cancel()
         finalizeJob = viewModelScope.launch {
             sendingJob?.join()
+            val handlerId = knownHandlerId ?: recording?.await() ?: return@launch
             try {
                 serverManager.webSocketRepository(serverId).sendVoiceData(handlerId, byteArrayOf())
             } catch (e: CancellationException) {
