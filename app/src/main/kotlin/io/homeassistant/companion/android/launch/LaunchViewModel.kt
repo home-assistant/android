@@ -181,6 +181,9 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     /** The running lock check, replaced by each refresh so the late result of an older one is never applied. */
     private var lockCheck: Job? = null
 
+    /** The running authentication activation job, cancelled if the target server changes or the app pauses. */
+    private var authenticationJob: Job? = null
+
     /** The server whose lock state is currently being checked or authenticated (`null` = active server). */
     private var lockCheckServerId: Int? = null
 
@@ -242,7 +245,18 @@ internal class LaunchViewModel @VisibleForTesting constructor(
      * Refresh the [appLockState], called when the app becomes visible or switches to [serverId].
      */
     fun refreshAppLockState(serverId: Int? = null) {
+        val previousServerId = lockCheckServerId
         val resolvedServerId = serverId ?: lockCheckServerId.takeIf { _appLockState.value !is AppLockUiState.Unlocked }
+        val serverChanged = (resolvedServerId ?: ServerManager.SERVER_ID_ACTIVE) !=
+            (previousServerId ?: ServerManager.SERVER_ID_ACTIVE)
+        val supersededAuthCleanup = authenticationJob?.takeIf { it.isActive && serverChanged }?.let { supersededAuth ->
+            authenticationJob = null
+            supersededAuth.cancel()
+            viewModelScope.launch {
+                supersededAuth.join()
+                appLockStateManager.setAppActive(serverId = previousServerId, active = false)
+            }
+        }
         lockCheckServerId = resolvedServerId
         // Locked stays known until the user authenticates, leaving it would prompt again.
         val isCrossServerSwitch = resolvedServerId != null && resolvedServerId != ServerManager.SERVER_ID_ACTIVE
@@ -251,6 +265,7 @@ internal class LaunchViewModel @VisibleForTesting constructor(
         }
         lockCheck?.cancel()
         lockCheck = viewModelScope.launch {
+            supersededAuthCleanup?.join()
             val locked = appLockStateManager.isAppLocked(resolvedServerId)
             ensureActive()
             if (!locked) {
@@ -265,7 +280,11 @@ internal class LaunchViewModel @VisibleForTesting constructor(
      */
     fun onAppPaused() {
         val pendingServerId = lockCheckServerId
+        val inFlightAuthJob = authenticationJob
+        authenticationJob = null
+        inFlightAuthJob?.cancel()
         viewModelScope.launch {
+            inFlightAuthJob?.join()
             appLockStateManager.setAppActive(active = false)
             if (pendingServerId != null && pendingServerId != ServerManager.SERVER_ID_ACTIVE) {
                 appLockStateManager.setAppActive(serverId = pendingServerId, active = false)
@@ -280,8 +299,10 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     fun onAuthenticated() {
         val serverId = lockCheckServerId
         lockCheck?.cancel()
-        viewModelScope.launch {
+        authenticationJob?.cancel()
+        authenticationJob = viewModelScope.launch {
             appLockStateManager.setAppActive(serverId = serverId, active = true)
+            ensureActive()
             if (lockCheckServerId == serverId) {
                 lockCheckServerId = null
                 _appLockState.value = AppLockUiState.Unlocked

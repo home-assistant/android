@@ -30,6 +30,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -1124,7 +1125,7 @@ class LaunchViewModelTest {
     }
 
     @Test
-    fun `Given onAuthenticated in flight when cross-server refreshAppLockState starts then does not unlock newer target server`() = runTest {
+    fun `Given onAuthenticated in flight when cross-server refreshAppLockState starts then cancels activation and leaves old server inactive`() = runTest {
         val setAppActiveGate = CompletableDeferred<Unit>()
         coEvery { appLockStateManager.isAppLocked(2) } returns true
         coEvery { appLockStateManager.isAppLocked(3) } returns true
@@ -1136,13 +1137,12 @@ class LaunchViewModelTest {
         assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
 
         viewModel.onAuthenticated()
+        runCurrent()
         viewModel.refreshAppLockState(serverId = 3)
         advanceUntilIdle()
-        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
 
-        setAppActiveGate.complete(Unit)
-        advanceUntilIdle()
         assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+        coVerify { appLockStateManager.setAppActive(serverId = 2, active = false) }
     }
 
     @Test
