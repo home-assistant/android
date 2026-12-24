@@ -26,6 +26,7 @@ import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.servers.firstUrlOrNull
 import io.homeassistant.companion.android.common.util.SdkVersion
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Flow
 import java.util.function.Consumer
 import javax.inject.Inject
@@ -114,6 +115,9 @@ class HaControlsProviderService @VisibleForTesting internal constructor(
     lateinit var entitiesForDisplayManager: EntitiesForDisplayManager
 
     private val ioScope: CoroutineScope = CoroutineScope(ioDispatcher)
+
+    /** Shared per-server camera creation budgets across all active subscriptions/publishers. */
+    private val cameraControlSemaphores = ConcurrentHashMap<Int, Semaphore>()
 
     override fun createPublisherForAllAvailable(): Flow.Publisher<Control> {
         return Flow.Publisher { subscriber ->
@@ -319,7 +323,9 @@ class HaControlsProviderService @VisibleForTesting internal constructor(
     ) {
         private val systemIdByEntityId = controlIds.associateBy { it.toEntityId(serverId) }
         private val entityIds = systemIdByEntityId.keys.toList()
-        private val cameraControlSemaphore = Semaphore(MAX_CONCURRENT_CAMERA_CONTROLS)
+        private val cameraControlSemaphore = cameraControlSemaphores.computeIfAbsent(serverId) {
+            Semaphore(MAX_CONCURRENT_CAMERA_CONTROLS)
+        }
         private var sentInitial = false
 
         // Each snapshot is complete, so only the items that differ from the last sent ones are
