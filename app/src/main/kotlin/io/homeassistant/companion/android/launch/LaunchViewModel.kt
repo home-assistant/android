@@ -292,8 +292,12 @@ internal class LaunchViewModel @VisibleForTesting constructor(
 
     private suspend fun releaseAppLockOverrideIfActivated() {
         val baseServerId = appLockOverrideBaseServerId ?: return
+        val targetServerId = appLockServerId.value
         val currentActiveId = serverManager.getServer(ServerManager.SERVER_ID_ACTIVE)?.id
-        if (currentActiveId != baseServerId) {
+        if (currentActiveId != baseServerId &&
+            appLockOverrideBaseServerId == baseServerId &&
+            appLockServerId.value == targetServerId
+        ) {
             appLockOverrideBaseServerId = null
             appLockServerId.value = null
             authenticatedServerId = null
@@ -523,18 +527,20 @@ internal class LaunchViewModel @VisibleForTesting constructor(
             if (isCrossServerSwitch) {
                 // Deactivate the outgoing active and previously authenticated servers so returning to
                 // them later enforces their app lock, and switch Recents protection to the destination.
-                authenticatedServerId = previousAuthenticatedId?.takeIf { it == route.serverId }
                 setOfNotNull(activeServerId, previousAuthenticatedId)
                     .filter { it != route.serverId }
                     .forEach { appLockStateManager.setAppActive(serverId = it, active = false) }
+                // Update authenticatedServerId only after deactivation completes so a cancelled deep link
+                // does not drop cleanup tracking for a previously authenticated server.
+                authenticatedServerId = previousAuthenticatedId?.takeIf { it == route.serverId }
                 appLockOverrideBaseServerId = activeServerId
                 appLockServerId.value = route.serverId
                 refreshAppLockState(route.serverId)
             } else {
-                authenticatedServerId = null
                 if (previousAuthenticatedId != null && previousAuthenticatedId != activeServerId) {
                     appLockStateManager.setAppActive(serverId = previousAuthenticatedId, active = false)
                 }
+                authenticatedServerId = null
                 val switchingFromDifferentServer =
                     (appLockServerId.value != null && appLockServerId.value != activeServerId) ||
                         (previousAuthenticatedId != null && previousAuthenticatedId != activeServerId)

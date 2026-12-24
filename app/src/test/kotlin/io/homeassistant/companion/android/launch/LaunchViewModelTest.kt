@@ -1211,7 +1211,7 @@ class LaunchViewModelTest {
 
         viewModel.onAppPaused()
         advanceUntilIdle()
-        coVerify { appLockStateManager.setAppActive(serverId = 2, active = false) }
+        coVerify(exactly = 1) { appLockStateManager.setAppActive(serverId = 2, active = false) }
     }
 
     @Test
@@ -1293,6 +1293,46 @@ class LaunchViewModelTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.isAppLockEnabled.value)
+    }
+
+    @Test
+    fun `Given deactivation suspended during cross-server switch when newer deep link cancels it then pause still deactivates authenticated server`() = runTest {
+        val server1 = mockk<Server>(relaxed = true) { every { id } returns 1 }
+        val server2 = mockk<Server>(relaxed = true) { every { id } returns 2 }
+        val server3 = mockk<Server>(relaxed = true) { every { id } returns 3 }
+        val deactivateGate = CompletableDeferred<Unit>()
+        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server1
+        coEvery { serverManager.getServer(2) } returns server2
+        coEvery { serverManager.getServer(3) } returns server3
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns MutableStateFlow(NetworkState.READY_NET_LOCAL)
+        coEvery { appLockStateManager.isAppLocked(null) } returns false
+        coEvery { appLockStateManager.isAppLocked(2) } returns true
+        coEvery { appLockStateManager.isAppLocked(3) } returns false
+
+        createViewModel()
+        viewModel.refreshAppLockState()
+        advanceUntilIdle()
+
+        viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 2))
+        advanceUntilIdle()
+        viewModel.onAuthenticated()
+        advanceUntilIdle()
+
+        // Suspend deactivation of server 2 while switching to server 3, then cancel via a newer deep link
+        coEvery { appLockStateManager.setAppActive(serverId = 2, active = false) } coAnswers { deactivateGate.await() }
+        viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 3))
+        runCurrent()
+
+        coEvery { appLockStateManager.setAppActive(serverId = 2, active = false) } returns Unit
+        viewModel.onNewDeepLink(LaunchActivity.DeepLink.OpenOnboarding(urlToOnboard = null, hideExistingServers = false, skipWelcome = false))
+        advanceUntilIdle()
+
+        viewModel.onAppPaused()
+        advanceUntilIdle()
+        coVerify(exactly = 2) { appLockStateManager.setAppActive(serverId = 2, active = false) }
     }
 
     @Test
