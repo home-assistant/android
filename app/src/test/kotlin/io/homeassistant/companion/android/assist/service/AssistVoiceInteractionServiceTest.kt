@@ -729,4 +729,90 @@ class AssistVoiceInteractionServiceTest {
         coVerify(exactly = 1) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
         assertFalse(isListening())
     }
+
+    @Test
+    fun `Given wake word handoff waiting on stop when start command arrives then cancels Assist launch and watchdog`() = runTest {
+        val shadow = Shadows.shadowOf(service) as ShadowVoiceInteractionService
+        stubTrackableListening()
+
+        readyService()
+        coVerify(exactly = 1) { assistConfigManager.isWakeWordEnabled() }
+
+        val stopGate = CompletableDeferred<Unit>()
+        coEvery { wakeWordListener.stop() } coAnswers { stopGate.await() }
+
+        onWakeWordDetectedSlot.captured.invoke(microWakeWordModelConfigs[0])
+        runCurrent()
+
+        coEvery { wakeWordListener.stop() } returns Unit
+        wakeWordListeningUseCase.startListening()
+        runCurrent()
+        stopGate.complete(Unit)
+        advanceTimeBy(ASSIST_LAUNCH_TIMEOUT)
+        advanceUntilIdle()
+
+        assertNull(shadow.lastSessionBundle)
+        coVerify(exactly = 2) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
+        coVerify(exactly = 1) { assistConfigManager.isWakeWordEnabled() }
+    }
+
+    @Test
+    fun `Given armed watchdog when resume command arrives before timeout then cancels watchdog`() = runTest {
+        val isListening = stubTrackableListening()
+
+        readyService()
+        coVerify(exactly = 1) { assistConfigManager.isWakeWordEnabled() }
+
+        onWakeWordDetectedSlot.captured.invoke(microWakeWordModelConfigs[0])
+        runCurrent()
+        assertFalse(isListening())
+
+        // Explicit Resume restarts listening (2nd isWakeWordEnabled check) and cancels the armed watchdog
+        wakeWordListeningUseCase.resumeListening()
+        runCurrent()
+        assertTrue(isListening())
+        coVerify(exactly = 2) { assistConfigManager.isWakeWordEnabled() }
+
+        // Advancing past the original deadline must not trigger a stale watchdog resume check
+        advanceTimeBy(ASSIST_LAUNCH_TIMEOUT)
+        advanceUntilIdle()
+        coVerify(exactly = 2) { assistConfigManager.isWakeWordEnabled() }
+    }
+
+    @Test
+    fun `Given armed watchdog when service shuts down before timeout then cancels watchdog`() = runTest {
+        stubTrackableListening()
+
+        readyService()
+        coVerify(exactly = 1) { assistConfigManager.isWakeWordEnabled() }
+
+        onWakeWordDetectedSlot.captured.invoke(microWakeWordModelConfigs[0])
+        runCurrent()
+
+        service.onShutdown()
+        advanceTimeBy(ASSIST_LAUNCH_TIMEOUT)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { assistConfigManager.isWakeWordEnabled() }
+        coVerify(exactly = 1) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
+    }
+
+    @Test
+    fun `Given watchdog timeout at deadline when start command arrives then stale timeout does not trigger resume`() = runTest {
+        stubTrackableListening()
+
+        readyService()
+        coVerify(exactly = 1) { assistConfigManager.isWakeWordEnabled() }
+
+        onWakeWordDetectedSlot.captured.invoke(microWakeWordModelConfigs[0])
+        runCurrent()
+
+        // Advance to the exact deadline so the timeout is due, then enqueue Start before draining
+        advanceTimeBy(ASSIST_LAUNCH_TIMEOUT)
+        wakeWordListeningUseCase.startListening()
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
+        coVerify(exactly = 1) { assistConfigManager.isWakeWordEnabled() }
+    }
 }
