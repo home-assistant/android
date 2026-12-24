@@ -952,15 +952,108 @@ class LaunchViewModelTest {
             advanceUntilIdle()
 
             assertEquals(LaunchUiState.Ready(expectedRoute), viewModel.uiState.value)
+            assertEquals(expectedRoute, awaitItem())
             expectNoEvents()
 
-            // Repeated identical onboarding request after completing onboarding emits on navigationEvents
+            // Repeated identical onboarding request after completing onboarding also emits on navigationEvents
             viewModel.onNewDeepLink(deepLink)
             advanceUntilIdle()
 
             assertEquals(expectedRoute, awaitItem())
             expectNoEvents()
         }
+    }
+
+    @Test
+    fun `Given onboarding URL A when onNewDeepLink receives onboarding URL B then updates uiState and emits navigation event`() = runTest {
+        val urlA = LaunchActivity.DeepLink.OpenOnboarding(
+            urlToOnboard = "https://ha-a.local:8123",
+            hideExistingServers = false,
+            skipWelcome = true,
+        )
+        val urlB = LaunchActivity.DeepLink.OpenOnboarding(
+            urlToOnboard = "https://ha-b.local:8123",
+            hideExistingServers = false,
+            skipWelcome = true,
+        )
+        val expectedRouteB = OnboardingRoute(
+            hasLocationTracking = true,
+            urlToOnboard = "https://ha-b.local:8123",
+            hideExistingServers = false,
+            skipWelcome = true,
+            fromInvitation = false,
+        )
+
+        createViewModel(initialDeepLink = urlA, hasLocationTrackingSupport = true)
+        advanceUntilIdle()
+
+        viewModel.navigationEvents.test {
+            viewModel.onNewDeepLink(urlB)
+            advanceUntilIdle()
+
+            assertEquals(LaunchUiState.Ready(expectedRouteB), viewModel.uiState.value)
+            assertEquals(expectedRouteB, awaitItem())
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `Given loading unlocked active server when onNewDeepLink targets locked second server then appLockState locks target server`() = runTest {
+        val server1 = mockk<Server>(relaxed = true) { every { id } returns 1 }
+        val server2 = mockk<Server>(relaxed = true) { every { id } returns 2 }
+        val networkStateFlow = MutableStateFlow(NetworkState.CONNECTING)
+        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server1
+        coEvery { serverManager.getServer(2) } returns server2
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
+        coEvery { appLockStateManager.isAppLocked(null) } returns false
+        coEvery { appLockStateManager.isAppLocked(2) } returns true
+
+        createViewModel()
+        viewModel.refreshAppLockState()
+        advanceUntilIdle()
+        assertEquals(LaunchUiState.Loading, viewModel.uiState.value)
+        assertEquals(AppLockUiState.Unlocked, viewModel.appLockState.value)
+
+        val target = FrontendTarget.EntityMoreInfo("media_player.bedroom")
+        viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(target, serverId = 2))
+        networkStateFlow.value = NetworkState.READY_NET_LOCAL
+        advanceUntilIdle()
+
+        assertEquals(LaunchUiState.Ready(FrontendRoute(target, serverId = 2)), viewModel.uiState.value)
+        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+    }
+
+    @Test
+    fun `Given locked cross-server target when warm NavigateTo returns to unlocked active server then unlocks for active server`() = runTest {
+        val server1 = mockk<Server>(relaxed = true) { every { id } returns 1 }
+        val server2 = mockk<Server>(relaxed = true) { every { id } returns 2 }
+        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server1
+        coEvery { serverManager.getServer(1) } returns server1
+        coEvery { serverManager.getServer(2) } returns server2
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns MutableStateFlow(NetworkState.READY_NET_LOCAL)
+        coEvery { appLockStateManager.isAppLocked(null) } returns false
+        coEvery { appLockStateManager.isAppLocked(ServerManager.SERVER_ID_ACTIVE) } returns false
+        coEvery { appLockStateManager.isAppLocked(2) } returns true
+
+        createViewModel()
+        viewModel.refreshAppLockState()
+        advanceUntilIdle()
+        assertEquals(AppLockUiState.Unlocked, viewModel.appLockState.value)
+
+        viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 2))
+        advanceUntilIdle()
+        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+
+        // Return to still-active unlocked server 1 before authenticating server 2
+        viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 1))
+        advanceUntilIdle()
+        assertEquals(AppLockUiState.Unlocked, viewModel.appLockState.value)
     }
 
     @Test
@@ -1052,36 +1145,30 @@ class LaunchViewModelTest {
     }
 
     @Test
-    fun `Given unlocked active server with app lock disabled when warm NavigateTo targets active server then stays unlocked without Unknown flash`() = runTest {
+    fun `Given unlocked active server with app lock disabled when warm NavigateTo targets active server concrete ID then stays unlocked without Unknown flash`() = runTest {
         val server = mockk<Server>(relaxed = true) { every { id } returns 1 }
-        val lockGate = CompletableDeferred<Boolean>()
         every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
-        coEvery { serverManager.getServer(any<Int>()) } returns server
+        coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
+        coEvery { serverManager.getServer(1) } returns server
         coEvery { serverManager.isRegistered() } returns true
         coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns MutableStateFlow(NetworkState.READY_NET_LOCAL)
         coEvery { appLockStateManager.isAppLocked(null) } returns false
-        coEvery { appLockStateManager.isAppLocked(ServerManager.SERVER_ID_ACTIVE) } coAnswers { lockGate.await() }
 
         createViewModel()
         viewModel.refreshAppLockState()
         advanceUntilIdle()
         assertEquals(AppLockUiState.Unlocked, viewModel.appLockState.value)
 
-        viewModel.onNewDeepLink(
-            LaunchActivity.DeepLink.NavigateTo(
-                FrontendTarget.EntityMoreInfo("media_player.living_room"),
-                serverId = ServerManager.SERVER_ID_ACTIVE,
-            ),
-        )
-        advanceUntilIdle()
+        val target = FrontendTarget.EntityMoreInfo("media_player.living_room")
+        viewModel.navigationEvents.test {
+            viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(target, serverId = 1))
+            advanceUntilIdle()
 
-        // While the async lock check is still suspended, Unlocked must not flash to Unknown
-        assertEquals(AppLockUiState.Unlocked, viewModel.appLockState.value)
-
-        lockGate.complete(false)
-        advanceUntilIdle()
-        assertEquals(AppLockUiState.Unlocked, viewModel.appLockState.value)
+            assertEquals(FrontendRoute(target, serverId = 1), awaitItem())
+            assertEquals(AppLockUiState.Unlocked, viewModel.appLockState.value)
+        }
+        coVerify(exactly = 0) { appLockStateManager.isAppLocked(1) }
     }
 
     @Test
@@ -1143,6 +1230,13 @@ class LaunchViewModelTest {
         advanceUntilIdle()
 
         // Supersede with OpenOnboarding; the stale buffered frontend route must be discarded
+        val expectedOnboarding = OnboardingRoute(
+            hasLocationTracking = false,
+            urlToOnboard = "https://ha.local:8123",
+            hideExistingServers = false,
+            skipWelcome = false,
+            fromInvitation = false,
+        )
         viewModel.onNewDeepLink(
             LaunchActivity.DeepLink.OpenOnboarding(
                 urlToOnboard = "https://ha.local:8123",
@@ -1153,6 +1247,7 @@ class LaunchViewModelTest {
         advanceUntilIdle()
 
         viewModel.navigationEvents.test {
+            assertEquals(expectedOnboarding, awaitItem())
             expectNoEvents()
         }
     }

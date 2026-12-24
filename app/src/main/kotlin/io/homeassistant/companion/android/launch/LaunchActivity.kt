@@ -26,6 +26,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -52,6 +54,8 @@ import io.homeassistant.companion.android.common.util.SdkVersion
 import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.launch.applock.HazeLockOverlay
 import io.homeassistant.companion.android.mediacontrols.HaMediaSessionService
+import io.homeassistant.companion.android.onboarding.OnboardingRoute
+import io.homeassistant.companion.android.onboarding.WearOnboardingRoute
 import io.homeassistant.companion.android.sensors.SensorReceiver
 import io.homeassistant.companion.android.util.CheckLocationDisabledUseCase
 import io.homeassistant.companion.android.util.PLAY_SERVICES_FLAVOR_DOC_URL
@@ -64,6 +68,8 @@ import io.homeassistant.companion.android.util.setRecentsScreenshotProtection
 import io.homeassistant.companion.android.websocket.WebsocketManager
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
 
@@ -201,12 +207,6 @@ class LaunchActivity : AppCompatActivity() {
 
                 FullscreenEffect(isFullScreen = isFullScreen)
 
-                NavigationEventsEffect(
-                    navigationEvents = viewModel.navigationEvents,
-                    navController = navController,
-                    isReady = uiState is LaunchUiState.Ready,
-                )
-
                 MissingPlayServicesNotice(
                     isMissingRequiredPlayServices = playServicesAvailability.isMissingRequiredPlayServices(),
                     snackbarHostState = snackbarHostState,
@@ -215,13 +215,20 @@ class LaunchActivity : AppCompatActivity() {
 
                 ChangelogAutoShowEffect(navController)
 
+                val startDestination = (uiState as? LaunchUiState.Ready)?.startDestination
                 HAApp(
                     navController = navController,
-                    startDestination = (uiState as? LaunchUiState.Ready)?.startDestination,
+                    startDestination = startDestination,
                     snackbarHostState = snackbarHostState,
                     onRequestFullscreen = viewModel::onFullscreenRequested,
                     onPipReadinessChanged = viewModel::onPipReadinessChanged,
                     modifier = Modifier.hazeSource(hazeState),
+                )
+
+                NavigationEventsEffect(
+                    navigationEvents = viewModel.navigationEvents,
+                    navController = navController,
+                    startDestination = startDestination,
                 )
 
                 // We don't apply the overlay on top of the dialogs
@@ -363,11 +370,19 @@ private fun AppLockEffect(isAppLocked: Boolean, onAuthSucceeded: () -> Unit) {
 internal fun NavigationEventsEffect(
     navigationEvents: Flow<HAStartDestinationRoute>,
     navController: NavController,
-    isReady: Boolean,
+    startDestination: HAStartDestinationRoute?,
 ) {
+    val currentStartDestination = rememberUpdatedState(startDestination)
+    val isReady = startDestination != null
     LaunchedEffect(navigationEvents, navController, isReady) {
         if (!isReady) return@LaunchedEffect
-        navigationEvents.collect { route ->
+        navigationEvents.collectLatest { route ->
+            if ((route is OnboardingRoute || route is WearOnboardingRoute) &&
+                currentStartDestination.value != route
+            ) {
+                // Wait for Compose to commit the updated startDestination graph parameters before navigating.
+                snapshotFlow { currentStartDestination.value }.first { it == route }
+            }
             navController.navigate(route) {
                 popUpTo(navController.graph.id) { inclusive = true }
             }

@@ -160,9 +160,6 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     /** Tracks whether the initial start destination has already been resolved. */
     private var hasResolvedInitialRoute = false
 
-    /** The last start destination delivered to [uiState], used to detect identical re-deliveries after transient states. */
-    private var lastStartDestination: HAStartDestinationRoute? = null
-
     /** The active deep-link resolution job, replaced whenever a newer deep link arrives. */
     private var deepLinkJob: Job? = null
 
@@ -401,15 +398,14 @@ internal class LaunchViewModel @VisibleForTesting constructor(
 
     private suspend fun deliverStartDestination(route: HAStartDestinationRoute) {
         drainPendingNavigationEvents()
-        val alreadySameStartDestination = hasResolvedInitialRoute && lastStartDestination == route
+        val isInitialRoute = !hasResolvedInitialRoute
         hasResolvedInitialRoute = true
-        lastStartDestination = route
         if (_uiState.value != LaunchUiState.Ready(route)) {
             _uiState.value = LaunchUiState.Ready(route)
         }
-        if (alreadySameStartDestination) {
-            // The NavGraph already holds this start destination's parameters, so re-entering it
-            // via navigationEvents avoids StateFlow deduplication without abandoning NavController.
+        if (!isInitialRoute) {
+            // Updating NavHost's startDestination does not navigate an existing back stack when
+            // destination IDs are unchanged, so always emit a navigation event after initial launch.
             _navigationEvents.send(route)
         }
     }
@@ -458,17 +454,22 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     }
 
     private suspend fun deliverRoute(route: HAStartDestinationRoute) {
+        if (route is FrontendRoute) {
+            val activeServerId = serverManager.getServer(ServerManager.SERVER_ID_ACTIVE)?.id
+            val isCrossServerSwitch = route.serverId != ServerManager.SERVER_ID_ACTIVE &&
+                route.serverId != activeServerId
+            if (isCrossServerSwitch) {
+                refreshAppLockState(route.serverId)
+            } else if (lockCheckServerId != null) {
+                refreshAppLockState(ServerManager.SERVER_ID_ACTIVE)
+            }
+        }
         if (!hasResolvedInitialRoute) {
             hasResolvedInitialRoute = true
-            lastStartDestination = route
             _uiState.value = LaunchUiState.Ready(route)
             return
         }
-        if (route is FrontendRoute) {
-            refreshAppLockState(route.serverId)
-        }
         if (_uiState.value !is LaunchUiState.Ready) {
-            lastStartDestination = route
             _uiState.value = LaunchUiState.Ready(route)
         }
         _navigationEvents.send(route)
