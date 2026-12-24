@@ -5,4 +5,5 @@
 <resources>
     <string name="changelog_entry_bug_fixes">Small bug fixes and dependency updates everywhere</string>
     <string name="changelog_entry_odometer">The &lt;b&gt;Car odometer&lt;/b&gt; sensor now always reports in meters</string>
+    <string name="changelog_entry_thermostat_tile_modes">Control &lt;b&gt;HVAC modes and heating and cooling temperature ranges&lt;/b&gt; directly from the thermostat tile</string>
 </resources>
