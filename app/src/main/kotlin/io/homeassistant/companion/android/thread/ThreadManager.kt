@@ -102,21 +102,24 @@ interface ThreadManager {
         data class AppCredentialPreferred(val networkName: String) : PreflightOutcome
 
         /**
-         * The app has no credentials stored on this device. Adding a credential is likely to
-         * make it the device-preferred one (the first credential added gets promoted).
-         *
-         * This is a best-effort prediction: the device only exposes credentials owned by the
-         * calling app, so a preferred network owned by another app — or established by the
-         * system from a border router set up with the user's account — is invisible here and
-         * would win over the credential being added.
+         * The device prefers a different Thread network that this app cannot identify, for
+         * example because another app added it. The device typically keeps preferring it.
          */
-        data object LikelyToBecomePreferred : PreflightOutcome
+        data object OtherNetworkPreferred : PreflightOutcome
 
         /**
-         * This app has credentials stored on the device but none of them is preferred, or the
-         * stored credentials could not be read. Another app may own the preferred credential;
-         * the outcome of adding one more is ambiguous.
+         * The device has no preferred Thread network. The first credential added typically
+         * becomes the preferred one, so the credential being inspected is likely to.
          */
+        data object NoPreferredNetwork : PreflightOutcome
+
+        /**
+         * The device is not connected to a local network (Wi-Fi or Ethernet), which it requires
+         * to read or change its Thread credentials.
+         */
+        data object NotOnLocalNetwork : PreflightOutcome
+
+        /** The device's preferred Thread network could not be determined. */
         data object Unknown : PreflightOutcome
     }
 
@@ -134,6 +137,21 @@ interface ThreadManager {
         /** The credential was added but the post-add preferred state could not be determined. */
         data object PreferredUnknown : AddCredentialResult
     }
+
+    /** Reason the device refused to store a credential in [addCredentialToDevice]. */
+    sealed interface AddCredentialFailure {
+        /** The device is not connected to a local network (Wi-Fi or Ethernet). */
+        data object NotOnLocalNetwork : AddCredentialFailure
+
+        /** Another app already stored credentials for the same border agent ID. */
+        data object OwnedByOtherApp : AddCredentialFailure
+
+        /** This app reached the number of credentials the device lets it store. */
+        data object StorageFull : AddCredentialFailure
+    }
+
+    /** Thrown by [addCredentialToDevice] when the device refused the credential for a known [failure]. */
+    class AddCredentialException(val failure: AddCredentialFailure, cause: Throwable) : Exception(cause)
 
     /**
      * Indicates if the app on this device supports Thread credential management.
@@ -212,6 +230,8 @@ interface ThreadManager {
      * can remove the credential when [serverId] is later removed. After the add the device's
      * preferred credential is queried so the caller can report the actual outcome as an
      * [AddCredentialResult].
+     *
+     * @throws AddCredentialException when the device refused the credential for a known reason
      */
     suspend fun addCredentialToDevice(serverId: Int, tlv: ByteArray, borderAgentId: String): AddCredentialResult
 }
