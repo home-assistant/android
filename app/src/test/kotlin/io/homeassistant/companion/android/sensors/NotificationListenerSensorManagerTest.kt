@@ -12,14 +12,17 @@ import io.homeassistant.companion.android.common.sensors.SensorManager
 import io.homeassistant.companion.android.common.sensors.SensorManager.BasicSensor.Setting
 import io.homeassistant.companion.android.common.sensors.SensorRepository
 import io.homeassistant.companion.android.common.util.SdkVersion
+import io.homeassistant.companion.android.database.sensor.Attribute
 import io.homeassistant.companion.android.database.sensor.Sensor
 import io.homeassistant.companion.android.database.sensor.SensorSetting
 import io.homeassistant.companion.android.database.sensor.SensorSettingType
+import io.mockk.CapturingSlot
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
+import io.mockk.slot
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.job
@@ -37,6 +40,7 @@ import org.junit.jupiter.params.provider.MethodSource
 
 private const val SETTING_ALLOW_LIST = "notification_allow_list"
 private const val SETTING_DISABLE_ALLOW_LIST = "notification_disable_allow_list"
+private const val SETTING_INCLUDE_CONTENTS_AS_ATTRS = "active_notification_count_content_attrs"
 
 // Flags Android sets on the summaries it creates when auto-grouping an app's notifications
 private const val SYSTEM_AUTOGROUP_SUMMARY_FLAGS =
@@ -83,7 +87,7 @@ class NotificationListenerSensorManagerTest {
     fun `Given active notification count sensor when inspected then content setting defaults to off`() {
         assertEquals(
             listOf(
-                Setting.Toggle(name = "active_notification_count_content_attrs", default = false),
+                Setting.Toggle(name = SETTING_INCLUDE_CONTENTS_AS_ATTRS, default = false),
             ),
             NotificationListenerSensorManager.activeNotificationCount.settings,
         )
@@ -143,6 +147,119 @@ class NotificationListenerSensorManagerTest {
         coVerify(exactly = 0) {
             sensorRepository.update(match { it.id == NotificationListenerSensorManager.activeNotificationCount.id })
         }
+    }
+
+    @Test
+    fun `Given notifications sharing id with different tags when active count updates then all attributes are preserved`() = runTest {
+        enableActiveNotificationCountSensor(includeContents = true)
+        val manager = createManager(this)
+        manager.onListenerConnectionChanged(connected = true)
+
+        val first = statusBarNotification(
+            group = "messages",
+            flags = Notification.FLAG_AUTO_CANCEL,
+            id = 2,
+            tag = "conv:1",
+            text = "Hello from Alice",
+            postTime = 1000L,
+            isOngoing = false,
+            isClearable = true,
+            category = Notification.CATEGORY_MESSAGE,
+            channelId = "messages_channel",
+        )
+        val second = statusBarNotification(
+            group = "messages",
+            flags = Notification.FLAG_AUTO_CANCEL,
+            id = 2,
+            tag = "conv:2",
+            text = "Hello from Bob",
+            postTime = 2000L,
+            isOngoing = false,
+            isClearable = true,
+            category = Notification.CATEGORY_MESSAGE,
+            channelId = "messages_channel",
+        )
+        val untagged = statusBarNotification(
+            group = null,
+            flags = Notification.FLAG_AUTO_CANCEL,
+            id = 2,
+            tag = null,
+            text = "General alert",
+            postTime = 3000L,
+            channelId = "alerts_channel",
+        )
+
+        val attributesSlot = captureActiveNotificationAttributes()
+
+        manager.onNotificationPosted(first, arrayOf(first, second, untagged))
+        awaitLaunchedWork()
+
+        coVerify(exactly = 1) {
+            sensorRepository.update(
+                match { it.id == NotificationListenerSensorManager.activeNotificationCount.id && it.state == "3" },
+            )
+        }
+        val attrs = attributesSlot.captured.associate { it.name to it.value }
+        assertEquals("Hello from Alice", attrs["android.text_${SOURCE_PACKAGE}_conv:1_2"])
+        assertEquals("1000", attrs["${SOURCE_PACKAGE}_conv:1_2_post_time"])
+        assertEquals("false", attrs["${SOURCE_PACKAGE}_conv:1_2_is_ongoing"])
+        assertEquals("true", attrs["${SOURCE_PACKAGE}_conv:1_2_is_clearable"])
+        assertEquals("messages", attrs["${SOURCE_PACKAGE}_conv:1_2_group_id"])
+        assertEquals(Notification.CATEGORY_MESSAGE, attrs["${SOURCE_PACKAGE}_conv:1_2_category"])
+        assertEquals("messages_channel", attrs["${SOURCE_PACKAGE}_conv:1_2_channel_id"])
+        assertEquals("Hello from Bob", attrs["android.text_${SOURCE_PACKAGE}_conv:2_2"])
+        assertEquals("2000", attrs["${SOURCE_PACKAGE}_conv:2_2_post_time"])
+        assertEquals("messages", attrs["${SOURCE_PACKAGE}_conv:2_2_group_id"])
+        assertEquals("General alert", attrs["android.text_${SOURCE_PACKAGE}_2"])
+        assertEquals("3000", attrs["${SOURCE_PACKAGE}_2_post_time"])
+        assertEquals("alerts_channel", attrs["${SOURCE_PACKAGE}_2_channel_id"])
+    }
+
+    @Test
+    fun `Given notification with empty tag when active count updates then uses untagged key format`() = runTest {
+        enableActiveNotificationCountSensor(includeContents = true)
+        val manager = createManager(this)
+        manager.onListenerConnectionChanged(connected = true)
+
+        val notification = statusBarNotification(
+            group = null,
+            flags = 0,
+            id = 7,
+            tag = "",
+            text = "Empty tag message",
+            postTime = 4000L,
+        )
+
+        val attributesSlot = captureActiveNotificationAttributes()
+
+        manager.onNotificationPosted(notification, arrayOf(notification))
+        awaitLaunchedWork()
+
+        val attrs = attributesSlot.captured.associate { it.name to it.value }
+        assertEquals("Empty tag message", attrs["android.text_${SOURCE_PACKAGE}_7"])
+        assertEquals("4000", attrs["${SOURCE_PACKAGE}_7_post_time"])
+    }
+
+    @Test
+    fun `Given include contents disabled when active count updates then reports count with empty attributes`() = runTest {
+        enableActiveNotificationCountSensor(includeContents = false)
+        val manager = createManager(this)
+        manager.onListenerConnectionChanged(connected = true)
+
+        val first = statusBarNotification(group = null, flags = 0, id = 2, tag = "conv:1")
+        val second = statusBarNotification(group = null, flags = 0, id = 2, tag = "conv:2")
+
+        val attributesSlot = captureActiveNotificationAttributes()
+
+        manager.onNotificationPosted(first, arrayOf(first, second))
+        awaitLaunchedWork()
+
+        coVerify(exactly = 1) {
+            sensorRepository.update(
+                match { it.id == NotificationListenerSensorManager.activeNotificationCount.id && it.state == "2" },
+            )
+        }
+        assertEquals(emptyList<Attribute>(), attributesSlot.captured)
     }
 
     companion object {
@@ -209,20 +326,59 @@ class NotificationListenerSensorManagerTest {
         )
     }
 
-    private fun statusBarNotification(group: String?, flags: Int): StatusBarNotification {
+    private fun enableActiveNotificationCountSensor(includeContents: Boolean) {
+        val sensorId = NotificationListenerSensorManager.activeNotificationCount.id
+        coEvery { sensorRepository.get(sensorId) } returns listOf(
+            Sensor(id = sensorId, serverId = SERVER_ID, enabled = true, state = ""),
+        )
+        coEvery { sensorRepository.getSettings(sensorId) } returns listOf(
+            SensorSetting(sensorId, SETTING_INCLUDE_CONTENTS_AS_ATTRS, includeContents.toString(), SensorSettingType.TOGGLE),
+        )
+    }
+
+    private fun captureActiveNotificationAttributes(): CapturingSlot<List<Attribute>> {
+        val attributesSlot = slot<List<Attribute>>()
+        coEvery {
+            sensorRepository.replaceAllAttributes(
+                NotificationListenerSensorManager.activeNotificationCount.id,
+                capture(attributesSlot),
+            )
+        } returns Unit
+        return attributesSlot
+    }
+
+    private fun statusBarNotification(
+        group: String?,
+        flags: Int,
+        id: Int = 0,
+        tag: String? = null,
+        text: String = NOTIFICATION_TEXT,
+        postTime: Long = 0L,
+        isOngoing: Boolean = false,
+        isClearable: Boolean = false,
+        category: String? = null,
+        channelId: String? = null,
+    ): StatusBarNotification {
         val extras = mockk<Bundle> {
             every { keySet() } returns setOf(Notification.EXTRA_TEXT)
             @Suppress("DEPRECATION")
-            every { this@mockk.get(Notification.EXTRA_TEXT) } returns NOTIFICATION_TEXT
+            every { this@mockk.get(Notification.EXTRA_TEXT) } returns text
         }
         val notification = mockk<Notification>(relaxed = true) {
             every { this@mockk.group } returns group
+            every { this@mockk.channelId } returns channelId
         }.apply {
             this.flags = flags
             this.extras = extras
+            this.category = category
         }
         return mockk(relaxed = true) {
             every { packageName } returns SOURCE_PACKAGE
+            every { this@mockk.id } returns id
+            every { this@mockk.tag } returns tag
+            every { this@mockk.postTime } returns postTime
+            every { this@mockk.isOngoing } returns isOngoing
+            every { this@mockk.isClearable } returns isClearable
             every { this@mockk.notification } returns notification
         }
     }
