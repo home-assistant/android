@@ -38,7 +38,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -97,6 +101,15 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
     /** Watchdog that resumes wake word listening if Assist fails to open after a wake word detection. */
     private var assistLaunchWatchdogJob: Job? = null
 
+    /** Monotonic token incremented on Start, Stop, and new detections to discard stale watchdog resumes. */
+    private var handoffGeneration = 0L
+
+    /** Watchdog timeout resumes serialized with [WakeWordListeningUseCase.commands] in [onReady]. */
+    private val watchdogResumes = MutableSharedFlow<Long>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
     override fun onReady() {
         super.onReady()
         if (isTornDown) {
@@ -107,9 +120,9 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
         }
         isServiceReady = true
         Timber.d("VoiceInteractionService is ready")
-        // Commands run one at a time, in the order they were sent, starting with the initial one
+        // Commands and watchdog resumes run one at a time, in the order they were sent, starting with the initial one
         serviceScope.launch {
-            wakeWordListeningUseCase.commands
+            val commands = wakeWordListeningUseCase.commands
                 .onSubscription {
                     if (assistConfigManager.isWakeWordEnabled()) {
                         Timber.d("Wake word detection is enabled, starting listener")
@@ -118,7 +131,14 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
                         Timber.d("Wake word detection is disabled")
                     }
                 }
-                .collect { handleCommand(it) }
+                .map<WakeWordCommand, ServiceCommand>(ServiceCommand::External)
+            val timeouts = watchdogResumes.map(ServiceCommand::WatchdogResume)
+            merge(commands, timeouts).collect { command ->
+                when (command) {
+                    is ServiceCommand.External -> handleCommand(command.command)
+                    is ServiceCommand.WatchdogResume -> handleWatchdogResume(command.generation)
+                }
+            }
         }
     }
 
@@ -160,10 +180,12 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
     private suspend fun handleCommand(command: WakeWordCommand) {
         when (command) {
             WakeWordCommand.Start -> {
+                handoffGeneration++
                 cancelPendingAssistLaunch()
                 startListening()
             }
             is WakeWordCommand.Stop -> {
+                handoffGeneration++
                 listeningRequested = false
                 cancelPendingAssistLaunch()
                 cancelFailureNotification()
@@ -181,6 +203,11 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
                 resumeListening()
             }
         }
+    }
+
+    private suspend fun handleWatchdogResume(generation: Long) {
+        if (generation != handoffGeneration) return
+        resumeListening()
     }
 
     private fun cancelPendingAssistLaunch() {
@@ -281,6 +308,7 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
                 return@launch
             }
             listeningRequested = false
+            val generation = ++handoffGeneration
             cancelPendingAssistLaunch()
             wakeWordLaunchJob = coroutineContext[Job]
 
@@ -292,7 +320,7 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
                 Timber.w("Cannot launch Assist: VoiceInteractionService is not ready yet")
                 return@launch
             }
-            startAssistLaunchWatchdog()
+            startAssistLaunchWatchdog(generation)
             launchAssist(wakeWord = model.wakeWord)
         }
     }
@@ -301,7 +329,7 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
      * Watches for Assist to confirm it opened after a wake word detection and resumes listening if
      * the launch is blocked or fails to start within [ASSIST_LAUNCH_TIMEOUT].
      */
-    private fun startAssistLaunchWatchdog() {
+    private fun startAssistLaunchWatchdog(generation: Long) {
         assistLaunchWatchdogJob?.cancel()
         assistLaunchWatchdogJob = serviceScope.launch(start = CoroutineStart.UNDISPATCHED) {
             val opened = withTimeoutOrNull(ASSIST_LAUNCH_TIMEOUT) {
@@ -309,7 +337,7 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
             }
             if (opened == null) {
                 Timber.w("Assist did not open within $ASSIST_LAUNCH_TIMEOUT, resuming wake word listener")
-                wakeWordListeningUseCase.resumeListening()
+                watchdogResumes.tryEmit(generation)
             }
         }
     }
@@ -409,6 +437,11 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
             val notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
             notificationManager.createNotificationChannel(channel)
         }
+    }
+
+    private sealed interface ServiceCommand {
+        data class External(val command: WakeWordCommand) : ServiceCommand
+        data class WatchdogResume(val generation: Long) : ServiceCommand
     }
 
     /** Actions a notification of this service can deliver to [onStartCommand]. */

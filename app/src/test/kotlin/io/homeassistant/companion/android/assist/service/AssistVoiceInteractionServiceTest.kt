@@ -677,18 +677,25 @@ class AssistVoiceInteractionServiceTest {
     @Test
     fun `Given wake word handoff waiting on stop when duplicate resume arrives then does not cancel Assist launch`() = runTest {
         val shadow = Shadows.shadowOf(service) as ShadowVoiceInteractionService
-        stubTrackableListening()
+        coEvery { assistConfigManager.isWakeWordEnabled() } returns true
+        coEvery { assistConfigManager.getSelectedWakeWordModel() } returns microWakeWordModelConfigs[0]
+        var listening = false
+        every { wakeWordListener.isListening } answers { listening }
+        coEvery { wakeWordListener.start(any(), any()) } answers { listening = true }
 
         readyService()
         coVerify(exactly = 1) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
 
         val stopGate = CompletableDeferred<Unit>()
         coEvery { wakeWordListener.stop() } coAnswers {
+            // Mark not listening before suspending so removing the active-launch guard would restart here
+            listening = false
             stopGate.await()
         }
 
         onWakeWordDetectedSlot.captured.invoke(microWakeWordModelConfigs[0])
         runCurrent()
+        assertFalse(listening)
 
         // A delayed duplicate Resume from a previous Assist session must not abort the in-flight launch
         wakeWordListeningUseCase.resumeListening()
