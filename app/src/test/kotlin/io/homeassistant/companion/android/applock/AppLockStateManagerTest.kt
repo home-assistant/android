@@ -10,6 +10,7 @@ import io.mockk.coJustRun
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -171,6 +172,48 @@ class AppLockStateManagerTest {
 
             manager.isAppLockEnabledFlow().test {
                 assertFalse(awaitItem())
+                awaitComplete()
+            }
+        }
+
+        @Test
+        fun `Given a specific server ID when observing app lock setting then emits that server's changes`() = runTest {
+            val serverTwo = mockk<Server>(relaxed = true) { every { id } returns 2 }
+            val serversFlow = MutableStateFlow(listOf(serverTwo))
+            val settingFlow = MutableStateFlow(false)
+            every { serverManager.serversFlow } returns serversFlow
+            coEvery { serverManager.getServer(2) } answers { serversFlow.value.firstOrNull { it.id == 2 } }
+            every { authenticationRepository.lockEnabledRawFlow() } returns settingFlow
+
+            manager.isAppLockEnabledFlow(serverId = 2).test {
+                assertFalse(awaitItem())
+
+                settingFlow.value = true
+                assertTrue(awaitItem())
+
+                serversFlow.value = emptyList()
+                assertFalse(awaitItem())
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+        @Test
+        fun `Given repository lookup fails with IllegalStateException then the flow emits false`() = runTest {
+            every { serverManager.serversFlow } returns flowOf(listOf(mockk<Server>(relaxed = true) { every { id } returns 1 }))
+            coEvery { serverManager.authenticationRepository(1) } throws IllegalStateException("removed")
+
+            manager.isAppLockEnabledFlow(serverId = 1).test {
+                assertFalse(awaitItem())
+                awaitComplete()
+            }
+        }
+
+        @Test
+        fun `Given repository lookup is cancelled then cancellation does not emit a synthetic false`() = runTest {
+            every { serverManager.serversFlow } returns flowOf(listOf(mockk<Server>(relaxed = true) { every { id } returns 1 }))
+            coEvery { serverManager.authenticationRepository(1) } throws CancellationException("cancelled")
+
+            manager.isAppLockEnabledFlow(serverId = 1).test {
                 awaitComplete()
             }
         }
