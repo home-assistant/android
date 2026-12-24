@@ -21,6 +21,7 @@ val threadPolicyIgnoredViolationRules = listOf(
     IgnoreSamsungInputRuneDiskRead,
     IgnoreSamsungKnoxProKioskDiskRead,
     IgnoreSamsungSpegDiskRead,
+    IgnoreSamsungFreecessDiskRead,
     IgnoreAndroidAutoServiceConnectionDiskRead,
     IgnoreAndroidAutoRendererServiceDiskRead,
     IgnoreMiuiFontSettingsDiskRead,
@@ -187,6 +188,24 @@ private data object IgnoreSamsungSpegDiskRead : IgnoreViolationRule {
         if (violation !is DiskReadViolation) return false
 
         return violation.stackTrace.any { it.methodName.startsWith("isSpeg") }
+    }
+}
+
+/**
+ * Ignore a [DiskReadViolation] caused by Samsung's FreecessController reached through a start activity
+ * binder transaction.
+ *
+ * On Samsung ROMs, starting an activity of an app that the system has frozen in the background, such as a
+ * browser opening a link, unfreezes it by listing its running processes from `/proc`. The StrictMode thread
+ * policy propagates across the binder call, so the disk read is reported back to the app even though it
+ * happens inside the system service and is beyond application control.
+ */
+private data object IgnoreSamsungFreecessDiskRead : IgnoreViolationRule {
+    @RequiresApi(Build.VERSION_CODES.P)
+    override fun shouldIgnore(violation: Violation): Boolean {
+        if (violation !is DiskReadViolation) return false
+
+        return violation.stackTrace.any { it.className == "com.android.server.am.FreecessController" }
     }
 }
 

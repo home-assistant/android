@@ -30,6 +30,7 @@ blurView = "version-4.0.0"
 car-versions = "1.8.0"
 classgraph = "6.0.3"
 cmake = "4.1.2"
+commonmark = "0.33.0"
 compose-bom = "2026.12.00"
 composeLintChecks = "1.6.1"
 connectClient = "1.1.0"
@@ -174,6 +175,9 @@ classgraph = { module = "io.github.classgraph:classgraph", version.ref = "classg
 coil-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
 coil-svg = { module = "io.coil-kt.coil3:coil-svg", version.ref = "coil" }
 coil-views = { module = "io.coil-kt.coil3:coil", version.ref = "coil" }
+commonmark = { module = "org.commonmark:commonmark", version.ref = "commonmark" }
+commonmark-ext-autolink = { module = "org.commonmark:commonmark-ext-autolink", version.ref = "commonmark" }
+commonmark-ext-gfm-tables = { module = "org.commonmark:commonmark-ext-gfm-tables", version.ref = "commonmark" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
 compose-animation = { module = "androidx.compose.animation:animation" }
 compose-foundation = { module = "androidx.compose.foundation:foundation" }
@@ -286,6 +290,7 @@ androidx-compose-ui-test = ["compose-ui-test", "compose-ui-testManifest"]
 androidx-glance = ["androidx-glance-appwidget", "androidx-glance-appwidget-preview", "androidx-glance-material", "androidx-glance-preview"]
 androidx-glance-testing = ["androidx-glance-testing", "androidx-glance-appwidget-testing"]
 coil = ["coil-views", "coil-okhttp", "coil-svg"]
+commonmark = ["commonmark", "commonmark-ext-autolink", "commonmark-ext-gfm-tables"]
 media3 = ["media3-exoplayer", "media3-exoplayer-hls", "media3-ui-compose", "media3-session"]
 paging = ["paging-runtime", "paging-compose"]
 wear-tiles = ["wear-tiles", "wear-protolayout-main", "wear-protolayout-expression", "wear-protolayout-material"]

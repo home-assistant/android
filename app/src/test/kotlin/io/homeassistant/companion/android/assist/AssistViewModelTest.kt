@@ -190,6 +190,44 @@ class AssistViewModelTest {
         }
     }
 
+    @Test
+    fun `Given Assist when the user leaves to open a link and returns then listening stops and restarts`() = runTest {
+        val listenerEvents = mutableListOf<String>()
+        viewModel = createAndInitialize(
+            audioStrategy = object : AssistAudioStrategy {
+                override val audioData: Flow<ShortArray> = emptyFlow()
+                override val wakeWordDetected: Flow<String> = flow {
+                    listenerEvents += "start"
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        listenerEvents += "stop"
+                    }
+                }
+
+                override fun requestFocus() {
+                    // No-op for testing
+                }
+
+                override fun abandonFocus() {
+                    // No-op for testing
+                }
+            },
+        )
+        runCurrent()
+
+        wakeWordListeningUseCase.commands.test {
+            viewModel.onLeaveForLink()
+            runCurrent()
+            assertEquals(WakeWordCommand.Resume, awaitItem())
+            assertEquals(listOf("start", "stop"), listenerEvents)
+
+            viewModel.onReturnFromLink()
+            runCurrent()
+            assertEquals(listOf("start", "stop", "start"), listenerEvents)
+        }
+    }
+
     @Nested
     inner class InactivityTimerTest {
 
@@ -506,6 +544,64 @@ class AssistViewModelTest {
         }
 
         @Test
+        fun `Given started with wake word and the user away for a link when the response arrives then the timer does not start`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = true, startedWithWakeWord = true)
+            runCurrent()
+            viewModel.onLeaveForLink()
+            runCurrent()
+
+            emitIntentEnd()
+            advanceTimeBy(CLOSE_INACTIVE + 1.seconds)
+            runCurrent()
+            assertFalse(viewModel.shouldFinish)
+
+            viewModel.onReturnFromLink()
+            advanceTimeBy(CLOSE_INACTIVE + 1.seconds)
+            runCurrent()
+            assertTrue(viewModel.shouldFinish)
+        }
+
+        @Test
+        fun `Given started with wake word and the user back from a link while the response streams then the timer waits for its end`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = true, startedWithWakeWord = true)
+            runCurrent()
+            emitSttEnd()
+            emitChunk("Hello")
+            runCurrent()
+            viewModel.onLeaveForLink()
+            runCurrent()
+
+            viewModel.onReturnFromLink()
+            advanceTimeBy(CLOSE_INACTIVE + 1.seconds)
+            runCurrent()
+            assertFalse(viewModel.shouldFinish)
+
+            emitIntentEnd()
+            advanceTimeBy(CLOSE_INACTIVE + 1.seconds)
+            runCurrent()
+            assertTrue(viewModel.shouldFinish)
+        }
+
+        @Test
+        fun `Given a streamed response when it ends then it is no longer marked as streaming`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+            emitSttEnd()
+            emitChunk("Hello")
+            runCurrent()
+            assertTrue(viewModel.conversation.last().isStreaming)
+
+            emitIntentEnd()
+            runCurrent()
+
+            assertEquals("Hello", viewModel.conversation.last().message)
+            assertFalse(viewModel.conversation.last().isStreaming)
+        }
+
+        @Test
         fun `Given a streamed response when a chunk is empty then the next chunks are still added`() = runTest {
             setupVoicePipeline()
             viewModel = createAndInitialize(hasPermission = true)
@@ -599,6 +695,51 @@ class AssistViewModelTest {
                     300.seconds,
                 )
             }
+        }
+
+        @Test
+        fun `Given the user away for a link when the response is spoken at the end of the run then it is only displayed`() = runTest {
+            setupVoicePipelineWithTts(MutableSharedFlow())
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+            emitSttEnd()
+            viewModel.onLeaveForLink()
+            runCurrent()
+
+            emitIntentEnd()
+            emitTtsEnd()
+            runCurrent()
+
+            assertEquals("Hello there", viewModel.conversation.last().message)
+            verify(exactly = 0) { audioUrlPlayer.playAudio(any(), any(), any()) }
+        }
+
+        @Test
+        fun `Given the user away for a link when the run starts with streamed speech then it is not played`() = runTest {
+            setupVoicePipelineWithTts(MutableSharedFlow())
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+            viewModel.onLeaveForLink()
+            runCurrent()
+
+            pipelineEvents.emit(
+                AssistPipelineEvent(
+                    type = AssistPipelineEventType.RUN_START,
+                    data = AssistPipelineRunStart(
+                        pipeline = "test-pipeline",
+                        language = "en",
+                        runnerData = AssistPipelineRunnerData(sttBinaryHandlerId = 42, timeout = 300.seconds),
+                        ttsOutput = StreamTtsOutputResponse(
+                            mimeType = "audio/mpeg",
+                            url = "/api/tts_proxy/test.mp3",
+                            streamResponse = true,
+                        ),
+                    ),
+                ),
+            )
+            runCurrent()
+
+            verify(exactly = 0) { audioUrlPlayer.playAudio(any(), any(), any()) }
         }
 
         @Test
