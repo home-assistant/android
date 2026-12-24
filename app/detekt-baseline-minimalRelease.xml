@@ -241,9 +241,6 @@
     <ID>MagicNumber:NfcWriteView.kt:0.75f</ID>
     <ID>MagicNumber:NotificationChannelView.kt:30</ID>
     <ID>MagicNumber:NotificationDetailView.kt:16f</ID>
-    <ID>MagicNumber:NotificationHistoryFragment.kt:NotificationHistoryFragment.&lt;no name provided&gt;$100</ID>
-    <ID>MagicNumber:NotificationHistoryFragment.kt:NotificationHistoryFragment.&lt;no name provided&gt;$25</ID>
-    <ID>MagicNumber:NotificationHistoryFragment.kt:NotificationHistoryFragment.&lt;no name provided&gt;$50</ID>
     <ID>MagicNumber:NotificationListenerSensorManager.kt:NotificationListenerSensorManager$255</ID>
     <ID>MagicNumber:OnSwipeListener.kt:OnSwipeListener$1000</ID>
     <ID>MagicNumber:OnSwipeListener.kt:OnSwipeListener$500</ID>

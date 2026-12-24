@@ -73,6 +73,15 @@ class HtmlTextTest {
     }
 
     @Test
+    fun `Given strikethrough html when parsing then a line through span is applied`() {
+        val result = parseHtml("<s>hello</s>")
+
+        assertEquals("hello", result.text)
+        val span = result.spanStyles.single()
+        assertEquals(TextDecoration.LineThrough, span.item.textDecoration)
+    }
+
+    @Test
     fun `Given a font color html when parsing then a matching color span is applied`() {
         val result = parseHtml("<font color=\"#ff0000\">hello</font>")
 
