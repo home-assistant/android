@@ -941,9 +941,8 @@ class HealthConnectSensorManager @Inject constructor(
         val healthConnectClient = getOrCreateHealthConnectClient() ?: return
         val zoneId = ZoneId.systemDefault()
         val today = LocalDate.now(zoneId)
-        val sleepRequest = buildDailySleepRequest(today)
-        val sleepRecords = healthConnectClient.readRecordsOrNull(sleepRequest) ?: return
-        val dailySessions = sleepRecords.records.filter { record ->
+        val records = readAllDailySleepRecords(healthConnectClient, today) ?: return
+        val dailySessions = records.filter { record ->
             val endDate = record.endZoneOffset?.let { record.endTime.atOffset(it).toLocalDate() }
                 ?: record.endTime.atZone(zoneId).toLocalDate()
             endDate == today
@@ -972,6 +971,22 @@ class HealthConnectSensorManager @Inject constructor(
         }
 
         updateDailySleepStageSensors(analysis, basicAttributes)
+    }
+
+    private suspend fun readAllDailySleepRecords(
+        healthConnectClient: HealthConnectClient,
+        today: LocalDate,
+    ): List<SleepSessionRecord>? {
+        val records = mutableListOf<SleepSessionRecord>()
+        var pageToken: String? = null
+        do {
+            val response = healthConnectClient.readRecordsOrNull(buildDailySleepRequest(today, pageToken))
+                ?: return null
+            records.addAll(response.records)
+            val nextPageToken = response.pageToken
+            pageToken = if (nextPageToken == pageToken) null else nextPageToken
+        } while (!pageToken.isNullOrEmpty())
+        return records
     }
 
     private suspend fun isAnyDailySleepSensorEnabled(): Boolean = listOf(
@@ -1562,7 +1577,10 @@ class HealthConnectSensorManager @Inject constructor(
         )
     }
 
-    private fun buildDailySleepRequest(today: LocalDate): ReadRecordsRequest<SleepSessionRecord> {
+    private fun buildDailySleepRequest(
+        today: LocalDate,
+        pageToken: String? = null,
+    ): ReadRecordsRequest<SleepSessionRecord> {
         return ReadRecordsRequest(
             recordType = SleepSessionRecord::class,
             timeRangeFilter = TimeRangeFilter.between(
@@ -1570,6 +1588,7 @@ class HealthConnectSensorManager @Inject constructor(
                 LocalDateTime.of(today, LocalTime.MAX),
             ),
             ascendingOrder = true,
+            pageToken = pageToken,
         )
     }
 

@@ -430,6 +430,7 @@ class HealthConnectSensorManagerTest {
 
         val response = mockk<ReadRecordsResponse<SleepSessionRecord>> {
             every { records } returns listOf(yesterdayRecord, overnightRecord, napRecord)
+            every { pageToken } returns null
         }
         val requestSlot = slot<ReadRecordsRequest<SleepSessionRecord>>()
         coEvery { healthConnectClient.readRecords(capture(requestSlot)) } returns response
@@ -504,6 +505,7 @@ class HealthConnectSensorManagerTest {
 
         val response = mockk<ReadRecordsResponse<SleepSessionRecord>> {
             every { records } returns emptyList()
+            every { pageToken } returns null
         }
         coEvery { healthConnectClient.readRecords<SleepSessionRecord>(any()) } returns response
 
@@ -516,6 +518,92 @@ class HealthConnectSensorManagerTest {
         assertEquals("[]", durationAttrs["endTimes"])
         assertEquals("[]", durationAttrs["sources"])
         assertEquals("[]", durationAttrs["stageTypes"])
+    }
+
+    @Test
+    fun `Given paginated sleep records when requesting sensor update then all pages are aggregated`() = runTest {
+        mockkObject(healthConnectClient.features)
+        every {
+            healthConnectClient.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND)
+        } returns HealthConnectFeatures.FEATURE_STATUS_UNAVAILABLE
+        coEvery { healthConnectClient.permissionController.getGrantedPermissions() } returns setOf(
+            HealthPermission.getReadPermission(SleepSessionRecord::class),
+        )
+        coEvery { sensorRepository.get(HealthConnectSensorManager.dailySleepDuration.id) } returns listOf(
+            Sensor(id = HealthConnectSensorManager.dailySleepDuration.id, serverId = 1, enabled = true, state = ""),
+        )
+
+        val updatedStates = mutableMapOf<String, String>()
+        coEvery { sensorRepository.update(any()) } answers {
+            val sensor = firstArg<Sensor>()
+            updatedStates[sensor.id] = sensor.state
+        }
+
+        val zoneId = ZoneId.systemDefault()
+        val today = LocalDate.now(zoneId)
+        val firstStart = today.minusDays(1).atTime(23, 0).atZone(zoneId).toInstant()
+        val firstEnd = today.atTime(5, 0).atZone(zoneId).toInstant()
+        val secondStart = today.atTime(14, 0).atZone(zoneId).toInstant()
+        val secondEnd = today.atTime(14, 30).atZone(zoneId).toInstant()
+
+        val firstPage = mockk<ReadRecordsResponse<SleepSessionRecord>> {
+            every { records } returns listOf(
+                mockSleepSession(
+                    startTime = firstStart,
+                    endTime = firstEnd,
+                    stages = listOf(
+                        SleepSessionRecord.Stage(firstStart, firstEnd, SleepSessionRecord.STAGE_TYPE_LIGHT),
+                    ),
+                    source = "com.fitbit.FitbitMobile",
+                ),
+            )
+            every { pageToken } returns "page-2"
+        }
+        val secondPage = mockk<ReadRecordsResponse<SleepSessionRecord>> {
+            every { records } returns listOf(
+                mockSleepSession(
+                    startTime = secondStart,
+                    endTime = secondEnd,
+                    stages = listOf(
+                        SleepSessionRecord.Stage(secondStart, secondEnd, SleepSessionRecord.STAGE_TYPE_LIGHT),
+                    ),
+                    source = "com.fitbit.FitbitMobile",
+                ),
+            )
+            every { pageToken } returns null
+        }
+
+        val capturedRequests = mutableListOf<ReadRecordsRequest<SleepSessionRecord>>()
+        coEvery { healthConnectClient.readRecords(capture(capturedRequests)) } returnsMany listOf(firstPage, secondPage)
+
+        sensorManager.requestSensorUpdate()
+
+        assertEquals(2, capturedRequests.size)
+        assertEquals(
+            ReadRecordsRequest(
+                recordType = SleepSessionRecord::class,
+                timeRangeFilter = TimeRangeFilter.between(
+                    LocalDateTime.of(today.minusDays(1), LocalTime.MIDNIGHT),
+                    LocalDateTime.of(today, LocalTime.MAX),
+                ),
+                ascendingOrder = true,
+                pageToken = null,
+            ),
+            capturedRequests[0],
+        )
+        assertEquals(
+            ReadRecordsRequest(
+                recordType = SleepSessionRecord::class,
+                timeRangeFilter = TimeRangeFilter.between(
+                    LocalDateTime.of(today.minusDays(1), LocalTime.MIDNIGHT),
+                    LocalDateTime.of(today, LocalTime.MAX),
+                ),
+                ascendingOrder = true,
+                pageToken = "page-2",
+            ),
+            capturedRequests[1],
+        )
+        assertEquals("390", updatedStates[HealthConnectSensorManager.dailySleepDuration.id])
     }
 
     private fun mockSleepSession(
