@@ -26,6 +26,12 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import timber.log.Timber
 
+/** Zoom level percentage at which the page is not zoomed. */
+private const val NO_ZOOM_LEVEL = 100
+
+/** Value of [WebView.setInitialScale] that restores the default scale of the WebView. */
+private const val WEBVIEW_DEFAULT_SCALE = 0
+
 /**
  * Clicks the sidebar anchor of the frontend's default panel (read from `localStorage.defaultPanel`,
  * falling back to the first sidebar item) and scrolls to the top. Used by
@@ -413,14 +419,6 @@ sealed interface WebViewAction {
             // is the only way to adjust these settings at runtime.
             @OptIn(EvaluateJavascriptUsage::class)
             webView.evaluateJavascript(viewportZoomScript(pinchToZoomEnabled)) {}
-        }
-
-        private companion object {
-            /** Zoom level percentage at which the page is not zoomed. */
-            const val NO_ZOOM_LEVEL = 100
-
-            /** Value of [WebView.setInitialScale] that restores the default scale of the WebView. */
-            const val WEBVIEW_DEFAULT_SCALE = 0
         }
     }
 
