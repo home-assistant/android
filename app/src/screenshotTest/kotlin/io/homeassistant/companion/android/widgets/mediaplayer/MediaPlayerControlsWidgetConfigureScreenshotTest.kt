@@ -73,6 +73,58 @@ class MediaPlayerControlsWidgetConfigureScreenshotTest {
             )
         }
     }
+
+    @PreviewTest
+    @HAPreviews
+    @Composable
+    fun `MediaPlayerControlsWidgetConfigureScreen updating with entities loading`() {
+        HAThemeForPreview {
+            MediaPlayerControlsWidgetConfigureContent(
+                state = previewState.copy(
+                    entityDisplayState = EntityDisplayState.Loading,
+                    isUpdateWidget = true,
+                ),
+                canNavigateBack = false,
+                onNavigate = {},
+                onServerSelected = {},
+                onEntityAdded = {},
+                onEntityRemoved = {},
+                onLabelChanged = {},
+                onShowVolumeChanged = {},
+                onShowSkipChanged = {},
+                onShowSeekChanged = {},
+                onShowSourceChanged = {},
+                onBackgroundTypeSelected = {},
+                onActionClick = {},
+            )
+        }
+    }
+
+    @PreviewTest
+    @HAPreviews
+    @Composable
+    fun `MediaPlayerControlsWidgetConfigureScreen updating with entities failed to load`() {
+        HAThemeForPreview {
+            MediaPlayerControlsWidgetConfigureContent(
+                state = previewState.copy(
+                    entityDisplayState = EntityDisplayState.Error,
+                    isUpdateWidget = true,
+                ),
+                canNavigateBack = false,
+                onNavigate = {},
+                onServerSelected = {},
+                onEntityAdded = {},
+                onEntityRemoved = {},
+                onLabelChanged = {},
+                onShowVolumeChanged = {},
+                onShowSkipChanged = {},
+                onShowSeekChanged = {},
+                onShowSourceChanged = {},
+                onBackgroundTypeSelected = {},
+                onActionClick = {},
+            )
+        }
+    }
 }
 
 private val previewState = MediaPlayerControlsWidgetConfigureState(

@@ -16,7 +16,8 @@ import io.homeassistant.companion.android.widgets.configure.dynamicColorAvailabl
  * [availableEntities] are the media players that can still be added (the picker options, already
  * filtered to exclude the selection) and [selectedEntities] are the chosen players with their
  * resolved display information. Both are precomputed here so the UI never filters or resolves
- * names itself.
+ * names itself. Until the entities are loaded (or when they fail to load) the selection cannot be
+ * resolved, so it is exposed as [unresolvedSelectedEntityIds] instead of being hidden.
  */
 @Stable
 internal data class MediaPlayerControlsWidgetConfigureState(
@@ -38,6 +39,18 @@ internal data class MediaPlayerControlsWidgetConfigureState(
     val selectedEntities = (entityDisplayState as? EntityDisplayState.Loaded)?.let { state ->
         selectedEntityIds.mapNotNull { state.entity(it) }
     } ?: emptyList()
+
+    /**
+     * The selected ids that cannot be resolved because the entities are still loading or failed to
+     * load. Empty once the entities are loaded, where ids missing from the server are stale and dropped.
+     */
+    val unresolvedSelectedEntityIds = if (entityDisplayState is EntityDisplayState.Loaded) {
+        emptyList()
+    } else {
+        selectedEntityIds
+    }
+
+    val isEntityLoadingError = entityDisplayState is EntityDisplayState.Error
 
     val availableEntities = if (entityDisplayState is EntityDisplayState.Loaded) {
         entityDisplayState.copy(entitiesById = entityDisplayState.entitiesById - selectedEntityIds.toSet())
