@@ -5,7 +5,9 @@ import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.SleepSessionRecord
+import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.response.ReadRecordsResponse
+import androidx.health.connect.client.time.TimeRangeFilter
 import io.homeassistant.companion.android.common.sensors.SensorRepository
 import io.homeassistant.companion.android.database.sensor.Attribute
 import io.homeassistant.companion.android.database.sensor.Sensor
@@ -14,7 +16,13 @@ import io.mockk.coJustRun
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.slot
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.test.runTest
@@ -345,10 +353,26 @@ class HealthConnectSensorManagerTest {
             updatedAttributes[sensorId] = attrs.associate { it.name to it.value }
         }
 
-        // Overnight sleep (Dec 24 23:30 SGT -> Dec 25 07:30 SGT):
+        val zoneId = ZoneId.systemDefault()
+        val today = LocalDate.now(zoneId)
+        val yesterday = today.minusDays(1)
+
+        // Yesterday's sleep (ended yesterday at 07:00 local) - should be excluded
+        val yesterdayStart = yesterday.minusDays(1).atTime(23, 0).atZone(zoneId).toInstant()
+        val yesterdayEnd = yesterday.atTime(7, 0).atZone(zoneId).toInstant()
+        val yesterdayRecord = mockSleepSession(
+            startTime = yesterdayStart,
+            endTime = yesterdayEnd,
+            stages = listOf(
+                SleepSessionRecord.Stage(yesterdayStart, yesterdayEnd, SleepSessionRecord.STAGE_TYPE_SLEEPING),
+            ),
+            source = "com.fitbit.FitbitMobile",
+        )
+
+        // Overnight sleep (yesterday 23:30 local -> today 07:30 local):
         // 300 min light, 90 min deep, 60 min REM (450 min asleep), 30 min awake
-        val overnightStart = Instant.parse("2026-12-24T15:30:00Z")
-        val overnightEnd = Instant.parse("2026-12-24T23:30:00Z")
+        val overnightStart = yesterday.atTime(23, 30).atZone(zoneId).toInstant()
+        val overnightEnd = today.atTime(7, 30).atZone(zoneId).toInstant()
         val overnightRecord = mockSleepSession(
             startTime = overnightStart,
             endTime = overnightEnd,
@@ -377,10 +401,10 @@ class HealthConnectSensorManagerTest {
             source = "com.fitbit.FitbitMobile",
         )
 
-        // Afternoon nap (Dec 25 15:39 SGT -> Dec 25 16:06 SGT):
+        // Afternoon nap (today 15:39 local -> today 16:06 local):
         // 3 min awake, 22 min light, 2 min deep (24 min asleep)
-        val napStart = Instant.parse("2026-12-25T07:39:00Z")
-        val napEnd = Instant.parse("2026-12-25T08:06:00Z")
+        val napStart = today.atTime(15, 39).atZone(zoneId).toInstant()
+        val napEnd = today.atTime(16, 6).atZone(zoneId).toInstant()
         val napRecord = mockSleepSession(
             startTime = napStart,
             endTime = napEnd,
@@ -405,11 +429,24 @@ class HealthConnectSensorManagerTest {
         )
 
         val response = mockk<ReadRecordsResponse<SleepSessionRecord>> {
-            every { records } returns listOf(overnightRecord, napRecord)
+            every { records } returns listOf(yesterdayRecord, overnightRecord, napRecord)
         }
-        coEvery { healthConnectClient.readRecords<SleepSessionRecord>(any()) } returns response
+        val requestSlot = slot<ReadRecordsRequest<SleepSessionRecord>>()
+        coEvery { healthConnectClient.readRecords(capture(requestSlot)) } returns response
 
         sensorManager.requestSensorUpdate()
+
+        assertEquals(
+            ReadRecordsRequest(
+                recordType = SleepSessionRecord::class,
+                timeRangeFilter = TimeRangeFilter.between(
+                    LocalDateTime.of(yesterday, LocalTime.MIDNIGHT),
+                    LocalDateTime.of(today, LocalTime.MAX),
+                ),
+                ascendingOrder = true,
+            ),
+            requestSlot.captured,
+        )
 
         assertEquals("474", updatedStates[HealthConnectSensorManager.dailySleepDuration.id])
         assertEquals("322", updatedStates[HealthConnectSensorManager.dailySleepLightDuration.id])
@@ -486,9 +523,11 @@ class HealthConnectSensorManagerTest {
         endTime: Instant,
         stages: List<SleepSessionRecord.Stage>,
         source: String,
+        endZoneOffset: ZoneOffset? = null,
     ): SleepSessionRecord = mockk {
         every { this@mockk.startTime } returns startTime
         every { this@mockk.endTime } returns endTime
+        every { this@mockk.endZoneOffset } returns endZoneOffset
         every { this@mockk.stages } returns stages
         every { metadata.dataOrigin.packageName } returns source
     }

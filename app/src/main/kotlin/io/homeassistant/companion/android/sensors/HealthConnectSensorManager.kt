@@ -73,6 +73,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -938,15 +939,22 @@ class HealthConnectSensorManager @Inject constructor(
 
     private suspend fun updateDailySleepSensors() {
         val healthConnectClient = getOrCreateHealthConnectClient() ?: return
-        val sleepRequest = buildDailySleepRequest()
+        val zoneId = ZoneId.systemDefault()
+        val today = LocalDate.now(zoneId)
+        val sleepRequest = buildDailySleepRequest(today)
         val sleepRecords = healthConnectClient.readRecordsOrNull(sleepRequest) ?: return
-        val allStages = sleepRecords.records.flatMap { it.stages }
+        val dailySessions = sleepRecords.records.filter { record ->
+            val endDate = record.endZoneOffset?.let { record.endTime.atOffset(it).toLocalDate() }
+                ?: record.endTime.atZone(zoneId).toLocalDate()
+            endDate == today
+        }
+        val allStages = dailySessions.flatMap { it.stages }
         val analysis = analyzeSleepStages(allStages, includeTimeline = isEnabled(dailySleepDuration))
 
         val basicAttributes = mapOf(
-            "startTimes" to sleepRecords.records.map { it.startTime.toString() },
-            "endTimes" to sleepRecords.records.map { it.endTime.toString() },
-            "sources" to sleepRecords.records.map { it.metadata.dataOrigin.packageName }.distinct(),
+            "startTimes" to dailySessions.map { it.startTime.toString() },
+            "endTimes" to dailySessions.map { it.endTime.toString() },
+            "sources" to dailySessions.map { it.metadata.dataOrigin.packageName }.distinct(),
         )
 
         if (isEnabled(dailySleepDuration)) {
@@ -1554,12 +1562,11 @@ class HealthConnectSensorManager @Inject constructor(
         )
     }
 
-    private fun buildDailySleepRequest(): ReadRecordsRequest<SleepSessionRecord> {
-        val today = LocalDate.now()
+    private fun buildDailySleepRequest(today: LocalDate): ReadRecordsRequest<SleepSessionRecord> {
         return ReadRecordsRequest(
             recordType = SleepSessionRecord::class,
             timeRangeFilter = TimeRangeFilter.between(
-                LocalDateTime.of(today, LocalTime.MIDNIGHT),
+                LocalDateTime.of(today.minusDays(1), LocalTime.MIDNIGHT),
                 LocalDateTime.of(today, LocalTime.MAX),
             ),
             ascendingOrder = true,
