@@ -1191,16 +1191,63 @@ class LaunchViewModelTest {
         assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
 
         // Start switching to server 3 (holds appLockMutex), then previous server 2's auth completes
-        viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 3))
-        runCurrent()
-        viewModel.onAuthenticated()
-        runCurrent()
+        viewModel.appLockState.test {
+            assertEquals(AppLockUiState.Locked, awaitItem())
 
-        activateServer3Gate.complete(Unit)
-        advanceUntilIdle()
+            viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 3))
+            runCurrent()
+            viewModel.onAuthenticated()
+            runCurrent()
+
+            activateServer3Gate.complete(Unit)
+            advanceUntilIdle()
+
+            // Transitions through Unknown back to Locked so AppLockEffect re-prompts for server 3
+            assertEquals(AppLockUiState.Unknown, awaitItem())
+            assertEquals(AppLockUiState.Locked, awaitItem())
+            expectNoEvents()
+        }
 
         // Server 2's queued onAuthenticated() must not mark server 3 active
         coVerify(exactly = 0) { appLockStateManager.setAppActive(null, true) }
+    }
+
+    @Test
+    fun `Given deep link cancelled during activateServer when repeated tap targets same server then lock and Recents protection still refresh`() = runTest {
+        val server1 = mockk<Server>(relaxed = true) { every { id } returns 1 }
+        val server2 = mockk<Server>(relaxed = true) { every { id } returns 2 }
+        var activeServer = server1
+        val activateGate = CompletableDeferred<Unit>()
+        val lockEnabledByServer = mapOf(1 to MutableStateFlow(false), 2 to MutableStateFlow(true))
+        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } answers { activeServer }
+        coEvery { serverManager.getServer(2) } returns server2
+        coEvery { serverManager.activateServer(2) } coAnswers {
+            activateGate.await()
+            activeServer = server2
+        }
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns MutableStateFlow(NetworkState.READY_NET_LOCAL)
+        every { appLockStateManager.isAppLockEnabledFlow() } answers { lockEnabledByServer.getValue(activeServer.id) }
+        coEvery { appLockStateManager.isAppLocked(null) } answers { activeServer.id == 2 }
+
+        createViewModel()
+        viewModel.refreshAppLockState()
+        advanceUntilIdle()
+        assertFalse(viewModel.isAppLockEnabled.value)
+        assertEquals(AppLockUiState.Unlocked, viewModel.appLockState.value)
+
+        // First tap enters activateServer(2), then a repeated tap cancels the first deepLinkJob
+        viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 2))
+        runCurrent()
+        viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 2))
+        runCurrent()
+
+        activateGate.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(viewModel.isAppLockEnabled.value)
         assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
     }
 

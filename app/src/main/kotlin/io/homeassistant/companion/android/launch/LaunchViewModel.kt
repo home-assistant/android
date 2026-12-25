@@ -27,6 +27,7 @@ import io.homeassistant.companion.android.onboarding.WearOnboardingRoute
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.ensureActive
@@ -48,6 +49,7 @@ import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 /**
@@ -260,10 +262,12 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     /**
      * Refresh the [appLockState], called when the app becomes visible or switches servers.
      */
-    fun refreshAppLockState(coverIfUnlocked: Boolean = false) {
+    fun refreshAppLockState(isServerSwitch: Boolean = false) {
         lockStateGeneration++
-        // Locked stays known until the user authenticates, leaving it would prompt again.
-        if ((coverIfUnlocked || isAppLockEnabled.value) && _appLockState.value is AppLockUiState.Unlocked) {
+        // On a lifecycle resume, Locked stays known until the user authenticates so it doesn't
+        // prompt again. On a server switch, reset to Unknown so a dismissed prompt for the previous
+        // server re-triggers AppLockEffect if the new server is also locked.
+        if (isServerSwitch || (isAppLockEnabled.value && _appLockState.value is AppLockUiState.Unlocked)) {
             _appLockState.value = AppLockUiState.Unknown
         }
         lockCheck?.cancel()
@@ -472,27 +476,31 @@ internal class LaunchViewModel @VisibleForTesting constructor(
 
     private suspend fun deliverRoute(route: HAStartDestinationRoute) {
         if (route is FrontendRoute && route.serverId != ServerManager.SERVER_ID_ACTIVE) {
-            val switched = appLockMutex.withLock {
-                val activeServerId = serverManager.getServer(ServerManager.SERVER_ID_ACTIVE)?.id
-                if (route.serverId != activeServerId) {
-                    // Deactivate the outgoing server and activate the destination server before
-                    // delivering the route so app lock, Recents protection, pause, and resume all
-                    // consistently target the destination server.
-                    if (activeServerId != null) {
-                        appLockStateManager.setAppActive(serverId = activeServerId, active = false)
+            var activated = false
+            try {
+                appLockMutex.withLock {
+                    val activeServerId = serverManager.getServer(ServerManager.SERVER_ID_ACTIVE)?.id
+                    if (route.serverId != activeServerId) {
+                        // Deactivate the outgoing server and activate the destination server before
+                        // delivering the route so app lock, Recents protection, pause, and resume all
+                        // consistently target the destination server.
+                        if (activeServerId != null) {
+                            appLockStateManager.setAppActive(serverId = activeServerId, active = false)
+                        }
+                        withContext(NonCancellable) {
+                            serverManager.activateServer(route.serverId)
+                            activated = true
+                            // Increment inside the mutex so any queued onAuthenticated() from the previous
+                            // server cannot mark the newly activated server active upon unlock.
+                            lockStateGeneration++
+                        }
                     }
-                    serverManager.activateServer(route.serverId)
-                    // Increment inside the mutex so any queued onAuthenticated() from the previous
-                    // server cannot mark the newly activated server active upon unlock.
-                    lockStateGeneration++
-                    true
-                } else {
-                    false
                 }
-            }
-            if (switched) {
-                activeServerRefresh.tryEmit(Unit)
-                refreshAppLockState(coverIfUnlocked = true)
+            } finally {
+                if (activated) {
+                    activeServerRefresh.tryEmit(Unit)
+                    refreshAppLockState(isServerSwitch = true)
+                }
             }
         }
         if (!hasResolvedInitialRoute) {
