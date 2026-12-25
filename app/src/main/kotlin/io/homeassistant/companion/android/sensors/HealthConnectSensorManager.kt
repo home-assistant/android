@@ -942,29 +942,19 @@ class HealthConnectSensorManager @Inject constructor(
         val zoneId = ZoneId.systemDefault()
         val today = LocalDate.now(zoneId)
         val records = readAllDailySleepRecords(healthConnectClient, today) ?: return
-        val dailySessions = deduplicateOverlappingSessions(
-            records.filter { record ->
-                val endDate = record.endZoneOffset?.let { record.endTime.atOffset(it).toLocalDate() }
-                    ?: record.endTime.atZone(zoneId).toLocalDate()
-                endDate == today
-            },
-        )
-        val allStages = dailySessions.flatMap { it.stages }
-        val analysis = analyzeSleepStages(allStages, includeTimeline = isEnabled(dailySleepDuration))
-        val hasMissingStageData = dailySessions.any { it.stages.isEmpty() }
-        val unstagedDuration = dailySessions
-            .filter { it.stages.isEmpty() }
-            .fold(Duration.ZERO) { total, record ->
-                total + java.time.Duration.between(record.startTime, record.endTime)
-                    .toKotlinDuration()
-                    .coerceAtLeast(Duration.ZERO)
-            }
-        val totalSleepDuration = analysis.sleepDuration + unstagedDuration
+        val dailySessions = records.filter { record ->
+            val endDate = record.endZoneOffset?.let { record.endTime.atOffset(it).toLocalDate() }
+                ?: record.endTime.atZone(zoneId).toLocalDate()
+            endDate == today
+        }
+        val resolved = resolveDailySleepSessions(dailySessions)
+        val analysis = analyzeSleepStages(resolved.stages, includeTimeline = isEnabled(dailySleepDuration))
+        val totalSleepDuration = analysis.sleepDuration + resolved.unstagedDuration
 
         val basicAttributes = mapOf(
-            "startTimes" to dailySessions.map { it.startTime.toString() },
-            "endTimes" to dailySessions.map { it.endTime.toString() },
-            "sources" to dailySessions.map { it.metadata.dataOrigin.packageName }.distinct(),
+            "startTimes" to resolved.sessions.map { it.startTime.toString() },
+            "endTimes" to resolved.sessions.map { it.endTime.toString() },
+            "sources" to resolved.sessions.map { it.metadata.dataOrigin.packageName }.distinct(),
         )
 
         if (isEnabled(dailySleepDuration)) {
@@ -981,7 +971,7 @@ class HealthConnectSensorManager @Inject constructor(
             )
         }
 
-        updateDailySleepStageSensors(analysis, basicAttributes, hasMissingStageData)
+        updateDailySleepStageSensors(analysis, basicAttributes, resolved.hasMissingStageData)
     }
 
     private suspend fun readAllDailySleepRecords(
@@ -1000,32 +990,80 @@ class HealthConnectSensorManager @Inject constructor(
         return records
     }
 
-    private fun deduplicateOverlappingSessions(sessions: List<SleepSessionRecord>): List<SleepSessionRecord> {
-        val selected = mutableListOf<SleepSessionRecord>()
-        sessions.forEach { candidate ->
-            val overlapping = selected.filter { existing ->
-                existing.startTime < candidate.endTime && candidate.startTime < existing.endTime
+    private data class ResolvedDailySleep(
+        val sessions: List<SleepSessionRecord>,
+        val stages: List<SleepSessionRecord.Stage>,
+        val unstagedDuration: Duration,
+        val hasMissingStageData: Boolean,
+    )
+
+    private fun resolveDailySleepSessions(sessions: List<SleepSessionRecord>): ResolvedDailySleep {
+        val prioritized = sessions.sortedWith(
+            compareByDescending<SleepSessionRecord> { it.stages.isNotEmpty() }
+                .thenByDescending { java.time.Duration.between(it.startTime, it.endTime) }
+                .thenByDescending { it.stages.size }
+                .thenBy { it.startTime },
+        )
+
+        val coveredWindows = mutableListOf<Pair<Instant, Instant>>()
+        val contributingSessions = mutableListOf<SleepSessionRecord>()
+        val resolvedStages = mutableListOf<SleepSessionRecord.Stage>()
+        var unstagedDuration = Duration.ZERO
+        var hasMissingStageData = false
+
+        prioritized.forEach { session ->
+            val uncoveredWindows = subtractIntervals(session.startTime, session.endTime, coveredWindows)
+            if (uncoveredWindows.isEmpty()) return@forEach
+
+            contributingSessions.add(session)
+            if (session.stages.isNotEmpty()) {
+                session.stages.forEach { stage ->
+                    subtractIntervals(stage.startTime, stage.endTime, coveredWindows).forEach { (segStart, segEnd) ->
+                        resolvedStages.add(SleepSessionRecord.Stage(segStart, segEnd, stage.stage))
+                    }
+                }
+            } else {
+                hasMissingStageData = true
+                uncoveredWindows.forEach { (segStart, segEnd) ->
+                    unstagedDuration += java.time.Duration.between(segStart, segEnd)
+                        .toKotlinDuration()
+                        .coerceAtLeast(Duration.ZERO)
+                }
             }
-            if (overlapping.isEmpty()) {
-                selected.add(candidate)
-            } else if (overlapping.all { existing -> isPreferredSession(candidate, existing) }) {
-                selected.removeAll(overlapping)
-                selected.add(candidate)
-            }
+            coveredWindows.addAll(uncoveredWindows)
         }
-        return selected
+
+        return ResolvedDailySleep(
+            sessions = contributingSessions.sortedWith(
+                compareBy(SleepSessionRecord::startTime, SleepSessionRecord::endTime),
+            ),
+            stages = resolvedStages.sortedWith(
+                compareBy(SleepSessionRecord.Stage::startTime, SleepSessionRecord.Stage::endTime),
+            ),
+            unstagedDuration = unstagedDuration,
+            hasMissingStageData = hasMissingStageData,
+        )
     }
 
-    private fun isPreferredSession(candidate: SleepSessionRecord, existing: SleepSessionRecord): Boolean {
-        if (candidate.stages.isNotEmpty() != existing.stages.isNotEmpty()) {
-            return candidate.stages.isNotEmpty()
+    private fun subtractIntervals(
+        start: Instant,
+        end: Instant,
+        covered: List<Pair<Instant, Instant>>,
+    ): List<Pair<Instant, Instant>> {
+        if (!start.isBefore(end)) return emptyList()
+        var remaining = listOf(start to end)
+        covered.forEach { (covStart, covEnd) ->
+            remaining = remaining.flatMap { (segStart, segEnd) ->
+                when {
+                    covEnd <= segStart || covStart >= segEnd -> listOf(segStart to segEnd)
+                    covStart <= segStart && covEnd >= segEnd -> emptyList()
+                    covStart <= segStart -> listOf(covEnd to segEnd)
+                    covEnd >= segEnd -> listOf(segStart to covStart)
+                    else -> listOf(segStart to covStart, covEnd to segEnd)
+                }
+            }
         }
-        val candidateSpan = java.time.Duration.between(candidate.startTime, candidate.endTime)
-        val existingSpan = java.time.Duration.between(existing.startTime, existing.endTime)
-        return when {
-            candidateSpan != existingSpan -> candidateSpan > existingSpan
-            else -> candidate.stages.size > existing.stages.size
-        }
+        return remaining
     }
 
     private suspend fun isAnyDailySleepSensorEnabled(): Boolean = listOf(

@@ -691,6 +691,84 @@ class HealthConnectSensorManagerTest {
     }
 
     @Test
+    fun `Given partially overlapping sleep sessions from different sources when requesting sensor update then unique intervals are preserved`() = runTest {
+        mockkObject(healthConnectClient.features)
+        every {
+            healthConnectClient.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND)
+        } returns HealthConnectFeatures.FEATURE_STATUS_UNAVAILABLE
+        coEvery { healthConnectClient.permissionController.getGrantedPermissions() } returns setOf(
+            HealthPermission.getReadPermission(SleepSessionRecord::class),
+        )
+        listOf(
+            HealthConnectSensorManager.dailySleepDuration.id,
+            HealthConnectSensorManager.dailySleepLightDuration.id,
+            HealthConnectSensorManager.dailySleepDeepDuration.id,
+        ).forEach { sensorId ->
+            coEvery { sensorRepository.get(sensorId) } returns listOf(
+                Sensor(id = sensorId, serverId = 1, enabled = true, state = ""),
+            )
+        }
+
+        val updatedStates = mutableMapOf<String, String>()
+        val updatedAttributes = mutableMapOf<String, Map<String, String>>()
+        coEvery { sensorRepository.update(any()) } answers {
+            val sensor = firstArg<Sensor>()
+            updatedStates[sensor.id] = sensor.state
+        }
+        coEvery { sensorRepository.replaceAllAttributes(any(), any()) } answers {
+            val sensorId = firstArg<String>()
+            val attrs = secondArg<List<Attribute>>()
+            updatedAttributes[sensorId] = attrs.associate { it.name to it.value }
+        }
+
+        val zoneId = ZoneId.systemDefault()
+        val today = LocalDate.now(zoneId)
+        val firstStart = today.atTime(0, 0).atZone(zoneId).toInstant()
+        val firstEnd = firstStart.plus(6, ChronoUnit.HOURS)
+        val secondStart = firstStart.plus(5, ChronoUnit.HOURS)
+        val secondEnd = firstStart.plus(8, ChronoUnit.HOURS)
+
+        // Longer session (6h deep) wins the overlapping hour (05:00-06:00);
+        // shorter session (3h light) keeps its non-overlapping 2h tail (06:00-08:00).
+        val firstSession = mockSleepSession(
+            startTime = firstStart,
+            endTime = firstEnd,
+            stages = listOf(
+                SleepSessionRecord.Stage(firstStart, firstEnd, SleepSessionRecord.STAGE_TYPE_DEEP),
+            ),
+            source = "com.fitbit.FitbitMobile",
+        )
+        val secondSession = mockSleepSession(
+            startTime = secondStart,
+            endTime = secondEnd,
+            stages = listOf(
+                SleepSessionRecord.Stage(secondStart, secondEnd, SleepSessionRecord.STAGE_TYPE_LIGHT),
+            ),
+            source = "com.google.android.apps.fitness",
+        )
+
+        val response = mockk<ReadRecordsResponse<SleepSessionRecord>> {
+            every { records } returns listOf(firstSession, secondSession)
+            every { pageToken } returns null
+        }
+        coEvery { healthConnectClient.readRecords<SleepSessionRecord>(any()) } returns response
+
+        sensorManager.requestSensorUpdate()
+
+        assertEquals("480", updatedStates[HealthConnectSensorManager.dailySleepDuration.id])
+        assertEquals("360", updatedStates[HealthConnectSensorManager.dailySleepDeepDuration.id])
+        assertEquals("120", updatedStates[HealthConnectSensorManager.dailySleepLightDuration.id])
+
+        val attrs = updatedAttributes.getValue(HealthConnectSensorManager.dailySleepDuration.id)
+        assertEquals("""["$firstStart","$secondStart"]""", attrs["startTimes"])
+        assertEquals("""["$firstEnd","$secondEnd"]""", attrs["endTimes"])
+        assertEquals("""["com.fitbit.FitbitMobile","com.google.android.apps.fitness"]""", attrs["sources"])
+        assertEquals("""["deep","light"]""", attrs["stageTypes"])
+        assertEquals("""["$firstStart","$firstEnd"]""", attrs["stageStartTimes"])
+        assertEquals("""["$firstEnd","$secondEnd"]""", attrs["stageEndTimes"])
+    }
+
+    @Test
     fun `Given a sleep session without stages when requesting sensor update then total includes session span and stage sensors report unknown`() = runTest {
         mockkObject(healthConnectClient.features)
         every {
