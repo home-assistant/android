@@ -606,6 +606,89 @@ class HealthConnectSensorManagerTest {
         assertEquals("390", updatedStates[HealthConnectSensorManager.dailySleepDuration.id])
     }
 
+    @Test
+    fun `Given overlapping sleep sessions from different sources when requesting sensor update then duplicate sleep is not double counted`() = runTest {
+        mockkObject(healthConnectClient.features)
+        every {
+            healthConnectClient.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND)
+        } returns HealthConnectFeatures.FEATURE_STATUS_UNAVAILABLE
+        coEvery { healthConnectClient.permissionController.getGrantedPermissions() } returns setOf(
+            HealthPermission.getReadPermission(SleepSessionRecord::class),
+        )
+        coEvery { sensorRepository.get(HealthConnectSensorManager.dailySleepDuration.id) } returns listOf(
+            Sensor(id = HealthConnectSensorManager.dailySleepDuration.id, serverId = 1, enabled = true, state = ""),
+        )
+
+        val updatedStates = mutableMapOf<String, String>()
+        val updatedAttributes = mutableMapOf<String, Map<String, String>>()
+        coEvery { sensorRepository.update(any()) } answers {
+            val sensor = firstArg<Sensor>()
+            updatedStates[sensor.id] = sensor.state
+        }
+        coEvery { sensorRepository.replaceAllAttributes(any(), any()) } answers {
+            val sensorId = firstArg<String>()
+            val attrs = secondArg<List<Attribute>>()
+            updatedAttributes[sensorId] = attrs.associate { it.name to it.value }
+        }
+
+        val zoneId = ZoneId.systemDefault()
+        val today = LocalDate.now(zoneId)
+        val fitbitStart = today.minusDays(1).atTime(23, 0).atZone(zoneId).toInstant()
+        val fitbitEnd = today.atTime(7, 0).atZone(zoneId).toInstant()
+        val googleFitStart = today.minusDays(1).atTime(23, 5).atZone(zoneId).toInstant()
+        val googleFitEnd = today.atTime(6, 55).atZone(zoneId).toInstant()
+        val napStart = today.atTime(14, 0).atZone(zoneId).toInstant()
+        val napEnd = today.atTime(14, 30).atZone(zoneId).toInstant()
+
+        val fitbitOvernight = mockSleepSession(
+            startTime = fitbitStart,
+            endTime = fitbitEnd,
+            stages = listOf(
+                SleepSessionRecord.Stage(
+                    fitbitStart,
+                    fitbitStart.plus(420, ChronoUnit.MINUTES),
+                    SleepSessionRecord.STAGE_TYPE_LIGHT,
+                ),
+                SleepSessionRecord.Stage(
+                    fitbitStart.plus(420, ChronoUnit.MINUTES),
+                    fitbitEnd,
+                    SleepSessionRecord.STAGE_TYPE_DEEP,
+                ),
+            ),
+            source = "com.fitbit.FitbitMobile",
+        )
+        val googleFitOvernight = mockSleepSession(
+            startTime = googleFitStart,
+            endTime = googleFitEnd,
+            stages = listOf(
+                SleepSessionRecord.Stage(googleFitStart, googleFitEnd, SleepSessionRecord.STAGE_TYPE_SLEEPING),
+            ),
+            source = "com.google.android.apps.fitness",
+        )
+        val nap = mockSleepSession(
+            startTime = napStart,
+            endTime = napEnd,
+            stages = listOf(
+                SleepSessionRecord.Stage(napStart, napEnd, SleepSessionRecord.STAGE_TYPE_LIGHT),
+            ),
+            source = "com.fitbit.FitbitMobile",
+        )
+
+        val response = mockk<ReadRecordsResponse<SleepSessionRecord>> {
+            every { records } returns listOf(fitbitOvernight, googleFitOvernight, nap)
+            every { pageToken } returns null
+        }
+        coEvery { healthConnectClient.readRecords<SleepSessionRecord>(any()) } returns response
+
+        sensorManager.requestSensorUpdate()
+
+        assertEquals("510", updatedStates[HealthConnectSensorManager.dailySleepDuration.id])
+        val attrs = updatedAttributes.getValue(HealthConnectSensorManager.dailySleepDuration.id)
+        assertEquals("""["$fitbitStart","$napStart"]""", attrs["startTimes"])
+        assertEquals("""["$fitbitEnd","$napEnd"]""", attrs["endTimes"])
+        assertEquals("""["com.fitbit.FitbitMobile"]""", attrs["sources"])
+    }
+
     private fun mockSleepSession(
         startTime: Instant,
         endTime: Instant,

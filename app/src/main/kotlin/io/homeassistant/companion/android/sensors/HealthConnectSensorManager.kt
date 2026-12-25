@@ -942,11 +942,13 @@ class HealthConnectSensorManager @Inject constructor(
         val zoneId = ZoneId.systemDefault()
         val today = LocalDate.now(zoneId)
         val records = readAllDailySleepRecords(healthConnectClient, today) ?: return
-        val dailySessions = records.filter { record ->
-            val endDate = record.endZoneOffset?.let { record.endTime.atOffset(it).toLocalDate() }
-                ?: record.endTime.atZone(zoneId).toLocalDate()
-            endDate == today
-        }
+        val dailySessions = deduplicateOverlappingSessions(
+            records.filter { record ->
+                val endDate = record.endZoneOffset?.let { record.endTime.atOffset(it).toLocalDate() }
+                    ?: record.endTime.atZone(zoneId).toLocalDate()
+                endDate == today
+            },
+        )
         val allStages = dailySessions.flatMap { it.stages }
         val analysis = analyzeSleepStages(allStages, includeTimeline = isEnabled(dailySleepDuration))
 
@@ -987,6 +989,34 @@ class HealthConnectSensorManager @Inject constructor(
             pageToken = if (nextPageToken == pageToken) null else nextPageToken
         } while (!pageToken.isNullOrEmpty())
         return records
+    }
+
+    private fun deduplicateOverlappingSessions(sessions: List<SleepSessionRecord>): List<SleepSessionRecord> {
+        val selected = mutableListOf<SleepSessionRecord>()
+        sessions.forEach { candidate ->
+            val overlapping = selected.filter { existing ->
+                existing.startTime < candidate.endTime && candidate.startTime < existing.endTime
+            }
+            if (overlapping.isEmpty()) {
+                selected.add(candidate)
+            } else if (overlapping.all { existing -> isPreferredSession(candidate, existing) }) {
+                selected.removeAll(overlapping)
+                selected.add(candidate)
+            }
+        }
+        return selected
+    }
+
+    private fun isPreferredSession(candidate: SleepSessionRecord, existing: SleepSessionRecord): Boolean {
+        if (candidate.stages.isNotEmpty() != existing.stages.isNotEmpty()) {
+            return candidate.stages.isNotEmpty()
+        }
+        val candidateSpan = java.time.Duration.between(candidate.startTime, candidate.endTime)
+        val existingSpan = java.time.Duration.between(existing.startTime, existing.endTime)
+        return when {
+            candidateSpan != existingSpan -> candidateSpan > existingSpan
+            else -> candidate.stages.size > existing.stages.size
+        }
     }
 
     private suspend fun isAnyDailySleepSensorEnabled(): Boolean = listOf(
