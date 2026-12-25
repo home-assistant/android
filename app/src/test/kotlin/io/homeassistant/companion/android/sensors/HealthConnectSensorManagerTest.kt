@@ -5,14 +5,22 @@ import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.SleepSessionRecord
+import androidx.health.connect.client.response.ReadRecordsResponse
+import io.homeassistant.companion.android.common.sensors.SensorRepository
+import io.homeassistant.companion.android.database.sensor.Attribute
+import io.homeassistant.companion.android.database.sensor.Sensor
+import io.mockk.coEvery
+import io.mockk.coJustRun
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -23,14 +31,18 @@ class HealthConnectSensorManagerTest {
     private val context = mockk<Context> {
         every { applicationContext } returns this
     }
+    private val sensorRepository = mockk<SensorRepository>()
 
-    private val sensorManager = HealthConnectSensorManager(context, mockk(), mockk())
+    private val sensorManager = HealthConnectSensorManager(context, sensorRepository, mockk())
     private val healthConnectClient = mockk<HealthConnectClient>(relaxed = true)
 
     @BeforeEach
     fun setup() {
         mockkObject(HealthConnectClient.Companion)
         every { HealthConnectClient.getOrCreate(any()) } returns healthConnectClient
+        coEvery { sensorRepository.get(any()) } returns emptyList()
+        coJustRun { sensorRepository.update(any()) }
+        coJustRun { sensorRepository.replaceAllAttributes(any(), any()) }
     }
 
     @ParameterizedTest
@@ -266,5 +278,218 @@ class HealthConnectSensorManagerTest {
             ),
             result.stageEndTimes,
         )
+    }
+
+    @Test
+    fun `Given daily sleep duration sensors when getting permissions then all include sleep read permission`() {
+        mockkObject(healthConnectClient.features)
+        every {
+            healthConnectClient.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND)
+        } returns HealthConnectFeatures.FEATURE_STATUS_UNAVAILABLE
+
+        val dailySensors = listOf(
+            HealthConnectSensorManager.dailySleepDuration,
+            HealthConnectSensorManager.dailySleepLightDuration,
+            HealthConnectSensorManager.dailySleepDeepDuration,
+            HealthConnectSensorManager.dailySleepRemDuration,
+            HealthConnectSensorManager.dailySleepAwakeDuration,
+            HealthConnectSensorManager.dailySleepAwakeInBedDuration,
+            HealthConnectSensorManager.dailySleepOutOfBedDuration,
+            HealthConnectSensorManager.dailySleepUnspecifiedDuration,
+            HealthConnectSensorManager.dailySleepUnknownDuration,
+        )
+        val expectedPermission = HealthPermission.getReadPermission(SleepSessionRecord::class)
+
+        dailySensors.forEach { sensor ->
+            val permissions = sensorManager.requiredPermissions(sensor.id)
+            assertTrue(permissions.contains(expectedPermission), "Missing sleep read permission for ${sensor.id}")
+        }
+    }
+
+    @Test
+    fun `Given overnight sleep and afternoon nap when requesting sensor update then daily sleep sensors sum durations and stages`() = runTest {
+        mockkObject(healthConnectClient.features)
+        every {
+            healthConnectClient.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND)
+        } returns HealthConnectFeatures.FEATURE_STATUS_UNAVAILABLE
+        coEvery { healthConnectClient.permissionController.getGrantedPermissions() } returns setOf(
+            HealthPermission.getReadPermission(SleepSessionRecord::class),
+        )
+
+        val dailySensorIds = listOf(
+            HealthConnectSensorManager.dailySleepDuration.id,
+            HealthConnectSensorManager.dailySleepLightDuration.id,
+            HealthConnectSensorManager.dailySleepDeepDuration.id,
+            HealthConnectSensorManager.dailySleepRemDuration.id,
+            HealthConnectSensorManager.dailySleepAwakeDuration.id,
+            HealthConnectSensorManager.dailySleepAwakeInBedDuration.id,
+            HealthConnectSensorManager.dailySleepOutOfBedDuration.id,
+            HealthConnectSensorManager.dailySleepUnspecifiedDuration.id,
+            HealthConnectSensorManager.dailySleepUnknownDuration.id,
+        )
+        dailySensorIds.forEach { sensorId ->
+            coEvery { sensorRepository.get(sensorId) } returns listOf(
+                Sensor(id = sensorId, serverId = 1, enabled = true, state = ""),
+            )
+        }
+
+        val updatedStates = mutableMapOf<String, String>()
+        val updatedAttributes = mutableMapOf<String, Map<String, String>>()
+        coEvery { sensorRepository.update(any()) } answers {
+            val sensor = firstArg<Sensor>()
+            updatedStates[sensor.id] = sensor.state
+        }
+        coEvery { sensorRepository.replaceAllAttributes(any(), any()) } answers {
+            val sensorId = firstArg<String>()
+            val attrs = secondArg<List<Attribute>>()
+            updatedAttributes[sensorId] = attrs.associate { it.name to it.value }
+        }
+
+        // Overnight sleep (Dec 24 23:30 SGT -> Dec 25 07:30 SGT):
+        // 300 min light, 90 min deep, 60 min REM (450 min asleep), 30 min awake
+        val overnightStart = Instant.parse("2026-12-24T15:30:00Z")
+        val overnightEnd = Instant.parse("2026-12-24T23:30:00Z")
+        val overnightRecord = mockSleepSession(
+            startTime = overnightStart,
+            endTime = overnightEnd,
+            stages = listOf(
+                SleepSessionRecord.Stage(
+                    overnightStart,
+                    overnightStart.plus(300, ChronoUnit.MINUTES),
+                    SleepSessionRecord.STAGE_TYPE_LIGHT,
+                ),
+                SleepSessionRecord.Stage(
+                    overnightStart.plus(300, ChronoUnit.MINUTES),
+                    overnightStart.plus(390, ChronoUnit.MINUTES),
+                    SleepSessionRecord.STAGE_TYPE_DEEP,
+                ),
+                SleepSessionRecord.Stage(
+                    overnightStart.plus(390, ChronoUnit.MINUTES),
+                    overnightStart.plus(450, ChronoUnit.MINUTES),
+                    SleepSessionRecord.STAGE_TYPE_REM,
+                ),
+                SleepSessionRecord.Stage(
+                    overnightStart.plus(450, ChronoUnit.MINUTES),
+                    overnightEnd,
+                    SleepSessionRecord.STAGE_TYPE_AWAKE,
+                ),
+            ),
+            source = "com.fitbit.FitbitMobile",
+        )
+
+        // Afternoon nap (Dec 25 15:39 SGT -> Dec 25 16:06 SGT):
+        // 3 min awake, 22 min light, 2 min deep (24 min asleep)
+        val napStart = Instant.parse("2026-12-25T07:39:00Z")
+        val napEnd = Instant.parse("2026-12-25T08:06:00Z")
+        val napRecord = mockSleepSession(
+            startTime = napStart,
+            endTime = napEnd,
+            stages = listOf(
+                SleepSessionRecord.Stage(
+                    napStart,
+                    napStart.plus(3, ChronoUnit.MINUTES),
+                    SleepSessionRecord.STAGE_TYPE_AWAKE,
+                ),
+                SleepSessionRecord.Stage(
+                    napStart.plus(3, ChronoUnit.MINUTES),
+                    napStart.plus(25, ChronoUnit.MINUTES),
+                    SleepSessionRecord.STAGE_TYPE_LIGHT,
+                ),
+                SleepSessionRecord.Stage(
+                    napStart.plus(25, ChronoUnit.MINUTES),
+                    napEnd,
+                    SleepSessionRecord.STAGE_TYPE_DEEP,
+                ),
+            ),
+            source = "com.fitbit.FitbitMobile",
+        )
+
+        val response = mockk<ReadRecordsResponse<SleepSessionRecord>> {
+            every { records } returns listOf(overnightRecord, napRecord)
+        }
+        coEvery { healthConnectClient.readRecords<SleepSessionRecord>(any()) } returns response
+
+        sensorManager.requestSensorUpdate()
+
+        assertEquals("474", updatedStates[HealthConnectSensorManager.dailySleepDuration.id])
+        assertEquals("322", updatedStates[HealthConnectSensorManager.dailySleepLightDuration.id])
+        assertEquals("92", updatedStates[HealthConnectSensorManager.dailySleepDeepDuration.id])
+        assertEquals("60", updatedStates[HealthConnectSensorManager.dailySleepRemDuration.id])
+        assertEquals("33", updatedStates[HealthConnectSensorManager.dailySleepAwakeDuration.id])
+        assertEquals("0", updatedStates[HealthConnectSensorManager.dailySleepAwakeInBedDuration.id])
+        assertEquals("0", updatedStates[HealthConnectSensorManager.dailySleepOutOfBedDuration.id])
+        assertEquals("0", updatedStates[HealthConnectSensorManager.dailySleepUnspecifiedDuration.id])
+        assertEquals("0", updatedStates[HealthConnectSensorManager.dailySleepUnknownDuration.id])
+
+        val durationAttrs = updatedAttributes.getValue(HealthConnectSensorManager.dailySleepDuration.id)
+        assertEquals("""["$overnightStart","$napStart"]""", durationAttrs["startTimes"])
+        assertEquals("""["$overnightEnd","$napEnd"]""", durationAttrs["endTimes"])
+        assertEquals("""["com.fitbit.FitbitMobile"]""", durationAttrs["sources"])
+        assertEquals("""["light","deep","rem","awake","awake","light","deep"]""", durationAttrs["stageTypes"])
+
+        val lightAttrs = updatedAttributes.getValue(HealthConnectSensorManager.dailySleepLightDuration.id)
+        assertEquals("""["$overnightStart","$napStart"]""", lightAttrs["startTimes"])
+        assertEquals("""["$overnightEnd","$napEnd"]""", lightAttrs["endTimes"])
+        assertEquals("""["com.fitbit.FitbitMobile"]""", lightAttrs["sources"])
+        assertFalse(lightAttrs.containsKey("stageTypes"))
+    }
+
+    @Test
+    fun `Given no sleep sessions today when requesting sensor update then daily sleep sensors report zero`() = runTest {
+        mockkObject(healthConnectClient.features)
+        every {
+            healthConnectClient.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND)
+        } returns HealthConnectFeatures.FEATURE_STATUS_UNAVAILABLE
+        coEvery { healthConnectClient.permissionController.getGrantedPermissions() } returns setOf(
+            HealthPermission.getReadPermission(SleepSessionRecord::class),
+        )
+
+        listOf(
+            HealthConnectSensorManager.dailySleepDuration.id,
+            HealthConnectSensorManager.dailySleepLightDuration.id,
+        ).forEach { sensorId ->
+            coEvery { sensorRepository.get(sensorId) } returns listOf(
+                Sensor(id = sensorId, serverId = 1, enabled = true, state = ""),
+            )
+        }
+
+        val updatedStates = mutableMapOf<String, String>()
+        val updatedAttributes = mutableMapOf<String, Map<String, String>>()
+        coEvery { sensorRepository.update(any()) } answers {
+            val sensor = firstArg<Sensor>()
+            updatedStates[sensor.id] = sensor.state
+        }
+        coEvery { sensorRepository.replaceAllAttributes(any(), any()) } answers {
+            val sensorId = firstArg<String>()
+            val attrs = secondArg<List<Attribute>>()
+            updatedAttributes[sensorId] = attrs.associate { it.name to it.value }
+        }
+
+        val response = mockk<ReadRecordsResponse<SleepSessionRecord>> {
+            every { records } returns emptyList()
+        }
+        coEvery { healthConnectClient.readRecords<SleepSessionRecord>(any()) } returns response
+
+        sensorManager.requestSensorUpdate()
+
+        assertEquals("0", updatedStates[HealthConnectSensorManager.dailySleepDuration.id])
+        assertEquals("0", updatedStates[HealthConnectSensorManager.dailySleepLightDuration.id])
+        val durationAttrs = updatedAttributes.getValue(HealthConnectSensorManager.dailySleepDuration.id)
+        assertEquals("[]", durationAttrs["startTimes"])
+        assertEquals("[]", durationAttrs["endTimes"])
+        assertEquals("[]", durationAttrs["sources"])
+        assertEquals("[]", durationAttrs["stageTypes"])
+    }
+
+    private fun mockSleepSession(
+        startTime: Instant,
+        endTime: Instant,
+        stages: List<SleepSessionRecord.Stage>,
+        source: String,
+    ): SleepSessionRecord = mockk {
+        every { this@mockk.startTime } returns startTime
+        every { this@mockk.endTime } returns endTime
+        every { this@mockk.stages } returns stages
+        every { metadata.dataOrigin.packageName } returns source
     }
 }

@@ -180,6 +180,114 @@ class HealthConnectSensorManager @Inject constructor(
         )
 
         @ProvidesSensor
+        val dailySleepDuration = SensorManager.BasicSensor(
+            id = "health_connect_daily_sleep_duration",
+            type = "sensor",
+            commonR.string.basic_sensor_name_daily_sleep_duration,
+            commonR.string.sensor_description_daily_sleep_duration,
+            Mdi.Sleep,
+            deviceClass = "duration",
+            unitOfMeasurement = "min",
+            stateClass = SensorManager.STATE_CLASS_TOTAL_INCREASING,
+        )
+
+        @ProvidesSensor
+        val dailySleepLightDuration = SensorManager.BasicSensor(
+            id = "health_connect_daily_sleep_light_duration",
+            type = "sensor",
+            commonR.string.basic_sensor_name_daily_sleep_light_duration,
+            commonR.string.sensor_description_daily_sleep_light_duration,
+            Mdi.Sleep,
+            deviceClass = "duration",
+            unitOfMeasurement = "min",
+            stateClass = SensorManager.STATE_CLASS_TOTAL_INCREASING,
+        )
+
+        @ProvidesSensor
+        val dailySleepDeepDuration = SensorManager.BasicSensor(
+            id = "health_connect_daily_sleep_deep_duration",
+            type = "sensor",
+            commonR.string.basic_sensor_name_daily_sleep_deep_duration,
+            commonR.string.sensor_description_daily_sleep_deep_duration,
+            Mdi.Sleep,
+            deviceClass = "duration",
+            unitOfMeasurement = "min",
+            stateClass = SensorManager.STATE_CLASS_TOTAL_INCREASING,
+        )
+
+        @ProvidesSensor
+        val dailySleepRemDuration = SensorManager.BasicSensor(
+            id = "health_connect_daily_sleep_rem_duration",
+            type = "sensor",
+            commonR.string.basic_sensor_name_daily_sleep_rem_duration,
+            commonR.string.sensor_description_daily_sleep_rem_duration,
+            Mdi.Sleep,
+            deviceClass = "duration",
+            unitOfMeasurement = "min",
+            stateClass = SensorManager.STATE_CLASS_TOTAL_INCREASING,
+        )
+
+        @ProvidesSensor
+        val dailySleepAwakeDuration = SensorManager.BasicSensor(
+            id = "health_connect_daily_sleep_awake_duration",
+            type = "sensor",
+            commonR.string.basic_sensor_name_daily_sleep_awake_duration,
+            commonR.string.sensor_description_daily_sleep_awake_duration,
+            Mdi.Sleep,
+            deviceClass = "duration",
+            unitOfMeasurement = "min",
+            stateClass = SensorManager.STATE_CLASS_TOTAL_INCREASING,
+        )
+
+        @ProvidesSensor
+        val dailySleepAwakeInBedDuration = SensorManager.BasicSensor(
+            id = "health_connect_daily_sleep_awake_in_bed_duration",
+            type = "sensor",
+            commonR.string.basic_sensor_name_daily_sleep_awake_in_bed_duration,
+            commonR.string.sensor_description_daily_sleep_awake_in_bed_duration,
+            Mdi.Sleep,
+            deviceClass = "duration",
+            unitOfMeasurement = "min",
+            stateClass = SensorManager.STATE_CLASS_TOTAL_INCREASING,
+        )
+
+        @ProvidesSensor
+        val dailySleepOutOfBedDuration = SensorManager.BasicSensor(
+            id = "health_connect_daily_sleep_out_of_bed_duration",
+            type = "sensor",
+            commonR.string.basic_sensor_name_daily_sleep_out_of_bed_duration,
+            commonR.string.sensor_description_daily_sleep_out_of_bed_duration,
+            Mdi.Sleep,
+            deviceClass = "duration",
+            unitOfMeasurement = "min",
+            stateClass = SensorManager.STATE_CLASS_TOTAL_INCREASING,
+        )
+
+        @ProvidesSensor
+        val dailySleepUnspecifiedDuration = SensorManager.BasicSensor(
+            id = "health_connect_daily_sleep_unspecified_duration",
+            type = "sensor",
+            commonR.string.basic_sensor_name_daily_sleep_unspecified_duration,
+            commonR.string.sensor_description_daily_sleep_unspecified_duration,
+            Mdi.Sleep,
+            deviceClass = "duration",
+            unitOfMeasurement = "min",
+            stateClass = SensorManager.STATE_CLASS_TOTAL_INCREASING,
+        )
+
+        @ProvidesSensor
+        val dailySleepUnknownDuration = SensorManager.BasicSensor(
+            id = "health_connect_daily_sleep_unknown_duration",
+            type = "sensor",
+            commonR.string.basic_sensor_name_daily_sleep_unknown_duration,
+            commonR.string.sensor_description_daily_sleep_unknown_duration,
+            Mdi.Sleep,
+            deviceClass = "duration",
+            unitOfMeasurement = "min",
+            stateClass = SensorManager.STATE_CLASS_TOTAL_INCREASING,
+        )
+
+        @ProvidesSensor
         val diastolicBloodPressure = SensorManager.BasicSensor(
             id = "health_connect_diastolic_blood_pressure",
             type = "sensor",
@@ -505,6 +613,15 @@ class HealthConnectSensorManager @Inject constructor(
             bodyWaterMass.id to BodyWaterMassRecord::class,
             bodyTemperature.id to BodyTemperatureRecord::class,
             boneMass.id to BoneMassRecord::class,
+            dailySleepDuration.id to SleepSessionRecord::class,
+            dailySleepLightDuration.id to SleepSessionRecord::class,
+            dailySleepDeepDuration.id to SleepSessionRecord::class,
+            dailySleepRemDuration.id to SleepSessionRecord::class,
+            dailySleepAwakeDuration.id to SleepSessionRecord::class,
+            dailySleepAwakeInBedDuration.id to SleepSessionRecord::class,
+            dailySleepOutOfBedDuration.id to SleepSessionRecord::class,
+            dailySleepUnspecifiedDuration.id to SleepSessionRecord::class,
+            dailySleepUnknownDuration.id to SleepSessionRecord::class,
             diastolicBloodPressure.id to BloodPressureRecord::class,
             distance.id to DistanceRecord::class,
             elevationGained.id to ElevationGainedRecord::class,
@@ -583,6 +700,9 @@ class HealthConnectSensorManager @Inject constructor(
         if (isEnabled(boneMass)) {
             updateBoneMassSensor()
         }
+        if (isAnyDailySleepSensorEnabled()) {
+            updateDailySleepSensors()
+        }
         if (isEnabled(diastolicBloodPressure)) {
             updateBloodPressureSensors(true)
         }
@@ -619,8 +739,8 @@ class HealthConnectSensorManager @Inject constructor(
         if (isEnabled(restingHeartRate)) {
             updateRestingHeartRateSensor()
         }
-        if (isAnySleepSensorEnabled()) {
-            updateSleepSensors()
+        if (isAnyLatestSleepSensorEnabled()) {
+            updateLatestSleepSensors()
         }
         if (isEnabled(steps)) {
             updateStepsSensor()
@@ -816,6 +936,71 @@ class HealthConnectSensorManager @Inject constructor(
         )
     }
 
+    private suspend fun updateDailySleepSensors() {
+        val healthConnectClient = getOrCreateHealthConnectClient() ?: return
+        val sleepRequest = buildDailySleepRequest()
+        val sleepRecords = healthConnectClient.readRecordsOrNull(sleepRequest) ?: return
+        val allStages = sleepRecords.records.flatMap { it.stages }
+        val analysis = analyzeSleepStages(allStages, includeTimeline = isEnabled(dailySleepDuration))
+
+        val basicAttributes = mapOf(
+            "startTimes" to sleepRecords.records.map { it.startTime.toString() },
+            "endTimes" to sleepRecords.records.map { it.endTime.toString() },
+            "sources" to sleepRecords.records.map { it.metadata.dataOrigin.packageName }.distinct(),
+        )
+
+        if (isEnabled(dailySleepDuration)) {
+            val sessionAttributes = basicAttributes + mapOf(
+                "stageTypes" to analysis.stageTypes,
+                "stageStartTimes" to analysis.stageStartTimes.map(Instant::toString),
+                "stageEndTimes" to analysis.stageEndTimes.map(Instant::toString),
+            )
+            onSensorUpdated(
+                dailySleepDuration,
+                analysis.sleepDuration.inWholeMinutes,
+                dailySleepDuration.statelessIcon,
+                attributes = sessionAttributes,
+            )
+        }
+
+        updateDailySleepStageSensors(analysis, basicAttributes)
+    }
+
+    private suspend fun isAnyDailySleepSensorEnabled(): Boolean = listOf(
+        dailySleepDuration,
+        dailySleepLightDuration,
+        dailySleepDeepDuration,
+        dailySleepRemDuration,
+        dailySleepAwakeDuration,
+        dailySleepAwakeInBedDuration,
+        dailySleepOutOfBedDuration,
+        dailySleepUnspecifiedDuration,
+        dailySleepUnknownDuration,
+    ).any { sensor -> isEnabled(sensor) }
+
+    private suspend fun updateDailySleepStageSensors(analysis: SleepStageAnalysis, attributes: Map<String, Any?>) {
+        val stageSensors = listOf(
+            dailySleepLightDuration to SleepSessionRecord.STAGE_TYPE_LIGHT,
+            dailySleepDeepDuration to SleepSessionRecord.STAGE_TYPE_DEEP,
+            dailySleepRemDuration to SleepSessionRecord.STAGE_TYPE_REM,
+            dailySleepAwakeDuration to SleepSessionRecord.STAGE_TYPE_AWAKE,
+            dailySleepAwakeInBedDuration to SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED,
+            dailySleepOutOfBedDuration to SleepSessionRecord.STAGE_TYPE_OUT_OF_BED,
+            dailySleepUnspecifiedDuration to SleepSessionRecord.STAGE_TYPE_SLEEPING,
+            dailySleepUnknownDuration to SleepSessionRecord.STAGE_TYPE_UNKNOWN,
+        )
+        stageSensors.forEach { (sensor, stageType) ->
+            if (isEnabled(sensor)) {
+                onSensorUpdated(
+                    sensor,
+                    (analysis.durationByStage[stageType] ?: Duration.ZERO).inWholeMinutes,
+                    sensor.statelessIcon,
+                    attributes = attributes,
+                )
+            }
+        }
+    }
+
     private suspend fun updateDistanceSensor() {
         val healthConnectClient = getOrCreateHealthConnectClient() ?: return
         val distanceRequest =
@@ -996,7 +1181,7 @@ class HealthConnectSensorManager @Inject constructor(
         )
     }
 
-    private suspend fun updateSleepSensors() {
+    private suspend fun updateLatestSleepSensors() {
         val healthConnectClient = getOrCreateHealthConnectClient() ?: return
         val sleepRequest = buildReadRecordsRequest(SleepSessionRecord::class)
         val sleepRecords = healthConnectClient.readRecordsOrNull(sleepRequest)
@@ -1040,10 +1225,10 @@ class HealthConnectSensorManager @Inject constructor(
             )
         }
 
-        updateSleepStageSensors(analysis, basicAttributes)
+        updateLatestSleepStageSensors(analysis, basicAttributes)
     }
 
-    private suspend fun isAnySleepSensorEnabled(): Boolean = listOf(
+    private suspend fun isAnyLatestSleepSensorEnabled(): Boolean = listOf(
         sleepDuration,
         sleepStart,
         sleepEnd,
@@ -1057,7 +1242,7 @@ class HealthConnectSensorManager @Inject constructor(
         sleepUnknownDuration,
     ).any { sensor -> isEnabled(sensor) }
 
-    private suspend fun updateSleepStageSensors(analysis: SleepStageAnalysis, attributes: Map<String, Any?>) {
+    private suspend fun updateLatestSleepStageSensors(analysis: SleepStageAnalysis, attributes: Map<String, Any?>) {
         val stageSensors = listOf(
             sleepLightDuration to SleepSessionRecord.STAGE_TYPE_LIGHT,
             sleepDeepDuration to SleepSessionRecord.STAGE_TYPE_DEEP,
@@ -1262,6 +1447,15 @@ class HealthConnectSensorManager @Inject constructor(
                 bodyTemperature,
                 bodyWaterMass,
                 boneMass,
+                dailySleepDuration,
+                dailySleepLightDuration,
+                dailySleepDeepDuration,
+                dailySleepRemDuration,
+                dailySleepAwakeDuration,
+                dailySleepAwakeInBedDuration,
+                dailySleepOutOfBedDuration,
+                dailySleepUnspecifiedDuration,
+                dailySleepUnknownDuration,
                 diastolicBloodPressure,
                 distance,
                 elevationGained,
@@ -1357,6 +1551,18 @@ class HealthConnectSensorManager @Inject constructor(
             ),
             ascendingOrder = false,
             pageSize = 1,
+        )
+    }
+
+    private fun buildDailySleepRequest(): ReadRecordsRequest<SleepSessionRecord> {
+        val today = LocalDate.now()
+        return ReadRecordsRequest(
+            recordType = SleepSessionRecord::class,
+            timeRangeFilter = TimeRangeFilter.between(
+                LocalDateTime.of(today, LocalTime.MIDNIGHT),
+                LocalDateTime.of(today, LocalTime.MAX),
+            ),
+            ascendingOrder = true,
         )
     }
 
