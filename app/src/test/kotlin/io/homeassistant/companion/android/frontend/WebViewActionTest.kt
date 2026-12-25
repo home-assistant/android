@@ -32,6 +32,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
 
 private const val TEST_URL = "https://example.com/manifest.json"
 
@@ -231,6 +234,30 @@ class WebViewActionTest {
 
     @Nested
     inner class ApplyZoom {
+
+        @ParameterizedTest
+        @ValueSource(floats = [2.4375f, 2.625f, 2.875f, 3.0f])
+        fun `Given zoom level is 100 when run then default WebView scale is used`(screenDensity: Float) = runTest {
+            every { webView.resources.displayMetrics } returns DisplayMetrics().apply { density = screenDensity }
+
+            WebViewAction.ApplyZoom(zoomLevel = 100, pinchToZoomEnabled = false).run(webView)
+
+            verify(exactly = 1) { webView.setInitialScale(0) }
+        }
+
+        @ParameterizedTest
+        @CsvSource("2.875, 150, 431", "2.625, 75, 196", "3.0, 110, 330")
+        fun `Given custom zoom level when run then scale is computed from density`(
+            screenDensity: Float,
+            zoomLevel: Int,
+            expectedScale: Int,
+        ) = runTest {
+            every { webView.resources.displayMetrics } returns DisplayMetrics().apply { density = screenDensity }
+
+            WebViewAction.ApplyZoom(zoomLevel = zoomLevel, pinchToZoomEnabled = false).run(webView)
+
+            verify(exactly = 1) { webView.setInitialScale(expectedScale) }
+        }
 
         @Test
         fun `Given pinchToZoomEnabled true when run then supportZoom and builtInZoomControls are enabled and viewport allows scaling`() = runTest {
