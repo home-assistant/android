@@ -18,6 +18,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.slot
+import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -41,8 +42,11 @@ class HealthConnectSensorManagerTest {
         every { applicationContext } returns this
     }
     private val sensorRepository = mockk<SensorRepository>()
+    private val testZone = ZoneId.of("Asia/Singapore")
+    private val testToday = LocalDate.of(2026, 7, 1)
+    private val testClock = Clock.fixed(testToday.atTime(18, 0).atZone(testZone).toInstant(), testZone)
 
-    private val sensorManager = HealthConnectSensorManager(context, sensorRepository, mockk())
+    private val sensorManager = HealthConnectSensorManager(context, sensorRepository, mockk(), testClock)
     private val healthConnectClient = mockk<HealthConnectClient>(relaxed = true)
 
     @BeforeEach
@@ -354,13 +358,11 @@ class HealthConnectSensorManagerTest {
             updatedAttributes[sensorId] = attrs.associate { it.name to it.value }
         }
 
-        val zoneId = ZoneId.systemDefault()
-        val today = LocalDate.now(zoneId)
-        val yesterday = today.minusDays(1)
+        val yesterday = testToday.minusDays(1)
 
         // Yesterday's sleep (ended yesterday at 07:00 local) - should be excluded
-        val yesterdayStart = yesterday.minusDays(1).atTime(23, 0).atZone(zoneId).toInstant()
-        val yesterdayEnd = yesterday.atTime(7, 0).atZone(zoneId).toInstant()
+        val yesterdayStart = yesterday.minusDays(1).atTime(23, 0).atZone(testZone).toInstant()
+        val yesterdayEnd = yesterday.atTime(7, 0).atZone(testZone).toInstant()
         val yesterdayRecord = mockSleepSession(
             startTime = yesterdayStart,
             endTime = yesterdayEnd,
@@ -372,8 +374,8 @@ class HealthConnectSensorManagerTest {
 
         // Overnight sleep (yesterday 23:30 local -> today 07:30 local):
         // 300 min light, 90 min deep, 60 min REM (450 min asleep), 30 min awake
-        val overnightStart = yesterday.atTime(23, 30).atZone(zoneId).toInstant()
-        val overnightEnd = today.atTime(7, 30).atZone(zoneId).toInstant()
+        val overnightStart = yesterday.atTime(23, 30).atZone(testZone).toInstant()
+        val overnightEnd = testToday.atTime(7, 30).atZone(testZone).toInstant()
         val overnightRecord = mockSleepSession(
             startTime = overnightStart,
             endTime = overnightEnd,
@@ -404,8 +406,8 @@ class HealthConnectSensorManagerTest {
 
         // Afternoon nap (today 15:39 local -> today 16:06 local):
         // 3 min awake, 22 min light, 2 min deep (24 min asleep)
-        val napStart = today.atTime(15, 39).atZone(zoneId).toInstant()
-        val napEnd = today.atTime(16, 6).atZone(zoneId).toInstant()
+        val napStart = testToday.atTime(15, 39).atZone(testZone).toInstant()
+        val napEnd = testToday.atTime(16, 6).atZone(testZone).toInstant()
         val napRecord = mockSleepSession(
             startTime = napStart,
             endTime = napEnd,
@@ -443,7 +445,7 @@ class HealthConnectSensorManagerTest {
                 recordType = SleepSessionRecord::class,
                 timeRangeFilter = TimeRangeFilter.between(
                     LocalDateTime.of(yesterday, LocalTime.MIDNIGHT),
-                    LocalDateTime.of(today, LocalTime.MAX),
+                    LocalDateTime.of(testToday, LocalTime.MAX),
                 ),
                 ascendingOrder = true,
             ),
@@ -540,12 +542,10 @@ class HealthConnectSensorManagerTest {
             updatedStates[sensor.id] = sensor.state
         }
 
-        val zoneId = ZoneId.systemDefault()
-        val today = LocalDate.now(zoneId)
-        val firstStart = today.minusDays(1).atTime(23, 0).atZone(zoneId).toInstant()
-        val firstEnd = today.atTime(5, 0).atZone(zoneId).toInstant()
-        val secondStart = today.atTime(14, 0).atZone(zoneId).toInstant()
-        val secondEnd = today.atTime(14, 30).atZone(zoneId).toInstant()
+        val firstStart = testToday.minusDays(1).atTime(23, 0).atZone(testZone).toInstant()
+        val firstEnd = testToday.atTime(5, 0).atZone(testZone).toInstant()
+        val secondStart = testToday.atTime(14, 0).atZone(testZone).toInstant()
+        val secondEnd = testToday.atTime(14, 30).atZone(testZone).toInstant()
 
         val firstPage = mockk<ReadRecordsResponse<SleepSessionRecord>> {
             every { records } returns listOf(
@@ -584,8 +584,8 @@ class HealthConnectSensorManagerTest {
             ReadRecordsRequest(
                 recordType = SleepSessionRecord::class,
                 timeRangeFilter = TimeRangeFilter.between(
-                    LocalDateTime.of(today.minusDays(1), LocalTime.MIDNIGHT),
-                    LocalDateTime.of(today, LocalTime.MAX),
+                    LocalDateTime.of(testToday.minusDays(1), LocalTime.MIDNIGHT),
+                    LocalDateTime.of(testToday, LocalTime.MAX),
                 ),
                 ascendingOrder = true,
                 pageToken = null,
@@ -596,8 +596,8 @@ class HealthConnectSensorManagerTest {
             ReadRecordsRequest(
                 recordType = SleepSessionRecord::class,
                 timeRangeFilter = TimeRangeFilter.between(
-                    LocalDateTime.of(today.minusDays(1), LocalTime.MIDNIGHT),
-                    LocalDateTime.of(today, LocalTime.MAX),
+                    LocalDateTime.of(testToday.minusDays(1), LocalTime.MIDNIGHT),
+                    LocalDateTime.of(testToday, LocalTime.MAX),
                 ),
                 ascendingOrder = true,
                 pageToken = "page-2",
@@ -632,14 +632,12 @@ class HealthConnectSensorManagerTest {
             updatedAttributes[sensorId] = attrs.associate { it.name to it.value }
         }
 
-        val zoneId = ZoneId.systemDefault()
-        val today = LocalDate.now(zoneId)
-        val fitbitStart = today.minusDays(1).atTime(23, 0).atZone(zoneId).toInstant()
-        val fitbitEnd = today.atTime(7, 0).atZone(zoneId).toInstant()
-        val googleFitStart = today.minusDays(1).atTime(23, 5).atZone(zoneId).toInstant()
-        val googleFitEnd = today.atTime(6, 55).atZone(zoneId).toInstant()
-        val napStart = today.atTime(14, 0).atZone(zoneId).toInstant()
-        val napEnd = today.atTime(14, 30).atZone(zoneId).toInstant()
+        val fitbitStart = testToday.minusDays(1).atTime(23, 0).atZone(testZone).toInstant()
+        val fitbitEnd = testToday.atTime(7, 0).atZone(testZone).toInstant()
+        val googleFitStart = testToday.minusDays(1).atTime(23, 5).atZone(testZone).toInstant()
+        val googleFitEnd = testToday.atTime(6, 55).atZone(testZone).toInstant()
+        val napStart = testToday.atTime(14, 0).atZone(testZone).toInstant()
+        val napEnd = testToday.atTime(14, 30).atZone(testZone).toInstant()
 
         val fitbitOvernight = mockSleepSession(
             startTime = fitbitStart,
@@ -721,9 +719,7 @@ class HealthConnectSensorManagerTest {
             updatedAttributes[sensorId] = attrs.associate { it.name to it.value }
         }
 
-        val zoneId = ZoneId.systemDefault()
-        val today = LocalDate.now(zoneId)
-        val firstStart = today.atTime(0, 0).atZone(zoneId).toInstant()
+        val firstStart = testToday.atTime(0, 0).atZone(testZone).toInstant()
         val firstEnd = firstStart.plus(6, ChronoUnit.HOURS)
         val secondStart = firstStart.plus(5, ChronoUnit.HOURS)
         val secondEnd = firstStart.plus(8, ChronoUnit.HOURS)
@@ -792,12 +788,10 @@ class HealthConnectSensorManagerTest {
             updatedStates[sensor.id] = sensor.state
         }
 
-        val zoneId = ZoneId.systemDefault()
-        val today = LocalDate.now(zoneId)
-        val overnightStart = today.minusDays(1).atTime(23, 0).atZone(zoneId).toInstant()
-        val overnightEnd = today.atTime(6, 0).atZone(zoneId).toInstant()
-        val napStart = today.atTime(14, 0).atZone(zoneId).toInstant()
-        val napEnd = today.atTime(14, 30).atZone(zoneId).toInstant()
+        val overnightStart = testToday.minusDays(1).atTime(23, 0).atZone(testZone).toInstant()
+        val overnightEnd = testToday.atTime(6, 0).atZone(testZone).toInstant()
+        val napStart = testToday.atTime(14, 0).atZone(testZone).toInstant()
+        val napEnd = testToday.atTime(14, 30).atZone(testZone).toInstant()
 
         val stagedOvernight = mockSleepSession(
             startTime = overnightStart,

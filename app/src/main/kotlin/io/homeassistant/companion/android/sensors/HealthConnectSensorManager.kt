@@ -69,11 +69,11 @@ import io.homeassistant.companion.android.common.util.FailFast
 import io.homeassistant.companion.android.common.util.STATE_UNKNOWN
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
-import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -83,11 +83,18 @@ import kotlin.time.toKotlinDuration
 import timber.log.Timber
 
 @Singleton
-class HealthConnectSensorManager @Inject constructor(
-    @ApplicationContext override val applicationContext: Context,
+class HealthConnectSensorManager @VisibleForTesting internal constructor(
+    override val applicationContext: Context,
     override val sensorRepository: SensorRepository,
     override val serverManager: ServerManager,
+    private val clock: Clock,
 ) : SensorManager {
+    @Inject
+    constructor(
+        @ApplicationContext applicationContext: Context,
+        sensorRepository: SensorRepository,
+        serverManager: ServerManager,
+    ) : this(applicationContext, sensorRepository, serverManager, Clock.systemDefaultZone())
     companion object {
         fun getPermissionIntent(): Intent? = Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)
 
@@ -939,8 +946,8 @@ class HealthConnectSensorManager @Inject constructor(
 
     private suspend fun updateDailySleepSensors() {
         val healthConnectClient = getOrCreateHealthConnectClient() ?: return
-        val zoneId = ZoneId.systemDefault()
-        val today = LocalDate.now(zoneId)
+        val zoneId = clock.zone
+        val today = LocalDate.now(clock)
         val records = readAllDailySleepRecords(healthConnectClient, today) ?: return
         val dailySessions = records.filter { record ->
             val endDate = record.endZoneOffset?.let { record.endTime.atOffset(it).toLocalDate() }
