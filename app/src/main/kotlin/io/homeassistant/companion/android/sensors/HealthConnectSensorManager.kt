@@ -951,6 +951,15 @@ class HealthConnectSensorManager @Inject constructor(
         )
         val allStages = dailySessions.flatMap { it.stages }
         val analysis = analyzeSleepStages(allStages, includeTimeline = isEnabled(dailySleepDuration))
+        val hasMissingStageData = dailySessions.any { it.stages.isEmpty() }
+        val unstagedDuration = dailySessions
+            .filter { it.stages.isEmpty() }
+            .fold(Duration.ZERO) { total, record ->
+                total + java.time.Duration.between(record.startTime, record.endTime)
+                    .toKotlinDuration()
+                    .coerceAtLeast(Duration.ZERO)
+            }
+        val totalSleepDuration = analysis.sleepDuration + unstagedDuration
 
         val basicAttributes = mapOf(
             "startTimes" to dailySessions.map { it.startTime.toString() },
@@ -966,13 +975,13 @@ class HealthConnectSensorManager @Inject constructor(
             )
             onSensorUpdated(
                 dailySleepDuration,
-                analysis.sleepDuration.inWholeMinutes,
+                totalSleepDuration.inWholeMinutes,
                 dailySleepDuration.statelessIcon,
                 attributes = sessionAttributes,
             )
         }
 
-        updateDailySleepStageSensors(analysis, basicAttributes)
+        updateDailySleepStageSensors(analysis, basicAttributes, hasMissingStageData)
     }
 
     private suspend fun readAllDailySleepRecords(
@@ -1031,7 +1040,11 @@ class HealthConnectSensorManager @Inject constructor(
         dailySleepUnknownDuration,
     ).any { sensor -> isEnabled(sensor) }
 
-    private suspend fun updateDailySleepStageSensors(analysis: SleepStageAnalysis, attributes: Map<String, Any?>) {
+    private suspend fun updateDailySleepStageSensors(
+        analysis: SleepStageAnalysis,
+        attributes: Map<String, Any?>,
+        hasMissingStageData: Boolean,
+    ) {
         val stageSensors = listOf(
             dailySleepLightDuration to SleepSessionRecord.STAGE_TYPE_LIGHT,
             dailySleepDeepDuration to SleepSessionRecord.STAGE_TYPE_DEEP,
@@ -1044,9 +1057,14 @@ class HealthConnectSensorManager @Inject constructor(
         )
         stageSensors.forEach { (sensor, stageType) ->
             if (isEnabled(sensor)) {
+                val state: Any = if (hasMissingStageData) {
+                    STATE_UNKNOWN
+                } else {
+                    (analysis.durationByStage[stageType] ?: Duration.ZERO).inWholeMinutes
+                }
                 onSensorUpdated(
                     sensor,
-                    (analysis.durationByStage[stageType] ?: Duration.ZERO).inWholeMinutes,
+                    state,
                     sensor.statelessIcon,
                     attributes = attributes,
                 )

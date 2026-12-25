@@ -9,6 +9,7 @@ import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.response.ReadRecordsResponse
 import androidx.health.connect.client.time.TimeRangeFilter
 import io.homeassistant.companion.android.common.sensors.SensorRepository
+import io.homeassistant.companion.android.common.util.STATE_UNKNOWN
 import io.homeassistant.companion.android.database.sensor.Attribute
 import io.homeassistant.companion.android.database.sensor.Sensor
 import io.mockk.coEvery
@@ -687,6 +688,64 @@ class HealthConnectSensorManagerTest {
         assertEquals("""["$fitbitStart","$napStart"]""", attrs["startTimes"])
         assertEquals("""["$fitbitEnd","$napEnd"]""", attrs["endTimes"])
         assertEquals("""["com.fitbit.FitbitMobile"]""", attrs["sources"])
+    }
+
+    @Test
+    fun `Given a sleep session without stages when requesting sensor update then total includes session span and stage sensors report unknown`() = runTest {
+        mockkObject(healthConnectClient.features)
+        every {
+            healthConnectClient.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND)
+        } returns HealthConnectFeatures.FEATURE_STATUS_UNAVAILABLE
+        coEvery { healthConnectClient.permissionController.getGrantedPermissions() } returns setOf(
+            HealthPermission.getReadPermission(SleepSessionRecord::class),
+        )
+        listOf(
+            HealthConnectSensorManager.dailySleepDuration.id,
+            HealthConnectSensorManager.dailySleepLightDuration.id,
+        ).forEach { sensorId ->
+            coEvery { sensorRepository.get(sensorId) } returns listOf(
+                Sensor(id = sensorId, serverId = 1, enabled = true, state = ""),
+            )
+        }
+
+        val updatedStates = mutableMapOf<String, String>()
+        coEvery { sensorRepository.update(any()) } answers {
+            val sensor = firstArg<Sensor>()
+            updatedStates[sensor.id] = sensor.state
+        }
+
+        val zoneId = ZoneId.systemDefault()
+        val today = LocalDate.now(zoneId)
+        val overnightStart = today.minusDays(1).atTime(23, 0).atZone(zoneId).toInstant()
+        val overnightEnd = today.atTime(6, 0).atZone(zoneId).toInstant()
+        val napStart = today.atTime(14, 0).atZone(zoneId).toInstant()
+        val napEnd = today.atTime(14, 30).atZone(zoneId).toInstant()
+
+        val stagedOvernight = mockSleepSession(
+            startTime = overnightStart,
+            endTime = overnightEnd,
+            stages = listOf(
+                SleepSessionRecord.Stage(overnightStart, overnightEnd, SleepSessionRecord.STAGE_TYPE_LIGHT),
+            ),
+            source = "com.fitbit.FitbitMobile",
+        )
+        val unstagedNap = mockSleepSession(
+            startTime = napStart,
+            endTime = napEnd,
+            stages = emptyList(),
+            source = "com.example.sleep",
+        )
+
+        val response = mockk<ReadRecordsResponse<SleepSessionRecord>> {
+            every { records } returns listOf(stagedOvernight, unstagedNap)
+            every { pageToken } returns null
+        }
+        coEvery { healthConnectClient.readRecords<SleepSessionRecord>(any()) } returns response
+
+        sensorManager.requestSensorUpdate()
+
+        assertEquals("450", updatedStates[HealthConnectSensorManager.dailySleepDuration.id])
+        assertEquals(STATE_UNKNOWN, updatedStates[HealthConnectSensorManager.dailySleepLightDuration.id])
     }
 
     private fun mockSleepSession(
