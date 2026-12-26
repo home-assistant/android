@@ -1,6 +1,5 @@
 package io.homeassistant.companion.android.common.data.servers
 
-import app.cash.turbine.test
 import io.homeassistant.companion.android.common.data.LocalStorage
 import io.homeassistant.companion.android.common.data.authentication.AuthenticationRepositoryFactory
 import io.homeassistant.companion.android.common.data.authentication.SessionState
@@ -34,11 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -132,84 +127,6 @@ class ServerManagerImplTest {
             val result = serverManager.serversFlow
 
             assertEquals(serversFlow, result)
-        }
-    }
-
-    @Nested
-    inner class ActiveServerIdFlowTest {
-
-        private val servers = MutableStateFlow(listOf(createServer(id = 1), createServer(id = 2)))
-        private val activeServerChanges = MutableSharedFlow<String>()
-        private val listenerRegistered = CompletableDeferred<Unit>()
-        private var storedActiveServerId: Int? = 1
-
-        @BeforeEach
-        fun setup() {
-            every { serverDao.getAllFlow() } returns servers
-            coEvery { serverDao.get(any<Int>()) } answers { servers.value.find { it.id == firstArg<Int>() } }
-            coEvery { serverDao.getLastServerId() } answers { servers.value.lastOrNull()?.id }
-            coEvery { localStorage.observeChanges("active_server", mapper = any<suspend () -> Unit>()) } returns
-                activeServerChanges.onSubscription {
-                    listenerRegistered.await()
-                    emit("")
-                }.map { }
-            coEvery { localStorage.getInt("active_server") } answers { storedActiveServerId }
-            coEvery { localStorage.putInt("active_server", any()) } coAnswers {
-                storedActiveServerId = secondArg()
-                activeServerChanges.emit("active_server")
-            }
-        }
-
-        @Test
-        fun `Given an active server when another one is activated then emits the new ID`() = runTest {
-            listenerRegistered.complete(Unit)
-            serverManager.activeServerIdFlow.test {
-                assertEquals(1, awaitItem())
-
-                serverManager.activateServer(2)
-
-                assertEquals(2, awaitItem())
-                expectNoEvents()
-            }
-        }
-
-        @Test
-        fun `Given an active server when it is activated again then does not emit`() = runTest {
-            listenerRegistered.complete(Unit)
-            serverManager.activeServerIdFlow.test {
-                assertEquals(1, awaitItem())
-
-                serverManager.activateServer(1)
-
-                expectNoEvents()
-            }
-        }
-
-        @Test
-        fun `Given an active server when servers are removed then emits the remaining ID and then null`() = runTest {
-            listenerRegistered.complete(Unit)
-            serverManager.activeServerIdFlow.test {
-                assertEquals(1, awaitItem())
-
-                storedActiveServerId = null
-                servers.value = listOf(createServer(id = 2))
-                assertEquals(2, awaitItem())
-
-                servers.value = emptyList()
-                assertNull(awaitItem())
-            }
-        }
-
-        @Test
-        fun `Given another server activated before changes are observed when collecting then emits it`() = runTest {
-            serverManager.activeServerIdFlow.test {
-                assertEquals(1, awaitItem())
-
-                storedActiveServerId = 2
-                listenerRegistered.complete(Unit)
-
-                assertEquals(2, awaitItem())
-            }
         }
     }
 

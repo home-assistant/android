@@ -21,11 +21,6 @@ import io.homeassistant.companion.android.di.qualifiers.NamedSessionStorage
 import javax.inject.Inject
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -105,13 +100,6 @@ internal class ServerManagerImpl @Inject constructor(
 
     override val serversFlow: Flow<List<Server>>
         get() = serverDao.getAllFlow()
-
-    override val activeServerIdFlow: Flow<Int?>
-        get() = flow {
-            // Also emits once the preference is observed, so a switch made while subscribing is not missed
-            val activeServerChanges = localStorage.observeChanges(PREF_ACTIVE_SERVER) { }
-            emitAll(merge(serversFlow, activeServerChanges).map { getServer(SERVER_ID_ACTIVE)?.id })
-        }.distinctUntilChanged()
 
     override suspend fun isRegistered(): Boolean {
         return serverDao.getAll().any {

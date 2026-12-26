@@ -149,9 +149,9 @@ class AppLockStateManagerTest {
     inner class IsAppLockEnabledFlow {
 
         @Test
-        fun `Given the active server setting changes then the flow re-emits the new value`() = runTest {
+        fun `Given a server setting changes then the flow re-emits the new value`() = runTest {
             val settingFlow = MutableStateFlow(false)
-            every { serverManager.activeServerIdFlow } returns flowOf(1)
+            every { serverManager.serversFlow } returns flowOf(listOf(server(1)))
             every { authenticationRepository.lockEnabledRawFlow() } returns settingFlow
 
             manager.isAppLockEnabledFlow().test {
@@ -165,31 +165,48 @@ class AppLockStateManagerTest {
         }
 
         @Test
-        fun `Given app lock only on the second server when switching to it then the flow emits true`() = runTest {
-            val activeServerId = MutableStateFlow<Int?>(1)
-            val lockedRepository: AuthenticationRepository = mockk()
-            every { serverManager.activeServerIdFlow } returns activeServerId
-            coEvery { serverManager.authenticationRepository(2) } returns lockedRepository
-            every { authenticationRepository.lockEnabledRawFlow() } returns flowOf(false)
-            every { lockedRepository.lockEnabledRawFlow() } returns flowOf(true)
+        fun `Given app lock only on a server that is not active then the flow emits true`() = runTest {
+            every { serverManager.serversFlow } returns flowOf(listOf(server(1), server(2)))
+            givenAppLockOnlyOnSecondServer()
 
             manager.isAppLockEnabledFlow().test {
-                assertFalse(awaitItem())
-
-                activeServerId.value = 2
-
                 assertTrue(awaitItem())
                 cancelAndIgnoreRemainingEvents()
             }
         }
 
         @Test
-        fun `Given no active server then the flow emits false`() = runTest {
-            every { serverManager.activeServerIdFlow } returns flowOf(null)
+        fun `Given the only server with app lock is removed then the flow emits false`() = runTest {
+            val servers = MutableStateFlow(listOf(server(1), server(2)))
+            every { serverManager.serversFlow } returns servers
+            givenAppLockOnlyOnSecondServer()
+
+            manager.isAppLockEnabledFlow().test {
+                assertTrue(awaitItem())
+
+                servers.value = listOf(server(1))
+
+                assertFalse(awaitItem())
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+        @Test
+        fun `Given no server then the flow emits false`() = runTest {
+            every { serverManager.serversFlow } returns flowOf(emptyList())
 
             manager.isAppLockEnabledFlow().test {
                 assertFalse(awaitItem())
                 awaitComplete()
+            }
+        }
+
+        private fun server(serverId: Int): Server = mockk(relaxed = true) { every { id } returns serverId }
+
+        private fun givenAppLockOnlyOnSecondServer() {
+            every { authenticationRepository.lockEnabledRawFlow() } returns flowOf(false)
+            coEvery { serverManager.authenticationRepository(2) } returns mockk {
+                every { lockEnabledRawFlow() } returns flowOf(true)
             }
         }
     }
