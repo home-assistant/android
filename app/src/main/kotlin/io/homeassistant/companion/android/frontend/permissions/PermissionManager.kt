@@ -4,6 +4,7 @@ import android.Manifest
 import android.os.Build
 import android.webkit.PermissionRequest as WebViewPermissionRequest
 import androidx.annotation.VisibleForTesting
+import androidx.work.WorkManager
 import dagger.hilt.android.scopes.ViewModelScoped
 import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
@@ -16,6 +17,7 @@ import io.homeassistant.companion.android.database.settings.SensorUpdateFrequenc
 import io.homeassistant.companion.android.database.settings.Setting
 import io.homeassistant.companion.android.database.settings.SettingsDao
 import io.homeassistant.companion.android.database.settings.WebsocketSetting
+import io.homeassistant.companion.android.websocket.WebsocketManager.Companion.startWebsocketManager
 import javax.inject.Inject
 import kotlinx.coroutines.flow.StateFlow
 import timber.log.Timber
@@ -58,6 +60,7 @@ internal class PermissionManager @Inject constructor(
     private val permissionChecker: PermissionChecker,
     private val checkLocalNetworkPermissionUseCase: CheckLocalNetworkPermissionUseCase,
     private val prefsRepository: PrefsRepository,
+    private val workManager: WorkManager,
 ) {
 
     private val queue = SingleSlotQueue<PermissionRequest>()
@@ -296,7 +299,8 @@ internal class PermissionManager @Inject constructor(
      *
      * On the minimal flavor (no FCM), the persistent connection is the only way to receive
      * notifications and is on by default, so the answer is stored explicitly: granted enables it,
-     * denied disables it.
+     * denied disables it. When granted, the connection is started immediately so notifications are
+     * received without waiting for the next time the app is resumed.
      * Always marks the prompt as answered so it is not shown again for this server.
      */
     private suspend fun onNotificationPermissionResult(serverId: Int, granted: Boolean) {
@@ -311,6 +315,9 @@ internal class PermissionManager @Inject constructor(
             settingsDao.insert(setting)
         }
         serverManager.integrationRepository(serverId).setAskNotificationPermission(false)
+        if (!fcmSupport && granted) {
+            workManager.startWebsocketManager()
+        }
     }
 
     private suspend fun shouldAskNotificationPermission(serverId: Int): Boolean {
