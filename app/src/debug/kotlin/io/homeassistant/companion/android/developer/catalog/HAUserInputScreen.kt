@@ -23,9 +23,13 @@ import io.github.timoptr.mdiicons.generated.Fan
 import io.github.timoptr.mdiicons.generated.Garage
 import io.github.timoptr.mdiicons.generated.InformationOutline
 import io.github.timoptr.mdiicons.generated.Lightbulb
+import io.github.timoptr.mdiicons.generated.LightningBolt
+import io.github.timoptr.mdiicons.generated.Map
 import io.github.timoptr.mdiicons.generated.MotionSensor
 import io.github.timoptr.mdiicons.generated.Plus
+import io.github.timoptr.mdiicons.generated.Sofa
 import io.github.timoptr.mdiicons.generated.Thermometer
+import io.github.timoptr.mdiicons.generated.ViewDashboard
 import io.github.timoptr.mdiicons.rememberImageVector
 import io.homeassistant.companion.android.common.compose.composable.HACheckbox
 import io.homeassistant.companion.android.common.compose.composable.HADropdownItem
@@ -45,12 +49,16 @@ import io.homeassistant.companion.android.common.data.integration.display.Entity
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayWithContext
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayWithoutContext
 import io.homeassistant.companion.android.util.compose.entity.EntityPicker
+import io.homeassistant.companion.android.util.compose.panel.PanelDisplay
+import io.homeassistant.companion.android.util.compose.panel.PanelDisplayState
+import io.homeassistant.companion.android.util.compose.panel.PanelPicker
 import java.time.LocalDateTime
 
 fun LazyListScope.catalogUserInputSection() {
     input()
     dropdownMenu()
     entityPicker()
+    panelPicker()
     switches()
     checkboxes()
     inputChips()
@@ -345,6 +353,31 @@ private fun LazyListScope.entityPicker() {
     }
 }
 
+private fun LazyListScope.panelPicker() {
+    catalogSection(title = "Panel Pickers (loaded, loading, error)") {
+        CatalogRow {
+            var selectedUrlPath by remember { mutableStateOf<String?>(null) }
+
+            PanelPicker(
+                displayState = PanelDisplayState.Loaded(samplePanels),
+                selectedUrlPath = selectedUrlPath,
+                onSelectionChanged = { selectedUrlPath = it },
+            )
+            PanelPicker(
+                displayState = PanelDisplayState.Loading,
+                selectedUrlPath = "energy",
+                onSelectionChanged = {},
+            )
+            PanelPicker(
+                displayState = PanelDisplayState.Error,
+                selectedUrlPath = "energy",
+                onSelectionChanged = {},
+                onRetry = {},
+            )
+        }
+    }
+}
+
 private val now = LocalDateTime.now()
 
 private val sampleDropdownItems = (1..30).map { index ->
@@ -397,6 +430,14 @@ private val sampleDisplayEntities = listOf(
             icon = Mdi.Garage,
         ),
     ),
+)
+
+private val samplePanels = listOf(
+    PanelDisplay(urlPath = "home", title = "Overview", icon = Mdi.ViewDashboard),
+    PanelDisplay(urlPath = "light", title = "Lights", icon = Mdi.Lightbulb),
+    PanelDisplay(urlPath = "energy", title = "Energy", icon = Mdi.LightningBolt),
+    PanelDisplay(urlPath = "map", title = "Map", icon = Mdi.Map),
+    PanelDisplay(urlPath = "dashboard-living-room", title = "Living room", icon = Mdi.Sofa),
 )
 
 @Preview(showBackground = true, device = TABLET)
