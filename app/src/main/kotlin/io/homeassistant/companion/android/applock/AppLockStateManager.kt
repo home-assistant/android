@@ -3,11 +3,14 @@ package io.homeassistant.companion.android.applock
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import timber.log.Timber
@@ -73,10 +76,22 @@ class AppLockStateManager @Inject constructor(private val serverManager: ServerM
             if (serverIds.isEmpty()) {
                 flowOf(false)
             } else {
-                val lockEnabledFlows = serverIds.map { serverManager.authenticationRepository(it).lockEnabledRawFlow() }
-                combine(lockEnabledFlows) { lockEnabled -> lockEnabled.any { it } }
+                combine(serverIds.map { lockEnabledFlow(it) }) { lockEnabled -> lockEnabled.any { it } }
             }
         }
+
+    private fun lockEnabledFlow(serverId: Int): Flow<Boolean> = flow {
+        val lockEnabled = try {
+            serverManager.authenticationRepository(serverId).lockEnabledRawFlow()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalStateException) {
+            // The server was removed after the list was emitted, the updated list follows
+            Timber.w(e, "Cannot observe app lock setting for server $serverId")
+            flowOf(false)
+        }
+        emitAll(lockEnabled)
+    }
 
     /**
      * Return whether the given server (or the active server when [serverId] is `null`) is locked.

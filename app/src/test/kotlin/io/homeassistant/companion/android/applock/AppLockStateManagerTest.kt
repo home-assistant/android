@@ -192,6 +192,18 @@ class AppLockStateManagerTest {
         }
 
         @Test
+        fun `Given a server removed during its lookup then the flow still observes the others`() = runTest {
+            every { serverManager.serversFlow } returns flowOf(listOf(server(1), server(2)))
+            every { authenticationRepository.lockEnabledRawFlow() } returns flowOf(true)
+            coEvery { serverManager.authenticationRepository(2) } throws IllegalStateException("No server for ID (2)")
+
+            manager.isAppLockEnabledFlow().test {
+                assertTrue(awaitItem())
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+        @Test
         fun `Given no server then the flow emits false`() = runTest {
             every { serverManager.serversFlow } returns flowOf(emptyList())
 
