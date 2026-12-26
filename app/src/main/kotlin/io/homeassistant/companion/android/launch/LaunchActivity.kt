@@ -16,6 +16,7 @@ import android.view.ViewTreeObserver
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -24,7 +25,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -51,6 +55,8 @@ import io.homeassistant.companion.android.common.util.SdkVersion
 import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.launch.applock.HazeLockOverlay
 import io.homeassistant.companion.android.mediacontrols.HaMediaSessionService
+import io.homeassistant.companion.android.onboarding.OnboardingRoute
+import io.homeassistant.companion.android.onboarding.WearOnboardingRoute
 import io.homeassistant.companion.android.sensors.SensorReceiver
 import io.homeassistant.companion.android.util.CheckLocationDisabledUseCase
 import io.homeassistant.companion.android.util.PLAY_SERVICES_FLAVOR_DOC_URL
@@ -62,6 +68,9 @@ import io.homeassistant.companion.android.util.endTextInput
 import io.homeassistant.companion.android.util.setRecentsScreenshotProtection
 import io.homeassistant.companion.android.websocket.WebsocketManager
 import javax.inject.Inject
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
 
@@ -176,27 +185,10 @@ class LaunchActivity : AppCompatActivity() {
         // Must run before super.onCreate so the window flag is set before the platform decides
         // whether to draw over the keyguard. Gated on the non-exported [LOCK_SCREEN_ALIAS_CLASS]
         // so external apps reaching the public LAUNCHER intent-filter cannot force this on.
-        if (SdkVersion.isAtLeast(Build.VERSION_CODES.O_MR1) &&
-            intent.component?.className == LOCK_SCREEN_ALIAS_CLASS
-        ) {
-            setShowWhenLocked(true)
-        }
+        updateShowWhenLocked(intent)
 
         super.onCreate(savedInstanceState)
-        val splashScreen = installSplashScreen()
-
-        splashScreen.setKeepOnScreenCondition {
-            viewModel.shouldShowSplashScreen()
-        }
-
-        // Skip the system's default splash exit animation for a seamless transition to
-        // the icon on the loading screen.
-        if (SdkVersion.isAtLeast(Build.VERSION_CODES.S)) {
-            splashScreen.setOnExitAnimationListener { splashScreenViewProvider ->
-                splashScreenViewProvider.remove()
-            }
-        }
-
+        configureSplashScreen()
         enableEdgeToEdgeCompat()
 
         observeAppLock()
@@ -220,13 +212,20 @@ class LaunchActivity : AppCompatActivity() {
 
                 ChangelogAutoShowEffect(navController)
 
+                val startDestination = (uiState as? LaunchUiState.Ready)?.startDestination
                 HAApp(
                     navController = navController,
-                    startDestination = (uiState as? LaunchUiState.Ready)?.startDestination,
+                    startDestination = startDestination,
                     snackbarHostState = snackbarHostState,
                     onRequestFullscreen = viewModel::onFullscreenRequested,
                     onPipReadinessChanged = viewModel::onPipReadinessChanged,
                     modifier = Modifier.hazeSource(hazeState),
+                )
+
+                NavigationEventsEffect(
+                    navigationEvents = viewModel.navigationEvents,
+                    navController = navController,
+                    startDestination = startDestination,
                 )
 
                 // We don't apply the overlay on top of the dialogs
@@ -241,12 +240,21 @@ class LaunchActivity : AppCompatActivity() {
 
                     LaunchUiState.Loading, is LaunchUiState.Ready -> {
                         AppLockEffect(
-                            isAppLocked = appLockState is AppLockUiState.Locked,
+                            lockedGeneration = (appLockState as? AppLockUiState.Locked)?.generation,
                             onAuthSucceeded = viewModel::onAuthenticated,
                         )
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        updateShowWhenLocked(intent)
+        IntentCompat.getParcelableExtra(intent, DEEP_LINK_KEY, DeepLink::class.java)?.let { deepLink ->
+            viewModel.onNewDeepLink(deepLink)
         }
     }
 
@@ -297,6 +305,20 @@ class LaunchActivity : AppCompatActivity() {
     override fun dispatchTouchEvent(event: MotionEvent): Boolean =
         viewModel.appLockState.value.isCovered || super.dispatchTouchEvent(event)
 
+    private fun configureSplashScreen() {
+        val splashScreen = installSplashScreen()
+        splashScreen.setKeepOnScreenCondition {
+            viewModel.shouldShowSplashScreen()
+        }
+        // Skip the system's default splash exit animation for a seamless transition to
+        // the icon on the loading screen.
+        if (SdkVersion.isAtLeast(Build.VERSION_CODES.S)) {
+            splashScreen.setOnExitAnimationListener { splashScreenViewProvider ->
+                splashScreenViewProvider.remove()
+            }
+        }
+    }
+
     private fun observeAppLock() {
         lifecycleScope.launch {
             viewModel.isAppLockEnabled.collect(::setRecentsScreenshotProtection)
@@ -319,24 +341,74 @@ class LaunchActivity : AppCompatActivity() {
 /**
  * Triggers biometric authentication when the app is locked.
  *
- * Launches the system biometric prompt when [isAppLocked] becomes `true`.
- * On success, calls [onAuthSucceeded] to unlock. On user cancel, closes the app.
+ * Launches the system biometric prompt when [lockedGeneration] becomes non-null or changes,
+ * and cancels any superseded prompt when [lockedGeneration] changes or clears.
+ * On success, calls [onAuthSucceeded] with the generation for which the prompt was launched.
+ * On user cancel of the active prompt, closes the app.
  */
 @Composable
-private fun AppLockEffect(isAppLocked: Boolean, onAuthSucceeded: () -> Unit) {
+private fun AppLockEffect(lockedGeneration: Long?, onAuthSucceeded: (Long) -> Unit) {
     val activity = LocalActivity.current ?: return
     val biometricTitle = stringResource(commonR.string.biometric_title)
-    val authenticator = rememberAuthenticator { result ->
-        when (result) {
-            AuthenticationResult.ERROR, AuthenticationResult.CANCELED -> activity.finishAffinity()
-            AuthenticationResult.SUCCESS -> onAuthSucceeded()
-            AuthenticationResult.FAILED -> Unit
+    val currentOnAuthSucceeded by rememberUpdatedState(onAuthSucceeded)
+    val currentLockedGeneration by rememberUpdatedState(lockedGeneration)
+
+    if (lockedGeneration != null) {
+        key(lockedGeneration) {
+            val disposed = remember { BooleanArray(1) }
+            val authenticator = rememberAuthenticator { result ->
+                if (disposed[0]) return@rememberAuthenticator
+                when (result) {
+                    AuthenticationResult.ERROR, AuthenticationResult.CANCELED -> {
+                        if (currentLockedGeneration == lockedGeneration) {
+                            activity.finishAffinity()
+                        }
+                    }
+
+                    AuthenticationResult.SUCCESS -> currentOnAuthSucceeded(lockedGeneration)
+
+                    AuthenticationResult.FAILED -> Unit
+                }
+            }
+
+            DisposableEffect(authenticator, biometricTitle) {
+                authenticator.authenticate(biometricTitle)
+                onDispose {
+                    disposed[0] = true
+                    authenticator.cancel()
+                }
+            }
         }
     }
+}
 
-    LaunchedEffect(isAppLocked) {
-        if (isAppLocked) {
-            authenticator.authenticate(biometricTitle)
+private fun AppCompatActivity.updateShowWhenLocked(intent: Intent) {
+    if (SdkVersion.isAtLeast(Build.VERSION_CODES.O_MR1)) {
+        setShowWhenLocked(intent.component?.className == LOCK_SCREEN_ALIAS_CLASS)
+    }
+}
+
+@VisibleForTesting
+@Composable
+internal fun NavigationEventsEffect(
+    navigationEvents: Flow<HAStartDestinationRoute>,
+    navController: NavController,
+    startDestination: HAStartDestinationRoute?,
+) {
+    val currentStartDestination = rememberUpdatedState(startDestination)
+    val isReady = startDestination != null
+    LaunchedEffect(navigationEvents, navController, isReady) {
+        if (!isReady) return@LaunchedEffect
+        navigationEvents.collectLatest { route ->
+            if ((route is OnboardingRoute || route is WearOnboardingRoute) &&
+                currentStartDestination.value != route
+            ) {
+                // Wait for Compose to commit the updated startDestination graph parameters before navigating.
+                snapshotFlow { currentStartDestination.value }.first { it == route }
+            }
+            navController.navigate(route) {
+                popUpTo(navController.graph.id) { inclusive = true }
+            }
         }
     }
 }

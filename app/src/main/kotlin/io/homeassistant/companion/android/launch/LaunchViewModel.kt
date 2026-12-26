@@ -24,8 +24,16 @@ import io.homeassistant.companion.android.frontend.navigation.FrontendRoute
 import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.onboarding.OnboardingRoute
 import io.homeassistant.companion.android.onboarding.WearOnboardingRoute
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -33,10 +41,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 /**
@@ -81,7 +95,7 @@ internal sealed interface AppLockUiState {
     data object Unknown : AppLockUiState
 
     /** The content is locked: cover it and ask the user to authenticate. */
-    data object Locked : AppLockUiState
+    data class Locked(val generation: Long) : AppLockUiState
 
     /** Whether the lock overlay must cover the content. */
     val isCovered: Boolean get() = this != Unlocked
@@ -142,6 +156,23 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     private val _uiState = MutableStateFlow<LaunchUiState>(LaunchUiState.Loading)
     val uiState = _uiState.asStateFlow()
 
+    private val _navigationEvents = Channel<HAStartDestinationRoute>(Channel.BUFFERED)
+
+    /**
+     * One-shot routes to navigate to when a deep link arrives after the initial start destination
+     * has already been resolved (for example via [LaunchActivity.onNewIntent]).
+     */
+    val navigationEvents: Flow<HAStartDestinationRoute> = _navigationEvents.receiveAsFlow()
+
+    /** One-time startup cleanup job, awaited by every deep-link resolution so it is never cancelled or raced. */
+    private val cleanupJob: Job
+
+    /** Tracks whether the initial start destination has already been resolved. */
+    private var hasResolvedInitialRoute = false
+
+    /** The active deep-link resolution job, replaced whenever a newer deep link arrives. */
+    private var deepLinkJob: Job? = null
+
     private val fullscreenRequested = MutableStateFlow(false)
 
     /**
@@ -160,15 +191,30 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     /** The running lock check, replaced by each refresh so the late result of an older one is never applied. */
     private var lockCheck: Job? = null
 
+    /** Serializes app-lock state transitions (activate/deactivate/check) across servers. */
+    private val appLockMutex = Mutex()
+
+    /** Monotonic token incremented on every lock refresh, pause, or server switch so a superseded auth cannot unlock. */
+    private var lockStateGeneration = 0L
+
+    /** Triggers [isAppLockEnabled] to re-evaluate the active server after a warm cross-server switch. */
+    private val activeServerRefresh = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
     private val _appLockState = MutableStateFlow<AppLockUiState>(AppLockUiState.Unknown)
     val appLockState: StateFlow<AppLockUiState> = _appLockState.asStateFlow()
 
     /**
      * Emits whether app lock is turned on for the active server, so the app content must stay out of
      * the Recents screen. Reacts to the setting changing while the app is running (e.g. toggled from
-     * settings) without needing a lifecycle refresh.
+     * settings) and refreshes immediately when a warm deep link activates another server.
      */
-    val isAppLockEnabled: StateFlow<Boolean> = appLockStateManager.isAppLockEnabledFlow()
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val isAppLockEnabled: StateFlow<Boolean> = activeServerRefresh
+        .onStart { emit(Unit) }
+        .flatMapLatest { appLockStateManager.isAppLockEnabledFlow() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, initialValue = false)
 
     private val _pipReadiness = MutableStateFlow<PipReadiness?>(null)
@@ -183,9 +229,29 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     val pipReadiness: StateFlow<PipReadiness?> = _pipReadiness.asStateFlow()
 
     init {
-        viewModelScope.launch {
+        cleanupJob = viewModelScope.launch {
             cleanupServers()
-            handleInitialState(initialDeepLink)
+        }
+        deepLinkJob = viewModelScope.launch {
+            cleanupJob.join()
+            ensureActive()
+            handleDeepLink(initialDeepLink)
+        }
+    }
+
+    /**
+     * Handles a [deepLink] delivered to an already-running [LaunchActivity] via `onNewIntent`.
+     *
+     * Cancels any in-flight deep-link resolution, discards any superseded buffered navigation
+     * events, awaits the one-time startup cleanup, and resolves [deepLink].
+     */
+    fun onNewDeepLink(deepLink: LaunchActivity.DeepLink) {
+        deepLinkJob?.cancel()
+        drainPendingNavigationEvents()
+        deepLinkJob = viewModelScope.launch {
+            cleanupJob.join()
+            ensureActive()
+            handleDeepLink(deepLink)
         }
     }
 
@@ -195,18 +261,29 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     fun shouldShowSplashScreen(): Boolean = _uiState.value is LaunchUiState.Loading
 
     /**
-     * Refresh the [appLockState], called when the app becomes visible.
+     * Refresh the [appLockState], called when the app becomes visible or switches servers.
      */
-    fun refreshAppLockState() {
-        // Locked stays known until the user authenticates, leaving it would prompt again.
-        if (isAppLockEnabled.value && _appLockState.value is AppLockUiState.Unlocked) {
+    fun refreshAppLockState(isServerSwitch: Boolean = false) {
+        val currentLockedGeneration = (_appLockState.value as? AppLockUiState.Locked)?.generation
+        val generation = if (!isServerSwitch && currentLockedGeneration == lockStateGeneration) {
+            currentLockedGeneration
+        } else {
+            ++lockStateGeneration
+        }
+        // On a lifecycle resume, Locked stays known until the user authenticates so it doesn't
+        // prompt again. On a server switch, reset to Unknown so a dismissed prompt for the previous
+        // server re-triggers AppLockEffect if the new server is also locked.
+        if (isServerSwitch || (isAppLockEnabled.value && _appLockState.value is AppLockUiState.Unlocked)) {
             _appLockState.value = AppLockUiState.Unknown
         }
         lockCheck?.cancel()
         lockCheck = viewModelScope.launch {
-            val locked = appLockStateManager.isAppLocked()
+            val locked = appLockMutex.withLock {
+                appLockStateManager.isAppLocked()
+            }
             ensureActive()
-            _appLockState.value = if (locked) AppLockUiState.Locked else AppLockUiState.Unlocked
+            if (lockStateGeneration != generation) return@launch
+            _appLockState.value = if (locked) AppLockUiState.Locked(generation) else AppLockUiState.Unlocked
         }
     }
 
@@ -214,19 +291,34 @@ internal class LaunchViewModel @VisibleForTesting constructor(
      * Mark the app as inactive for the active server.
      */
     fun onAppPaused() {
+        // Keep the current generation while already Locked so Device Credential prompts
+        // (which stop LaunchActivity to show ConfirmDeviceCredentialActivity) can still unlock
+        // when returning with SUCCESS.
+        if (_appLockState.value !is AppLockUiState.Locked) {
+            lockStateGeneration++
+        }
         viewModelScope.launch {
-            appLockStateManager.setAppActive(active = false)
+            appLockMutex.withLock {
+                appLockStateManager.setAppActive(active = false)
+            }
         }
     }
 
     /**
      * Mark the app as active for the active server and unlock the UI after a successful
-     * authentication.
+     * authentication for [generation].
      */
-    fun onAuthenticated() {
+    fun onAuthenticated(generation: Long) {
+        if (lockStateGeneration != generation) return
+        lockCheck?.cancel()
         viewModelScope.launch {
-            appLockStateManager.setAppActive(active = true)
-            _appLockState.value = AppLockUiState.Unlocked
+            appLockMutex.withLock {
+                if (lockStateGeneration != generation) return@withLock
+                appLockStateManager.setAppActive(active = true)
+                if (lockStateGeneration == generation) {
+                    _appLockState.value = AppLockUiState.Unlocked
+                }
+            }
         }
     }
 
@@ -247,25 +339,25 @@ internal class LaunchViewModel @VisibleForTesting constructor(
         _pipReadiness.value = readiness
     }
 
-    private suspend fun handleInitialState(initialDeepLink: LaunchActivity.DeepLink?) {
-        when (initialDeepLink) {
+    private suspend fun handleDeepLink(deepLink: LaunchActivity.DeepLink?) {
+        when (deepLink) {
             is LaunchActivity.DeepLink.OpenOnboarding -> navigateToOnboarding(
-                initialDeepLink.urlToOnboard,
-                hideExistingServers = initialDeepLink.hideExistingServers,
-                skipWelcome = initialDeepLink.skipWelcome,
+                deepLink.urlToOnboard,
+                hideExistingServers = deepLink.hideExistingServers,
+                skipWelcome = deepLink.skipWelcome,
             )
 
             is LaunchActivity.DeepLink.OpenInvitation -> navigateToOnboarding(
-                initialDeepLink.serverUrl,
+                deepLink.serverUrl,
                 fromInvitation = true,
             )
 
             is LaunchActivity.DeepLink.NavigateTo,
-            -> connectToServer(initialDeepLink.serverId, initialDeepLink.target)
+            -> connectToServer(deepLink.serverId, deepLink.target)
 
             is LaunchActivity.DeepLink.OpenWearOnboarding -> navigateToWearOnboarding(
-                wearName = initialDeepLink.wearName,
-                urlToOnboard = initialDeepLink.urlToOnboard,
+                wearName = deepLink.wearName,
+                urlToOnboard = deepLink.urlToOnboard,
             )
 
             null -> connectToServer(ServerManager.SERVER_ID_ACTIVE, FrontendTarget.Default)
@@ -283,6 +375,8 @@ internal class LaunchViewModel @VisibleForTesting constructor(
                         !handleNetworkState(state, target, serverId)
                     }.collect()
             } ?: navigateToOnboarding()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: IllegalStateException) {
             Timber.e(
                 e,
@@ -297,6 +391,8 @@ internal class LaunchViewModel @VisibleForTesting constructor(
             try {
                 serverManager.isRegistered() &&
                     serverManager.authenticationRepository().getSessionState() == SessionState.CONNECTED
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: IllegalStateException) {
                 Timber.e(e, "Failed to get server state")
                 false
@@ -304,24 +400,25 @@ internal class LaunchViewModel @VisibleForTesting constructor(
         }
     }
 
-    private fun navigateToWearOnboarding(wearName: String, urlToOnboard: String? = null) {
+    private suspend fun navigateToWearOnboarding(wearName: String, urlToOnboard: String? = null) {
         if (!hasLocationTrackingSupport) {
             // Wear OS requires Google Play Services for communication, which is only available in full flavor
+            drainPendingNavigationEvents()
             _uiState.value = LaunchUiState.WearUnsupported
             return
         }
-        _uiState.value = LaunchUiState.Ready(
+        deliverStartDestination(
             WearOnboardingRoute(wearName = wearName, urlToOnboard = urlToOnboard),
         )
     }
 
-    private fun navigateToOnboarding(
+    private suspend fun navigateToOnboarding(
         urlToOnboard: String? = null,
         hideExistingServers: Boolean = false,
         skipWelcome: Boolean = false,
         fromInvitation: Boolean = false,
     ) {
-        _uiState.value = LaunchUiState.Ready(
+        deliverStartDestination(
             OnboardingRoute(
                 hasLocationTracking = hasLocationTrackingSupport,
                 urlToOnboard = urlToOnboard,
@@ -332,6 +429,20 @@ internal class LaunchViewModel @VisibleForTesting constructor(
         )
     }
 
+    private suspend fun deliverStartDestination(route: HAStartDestinationRoute) {
+        drainPendingNavigationEvents()
+        val isInitialRoute = !hasResolvedInitialRoute
+        hasResolvedInitialRoute = true
+        if (_uiState.value != LaunchUiState.Ready(route)) {
+            _uiState.value = LaunchUiState.Ready(route)
+        }
+        if (!isInitialRoute) {
+            // Updating NavHost's startDestination does not navigate an existing back stack when
+            // destination IDs are unchanged, so always emit a navigation event after initial launch.
+            _navigationEvents.send(route)
+        }
+    }
+
     private suspend fun cleanupServers() {
         // Remove any invalid servers (incomplete, partly migrated from another device)
         serverManager.servers()
@@ -339,6 +450,8 @@ internal class LaunchViewModel @VisibleForTesting constructor(
                 try {
                     serverManager.authenticationRepository(it.id)
                         .getSessionState() == SessionState.ANONYMOUS
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: IllegalStateException) {
                     Timber.w(e, "Failed to get server ${it.id} state")
                     false
@@ -347,12 +460,12 @@ internal class LaunchViewModel @VisibleForTesting constructor(
             .forEach { serverManager.removeServer(it.id) }
     }
 
-    private fun handleNetworkState(state: NetworkState, target: FrontendTarget, serverId: Int): Boolean {
+    private suspend fun handleNetworkState(state: NetworkState, target: FrontendTarget, serverId: Int): Boolean {
         Timber.i("Current network state $state")
         return when (state) {
             NetworkState.READY_INTERNAL, NetworkState.READY_NET_VALIDATED, NetworkState.READY_NET_LOCAL -> {
                 workManager.enqueueResyncRegistration()
-                _uiState.value = LaunchUiState.Ready(
+                deliverRoute(
                     if (shouldNavigateToAutomotive) {
                         AutomotiveRoute
                     } else {
@@ -370,6 +483,53 @@ internal class LaunchViewModel @VisibleForTesting constructor(
                 _uiState.value = LaunchUiState.NetworkUnavailable
                 false
             }
+        }
+    }
+
+    private suspend fun deliverRoute(route: HAStartDestinationRoute) {
+        if (route is FrontendRoute && route.serverId != ServerManager.SERVER_ID_ACTIVE) {
+            var activated = false
+            try {
+                appLockMutex.withLock {
+                    val activeServerId = serverManager.getServer(ServerManager.SERVER_ID_ACTIVE)?.id
+                    if (route.serverId != activeServerId) {
+                        // Deactivate the outgoing server and activate the destination server before
+                        // delivering the route so app lock, Recents protection, pause, and resume all
+                        // consistently target the destination server.
+                        if (activeServerId != null) {
+                            appLockStateManager.setAppActive(serverId = activeServerId, active = false)
+                        }
+                        withContext(NonCancellable) {
+                            serverManager.activateServer(route.serverId)
+                            activated = true
+                            // Increment inside the mutex so any queued onAuthenticated() from the previous
+                            // server cannot mark the newly activated server active upon unlock.
+                            lockStateGeneration++
+                        }
+                    }
+                }
+            } finally {
+                if (activated) {
+                    activeServerRefresh.tryEmit(Unit)
+                    refreshAppLockState(isServerSwitch = true)
+                }
+            }
+        }
+        currentCoroutineContext().ensureActive()
+        if (!hasResolvedInitialRoute) {
+            hasResolvedInitialRoute = true
+            _uiState.value = LaunchUiState.Ready(route)
+            return
+        }
+        if (_uiState.value !is LaunchUiState.Ready) {
+            _uiState.value = LaunchUiState.Ready(route)
+        }
+        _navigationEvents.send(route)
+    }
+
+    private fun drainPendingNavigationEvents() {
+        while (_navigationEvents.tryReceive().isSuccess) {
+            // Discard superseded navigation events before delivering a newer deep link.
         }
     }
 }

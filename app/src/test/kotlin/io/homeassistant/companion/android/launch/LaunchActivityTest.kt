@@ -29,6 +29,7 @@ import io.homeassistant.companion.android.common.sensors.SensorWorker
 import io.homeassistant.companion.android.common.util.DisabledLocationHandler
 import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.di.ServerManagerModule
+import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.mediacontrols.HaMediaSessionService
 import io.homeassistant.companion.android.sensors.SensorReceiver
 import io.homeassistant.companion.android.websocket.WebsocketManager
@@ -50,6 +51,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -241,7 +243,9 @@ class LaunchActivityTest {
             activity.press(KeyEvent.KEYCODE_ENTER)
             assertTrue(target.keys.isEmpty())
 
-            viewModelOf(activity).onAuthenticated()
+            val viewModel = viewModelOf(activity)
+            val generation = (viewModel.appLockState.value as AppLockUiState.Locked).generation
+            viewModel.onAuthenticated(generation)
             shadowOf(Looper.getMainLooper()).idle()
             activity.press(KeyEvent.KEYCODE_ENTER)
             assertTrue(KeyEvent.KEYCODE_ENTER in target.keys)
@@ -276,7 +280,9 @@ class LaunchActivityTest {
             activity.touch()
             assertFalse(target.touched)
 
-            viewModelOf(activity).onAuthenticated()
+            val viewModel = viewModelOf(activity)
+            val generation = (viewModel.appLockState.value as AppLockUiState.Locked).generation
+            viewModel.onAuthenticated(generation)
             shadowOf(Looper.getMainLooper()).idle()
             activity.touch()
             assertTrue(target.touched)
@@ -288,7 +294,9 @@ class LaunchActivityTest {
         launchLocked { activity ->
             assertTrue(activity.viewsSeenByAccessibility().isEmpty())
 
-            viewModelOf(activity).onAuthenticated()
+            val viewModel = viewModelOf(activity)
+            val generation = (viewModel.appLockState.value as AppLockUiState.Locked).generation
+            viewModel.onAuthenticated(generation)
             shadowOf(Looper.getMainLooper()).idle()
 
             assertTrue(activity.viewsSeenByAccessibility().isNotEmpty())
@@ -365,6 +373,69 @@ class LaunchActivityTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         shadowOf(context.packageManager)
             .setSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE, available)
+    }
+
+    @Test
+    fun `Given running activity when onNewIntent receives NavigateTo deep link then updates intent and forwards to viewModel`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val target = FrontendTarget.EntityMoreInfo("media_player.living_room")
+        val deepLink = LaunchActivity.DeepLink.NavigateTo(target, serverId = 42)
+        val newIntent = LaunchActivity.newInstance(context, deepLink)
+
+        ActivityScenario.launch<LaunchActivity>(LaunchActivity.newInstance(context)).use { scenario ->
+            scenario.onActivity { activity ->
+                invokeOnNewIntent(activity, newIntent)
+
+                assertEquals(newIntent, activity.intent)
+            }
+        }
+        coVerify { serverManager.getServer(42) }
+    }
+
+    @Test
+    fun `Given running activity when onNewIntent receives intent without deep link then updates intent without crashing`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val plainIntent = LaunchActivity.newInstance(context)
+
+        ActivityScenario.launch<LaunchActivity>(LaunchActivity.newInstance(context)).use { scenario ->
+            scenario.onActivity { activity ->
+                val initialState = viewModelOf(activity).uiState.value
+
+                invokeOnNewIntent(activity, plainIntent)
+
+                assertEquals(plainIntent, activity.intent)
+                assertEquals(initialState, viewModelOf(activity).uiState.value)
+            }
+        }
+    }
+
+    @Test
+    fun `Given activity launched over lock screen when onNewIntent receives public LaunchActivity intent then clears showWhenLocked`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val lockScreenIntent = LaunchActivity.newInstance(context, showWhenLocked = true)
+        val publicIntent = LaunchActivity.newInstance(
+            context,
+            LaunchActivity.DeepLink.NavigateTo(FrontendTarget.EntityMoreInfo("light.kitchen"), serverId = 1),
+            showWhenLocked = false,
+        )
+
+        val controller = Robolectric.buildActivity(LaunchActivity::class.java, lockScreenIntent).setup()
+        try {
+            val activity = controller.get()
+            assertTrue(shadowOf(activity).showWhenLocked)
+
+            controller.newIntent(publicIntent)
+
+            assertFalse(shadowOf(activity).showWhenLocked)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    private fun invokeOnNewIntent(activity: Activity, intent: Intent) {
+        val method = Activity::class.java.getDeclaredMethod("onNewIntent", Intent::class.java)
+        method.isAccessible = true
+        method.invoke(activity, intent)
     }
 
     private fun viewModelOf(activity: LaunchActivity): LaunchViewModel = ViewModelProvider(activity)[LaunchViewModel::class.java]
