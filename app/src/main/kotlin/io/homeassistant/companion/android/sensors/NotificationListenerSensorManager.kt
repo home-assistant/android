@@ -270,15 +270,16 @@ class NotificationListenerSensorManager @VisibleForTesting internal constructor(
                 val attrs = if (includeContentsAsAttrsSetting) {
                     buildMap {
                         activeNotifications.forEach { item ->
-                            putAll(mappedBundle(item.notification.extras, "_${item.packageName}_${item.id}").orEmpty())
-                            put("${item.packageName}_${item.id}_post_time", item.postTime)
-                            put("${item.packageName}_${item.id}_is_ongoing", item.isOngoing)
-                            put("${item.packageName}_${item.id}_is_clearable", item.isClearable)
-                            put("${item.packageName}_${item.id}_group_id", item.notification.group)
-                            put("${item.packageName}_${item.id}_category", item.notification.category)
+                            val key = item.attributeKey()
+                            putAll(mappedBundle(item.notification.extras, "_$key").orEmpty())
+                            put("${key}_post_time", item.postTime)
+                            put("${key}_is_ongoing", item.isOngoing)
+                            put("${key}_is_clearable", item.isClearable)
+                            put("${key}_group_id", item.notification.group)
+                            put("${key}_category", item.notification.category)
 
                             if (SdkVersion.isAtLeast(Build.VERSION_CODES.O)) {
-                                put("${item.packageName}_${item.id}_channel_id", item.notification.channelId)
+                                put("${key}_channel_id", item.notification.channelId)
                             }
                         }
                     }
@@ -381,6 +382,12 @@ class NotificationListenerSensorManager @VisibleForTesting internal constructor(
     }
 
     private data class NotificationSettings(val allowPackages: List<String>, val disableAllowListRequirement: Boolean)
+
+    private fun StatusBarNotification.attributeKey(): String = if (tag.isNullOrEmpty()) {
+        "${packageName}_$id"
+    } else {
+        "${packageName}_${tag}_$id"
+    }
 
     private fun getPlaybackState(state: Int?): String {
         return mediaStates.getOrDefault(state ?: PlaybackState.STATE_NONE, STATE_UNKNOWN)
