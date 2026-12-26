@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
@@ -239,7 +240,7 @@ class LaunchActivity : AppCompatActivity() {
 
                     LaunchUiState.Loading, is LaunchUiState.Ready -> {
                         AppLockEffect(
-                            isAppLocked = appLockState is AppLockUiState.Locked,
+                            lockedGeneration = (appLockState as? AppLockUiState.Locked)?.generation,
                             onAuthSucceeded = viewModel::onAuthenticated,
                         )
                     }
@@ -340,24 +341,43 @@ class LaunchActivity : AppCompatActivity() {
 /**
  * Triggers biometric authentication when the app is locked.
  *
- * Launches the system biometric prompt when [isAppLocked] becomes `true`.
- * On success, calls [onAuthSucceeded] to unlock. On user cancel, closes the app.
+ * Launches the system biometric prompt when [lockedGeneration] becomes non-null or changes,
+ * and cancels any superseded prompt when [lockedGeneration] changes or clears.
+ * On success, calls [onAuthSucceeded] with the generation for which the prompt was launched.
+ * On user cancel of the active prompt, closes the app.
  */
 @Composable
-private fun AppLockEffect(isAppLocked: Boolean, onAuthSucceeded: () -> Unit) {
+private fun AppLockEffect(lockedGeneration: Long?, onAuthSucceeded: (Long) -> Unit) {
     val activity = LocalActivity.current ?: return
     val biometricTitle = stringResource(commonR.string.biometric_title)
-    val authenticator = rememberAuthenticator { result ->
-        when (result) {
-            AuthenticationResult.ERROR, AuthenticationResult.CANCELED -> activity.finishAffinity()
-            AuthenticationResult.SUCCESS -> onAuthSucceeded()
-            AuthenticationResult.FAILED -> Unit
-        }
-    }
+    val currentOnAuthSucceeded by rememberUpdatedState(onAuthSucceeded)
+    val currentLockedGeneration by rememberUpdatedState(lockedGeneration)
 
-    LaunchedEffect(isAppLocked) {
-        if (isAppLocked) {
-            authenticator.authenticate(biometricTitle)
+    if (lockedGeneration != null) {
+        key(lockedGeneration) {
+            val disposed = remember { BooleanArray(1) }
+            val authenticator = rememberAuthenticator { result ->
+                if (disposed[0]) return@rememberAuthenticator
+                when (result) {
+                    AuthenticationResult.ERROR, AuthenticationResult.CANCELED -> {
+                        if (currentLockedGeneration == lockedGeneration) {
+                            activity.finishAffinity()
+                        }
+                    }
+
+                    AuthenticationResult.SUCCESS -> currentOnAuthSucceeded(lockedGeneration)
+
+                    AuthenticationResult.FAILED -> Unit
+                }
+            }
+
+            DisposableEffect(authenticator, biometricTitle) {
+                authenticator.authenticate(biometricTitle)
+                onDispose {
+                    disposed[0] = true
+                    authenticator.cancel()
+                }
+            }
         }
     }
 }

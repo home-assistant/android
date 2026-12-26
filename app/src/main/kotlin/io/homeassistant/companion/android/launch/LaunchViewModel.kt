@@ -30,6 +30,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -94,7 +95,7 @@ internal sealed interface AppLockUiState {
     data object Unknown : AppLockUiState
 
     /** The content is locked: cover it and ask the user to authenticate. */
-    data object Locked : AppLockUiState
+    data class Locked(val generation: Long) : AppLockUiState
 
     /** Whether the lock overlay must cover the content. */
     val isCovered: Boolean get() = this != Unlocked
@@ -263,7 +264,12 @@ internal class LaunchViewModel @VisibleForTesting constructor(
      * Refresh the [appLockState], called when the app becomes visible or switches servers.
      */
     fun refreshAppLockState(isServerSwitch: Boolean = false) {
-        lockStateGeneration++
+        val currentLockedGeneration = (_appLockState.value as? AppLockUiState.Locked)?.generation
+        val generation = if (!isServerSwitch && currentLockedGeneration == lockStateGeneration) {
+            currentLockedGeneration
+        } else {
+            ++lockStateGeneration
+        }
         // On a lifecycle resume, Locked stays known until the user authenticates so it doesn't
         // prompt again. On a server switch, reset to Unknown so a dismissed prompt for the previous
         // server re-triggers AppLockEffect if the new server is also locked.
@@ -276,7 +282,8 @@ internal class LaunchViewModel @VisibleForTesting constructor(
                 appLockStateManager.isAppLocked()
             }
             ensureActive()
-            _appLockState.value = if (locked) AppLockUiState.Locked else AppLockUiState.Unlocked
+            if (lockStateGeneration != generation) return@launch
+            _appLockState.value = if (locked) AppLockUiState.Locked(generation) else AppLockUiState.Unlocked
         }
     }
 
@@ -284,7 +291,12 @@ internal class LaunchViewModel @VisibleForTesting constructor(
      * Mark the app as inactive for the active server.
      */
     fun onAppPaused() {
-        lockStateGeneration++
+        // Keep the current generation while already Locked so Device Credential prompts
+        // (which stop LaunchActivity to show ConfirmDeviceCredentialActivity) can still unlock
+        // when returning with SUCCESS.
+        if (_appLockState.value !is AppLockUiState.Locked) {
+            lockStateGeneration++
+        }
         viewModelScope.launch {
             appLockMutex.withLock {
                 appLockStateManager.setAppActive(active = false)
@@ -294,10 +306,10 @@ internal class LaunchViewModel @VisibleForTesting constructor(
 
     /**
      * Mark the app as active for the active server and unlock the UI after a successful
-     * authentication.
+     * authentication for [generation].
      */
-    fun onAuthenticated() {
-        val generation = lockStateGeneration
+    fun onAuthenticated(generation: Long) {
+        if (lockStateGeneration != generation) return
         lockCheck?.cancel()
         viewModelScope.launch {
             appLockMutex.withLock {
@@ -503,6 +515,7 @@ internal class LaunchViewModel @VisibleForTesting constructor(
                 }
             }
         }
+        currentCoroutineContext().ensureActive()
         if (!hasResolvedInitialRoute) {
             hasResolvedInitialRoute = true
             _uiState.value = LaunchUiState.Ready(route)

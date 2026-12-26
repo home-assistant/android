@@ -626,8 +626,11 @@ class LaunchViewModelTest {
         viewModel.refreshAppLockState()
         advanceUntilIdle()
 
-        val expected = if (locked) AppLockUiState.Locked else AppLockUiState.Unlocked
-        assertEquals(expected, viewModel.appLockState.value)
+        if (locked) {
+            assertTrue(viewModel.appLockState.value is AppLockUiState.Locked)
+        } else {
+            assertEquals(AppLockUiState.Unlocked, viewModel.appLockState.value)
+        }
     }
 
     @Test
@@ -669,12 +672,38 @@ class LaunchViewModelTest {
         createViewModel()
         viewModel.refreshAppLockState()
         advanceUntilIdle()
-        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+        val lockedState = viewModel.appLockState.value
+        assertTrue(lockedState is AppLockUiState.Locked)
 
         // The check runs on viewModelScope, so with a StandardTestDispatcher it has not returned yet.
         viewModel.refreshAppLockState()
 
-        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+        assertEquals(lockedState, viewModel.appLockState.value)
+
+        advanceUntilIdle()
+        assertEquals(lockedState, viewModel.appLockState.value)
+    }
+
+    @Test
+    fun `Given locked content when onAppPaused and refreshAppLockState occur during device credential prompt then onAuthenticated with original generation still unlocks`() = runTest {
+        appLockEnabledFlow.value = true
+        coEvery { appLockStateManager.isAppLocked() } returns true
+        createViewModel()
+        viewModel.refreshAppLockState()
+        advanceUntilIdle()
+        val locked = viewModel.appLockState.value as AppLockUiState.Locked
+
+        // ConfirmDeviceCredentialActivity stops and restarts LaunchActivity before returning SUCCESS
+        viewModel.onAppPaused()
+        viewModel.refreshAppLockState()
+        advanceUntilIdle()
+        assertEquals(locked, viewModel.appLockState.value)
+
+        viewModel.onAuthenticated(locked.generation)
+        advanceUntilIdle()
+
+        coVerify { appLockStateManager.setAppActive(active = true) }
+        assertEquals(AppLockUiState.Unlocked, viewModel.appLockState.value)
     }
 
     @Test
@@ -693,7 +722,7 @@ class LaunchViewModelTest {
         olderCheck.complete(false)
         advanceUntilIdle()
 
-        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+        assertTrue(viewModel.appLockState.value is AppLockUiState.Locked)
     }
 
     @Test
@@ -724,9 +753,9 @@ class LaunchViewModelTest {
         createViewModel()
         viewModel.refreshAppLockState()
         advanceUntilIdle()
-        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+        val locked = viewModel.appLockState.value as AppLockUiState.Locked
 
-        viewModel.onAuthenticated()
+        viewModel.onAuthenticated(locked.generation)
         advanceUntilIdle()
 
         coVerify { appLockStateManager.setAppActive(active = true) }
@@ -1026,7 +1055,7 @@ class LaunchViewModelTest {
 
         coVerify { serverManager.activateServer(2) }
         assertEquals(LaunchUiState.Ready(FrontendRoute(target, serverId = 2)), viewModel.uiState.value)
-        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+        assertTrue(viewModel.appLockState.value is AppLockUiState.Locked)
     }
 
     @Test
@@ -1061,12 +1090,13 @@ class LaunchViewModelTest {
 
             assertEquals(FrontendRoute(target, serverId = 2), awaitItem())
             assertTrue(viewModel.isAppLockEnabled.value)
-            assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+            assertTrue(viewModel.appLockState.value is AppLockUiState.Locked)
         }
         coVerify { appLockStateManager.setAppActive(serverId = 1, active = false) }
         coVerify { serverManager.activateServer(2) }
 
-        viewModel.onAuthenticated()
+        val locked = viewModel.appLockState.value as AppLockUiState.Locked
+        viewModel.onAuthenticated(locked.generation)
         advanceUntilIdle()
         assertEquals(AppLockUiState.Unlocked, viewModel.appLockState.value)
 
@@ -1075,7 +1105,7 @@ class LaunchViewModelTest {
         advanceUntilIdle()
         viewModel.refreshAppLockState()
         advanceUntilIdle()
-        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+        assertTrue(viewModel.appLockState.value is AppLockUiState.Locked)
     }
 
     @Test
@@ -1114,7 +1144,7 @@ class LaunchViewModelTest {
 
         returnLockGate.complete(true)
         advanceUntilIdle()
-        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+        assertTrue(viewModel.appLockState.value is AppLockUiState.Locked)
     }
 
     @Test
@@ -1142,10 +1172,10 @@ class LaunchViewModelTest {
 
         viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 2))
         advanceUntilIdle()
-        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+        val server2Locked = viewModel.appLockState.value as AppLockUiState.Locked
 
         // Start authenticating server 2 (holds appLockMutex), then switch to locked server 3
-        viewModel.onAuthenticated()
+        viewModel.onAuthenticated(server2Locked.generation)
         runCurrent()
         viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 3))
         runCurrent()
@@ -1156,7 +1186,7 @@ class LaunchViewModelTest {
         // Server 2 was deactivated after auth completed, server 3 is active and locked
         coVerify { appLockStateManager.setAppActive(serverId = 2, active = false) }
         coVerify { serverManager.activateServer(3) }
-        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+        assertTrue(viewModel.appLockState.value is AppLockUiState.Locked)
     }
 
     @Test
@@ -1188,28 +1218,32 @@ class LaunchViewModelTest {
 
         viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 2))
         advanceUntilIdle()
-        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+        val server2Locked = viewModel.appLockState.value as AppLockUiState.Locked
 
         // Start switching to server 3 (holds appLockMutex), then previous server 2's auth completes
         viewModel.appLockState.test {
-            assertEquals(AppLockUiState.Locked, awaitItem())
+            assertEquals(server2Locked, awaitItem())
 
             viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 3))
             runCurrent()
-            viewModel.onAuthenticated()
+            viewModel.onAuthenticated(server2Locked.generation)
             runCurrent()
 
             activateServer3Gate.complete(Unit)
             advanceUntilIdle()
 
-            // Transitions through Unknown back to Locked so AppLockEffect re-prompts for server 3
+            // Transitions through Unknown back to Locked with a new generation so AppLockEffect re-prompts
             assertEquals(AppLockUiState.Unknown, awaitItem())
-            assertEquals(AppLockUiState.Locked, awaitItem())
+            val server3Locked = awaitItem() as AppLockUiState.Locked
+            assertTrue(server3Locked.generation > server2Locked.generation)
             expectNoEvents()
         }
 
-        // Server 2's queued onAuthenticated() must not mark server 3 active
+        // Server 2's stale generation must not mark server 3 active even if delivered after switch finishes
+        viewModel.onAuthenticated(server2Locked.generation)
+        advanceUntilIdle()
         coVerify(exactly = 0) { appLockStateManager.setAppActive(null, true) }
+        assertTrue(viewModel.appLockState.value is AppLockUiState.Locked)
     }
 
     @Test
@@ -1248,7 +1282,57 @@ class LaunchViewModelTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.isAppLockEnabled.value)
-        assertEquals(AppLockUiState.Locked, viewModel.appLockState.value)
+        assertTrue(viewModel.appLockState.value is AppLockUiState.Locked)
+    }
+
+    @Test
+    fun `Given NavigateTo cancelled during activateServer by OpenOnboarding then does not emit stale FrontendRoute`() = runTest {
+        val server1 = mockk<Server>(relaxed = true) { every { id } returns 1 }
+        val server2 = mockk<Server>(relaxed = true) { every { id } returns 2 }
+        var activeServer = server1
+        val activateGate = CompletableDeferred<Unit>()
+        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } answers { activeServer }
+        coEvery { serverManager.getServer(2) } returns server2
+        coEvery { serverManager.activateServer(2) } coAnswers {
+            activateGate.await()
+            activeServer = server2
+        }
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns MutableStateFlow(NetworkState.READY_NET_LOCAL)
+        coEvery { appLockStateManager.isAppLocked(null) } returns false
+
+        createViewModel()
+        advanceUntilIdle()
+
+        viewModel.navigationEvents.test {
+            viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 2))
+            runCurrent()
+            viewModel.onNewDeepLink(
+                LaunchActivity.DeepLink.OpenOnboarding(
+                    urlToOnboard = "https://example.com",
+                    hideExistingServers = false,
+                    skipWelcome = false,
+                ),
+            )
+            runCurrent()
+
+            assertEquals(
+                OnboardingRoute(
+                    hasLocationTracking = false,
+                    urlToOnboard = "https://example.com",
+                    hideExistingServers = false,
+                    skipWelcome = false,
+                ),
+                awaitItem(),
+            )
+
+            activateGate.complete(Unit)
+            advanceUntilIdle()
+
+            expectNoEvents()
+        }
     }
 
     @Test

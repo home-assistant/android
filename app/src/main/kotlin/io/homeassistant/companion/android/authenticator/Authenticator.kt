@@ -53,6 +53,11 @@ class Authenticator internal constructor(private val launcher: AuthenticationRes
 
         launcher.launch(request)
     }
+
+    /** Cancels any currently displayed authentication prompt. */
+    fun cancel() {
+        launcher.cancel()
+    }
 }
 
 /** Remembers an [Authenticator] reporting its results to [callback]. */

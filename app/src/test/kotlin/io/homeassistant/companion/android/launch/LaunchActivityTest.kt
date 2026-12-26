@@ -243,7 +243,9 @@ class LaunchActivityTest {
             activity.press(KeyEvent.KEYCODE_ENTER)
             assertTrue(target.keys.isEmpty())
 
-            viewModelOf(activity).onAuthenticated()
+            val viewModel = viewModelOf(activity)
+            val generation = (viewModel.appLockState.value as AppLockUiState.Locked).generation
+            viewModel.onAuthenticated(generation)
             shadowOf(Looper.getMainLooper()).idle()
             activity.press(KeyEvent.KEYCODE_ENTER)
             assertTrue(KeyEvent.KEYCODE_ENTER in target.keys)
@@ -278,7 +280,9 @@ class LaunchActivityTest {
             activity.touch()
             assertFalse(target.touched)
 
-            viewModelOf(activity).onAuthenticated()
+            val viewModel = viewModelOf(activity)
+            val generation = (viewModel.appLockState.value as AppLockUiState.Locked).generation
+            viewModel.onAuthenticated(generation)
             shadowOf(Looper.getMainLooper()).idle()
             activity.touch()
             assertTrue(target.touched)
@@ -290,7 +294,9 @@ class LaunchActivityTest {
         launchLocked { activity ->
             assertTrue(activity.viewsSeenByAccessibility().isEmpty())
 
-            viewModelOf(activity).onAuthenticated()
+            val viewModel = viewModelOf(activity)
+            val generation = (viewModel.appLockState.value as AppLockUiState.Locked).generation
+            viewModel.onAuthenticated(generation)
             shadowOf(Looper.getMainLooper()).idle()
 
             assertTrue(activity.viewsSeenByAccessibility().isNotEmpty())
