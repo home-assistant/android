@@ -26,6 +26,14 @@ interface ServerManager {
     val serversFlow: Flow<List<Server>>
 
     /**
+     * A [Flow] that emits the ID of the currently active [Server], or `null` when there is none.
+     *
+     * Emits the current value on collection, then each time the active server changes, whether through
+     * [activateServer] or because a server was added or removed.
+     */
+    val activeServerIdFlow: Flow<Int?>
+
+    /**
      * @return `true` if the app is registered with any server
      */
     suspend fun isRegistered(): Boolean
