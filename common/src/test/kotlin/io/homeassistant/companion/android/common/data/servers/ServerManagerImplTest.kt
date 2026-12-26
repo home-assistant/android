@@ -37,6 +37,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -138,6 +140,7 @@ class ServerManagerImplTest {
 
         private val servers = MutableStateFlow(listOf(createServer(id = 1), createServer(id = 2)))
         private val activeServerChanges = MutableSharedFlow<String>()
+        private val listenerRegistered = CompletableDeferred<Unit>()
         private var storedActiveServerId: Int? = 1
 
         @BeforeEach
@@ -145,7 +148,11 @@ class ServerManagerImplTest {
             every { serverDao.getAllFlow() } returns servers
             coEvery { serverDao.get(any<Int>()) } answers { servers.value.find { it.id == firstArg<Int>() } }
             coEvery { serverDao.getLastServerId() } answers { servers.value.lastOrNull()?.id }
-            every { localStorage.observeChanges("active_server") } returns activeServerChanges
+            coEvery { localStorage.observeChanges("active_server", mapper = any<suspend () -> Unit>()) } returns
+                activeServerChanges.onSubscription {
+                    listenerRegistered.await()
+                    emit("")
+                }.map { }
             coEvery { localStorage.getInt("active_server") } answers { storedActiveServerId }
             coEvery { localStorage.putInt("active_server", any()) } coAnswers {
                 storedActiveServerId = secondArg()
@@ -155,6 +162,7 @@ class ServerManagerImplTest {
 
         @Test
         fun `Given an active server when another one is activated then emits the new ID`() = runTest {
+            listenerRegistered.complete(Unit)
             serverManager.activeServerIdFlow.test {
                 assertEquals(1, awaitItem())
 
@@ -167,6 +175,7 @@ class ServerManagerImplTest {
 
         @Test
         fun `Given an active server when it is activated again then does not emit`() = runTest {
+            listenerRegistered.complete(Unit)
             serverManager.activeServerIdFlow.test {
                 assertEquals(1, awaitItem())
 
@@ -178,6 +187,7 @@ class ServerManagerImplTest {
 
         @Test
         fun `Given an active server when servers are removed then emits the remaining ID and then null`() = runTest {
+            listenerRegistered.complete(Unit)
             serverManager.activeServerIdFlow.test {
                 assertEquals(1, awaitItem())
 
@@ -187,6 +197,18 @@ class ServerManagerImplTest {
 
                 servers.value = emptyList()
                 assertNull(awaitItem())
+            }
+        }
+
+        @Test
+        fun `Given another server activated before changes are observed when collecting then emits it`() = runTest {
+            serverManager.activeServerIdFlow.test {
+                assertEquals(1, awaitItem())
+
+                storedActiveServerId = 2
+                listenerRegistered.complete(Unit)
+
+                assertEquals(2, awaitItem())
             }
         }
     }
