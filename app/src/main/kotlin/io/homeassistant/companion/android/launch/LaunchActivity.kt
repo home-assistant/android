@@ -44,6 +44,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.withCreationCallback
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import io.homeassistant.companion.android.authenticator.Authenticator
 import io.homeassistant.companion.android.authenticator.Authenticator.Companion.AuthenticationResult
 import io.homeassistant.companion.android.authenticator.rememberAuthenticator
 import io.homeassistant.companion.android.changelog.navigation.ChangelogAutoShowEffect
@@ -346,35 +347,41 @@ class LaunchActivity : AppCompatActivity() {
  * On success, calls [onAuthSucceeded] with the generation for which the prompt was launched.
  * On user cancel of the active prompt, closes the app.
  */
+@VisibleForTesting
 @Composable
-private fun AppLockEffect(lockedGeneration: Long?, onAuthSucceeded: (Long) -> Unit) {
-    val activity = LocalActivity.current ?: return
+internal fun AppLockEffect(
+    lockedGeneration: Long?,
+    onAuthSucceeded: (Long) -> Unit,
+    rememberAuth: @Composable ((AuthenticationResult) -> Unit) -> Authenticator = { callback ->
+        rememberAuthenticator(callback)
+    },
+    onDismiss: (() -> Unit)? = null,
+) {
+    val activity = LocalActivity.current
+    if (onDismiss == null && activity == null) return
+    val dismiss: () -> Unit = onDismiss ?: { activity?.finishAffinity() }
     val biometricTitle = stringResource(commonR.string.biometric_title)
     val currentOnAuthSucceeded by rememberUpdatedState(onAuthSucceeded)
+    val currentDismiss by rememberUpdatedState(dismiss)
     val currentLockedGeneration by rememberUpdatedState(lockedGeneration)
 
     if (lockedGeneration != null) {
         key(lockedGeneration) {
-            val disposed = remember { BooleanArray(1) }
-            val authenticator = rememberAuthenticator { result ->
-                if (disposed[0]) return@rememberAuthenticator
+            val active = remember { BooleanArray(1) }
+            val authenticator = rememberAuth { result ->
+                if (!active[0] || currentLockedGeneration != lockedGeneration) return@rememberAuth
                 when (result) {
-                    AuthenticationResult.ERROR, AuthenticationResult.CANCELED -> {
-                        if (currentLockedGeneration == lockedGeneration) {
-                            activity.finishAffinity()
-                        }
-                    }
-
+                    AuthenticationResult.ERROR, AuthenticationResult.CANCELED -> currentDismiss()
                     AuthenticationResult.SUCCESS -> currentOnAuthSucceeded(lockedGeneration)
-
                     AuthenticationResult.FAILED -> Unit
                 }
             }
 
             DisposableEffect(authenticator, biometricTitle) {
+                active[0] = true
                 authenticator.authenticate(biometricTitle)
                 onDispose {
-                    disposed[0] = true
+                    active[0] = false
                     authenticator.cancel()
                 }
             }

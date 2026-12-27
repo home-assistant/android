@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
@@ -170,8 +171,11 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     /** Tracks whether the initial start destination has already been resolved. */
     private var hasResolvedInitialRoute = false
 
-    /** The active deep-link resolution job, replaced whenever a newer deep link arrives. */
-    private var deepLinkJob: Job? = null
+    /** Conflated deep-link queue collected with `collectLatest` so replacement links wait for any in-flight `NonCancellable` activation. */
+    private val deepLinks = Channel<Pair<Long, LaunchActivity.DeepLink?>>(capacity = Channel.CONFLATED)
+
+    /** Monotonic token incremented on every [onNewDeepLink] so superseded links pulled during `cancelAndJoin` are skipped. */
+    private var deepLinkGeneration = 0L
 
     private val fullscreenRequested = MutableStateFlow(false)
 
@@ -232,10 +236,14 @@ internal class LaunchViewModel @VisibleForTesting constructor(
         cleanupJob = viewModelScope.launch {
             cleanupServers()
         }
-        deepLinkJob = viewModelScope.launch {
-            cleanupJob.join()
-            ensureActive()
-            handleDeepLink(initialDeepLink)
+        deepLinks.trySend(deepLinkGeneration to initialDeepLink)
+        viewModelScope.launch {
+            deepLinks.receiveAsFlow().collectLatest { (generation, deepLink) ->
+                cleanupJob.join()
+                currentCoroutineContext().ensureActive()
+                if (generation != deepLinkGeneration) return@collectLatest
+                handleDeepLink(deepLink)
+            }
         }
     }
 
@@ -243,16 +251,13 @@ internal class LaunchViewModel @VisibleForTesting constructor(
      * Handles a [deepLink] delivered to an already-running [LaunchActivity] via `onNewIntent`.
      *
      * Cancels any in-flight deep-link resolution, discards any superseded buffered navigation
-     * events, awaits the one-time startup cleanup, and resolves [deepLink].
+     * events, awaits any unfinished server activation and the one-time startup cleanup, and
+     * resolves [deepLink].
      */
     fun onNewDeepLink(deepLink: LaunchActivity.DeepLink) {
-        deepLinkJob?.cancel()
+        val generation = ++deepLinkGeneration
         drainPendingNavigationEvents()
-        deepLinkJob = viewModelScope.launch {
-            cleanupJob.join()
-            ensureActive()
-            handleDeepLink(deepLink)
-        }
+        deepLinks.trySend(generation to deepLink)
     }
 
     /**

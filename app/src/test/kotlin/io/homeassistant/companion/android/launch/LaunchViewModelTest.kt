@@ -1318,6 +1318,12 @@ class LaunchViewModelTest {
             )
             runCurrent()
 
+            // Waits for the in-flight NonCancellable activation to finish before delivering OnboardingRoute
+            expectNoEvents()
+
+            activateGate.complete(Unit)
+            advanceUntilIdle()
+
             assertEquals(
                 OnboardingRoute(
                     hasLocationTracking = false,
@@ -1327,12 +1333,121 @@ class LaunchViewModelTest {
                 ),
                 awaitItem(),
             )
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `Given cross-server switch activating server 2 when SERVER_ID_ACTIVE NavigateTo arrives then waits for activation before resolving active server`() = runTest {
+        val server1 = mockk<Server>(relaxed = true) { every { id } returns 1 }
+        val server2 = mockk<Server>(relaxed = true) { every { id } returns 2 }
+        var activeServer = server1
+        val activateGate = CompletableDeferred<Unit>()
+        val resolvedServerIds = mutableListOf<Int>()
+        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } answers { activeServer }
+        coEvery { serverManager.getServer(2) } returns server2
+        coEvery { serverManager.activateServer(2) } coAnswers {
+            activateGate.await()
+            activeServer = server2
+        }
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.connectionStateProvider(any()) } answers {
+            resolvedServerIds += firstArg<Int>()
+            mockk(relaxed = true)
+        }
+        coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns MutableStateFlow(NetworkState.READY_NET_LOCAL)
+        coEvery { appLockStateManager.isAppLocked(null) } answers { activeServer.id == 2 }
+
+        createViewModel()
+        viewModel.refreshAppLockState()
+        advanceUntilIdle()
+        resolvedServerIds.clear()
+
+        val activeTarget = FrontendTarget.EntityMoreInfo("light.kitchen")
+        viewModel.navigationEvents.test {
+            viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 2))
+            runCurrent()
+            // Replacement SERVER_ID_ACTIVE link arrives while server 2 activation is still suspended
+            viewModel.onNewDeepLink(
+                LaunchActivity.DeepLink.NavigateTo(activeTarget, serverId = ServerManager.SERVER_ID_ACTIVE),
+            )
+            runCurrent()
+
+            // Must not resolve or emit against stale server 1 before server 2 finishes activating
+            expectNoEvents()
+            assertEquals(listOf(2), resolvedServerIds)
 
             activateGate.complete(Unit)
             advanceUntilIdle()
 
+            assertEquals(FrontendRoute(activeTarget, serverId = ServerManager.SERVER_ID_ACTIVE), awaitItem())
             expectNoEvents()
         }
+
+        // The replacement SERVER_ID_ACTIVE link resolved against newly activated server 2, not server 1
+        assertEquals(listOf(2, 2), resolvedServerIds)
+        assertTrue(viewModel.appLockState.value is AppLockUiState.Locked)
+    }
+
+    @Test
+    fun `Given cross-server switch activating server 2 when two replacement deep links arrive back-to-back then latest waits for activation before resolving`() = runTest {
+        val server1 = mockk<Server>(relaxed = true) { every { id } returns 1 }
+        val server2 = mockk<Server>(relaxed = true) { every { id } returns 2 }
+        var activeServer = server1
+        val activateGate = CompletableDeferred<Unit>()
+        val resolvedServerIds = mutableListOf<Int>()
+        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } answers { activeServer }
+        coEvery { serverManager.getServer(2) } returns server2
+        coEvery { serverManager.activateServer(2) } coAnswers {
+            activateGate.await()
+            activeServer = server2
+        }
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.connectionStateProvider(any()) } answers {
+            resolvedServerIds += firstArg<Int>()
+            mockk(relaxed = true)
+        }
+        coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns MutableStateFlow(NetworkState.READY_NET_LOCAL)
+        coEvery { appLockStateManager.isAppLocked(null) } answers { activeServer.id == 2 }
+
+        createViewModel()
+        viewModel.refreshAppLockState()
+        advanceUntilIdle()
+        resolvedServerIds.clear()
+
+        val finalTarget = FrontendTarget.EntityMoreInfo("light.office")
+        viewModel.navigationEvents.test {
+            viewModel.onNewDeepLink(LaunchActivity.DeepLink.NavigateTo(FrontendTarget.Default, serverId = 2))
+            runCurrent()
+            // Two replacement links arrive synchronously while server 2 activation is still suspended
+            viewModel.onNewDeepLink(
+                LaunchActivity.DeepLink.NavigateTo(
+                    FrontendTarget.EntityMoreInfo("light.kitchen"),
+                    serverId = ServerManager.SERVER_ID_ACTIVE,
+                ),
+            )
+            viewModel.onNewDeepLink(
+                LaunchActivity.DeepLink.NavigateTo(finalTarget, serverId = ServerManager.SERVER_ID_ACTIVE),
+            )
+            runCurrent()
+
+            // Neither replacement link overtakes server 2's in-flight activation
+            expectNoEvents()
+            assertEquals(listOf(2), resolvedServerIds)
+
+            activateGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(FrontendRoute(finalTarget, serverId = ServerManager.SERVER_ID_ACTIVE), awaitItem())
+            expectNoEvents()
+        }
+
+        assertEquals(listOf(2, 2), resolvedServerIds)
+        assertTrue(viewModel.appLockState.value is AppLockUiState.Locked)
     }
 
     @Test
