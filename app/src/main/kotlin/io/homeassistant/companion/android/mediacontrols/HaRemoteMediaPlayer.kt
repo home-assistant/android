@@ -206,16 +206,17 @@ internal class HaRemoteMediaPlayer(
             .build()
 
         val deviceVolume = controls?.volume?.value?.toInt() ?: 0
+        val playbackState = playback?.state.toMedia3PlaybackState()
 
         return State.Builder()
             .setAvailableCommands(availableCommands)
-            .setPlaybackState(playback?.state.toMedia3PlaybackState())
+            .setPlaybackState(playbackState)
             .setPlayWhenReady(playback?.state.isPlayWhenReady(), PLAY_WHEN_READY_CHANGE_REASON_REMOTE)
             .setPlaybackParameters(PlaybackParameters(PLAYBACK_SPEED))
             .setCurrentMediaItemIndex(CURRENT_ITEM_INDEX)
             .setContentPositionMs(position.inWholeMilliseconds)
             .setPlaylist(listOf(currentItem))
-            .setDeviceInfo(REMOTE_DEVICE_INFO)
+            .setDeviceInfo(if (playbackState == STATE_IDLE) DeviceInfo.UNKNOWN else REMOTE_DEVICE_INFO)
             .setDeviceVolume(deviceVolume)
             .setIsDeviceMuted(controls?.isVolumeMuted == true)
             .setShuffleModeEnabled(controls?.shuffle == true)
@@ -300,7 +301,8 @@ private fun buildIdleState(): State = State.Builder()
     .setAvailableCommands(Player.Commands.EMPTY)
     .setPlaybackState(STATE_IDLE)
     .setPlayWhenReady(false, PLAY_WHEN_READY_CHANGE_REASON_REMOTE)
-    .setDeviceInfo(REMOTE_DEVICE_INFO)
+    // Local DeviceInfo drops Media3's VolumeProviderCompat so SystemUI hides the volume slider.
+    .setDeviceInfo(DeviceInfo.UNKNOWN)
     .build()
 
 @OptIn(UnstableApi::class)
