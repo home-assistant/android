@@ -3,6 +3,7 @@ package io.homeassistant.companion.android.widgets.grid
 import android.content.Context
 import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.glance.GlanceId
 import androidx.glance.action.Action
 import androidx.glance.action.ActionParameters
@@ -14,23 +15,34 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.EntryPoints
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import io.homeassistant.companion.android.common.data.integration.EntityExt
 import io.homeassistant.companion.android.common.data.integration.onEntityPressedWithoutState
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.database.widget.GridWidgetDao
+import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
+import io.homeassistant.companion.android.frontend.navigation.FrontendTarget.Companion.toRawPath
+import io.homeassistant.companion.android.util.compose.actionStartFrontend
 import timber.log.Timber
 
 /**
  * Get an Action that will toggle the given Entity of a grid widget once given to Glance.
  */
-@Composable
 internal fun actionPressEntity(entityId: String): Action {
     return actionRunCallback<PressEntityAction>(actionParametersOf(ENTITY_ID_KEY to entityId))
 }
 
 /**
- * Get an Action that will refresh the grid widget once given to Glance.
+ * Get an Action that will open the frontend more-info dialog for the given [entityId].
  */
 @Composable
+@ReadOnlyComposable
+internal fun actionOpenEntity(entityId: String, serverId: Int): Action {
+    return actionStartFrontend(FrontendTarget.EntityMoreInfo(entityId).toRawPath().orEmpty(), serverId)
+}
+
+/**
+ * Get an Action that will refresh the grid widget once given to Glance.
+ */
 internal fun actionRefreshGrid(): Action {
     return actionRunCallback<RefreshAction>()
 }
@@ -90,8 +102,8 @@ class PressEntityAction : ActionCallback {
 
         val entityId = parameters[ENTITY_ID_KEY]
 
-        if (entityId == null) {
-            Timber.w("Aborting toggle action because entityId is null")
+        if (entityId == null || entityId.substringBefore('.') !in EntityExt.APP_PRESS_ACTION_DOMAINS) {
+            Timber.w("Aborting press action because entityId ($entityId) is missing or not interactive")
             return
         }
 

@@ -4,10 +4,12 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.glance.appwidget.testing.unit.isIndeterminateCircularProgressIndicator
 import androidx.glance.appwidget.testing.unit.runGlanceAppWidgetUnitTest
+import androidx.glance.testing.unit.hasClickAction
 import androidx.glance.testing.unit.hasContentDescriptionEqualTo
 import androidx.glance.testing.unit.hasTestTag
 import androidx.glance.testing.unit.hasTextEqualTo
 import io.homeassistant.companion.android.common.R as commonR
+import kotlinx.collections.immutable.persistentListOf
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -36,11 +38,11 @@ class GridGlanceAppWidgetTest {
     fun `Given GridStateWithData when GridWidgetContent then it displays items`() = runGlanceAppWidgetUnitTest {
         setContext(context)
 
-        val items = listOf(
+        val items = persistentListOf(
             GridButtonData("1", "Light", "mdi:lightbulb", "On", true),
             GridButtonData("2", "Switch", "mdi:toggle-switch", "Off", false),
         )
-        val state = GridStateWithData(label = "My Grid", items = items)
+        val state = GridStateWithData(serverId = 1, label = "My Grid", items = items)
 
         provideComposable {
             GridWidgetContent(state)
@@ -58,7 +60,7 @@ class GridGlanceAppWidgetTest {
         setContext(context)
         setAppWidgetSize(DpSize(400.dp, 400.dp))
 
-        val state = GridStateWithData(label = "My Grid", items = emptyList())
+        val state = GridStateWithData(serverId = 1, label = "My Grid", items = persistentListOf())
 
         provideComposable {
             GridWidgetContent(state)
@@ -73,7 +75,7 @@ class GridGlanceAppWidgetTest {
         setContext(context)
         setAppWidgetSize(DpSize(100.dp, 400.dp)) // Small width
 
-        val state = GridStateWithData(label = "My Grid", items = emptyList())
+        val state = GridStateWithData(serverId = 1, label = "My Grid", items = persistentListOf())
 
         provideComposable {
             GridWidgetContent(state)
@@ -89,7 +91,7 @@ class GridGlanceAppWidgetTest {
         // Normal width (>180dp), Small height (<180dp)
         setAppWidgetSize(DpSize(200.dp, 100.dp))
 
-        val state = GridStateWithData(label = "My Grid", items = emptyList())
+        val state = GridStateWithData(serverId = 1, label = "My Grid", items = persistentListOf())
 
         provideComposable {
             GridWidgetContent(state)
@@ -104,10 +106,10 @@ class GridGlanceAppWidgetTest {
         setContext(context)
         setAppWidgetSize(DpSize(100.dp, 400.dp)) // Small width -> Compact mode
 
-        val items = listOf(
+        val items = persistentListOf(
             GridButtonData("1", "Light", "mdi:lightbulb", "On", true),
         )
-        val state = GridStateWithData(label = "My Grid", items = items)
+        val state = GridStateWithData(serverId = 1, label = "My Grid", items = items)
 
         provideComposable {
             GridWidgetContent(state)
@@ -116,5 +118,25 @@ class GridGlanceAppWidgetTest {
         // In compact mode, text is not shown
         onNode(hasTextEqualTo("Light")).assertDoesNotExist()
         onNode(hasTextEqualTo("On")).assertDoesNotExist()
+    }
+
+    @Test
+    fun `Given interactive and non-interactive items when GridWidgetContent then both have click actions`() = runGlanceAppWidgetUnitTest {
+        setContext(context)
+        setAppWidgetSize(DpSize(400.dp, 400.dp))
+
+        val items = persistentListOf(
+            GridButtonData("switch.living_room", "Switch", "mdi:toggle-switch", "Off", false),
+            GridButtonData("sensor.temperature", "Temp", "mdi:thermometer", "21 °C", false),
+        )
+        val state = GridStateWithData(serverId = 1, label = null, items = items)
+
+        provideComposable {
+            GridWidgetContent(state)
+        }
+
+        onNode(hasTextEqualTo("Switch")).assertExists()
+        onNode(hasTextEqualTo("Temp")).assertExists()
+        onAllNodes(hasClickAction()).assertCountEquals(2)
     }
 }

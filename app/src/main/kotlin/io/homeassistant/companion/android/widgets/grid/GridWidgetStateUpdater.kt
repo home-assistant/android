@@ -2,7 +2,8 @@ package io.homeassistant.companion.android.widgets.grid
 
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
-import io.homeassistant.companion.android.common.data.integration.Entity
+import io.homeassistant.companion.android.common.data.integration.EntityChange
+import io.homeassistant.companion.android.common.data.integration.EntityFilter
 import io.homeassistant.companion.android.common.data.integration.friendlyState
 import io.homeassistant.companion.android.common.data.integration.isActive
 import io.homeassistant.companion.android.common.data.servers.ServerManager
@@ -15,10 +16,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.transformLatest
-import timber.log.Timber
 
 internal class GridWidgetStateUpdater @Inject constructor(
     private val gridWidgetDao: GridWidgetDao,
@@ -38,7 +39,11 @@ internal class GridWidgetStateUpdater @Inject constructor(
         val entityIds = widgetEntity.items.map(GridWidgetEntity.Item::entityId)
         val entityUpdates = getAndObserveEntities(widgetEntity.serverId, entityIds)
 
-        entityUpdates?.collect { updatedEntity ->
+        entityUpdates.collect { change ->
+            val updatedEntity = when (change) {
+                is EntityChange.StateChanged -> change.entity
+                is EntityChange.Removed -> return@collect
+            }
             val items = currentUiState.items.toMutableList()
             val itemIndex = items.indexOfFirst { it.id == updatedEntity.entityId }
 
@@ -53,23 +58,19 @@ internal class GridWidgetStateUpdater @Inject constructor(
         }
     }
 
-    private suspend fun getAndObserveEntities(serverId: Int, entityIds: List<String>): Flow<Entity>? {
+    private fun getAndObserveEntities(serverId: Int, entityIds: List<String>): Flow<EntityChange> = flow {
         val currentEntities = entityIds.asFlow().mapNotNull {
-            serverManager.integrationRepository(serverId).getEntity(it)
+            serverManager.integrationRepository(serverId).getEntity(it)?.let(EntityChange::StateChanged)
         }
-        val entityUpdateFlow = serverManager.integrationRepository(serverId).getEntityUpdates(entityIds)
+        val entityUpdateFlow = serverManager.integrationRepository(serverId)
+            .getEntityChanges(EntityFilter(entityIds = entityIds.toSet()))
 
-        if (entityUpdateFlow == null) {
-            Timber.w("Failed to get entity updates, the widget won't update")
-        }
-
-        return entityUpdateFlow?.onStart {
-            emitAll(currentEntities)
-        }
+        emitAll(entityUpdateFlow.onStart { emitAll(currentEntities) })
     }
 }
 
 private fun GridWidgetEntity.toUiState() = GridStateWithData(
+    serverId = serverId,
     label = label,
     items = items.map(GridWidgetEntity.Item::toUiState).toImmutableList(),
 )

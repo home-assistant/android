@@ -75,4 +75,21 @@ class GridWidgetPressActionTest {
 
         coVerify { integrationRepository.callAction("switch", "toggle", mapOf("entity_id" to entityId)) }
     }
+
+    @Test
+    fun `Given a non-interactive entity when invoking onAction then do nothing`() = runTest {
+        val action = spyk<PressEntityAction>()
+        val glanceManager = mockk<GlanceAppWidgetManager>()
+        val parameters = actionParametersOf(ENTITY_ID_KEY to "sensor.temperature")
+        val widgetId = 1
+
+        every { action.getEntryPoints(any()) } returns entryPoints
+        every { action.getGlanceManager(any()) } returns glanceManager
+        every { glanceManager.getAppWidgetId(any()) } returns widgetId
+
+        action.onAction(mockk(), FakeGlanceId(widgetId), parameters)
+
+        coVerify(exactly = 0) { entryPoints.gridWidgetDao().get(any()) }
+        coVerify(exactly = 0) { entryPoints.serverManager().integrationRepository(any()) }
+    }
 }

@@ -3,6 +3,8 @@ package io.homeassistant.companion.android.widgets.grid
 import android.content.Context
 import app.cash.turbine.test
 import io.homeassistant.companion.android.common.data.integration.Entity
+import io.homeassistant.companion.android.common.data.integration.EntityChange
+import io.homeassistant.companion.android.common.data.integration.EntityFilter
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.database.widget.GridWidgetDao
@@ -35,7 +37,9 @@ class GridWidgetStateUpdaterTest {
         coEvery { dao.getFlow(widgetId) } returns flowOf(entity)
         coEvery { serverManager.integrationRepository(serverId) } returns integrationRepository
         coEvery { integrationRepository.getEntity("switch.test") } returns null
-        coEvery { integrationRepository.getEntityUpdates(listOf("switch.test")) } returns emptyFlow()
+        coEvery {
+            integrationRepository.getEntityChanges(EntityFilter(entityIds = setOf("switch.test")))
+        } returns emptyFlow()
 
         updater.stateFlow(widgetId).test {
             val state = awaitItem() as GridStateWithData
@@ -66,7 +70,9 @@ class GridWidgetStateUpdaterTest {
             lastUpdated = LocalDateTime.now(),
         )
 
-        coEvery { integrationRepository.getEntityUpdates(listOf("switch.test")) } returns flowOf(updatedEntity)
+        coEvery {
+            integrationRepository.getEntityChanges(EntityFilter(entityIds = setOf("switch.test")))
+        } returns flowOf(EntityChange.StateChanged(updatedEntity))
 
         updater.stateFlow(widgetId).test {
             awaitItem() // Ignore initial
