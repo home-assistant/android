@@ -1208,10 +1208,10 @@ class MessagingManager @Inject constructor(
         tag: String?,
         messageId: Int,
     ): Boolean {
+        if (!data[NotificationData.INSISTENT].toBoolean()) return false
         val isReply = data.keys.any { it.startsWith(SOURCE_REPLY_HISTORY) }
-        val isAlertOnceUpdate =
-            data[NotificationData.ALERT_ONCE].toBoolean() && getActiveNotification(tag, messageId) != null
-        return data[NotificationData.INSISTENT].toBoolean() && (isReply || !isAlertOnceUpdate)
+        return isReply ||
+            !(data[NotificationData.ALERT_ONCE].toBoolean() && getActiveNotification(tag, messageId) != null)
     }
 
     private fun handleChronometer(builder: NotificationCompat.Builder, data: Map<String, String>) {
