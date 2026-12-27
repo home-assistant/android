@@ -19,7 +19,6 @@ import androidx.glance.ImageProvider
 import androidx.glance.LocalContext
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.CheckBox
-import androidx.glance.appwidget.CircularProgressIndicator
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.appWidgetBackground
@@ -59,6 +58,7 @@ import io.homeassistant.companion.android.database.widget.WidgetBackgroundType
 import io.homeassistant.companion.android.util.compose.HomeAssistantGlanceTheme
 import io.homeassistant.companion.android.util.compose.HomeAssistantGlanceTypography
 import io.homeassistant.companion.android.util.compose.glanceStringResource
+import io.homeassistant.companion.android.widgets.common.GlanceLoadingScreen
 import io.homeassistant.companion.android.widgets.todo.TodoState.Companion.getColors
 import io.homeassistant.companion.android.widgets.todo.TodoState.Companion.getSecondaryTextColor
 import io.homeassistant.companion.android.widgets.todo.TodoState.Companion.getWarningColor
@@ -173,23 +173,9 @@ private fun GlanceModifier.todoWidgetBackground(): GlanceModifier {
 @VisibleForTesting
 internal fun ScreenForState(state: TodoState, clock: Clock) {
     when (state) {
-        LoadingTodoState -> LoadingScreen()
+        LoadingTodoState -> GlanceLoadingScreen(modifier = GlanceModifier.todoWidgetBackground())
         EmptyTodoState -> EmptyScreen()
         is TodoStateWithData -> Screen(state = state, clock = clock)
-    }
-}
-
-@Composable
-private fun LoadingScreen() {
-    Column(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = GlanceModifier.todoWidgetBackground().semantics { testTag = "LoadingScreen" },
-    ) {
-        CircularProgressIndicator(
-            color = GlanceTheme.colors.primary,
-            modifier = GlanceModifier.size(HomeAssistantGlanceTheme.dimensions.iconSize),
-        )
     }
 }
 
