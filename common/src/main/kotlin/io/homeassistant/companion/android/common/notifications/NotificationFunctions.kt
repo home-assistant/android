@@ -48,6 +48,7 @@ object NotificationData {
     const val NOTIFICATION_ICON = "notification_icon"
     const val NOTIFICATION_ICON_COLOR = "notification_icon_color"
     const val ALERT_ONCE = "alert_once"
+    const val INSISTENT = "insistent"
     const val COMMAND = "command"
 
     // Channel streams
@@ -221,7 +222,8 @@ suspend fun getGroupNotificationBuilder(
         .setGroup(group)
         .setGroupSummary(true)
 
-    if (data[NotificationData.ALERT_ONCE].toBoolean()) {
+    // A summary that alerts replaces the sound of its child, which would end the loop of an insistent one
+    if (data[NotificationData.ALERT_ONCE].toBoolean() || data[NotificationData.INSISTENT].toBoolean()) {
         groupNotificationBuilder.setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
     }
     handleColor(context, groupNotificationBuilder, data)

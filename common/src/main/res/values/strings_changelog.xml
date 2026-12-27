@@ -4,5 +4,6 @@
      Escaped inline HTML (like &lt;b&gt;) is rendered as styling. -->
 <resources>
     <string name="changelog_entry_bug_fixes">Small bug fixes and dependency updates everywhere</string>
+    <string name="changelog_entry_insistent_notifications">With the new &lt;b&gt;insistent&lt;/b&gt; option, notifications can repeat their sound until you react</string>
     <string name="changelog_entry_odometer">The &lt;b&gt;Car odometer&lt;/b&gt; sensor now always reports in meters</string>
 </resources>

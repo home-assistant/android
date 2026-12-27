@@ -94,6 +94,7 @@ import io.homeassistant.companion.android.common.util.cancelGroupIfNeeded
 import io.homeassistant.companion.android.common.util.createSystemAppSettingsIntent
 import io.homeassistant.companion.android.common.util.di.SuspendProvider
 import io.homeassistant.companion.android.common.util.fromHaName
+import io.homeassistant.companion.android.common.util.getActiveNotification
 import io.homeassistant.companion.android.common.util.getActiveNotificationGroup
 import io.homeassistant.companion.android.common.util.getIntOrNull
 import io.homeassistant.companion.android.common.util.getStringOrNull
@@ -1175,9 +1176,11 @@ class MessagingManager @Inject constructor(
                 notify(tag, messageId, notificationBuilder)
             }
         } else {
-            notificationManagerCompat.apply {
-                notify(tag, messageId, notificationBuilder.build())
+            val notification = notificationBuilder.build()
+            if (notificationManagerCompat.shouldBeInsistent(data, tag, messageId)) {
+                notification.flags = notification.flags or Notification.FLAG_INSISTENT
             }
+            notificationManagerCompat.notify(tag, messageId, notification)
         }
 
         notificationManagerCompat.apply {
@@ -1192,6 +1195,23 @@ class MessagingManager @Inject constructor(
                 cancelGroupIfNeeded(previousGroup, previousGroupId)
             }
         }
+    }
+
+    /**
+     * Whether the sound and vibration should repeat until the user reacts to the notification.
+     *
+     * Android stops the loop when a silent update carries the flag. A reply updates the notification silently, so it
+     * keeps the flag to stop the loop: the user just reacted. An `alert_once` update leaves it off to keep the loop.
+     */
+    private fun NotificationManagerCompat.shouldBeInsistent(
+        data: Map<String, String>,
+        tag: String?,
+        messageId: Int,
+    ): Boolean {
+        val isReply = data.keys.any { it.startsWith(SOURCE_REPLY_HISTORY) }
+        val isAlertOnceUpdate =
+            data[NotificationData.ALERT_ONCE].toBoolean() && getActiveNotification(tag, messageId) != null
+        return data[NotificationData.INSISTENT].toBoolean() && (isReply || !isAlertOnceUpdate)
     }
 
     private fun handleChronometer(builder: NotificationCompat.Builder, data: Map<String, String>) {
