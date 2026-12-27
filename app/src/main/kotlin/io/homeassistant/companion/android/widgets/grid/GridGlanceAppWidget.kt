@@ -1,7 +1,6 @@
 package io.homeassistant.companion.android.widgets.grid
 
 import android.content.Context
-import android.graphics.Color
 import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
@@ -16,7 +15,6 @@ import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.Image
 import androidx.glance.ImageProvider
-import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.Action
 import androidx.glance.action.clickable
@@ -31,7 +29,6 @@ import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.lazy.GridCells
 import androidx.glance.appwidget.lazy.LazyColumn
 import androidx.glance.appwidget.lazy.LazyVerticalGrid
-import androidx.glance.appwidget.lazy.items
 import androidx.glance.appwidget.lazy.itemsIndexed
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
@@ -51,25 +48,30 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.EntryPoints
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
-import io.github.timoptr.mdiicons.Mdi
-import io.github.timoptr.mdiicons.toBitmap
 import io.homeassistant.companion.android.R
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.compose.theme.HADimens
 import io.homeassistant.companion.android.common.compose.theme.HARadius
-import io.homeassistant.companion.android.common.util.fromHaName
 import io.homeassistant.companion.android.util.compose.HomeAssistantGlanceTheme
 import io.homeassistant.companion.android.util.compose.HomeAssistantGlanceTypography
 import io.homeassistant.companion.android.util.compose.glanceStringResource
 import io.homeassistant.companion.android.widgets.common.GlanceLoadingScreen
 import io.homeassistant.companion.android.widgets.common.getColors
-import io.homeassistant.companion.android.widgets.grid.GridWidgetLayoutSize.Companion.gridCells
-import io.homeassistant.companion.android.widgets.grid.GridWidgetLayoutSize.Companion.showTitleBar
+import io.homeassistant.companion.android.widgets.common.rememberMdiIconProvider
 import io.homeassistant.companion.android.widgets.grid.GridWidgetState.Companion.getButtonColors
 import io.homeassistant.companion.android.widgets.grid.config.GridWidgetConfigureActivity
 import kotlin.math.ceil
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
+
+// Width below which tiles render compact (icon-only); also used as minimum height for the title bar.
+private val SMALL_WIDTH_BREAKPOINT = 180.dp
+
+// Target minimum cell widths used to calculate how many columns fit in the current widget size.
+private val SMALL_CELL_WIDTH = 128.dp
+private val NORMAL_CELL_WIDTH = 260.dp
+
+private const val EMPTY_STATE_PLACEHOLDER = "—"
 
 /**
  * Glance widget for displaying a grid of actions.
@@ -199,45 +201,29 @@ private fun GridContentWithData(state: GridStateWithData, gridCells: Int, modifi
 
 /**
  * Size of the widget per the reference breakpoints. Each size has its own display
- * characteristics such as - showing content as list vs grid, font sizes etc.
- *
- * In this layout, only width breakpoints are used to scale the layout.
+ * characteristics such as showing compact icon-only buttons vs icon and text.
  */
-private enum class GridWidgetLayoutSize(val maxWidth: Dp) {
-    // Compact buttons, no title bar
-    Small(maxWidth = 180.dp),
+private enum class GridWidgetLayoutSize {
+    Small,
+    Normal,
+}
 
-    // Icon and text
-    Normal(maxWidth = 439.dp),
-    ;
+@Composable
+@ReadOnlyComposable
+private fun gridWidgetLayoutSize(): GridWidgetLayoutSize =
+    if (LocalSize.current.width >= SMALL_WIDTH_BREAKPOINT) GridWidgetLayoutSize.Normal else GridWidgetLayoutSize.Small
 
-    companion object {
-        /**
-         * Returns the corresponding [GridWidgetLayoutSize] to be considered for the current
-         * widget size.
-         */
-        @Composable
-        @ReadOnlyComposable
-        fun fromLocalSize(): GridWidgetLayoutSize {
-            val width = LocalSize.current.width
-            return if (width >= Small.maxWidth) Normal else Small
-        }
+@Composable
+@ReadOnlyComposable
+private fun showTitleBar(): Boolean =
+    gridWidgetLayoutSize() == GridWidgetLayoutSize.Normal && LocalSize.current.height >= SMALL_WIDTH_BREAKPOINT
 
-        @Composable
-        @ReadOnlyComposable
-        fun showTitleBar(): Boolean {
-            return fromLocalSize() == Normal && LocalSize.current.height >= Small.maxWidth
-        }
-
-        @Composable
-        @ReadOnlyComposable
-        fun gridCells(): Int {
-            return when (val width = LocalSize.current.width) {
-                in 0.dp..Small.maxWidth -> ceil(width / 128.dp).toInt()
-                else -> ceil(width / 260.dp).toInt()
-            }
-        }
-    }
+@Composable
+@ReadOnlyComposable
+private fun gridCells(): Int {
+    val width = LocalSize.current.width
+    val cellWidth = if (width <= SMALL_WIDTH_BREAKPOINT) SMALL_CELL_WIDTH else NORMAL_CELL_WIDTH
+    return ceil(width / cellWidth).toInt().coerceAtLeast(1)
 }
 
 @Composable
@@ -250,16 +236,24 @@ private fun LazyButtonColumn(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        items(items) {
+        itemsIndexed(items, itemId = { index, _ -> index.toLong() }) { _, item ->
             Box(
                 modifier = GlanceModifier
                     .fillMaxSize()
                     .padding(bottom = HADimens.SPACE2),
             ) {
-                itemContentProvider(it)
+                itemContentProvider(item)
             }
         }
     }
+}
+
+private data class EdgePadding(val start: Dp, val end: Dp)
+
+private fun calculateEdgePadding(index: Int, totalCount: Int, totalPadding: Dp): EdgePadding = when (index) {
+    0 -> EdgePadding(HADimens.SPACE0, totalPadding)
+    totalCount - 1 -> EdgePadding(totalPadding, HADimens.SPACE0)
+    else -> EdgePadding(totalPadding / 2, totalPadding / 2)
 }
 
 @Composable
@@ -270,7 +264,10 @@ private fun LazyButtonGrid(
     modifier: GlanceModifier = GlanceModifier,
     cellSpacing: Dp = HADimens.SPACE3,
 ) {
+    if (gridCells <= 0 || items.isEmpty()) return
+
     val numRows = ceil(items.size.toDouble() / gridCells).toInt()
+    if (numRows <= 0) return
 
     // Cell spacing is achieved by allocating equal amount of padding to each cell. Cells on edge
     // apply it completely to inner sides, while cells not on edge apply it evenly on sides.
@@ -285,29 +282,8 @@ private fun LazyButtonGrid(
             val row = index / gridCells
             val column = index % gridCells
 
-            val cellTopPadding = when (row) {
-                0 -> HADimens.SPACE0
-                numRows - 1 -> perCellVerticalPadding
-                else -> perCellVerticalPadding / 2
-            }
-
-            val cellBottomPadding = when (row) {
-                0 -> perCellVerticalPadding
-                numRows - 1 -> HADimens.SPACE0
-                else -> perCellVerticalPadding / 2
-            }
-
-            val cellStartPadding = when (column) {
-                0 -> HADimens.SPACE0
-                gridCells - 1 -> perCellHorizontalPadding
-                else -> perCellHorizontalPadding / 2
-            }
-
-            val cellEndPadding = when (column) {
-                0 -> perCellHorizontalPadding
-                gridCells - 1 -> HADimens.SPACE0
-                else -> perCellHorizontalPadding / 2
-            }
+            val (cellTopPadding, cellBottomPadding) = calculateEdgePadding(row, numRows, perCellVerticalPadding)
+            val (cellStartPadding, cellEndPadding) = calculateEdgePadding(column, gridCells, perCellHorizontalPadding)
 
             Box(
                 modifier = GlanceModifier
@@ -329,16 +305,14 @@ private fun LazyButtonGrid(
 private fun GridButton(
     label: String,
     icon: String,
+    state: String?,
+    isActive: Boolean,
     onClick: Action,
     modifier: GlanceModifier = GlanceModifier,
-    state: String? = null,
-    isActive: Boolean = false,
     isInteractive: Boolean = true,
     buttonColors: GridButtonColors = GridButtonColors.Default,
 ) {
-    val size = GridWidgetLayoutSize.fromLocalSize()
-
-    val isCompact = size == GridWidgetLayoutSize.Small
+    val isCompact = gridWidgetLayoutSize() == GridWidgetLayoutSize.Small
     val horizontalAlignment = if (isCompact) Alignment.CenterHorizontally else Alignment.Start
     val backgroundColor = when {
         !isInteractive -> buttonColors.nonInteractiveBackgroundColor
@@ -372,7 +346,7 @@ private fun GridButton(
                     maxLines = 1,
                 )
                 Text(
-                    text = state ?: "—",
+                    text = state ?: EMPTY_STATE_PLACEHOLDER,
                     style = HomeAssistantGlanceTypography.bodySmall.copy(color = contentColor),
                     maxLines = 1,
                 )
@@ -390,17 +364,6 @@ private fun GridButtonIcon(icon: String, colorFilter: ColorFilter, modifier: Gla
         contentDescription = null,
         colorFilter = colorFilter,
     )
-}
-
-private const val GRID_ICON_SIZE_DP = 24
-
-@Composable
-private fun rememberMdiIconProvider(name: String): ImageProvider {
-    val context = LocalContext.current
-    return remember(name) {
-        val bitmap = Mdi.fromHaName(name)?.toBitmap(context, GRID_ICON_SIZE_DP, Color.WHITE)
-        bitmap?.let(::ImageProvider) ?: ImageProvider(commonR.drawable.ic_priority)
-    }
 }
 
 @OptIn(ExperimentalGlancePreviewApi::class)
@@ -429,6 +392,32 @@ private fun DynamicGridWidgetPreview() {
                     GridButtonData("button.main_entrance", "Main entrance", "mdi:gesture-tap-button", "5 min ago"),
                     GridButtonData("sensor.test_5", "Test 5", "mdi:aaa"),
                 ),
+            ),
+        )
+    }
+}
+
+@OptIn(ExperimentalGlancePreviewApi::class)
+@Preview(widthDp = 259, heightDp = 200)
+@Composable
+@Suppress("UnusedPrivateFunction")
+private fun LoadingGridWidgetPreview() {
+    HomeAssistantGlanceTheme(GlanceTheme.colors) {
+        GridWidgetContent(LoadingGridState)
+    }
+}
+
+@OptIn(ExperimentalGlancePreviewApi::class)
+@Preview(widthDp = 259, heightDp = 200)
+@Composable
+@Suppress("UnusedPrivateFunction")
+private fun EmptyGridWidgetPreview() {
+    HomeAssistantGlanceTheme(GlanceTheme.colors) {
+        GridWidgetContent(
+            GridStateWithData(
+                serverId = 0,
+                label = "Home",
+                items = persistentListOf(),
             ),
         )
     }
