@@ -1,189 +1,156 @@
 package io.homeassistant.companion.android.widgets.grid.config
 
-import android.app.PendingIntent
-import android.appwidget.AppWidgetManager
+import android.annotation.SuppressLint
 import android.content.Context
-import android.content.Intent
 import androidx.glance.appwidget.GlanceAppWidgetManager
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedFactory
+import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
-import io.homeassistant.companion.android.common.data.integration.Entity
-import io.homeassistant.companion.android.common.data.integration.friendlyName
-import io.homeassistant.companion.android.common.data.integration.getIcon
+import io.homeassistant.companion.android.common.data.integration.display.EntitiesForDisplayManager
+import io.homeassistant.companion.android.common.data.integration.display.EntityDisplay
+import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayState
+import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayWithContext
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.database.widget.GridWidgetDao
-import io.homeassistant.companion.android.widgets.ACTION_APPWIDGET_CREATED
-import io.homeassistant.companion.android.widgets.EXTRA_WIDGET_ENTITY
+import io.homeassistant.companion.android.database.widget.GridWidgetEntity
+import io.homeassistant.companion.android.widgets.configure.BaseEntityWidgetConfigureViewModel
 import io.homeassistant.companion.android.widgets.grid.GridGlanceAppWidget
 import io.homeassistant.companion.android.widgets.grid.GridWidget
 import io.homeassistant.companion.android.widgets.grid.asDbEntity
-import io.homeassistant.companion.android.widgets.grid.asGridConfiguration
-import javax.inject.Inject
-import kotlin.time.Duration.Companion.milliseconds
-import kotlinx.collections.immutable.ImmutableList
-import kotlinx.collections.immutable.persistentListOf
-import kotlinx.collections.immutable.toImmutableList
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.WhileSubscribed
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapLatest
-import kotlinx.coroutines.flow.onStart
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
-@HiltViewModel
-class GridConfigurationViewModel @Inject constructor(
-    private val gridWidgetDao: GridWidgetDao,
-    private val serverManager: ServerManager,
-    @param:ApplicationContext private val applicationContext: Context,
-) : ViewModel() {
-    private var widgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID
-    val servers = serverManager.serversFlow
-        .map { it.toImmutableList() }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(500.milliseconds), persistentListOf())
+@HiltViewModel(assistedFactory = GridConfigurationViewModel.Factory::class)
+internal class GridConfigurationViewModel @AssistedInject constructor(
+    gridWidgetDao: GridWidgetDao,
+    serverManager: ServerManager,
+    entitiesForDisplayManager: EntitiesForDisplayManager,
+    @Assisted widgetId: Int,
+) : BaseEntityWidgetConfigureViewModel<GridWidgetConfigureState, GridWidgetEntity>(
+    serverManager = serverManager,
+    widgetId = widgetId,
+    dao = gridWidgetDao,
+    entitiesForDisplayManager = entitiesForDisplayManager,
+    initialState = GridWidgetConfigureState(),
+) {
+    override val widgetProviderClass: Class<*> = GridWidget::class.java
 
-    private val _gridConfig = MutableStateFlow(GridConfiguration())
-    val gridConfig = _gridConfig.asStateFlow()
+    // Assigns unique IDs so duplicate entities keep distinct Compose keys during reordering.
+    private var nextItemId = 0
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val entities: StateFlow<ImmutableList<Entity>> = gridConfig
-        .map { it.serverId }
-        .distinctUntilChanged()
-        .filterNotNull()
-        .mapLatest { serverId ->
-            if (serverManager.isRegistered()) {
-                serverManager.integrationRepository(serverId)
-                    .getEntities()
-                    .orEmpty()
-                    .toImmutableList()
-            } else {
-                Timber.w("No server registered")
-                persistentListOf()
-            }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(500.milliseconds), persistentListOf())
+    fun onLabelChanged(label: String) {
+        updateState { it.copy(label = label) }
+    }
 
-    fun onSetup(widgetId: Int) {
-        if (this.widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
-            loadPreviousState(widgetId)
+    fun onItemAdded(entityId: String) {
+        val entity = currentState().entity(entityId)
+        if (entity == null) {
+            Timber.w("Cannot add item, entity $entityId not found")
+            return
         }
-        this.widgetId = widgetId
-    }
-
-    suspend fun isValidConfig(config: GridConfiguration): Boolean {
-        val entityIds = entities.value.map { it.entityId }
-        return serverManager.getServer(config.serverId) != null && config.items.all { it.entityId in entityIds }
-    }
-
-    private fun loadPreviousState(widgetId: Int) = viewModelScope.launch {
-        gridWidgetDao.get(widgetId)?.let { dao ->
-            _gridConfig.update { dao.asGridConfiguration() }
+        updateState { state ->
+            state.copy(items = state.items + entity.asGridItem(id = nextItemId++))
         }
     }
 
-    fun setServer(serverId: Int) = _gridConfig.update { currentConfig ->
-        if (currentConfig.serverId != serverId) {
-            currentConfig.copy(
-                serverId = serverId,
-                items = emptyList(),
+    fun onItemEdited(selectedIndex: Int, entityId: String) {
+        val entity = currentState().entity(entityId)
+        if (entity == null) {
+            Timber.w("Cannot edit item, entity $entityId not found")
+            return
+        }
+        updateState { state ->
+            if (selectedIndex !in state.items.indices) return@updateState state
+            state.copy(
+                items = state.items.mapIndexed { index, item ->
+                    if (index == selectedIndex) entity.asGridItem(id = item.id) else item
+                },
             )
-        } else {
-            currentConfig
         }
     }
 
-    fun setLabel(label: String) = _gridConfig.update { it.copy(label = label) }
-
-    fun addItem(entity: Entity) = _gridConfig.update { it.copy(items = it.items + entity.asGridItem()) }
-
-    fun editItem(selectedIndex: Int, entity: Entity) = _gridConfig.update {
-        it.copy(items = it.items.mapIndexed { index, it -> if (index == selectedIndex) entity.asGridItem() else it })
+    fun onItemMoved(fromIndex: Int, toIndex: Int) {
+        updateState { state ->
+            if (fromIndex !in state.items.indices || toIndex !in state.items.indices || fromIndex == toIndex) {
+                return@updateState state
+            }
+            val updatedItems = state.items.toMutableList()
+            updatedItems.add(toIndex, updatedItems.removeAt(fromIndex))
+            state.copy(items = updatedItems)
+        }
     }
 
-    fun moveItem(from: GridItem, to: GridItem) = _gridConfig.update {
-        it.copy(
-            items = it.items.map { gridItem ->
-                if (gridItem == from) {
-                    to
-                } else if (gridItem == to) {
-                    from
-                } else {
-                    gridItem
-                }
-            },
+    fun onItemDeleted(selectedIndex: Int) {
+        updateState { state ->
+            if (selectedIndex !in state.items.indices) return@updateState state
+            state.copy(items = state.items.filterIndexed { index, _ -> index != selectedIndex })
+        }
+    }
+
+    override fun withEntityDisplayState(
+        state: GridWidgetConfigureState,
+        displayState: EntityDisplayState<EntityDisplayWithContext>,
+    ) = state.copy(entityDisplayState = displayState)
+
+    override fun restoreState(state: GridWidgetConfigureState, widget: GridWidgetEntity) = state.copy(
+        selectedServerId = widget.serverId,
+        label = widget.label.orEmpty(),
+        items = widget.items.map { item ->
+            GridItem(
+                label = item.label,
+                icon = item.iconName,
+                entityId = item.entityId,
+                id = nextItemId++,
+            )
+        },
+        isUpdateWidget = true,
+    )
+
+    override suspend fun buildPendingEntity(context: Context): GridWidgetEntity? {
+        val current = currentState()
+        val isValid = current.isActionEnabled && serverManager.getServer(current.selectedServerId) != null
+
+        return if (!isValid) {
+            Timber.e("Cannot build the widget, the current configuration is invalid")
+            null
+        } else {
+            GridWidgetEntity(
+                id = widgetId,
+                serverId = current.selectedServerId,
+                label = current.label.ifBlank { null },
+                items = current.items.map { it.asDbEntity(widgetId) },
+            )
+        }
+    }
+
+    // Grid widgets are Glance widgets, so pin and update go through the Glance APIs.
+    @SuppressLint("NewApi") // Guarded by requestWidgetCreation before this is reached.
+    override suspend fun requestPin(context: Context, widget: GridWidgetEntity): Boolean {
+        return GlanceAppWidgetManager(context).requestPinGlanceAppWidget(
+            receiver = GridWidget::class.java,
+            successCallback = widgetCreatedBroadcast(context, widget),
         )
     }
 
-    fun deleteItem(selectedIndex: Int) = _gridConfig.update {
-        it.copy(items = it.items.filterIndexed { index, _ -> index != selectedIndex })
-    }
-
-    suspend fun updateWidgetConfiguration(config: GridConfiguration): Boolean {
-        if (!isValidConfig(config)) {
-            Timber.d("Widget data is invalid")
-            return false
-        }
-
-        if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
-            Timber.w("Widget ID is invalid")
-            return false
-        }
-
-        Timber.d("Updating widget $widgetId with $config")
-        val entity = config.asDbEntity(widgetId)
-        gridWidgetDao.add(entity)
-        return true
-    }
-
-    /**
-     * Requests the widget to be created and waits until it has been saved to the DAO.
-     *
-     * **WARNING**: This function does not handle user cancellation. If a user cancels the widget creation,
-     * this function will not return. If this function is called again and the user does not cancel,
-     * both calls to the function will return. While this behavior could be avoided,
-     * it does not cause issues in the current implementation as returning multiple times has no adverse effects.
-     */
-    suspend fun requestWidgetCreation(context: Context, config: GridConfiguration) {
-        // We drop the first value since we only care about knowing when the widget is actually added
-        gridWidgetDao.getWidgetCountFlow().drop(1).onStart {
-            Timber.d("Requesting widget creation with config $config")
-            GlanceAppWidgetManager(context)
-                .requestPinGlanceAppWidget(
-                    GridWidget::class.java,
-                    successCallback = PendingIntent.getActivity(
-                        context,
-                        System.currentTimeMillis().toInt(),
-                        Intent(context, GridWidget::class.java).apply {
-                            action = ACTION_APPWIDGET_CREATED
-                            putExtra(EXTRA_WIDGET_ENTITY, config.asDbEntity(widgetId))
-                        },
-                        // We need the PendingIntent to be mutable so the system inject the EXTRA_APPWIDGET_ID of the created widget
-                        PendingIntent.FLAG_MUTABLE,
-                    ),
-                )
-        }.first()
-    }
-
-    fun updateWidget(context: Context) = viewModelScope.launch {
+    override fun updateWidget(context: Context) {
         val appContext = context.applicationContext
-        val glanceId = GlanceAppWidgetManager(appContext).getGlanceIdBy(widgetId)
-        GridGlanceAppWidget().update(appContext, glanceId)
+        viewModelScope.launch {
+            val glanceId = GlanceAppWidgetManager(appContext).getGlanceIdBy(widgetId)
+            GridGlanceAppWidget().update(appContext, glanceId)
+        }
     }
 
-    private fun Entity.asGridItem() = GridItem(
+    private fun EntityDisplay.asGridItem(id: Int) = GridItem(
         entityId = entityId,
-        label = friendlyName,
-        icon = getIcon(applicationContext).name,
+        label = name,
+        icon = icon.name,
+        id = id,
     )
+
+    @AssistedFactory
+    interface Factory {
+        fun create(widgetId: Int): GridConfigurationViewModel
+    }
 }
