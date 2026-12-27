@@ -35,19 +35,29 @@ class GridWidgetTest {
                 id = 1,
                 serverId = 42,
                 label = null,
-                items = listOf(GridWidgetEntity.Item(1, "entity1", "Label", "Icon")),
+                items = listOf(
+                    GridWidgetEntity.Item(1, "entity1", "Label 1", "Icon 1"),
+                    GridWidgetEntity.Item(1, "entity2", "Label 2", "Icon 2"),
+                ),
             ),
             GridWidgetEntity(
                 id = 2,
                 serverId = 43,
                 label = null,
-                items = listOf(GridWidgetEntity.Item(2, "entity2", "Label", "Icon")),
+                items = listOf(GridWidgetEntity.Item(2, "entity3", "Label 3", "Icon 3")),
+            ),
+            GridWidgetEntity(
+                id = 3,
+                serverId = 44,
+                label = "Empty",
+                items = emptyList(),
             ),
         )
         assertEquals(
             mapOf(
-                1 to EntitiesPerServer(serverId = 42, listOf("entity1")),
-                2 to EntitiesPerServer(serverId = 43, listOf("entity2")),
+                1 to EntitiesPerServer(serverId = 42, listOf("entity1", "entity2")),
+                2 to EntitiesPerServer(serverId = 43, listOf("entity3")),
+                3 to EntitiesPerServer(serverId = 44, emptyList()),
             ),
             receiver.getWidgetEntitiesByServer(context),
         )
