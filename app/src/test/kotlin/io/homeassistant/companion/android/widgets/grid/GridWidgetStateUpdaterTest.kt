@@ -10,10 +10,13 @@ import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.database.widget.GridWidgetDao
 import io.homeassistant.companion.android.database.widget.GridWidgetEntity
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import java.time.LocalDateTime
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -84,4 +87,131 @@ class GridWidgetStateUpdaterTest {
             awaitComplete()
         }
     }
+
+    @Test
+    fun `Given unchanged or removed entity updates when observing stateFlow then no duplicate state is emitted`() = runTest {
+        val widgetId = 42
+        val serverId = 1
+        val item1 = GridWidgetEntity.Item(1, "switch.test", "Switch", "mdi:switch")
+        val entity = GridWidgetEntity(widgetId, serverId, "Label", listOf(item1))
+        val onEntity = createEntity("switch.test", "on")
+        val unrelatedEntity = createEntity("light.other", "on")
+
+        coEvery { dao.getFlow(widgetId) } returns flowOf(entity)
+        coEvery { serverManager.integrationRepository(serverId) } returns integrationRepository
+        coEvery { integrationRepository.getEntity("switch.test") } returns onEntity
+        coEvery {
+            integrationRepository.getEntityChanges(EntityFilter(entityIds = setOf("switch.test")))
+        } returns flowOf(
+            EntityChange.StateChanged(onEntity),
+            EntityChange.StateChanged(unrelatedEntity),
+            EntityChange.Removed("switch.test"),
+        )
+
+        updater.stateFlow(widgetId).test {
+            awaitItem() // Initial state before getEntity result
+
+            val updatedState = awaitItem() as GridStateWithData
+            assertEquals("switch.test", updatedState.items[0].id)
+            assertTrue(updatedState.items[0].isActive)
+            awaitComplete()
+        }
+
+        coVerify(exactly = 1) { integrationRepository.getEntity("switch.test") }
+        coVerify(exactly = 1) {
+            integrationRepository.getEntityChanges(EntityFilter(entityIds = setOf("switch.test")))
+        }
+    }
+
+    @Test
+    fun `Given widget entity updated multiple times when observing stateFlow then previous collection is cancelled`() = runTest {
+        val widgetId = 42
+        val serverId = 1
+        val firstWidget = GridWidgetEntity(
+            widgetId,
+            serverId,
+            "First",
+            listOf(GridWidgetEntity.Item(1, "switch.one", "One", "mdi:switch")),
+        )
+        val secondWidget = GridWidgetEntity(
+            widgetId,
+            serverId,
+            "Second",
+            listOf(GridWidgetEntity.Item(1, "switch.two", "Two", "mdi:switch")),
+        )
+
+        val widgetFlow = MutableSharedFlow<GridWidgetEntity>()
+        val firstChanges = MutableSharedFlow<EntityChange>()
+        val secondChanges = MutableSharedFlow<EntityChange>()
+        var firstCancelled = false
+
+        coEvery { dao.getFlow(widgetId) } returns widgetFlow
+        coEvery { serverManager.integrationRepository(serverId) } returns integrationRepository
+        coEvery { integrationRepository.getEntity(any()) } returns null
+        coEvery {
+            integrationRepository.getEntityChanges(EntityFilter(entityIds = setOf("switch.one")))
+        } returns firstChanges.onCompletion { cause -> if (cause != null) firstCancelled = true }
+        coEvery {
+            integrationRepository.getEntityChanges(EntityFilter(entityIds = setOf("switch.two")))
+        } returns secondChanges
+
+        updater.stateFlow(widgetId).test {
+            widgetFlow.emit(firstWidget)
+            assertEquals("First", (awaitItem() as GridStateWithData).label)
+
+            widgetFlow.emit(secondWidget)
+            assertEquals("Second", (awaitItem() as GridStateWithData).label)
+            assertTrue(firstCancelled)
+
+            firstChanges.emit(EntityChange.StateChanged(createEntity("switch.one", "on")))
+            expectNoEvents()
+
+            secondChanges.emit(EntityChange.StateChanged(createEntity("switch.two", "on")))
+            val updated = awaitItem() as GridStateWithData
+            assertEquals("switch.two", updated.items[0].id)
+            assertTrue(updated.items[0].isActive)
+
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        coVerify(exactly = 1) { integrationRepository.getEntity("switch.one") }
+        coVerify(exactly = 1) { integrationRepository.getEntity("switch.two") }
+        coVerify(exactly = 1) {
+            integrationRepository.getEntityChanges(EntityFilter(entityIds = setOf("switch.one")))
+        }
+        coVerify(exactly = 1) {
+            integrationRepository.getEntityChanges(EntityFilter(entityIds = setOf("switch.two")))
+        }
+    }
+
+    @Test
+    fun `Given integrationRepository throws when fetching entity then error propagates after initial state`() = runTest {
+        val widgetId = 42
+        val serverId = 1
+        val item1 = GridWidgetEntity.Item(1, "switch.test", "Switch", "mdi:switch")
+        val entity = GridWidgetEntity(widgetId, serverId, "Label", listOf(item1))
+        val failure = IllegalStateException("network error")
+
+        coEvery { dao.getFlow(widgetId) } returns flowOf(entity)
+        coEvery { serverManager.integrationRepository(serverId) } returns integrationRepository
+        coEvery { integrationRepository.getEntity("switch.test") } throws failure
+        coEvery {
+            integrationRepository.getEntityChanges(EntityFilter(entityIds = setOf("switch.test")))
+        } returns emptyFlow()
+
+        updater.stateFlow(widgetId).test {
+            assertEquals("Label", (awaitItem() as GridStateWithData).label)
+            val error = awaitError()
+            assertTrue(error is IllegalStateException)
+            assertEquals(failure.message, error.message)
+        }
+    }
+
+    private fun createEntity(entityId: String, state: String) = Entity(
+        entityId = entityId,
+        state = state,
+        attributes = emptyMap(),
+        lastChanged = LocalDateTime.now(),
+        lastUpdated = LocalDateTime.now(),
+    )
 }
