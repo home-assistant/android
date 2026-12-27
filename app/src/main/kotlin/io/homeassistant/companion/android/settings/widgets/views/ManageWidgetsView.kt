@@ -35,6 +35,7 @@ import io.github.timoptr.mdiicons.MdiIcon
 import io.github.timoptr.mdiicons.generated.CameraImage
 import io.github.timoptr.mdiicons.generated.ClipboardList
 import io.github.timoptr.mdiicons.generated.CodeBraces
+import io.github.timoptr.mdiicons.generated.DotsGrid
 import io.github.timoptr.mdiicons.generated.GestureTap
 import io.github.timoptr.mdiicons.generated.PlayBoxMultiple
 import io.github.timoptr.mdiicons.generated.Plus
@@ -51,6 +52,7 @@ import io.homeassistant.companion.android.util.safeBottomPaddingValues
 import io.homeassistant.companion.android.widgets.button.ButtonWidgetConfigureActivity
 import io.homeassistant.companion.android.widgets.camera.CameraWidgetConfigureActivity
 import io.homeassistant.companion.android.widgets.entity.EntityWidgetConfigureActivity
+import io.homeassistant.companion.android.widgets.grid.config.GridWidgetConfigureActivity
 import io.homeassistant.companion.android.widgets.mediaplayer.MediaPlayerControlsWidgetConfigureActivity
 import io.homeassistant.companion.android.widgets.template.TemplateWidgetConfigureActivity
 import io.homeassistant.companion.android.widgets.todo.TodoWidgetConfigureActivity
@@ -62,6 +64,7 @@ enum class WidgetType(val widgetIcon: MdiIcon) {
     MEDIA(Mdi.PlayBoxMultiple),
     TEMPLATE(Mdi.CodeBraces),
     TODO(Mdi.ClipboardList),
+    GRID(Mdi.DotsGrid),
     ;
 
     fun configureActivity() = when (this) {
@@ -71,6 +74,7 @@ enum class WidgetType(val widgetIcon: MdiIcon) {
         STATE -> EntityWidgetConfigureActivity::class.java
         TEMPLATE -> TemplateWidgetConfigureActivity::class.java
         TODO -> TodoWidgetConfigureActivity::class.java
+        GRID -> GridWidgetConfigureActivity::class.java
     }
 }
 
@@ -100,6 +104,7 @@ fun ManageWidgetsView(viewModel: ManageWidgetsViewModel, modifier: Modifier = Mo
                 stringResource(R.string.widget_media_player_description) to WidgetType.MEDIA,
                 stringResource(R.string.template_widget) to WidgetType.TEMPLATE,
                 stringResource(R.string.todo_widget) to WidgetType.TODO,
+                stringResource(R.string.widget_grid_title) to WidgetType.GRID,
             ).sortedBy { it.first }
 
             MdcAlertDialog(
@@ -124,13 +129,16 @@ fun ManageWidgetsView(viewModel: ManageWidgetsViewModel, modifier: Modifier = Mo
                 .padding(contentPadding)
                 .fillMaxWidth(),
         ) {
-            if (viewModel.buttonWidgetList.value.isEmpty() &&
-                viewModel.staticWidgetList.value.isEmpty() &&
-                viewModel.mediaWidgetList.value.isEmpty() &&
-                viewModel.templateWidgetList.value.isEmpty() &&
-                viewModel.cameraWidgetList.value.isEmpty() &&
-                viewModel.todoWidgetList.value.isEmpty()
-            ) {
+            val hasNoWidgets = listOf(
+                viewModel.buttonWidgetList.value,
+                viewModel.staticWidgetList.value,
+                viewModel.mediaWidgetList.value,
+                viewModel.templateWidgetList.value,
+                viewModel.cameraWidgetList.value,
+                viewModel.todoWidgetList.value,
+                viewModel.gridWidgetList.value,
+            ).all { it.isEmpty() }
+            if (hasNoWidgets) {
                 item {
                     EmptyState(
                         icon = Mdi.Widgets,
@@ -187,6 +195,12 @@ fun ManageWidgetsView(viewModel: ManageWidgetsViewModel, modifier: Modifier = Mo
                 widgetType = WidgetType.TODO,
                 title = R.string.todo_widgets,
                 widgetLabel = { item -> item.entityId },
+            )
+            widgetItems(
+                viewModel.gridWidgetList.value,
+                widgetType = WidgetType.GRID,
+                title = R.string.grid_widgets,
+                widgetLabel = { item -> item.label ?: stringResource(R.string.widget_grid_untitled) },
             )
         }
     }

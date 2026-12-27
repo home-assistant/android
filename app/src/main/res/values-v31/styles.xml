@@ -17,4 +17,44 @@
         <item name="colorWidgetOnBackground">@color/colorDynamicWidgetOnBackground</item>
         <item name="dimenWidgetCornerRadius">@android:dimen/system_app_widget_background_radius</item>
     </style>
+
+    <style name="Theme.HomeAssistant.Widget.GridAction" parent="Theme.HomeAssistant.DynamicColorWidget">
+        <item name="actionIcon" />
+        <item name="actionTitle" />
+        <item name="actionState" />
+        <item name="actionColorBackground">@color/colorDynamicWidgetSurface</item>
+        <item name="actionColorOnBackground">?colorOnBackground</item>
+    </style>
+
+    <style name="Theme.HomeAssistant.Widget.GridAction.Pressed" parent="Theme.HomeAssistant.DynamicColorWidget">
+        <item name="actionIcon" />
+        <item name="actionTitle" />
+        <item name="actionState" />
+        <item name="actionColorBackground">@color/colorDynamicWidgetPrimary</item>
+        <item name="actionColorOnBackground">?colorOnPrimary</item>
+    </style>
+
+    <style name="Theme.HomeAssistant.Widget.GridAction.Preview1" parent="Theme.HomeAssistant.Widget.GridAction">
+        <item name="actionIcon">@drawable/ic_flash_on_24dp</item>
+        <item name="actionTitle">Living room</item>
+        <item name="actionState">Off</item>
+    </style>
+
+    <style name="Theme.HomeAssistant.Widget.GridAction.Preview2" parent="Theme.HomeAssistant.Widget.GridAction.Pressed">
+        <item name="actionIcon">@drawable/ic_flash_on_24dp</item>
+        <item name="actionTitle">Bedside table lamp</item>
+        <item name="actionState">On</item>
+    </style>
+
+    <style name="Theme.HomeAssistant.Widget.GridAction.Preview3" parent="Theme.HomeAssistant.Widget.GridAction">
+        <item name="actionIcon">@drawable/ic_lock</item>
+        <item name="actionTitle">Entrance door</item>
+        <item name="actionState">31 min ago</item>
+    </style>
+
+    <style name="Theme.HomeAssistant.Widget.GridAction.Preview4" parent="Theme.HomeAssistant.Widget.GridAction">
+        <item name="actionIcon">@drawable/ic_car</item>
+        <item name="actionTitle">Garage door</item>
+        <item name="actionState">5 min ago</item>
+    </style>
 </resources>

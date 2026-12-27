@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.homeassistant.companion.android.database.widget.ButtonWidgetDao
 import io.homeassistant.companion.android.database.widget.CameraWidgetDao
+import io.homeassistant.companion.android.database.widget.GridWidgetDao
 import io.homeassistant.companion.android.database.widget.MediaPlayerControlsWidgetDao
 import io.homeassistant.companion.android.database.widget.StaticWidgetDao
 import io.homeassistant.companion.android.database.widget.TemplateWidgetDao
@@ -25,6 +26,7 @@ class ManageWidgetsViewModel @Inject constructor(
     todoWidgetDao: TodoWidgetDao,
     mediaPlayerControlsWidgetDao: MediaPlayerControlsWidgetDao,
     templateWidgetDao: TemplateWidgetDao,
+    gridWidgetDao: GridWidgetDao,
     application: Application,
 ) : AndroidViewModel(application) {
     companion object {
@@ -38,6 +40,7 @@ class ManageWidgetsViewModel @Inject constructor(
     val mediaWidgetList = mediaPlayerControlsWidgetDao.getAllFlow().collectAsState()
     val templateWidgetList = templateWidgetDao.getAllFlow().collectAsState()
     val todoWidgetList = todoWidgetDao.getAllFlow().collectAsState()
+    val gridWidgetList = gridWidgetDao.getAllFlow().collectAsState()
     val supportsAddingWidgets: Boolean = application.isWidgetPinningSupported()
 
     /**
