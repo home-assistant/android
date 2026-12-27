@@ -1,19 +1,16 @@
 package io.homeassistant.companion.android.database.widget
 
-import androidx.room.Dao
-import androidx.room.Insert
-import androidx.room.OnConflictStrategy
-import androidx.room.Query
-import androidx.room.TypeConverters
-import io.homeassistant.companion.android.database.widget.converters.GridWidgetItemConverter
+import androidx.room3.Dao
+import androidx.room3.Insert
+import androidx.room3.OnConflictStrategy
+import androidx.room3.Query
 import kotlinx.coroutines.flow.Flow
 
 @Dao
-@TypeConverters(GridWidgetItemConverter::class)
 interface GridWidgetDao : WidgetDao<GridWidgetEntity> {
 
     @Query("SELECT * FROM grid_widgets WHERE id = :id")
-    suspend fun get(id: Int): GridWidgetEntity?
+    override suspend fun get(id: Int): GridWidgetEntity?
 
     @Query("SELECT * FROM grid_widgets WHERE id = :id")
     fun getFlow(id: Int): Flow<GridWidgetEntity>
@@ -29,6 +26,9 @@ interface GridWidgetDao : WidgetDao<GridWidgetEntity> {
 
     @Query("SELECT * FROM grid_widgets")
     suspend fun getAll(): List<GridWidgetEntity>
+
+    @Query("SELECT * FROM grid_widgets")
+    fun getAllFlow(): Flow<List<GridWidgetEntity>>
 
     @Query("SELECT COUNT(*) FROM grid_widgets")
     override fun getWidgetCountFlow(): Flow<Int>

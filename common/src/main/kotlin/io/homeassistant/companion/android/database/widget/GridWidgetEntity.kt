@@ -1,13 +1,10 @@
 package io.homeassistant.companion.android.database.widget
 
-import androidx.room.ColumnInfo
-import androidx.room.Entity
-import androidx.room.PrimaryKey
-import androidx.room.TypeConverters
-import io.homeassistant.companion.android.database.widget.converters.GridWidgetItemConverter
+import androidx.room3.ColumnInfo
+import androidx.room3.Entity
+import androidx.room3.PrimaryKey
 import kotlinx.serialization.Serializable
 
-@TypeConverters(GridWidgetItemConverter::class)
 @Entity(tableName = "grid_widgets")
 data class GridWidgetEntity(
     @PrimaryKey
