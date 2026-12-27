@@ -282,17 +282,17 @@ private fun LazyButtonGrid(
             val row = index / gridCells
             val column = index % gridCells
 
-            val (cellTopPadding, cellBottomPadding) = calculateEdgePadding(row, numRows, perCellVerticalPadding)
-            val (cellStartPadding, cellEndPadding) = calculateEdgePadding(column, gridCells, perCellHorizontalPadding)
+            val verticalPadding = calculateEdgePadding(row, numRows, perCellVerticalPadding)
+            val horizontalPadding = calculateEdgePadding(column, gridCells, perCellHorizontalPadding)
 
             Box(
                 modifier = GlanceModifier
                     .fillMaxSize()
                     .padding(
-                        start = cellStartPadding,
-                        end = cellEndPadding,
-                        top = cellTopPadding,
-                        bottom = cellBottomPadding,
+                        start = horizontalPadding.start,
+                        end = horizontalPadding.end,
+                        top = verticalPadding.start,
+                        bottom = verticalPadding.end,
                     ),
             ) {
                 itemContentProvider(item)
