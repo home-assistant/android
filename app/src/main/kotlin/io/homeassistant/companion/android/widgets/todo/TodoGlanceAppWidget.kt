@@ -59,7 +59,7 @@ import io.homeassistant.companion.android.util.compose.HomeAssistantGlanceTheme
 import io.homeassistant.companion.android.util.compose.HomeAssistantGlanceTypography
 import io.homeassistant.companion.android.util.compose.glanceStringResource
 import io.homeassistant.companion.android.widgets.common.GlanceLoadingScreen
-import io.homeassistant.companion.android.widgets.todo.TodoState.Companion.getColors
+import io.homeassistant.companion.android.widgets.common.getColors
 import io.homeassistant.companion.android.widgets.todo.TodoState.Companion.getSecondaryTextColor
 import io.homeassistant.companion.android.widgets.todo.TodoState.Companion.getWarningColor
 import java.time.LocalDate

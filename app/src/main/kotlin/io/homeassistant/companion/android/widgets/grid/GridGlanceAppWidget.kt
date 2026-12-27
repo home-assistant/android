@@ -62,10 +62,10 @@ import io.homeassistant.companion.android.util.compose.HomeAssistantGlanceTheme
 import io.homeassistant.companion.android.util.compose.HomeAssistantGlanceTypography
 import io.homeassistant.companion.android.util.compose.glanceStringResource
 import io.homeassistant.companion.android.widgets.common.GlanceLoadingScreen
+import io.homeassistant.companion.android.widgets.common.getColors
 import io.homeassistant.companion.android.widgets.grid.GridWidgetLayoutSize.Companion.gridCells
 import io.homeassistant.companion.android.widgets.grid.GridWidgetLayoutSize.Companion.showTitleBar
 import io.homeassistant.companion.android.widgets.grid.GridWidgetState.Companion.getButtonColors
-import io.homeassistant.companion.android.widgets.grid.GridWidgetState.Companion.getColors
 import io.homeassistant.companion.android.widgets.grid.config.GridWidgetConfigureActivity
 import kotlin.math.ceil
 import kotlinx.collections.immutable.ImmutableList
@@ -224,6 +224,7 @@ private enum class GridWidgetLayoutSize(val maxWidth: Dp) {
         }
 
         @Composable
+        @ReadOnlyComposable
         fun showTitleBar(): Boolean {
             return fromLocalSize() == Normal && LocalSize.current.height >= Small.maxWidth
         }
@@ -267,7 +268,6 @@ private fun LazyButtonGrid(
     items: ImmutableList<GridButtonData>,
     itemContentProvider: @Composable (item: GridButtonData) -> Unit,
     modifier: GlanceModifier = GlanceModifier,
-    horizontalAlignment: Alignment.Horizontal = Alignment.Start,
     cellSpacing: Dp = HADimens.SPACE3,
 ) {
     val numRows = ceil(items.size.toDouble() / gridCells).toInt()
@@ -280,7 +280,6 @@ private fun LazyButtonGrid(
     LazyVerticalGrid(
         modifier = modifier,
         gridCells = GridCells.Fixed(gridCells),
-        horizontalAlignment = horizontalAlignment,
     ) {
         itemsIndexed(items, itemId = { index, _ -> index.toLong() }) { index, item ->
             val row = index / gridCells

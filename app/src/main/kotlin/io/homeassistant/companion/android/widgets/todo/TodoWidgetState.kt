@@ -1,28 +1,21 @@
 package io.homeassistant.companion.android.widgets.todo
 
 import android.content.Context
-import android.os.Build
 import android.os.Parcelable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
-import androidx.core.graphics.toColorInt
 import androidx.glance.GlanceTheme
 import androidx.glance.color.ColorProvider as DayNightColorProvider
-import androidx.glance.color.ColorProviders
-import androidx.glance.material.ColorProviders
 import androidx.glance.unit.ColorProvider
 import io.homeassistant.companion.android.common.compose.theme.DarkHAColorScheme
 import io.homeassistant.companion.android.common.compose.theme.LightHAColorScheme
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplay
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem.Companion.COMPLETED_STATUS
-import io.homeassistant.companion.android.common.util.SdkVersion
 import io.homeassistant.companion.android.database.widget.TodoWidgetEntity
 import io.homeassistant.companion.android.database.widget.WidgetBackgroundType
-import io.homeassistant.companion.android.util.compose.HomeAssistantGlanceTheme
-import io.homeassistant.companion.android.util.compose.glanceHaLightColors
 import io.homeassistant.companion.android.util.compose.glanceHaWarningColor
+import io.homeassistant.companion.android.widgets.common.ThemedGlanceWidgetState
+import io.homeassistant.companion.android.widgets.common.resolveTransparentTextColor
 import io.homeassistant.companion.android.widgets.configure.WidgetTextColor
 import kotlinx.parcelize.Parcelize
 
@@ -43,33 +36,8 @@ internal data class TodoItemState(val uid: String?, val name: String, val done: 
     }
 }
 
-internal sealed interface TodoState {
-    val backgroundType: WidgetBackgroundType
-        get() = if (SdkVersion.isAtLeast(Build.VERSION_CODES.S)) {
-            WidgetBackgroundType.DYNAMICCOLOR
-        } else {
-            WidgetBackgroundType.DAYNIGHT
-        }
-    val textColor: String?
-        get() = null
-
+internal sealed interface TodoState : ThemedGlanceWidgetState {
     companion object {
-        @Composable
-        @ReadOnlyComposable
-        fun TodoState.getColors(): ColorProviders {
-            return when (backgroundType) {
-                WidgetBackgroundType.DYNAMICCOLOR -> GlanceTheme.colors
-                WidgetBackgroundType.DAYNIGHT -> HomeAssistantGlanceTheme.colors
-                WidgetBackgroundType.TRANSPARENT -> ColorProviders(
-                    glanceHaLightColors
-                        .copy(
-                            background = Color.Transparent,
-                            onSurface = resolveTransparentTextColor(),
-                        ),
-                )
-            }
-        }
-
         @Composable
         @ReadOnlyComposable
         fun TodoState.getSecondaryTextColor(): ColorProvider {
@@ -100,9 +68,6 @@ internal sealed interface TodoState {
                 }
             }
         }
-
-        private fun TodoState.resolveTransparentTextColor(): Color =
-            Color(textColor?.toColorInt() ?: glanceHaLightColors.onSurface.toArgb())
     }
 }
 
