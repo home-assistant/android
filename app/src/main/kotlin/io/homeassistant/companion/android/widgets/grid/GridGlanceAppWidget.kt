@@ -226,6 +226,12 @@ private fun gridCells(): Int {
     return ceil(width / cellWidth).toInt().coerceAtLeast(1)
 }
 
+/**
+ * Glance item id for the tile at [index], derived from its entity id and position so the same
+ * entity added twice still gets distinct ids.
+ */
+private fun gridButtonItemId(index: Int, item: GridButtonData): Long = "${item.id}_$index".hashCode().toLong()
+
 @Composable
 private fun LazyButtonColumn(
     items: ImmutableList<GridButtonData>,
@@ -236,7 +242,7 @@ private fun LazyButtonColumn(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        itemsIndexed(items, itemId = { index, _ -> index.toLong() }) { _, item ->
+        itemsIndexed(items, itemId = ::gridButtonItemId) { _, item ->
             Box(
                 modifier = GlanceModifier
                     .fillMaxSize()
@@ -278,7 +284,7 @@ private fun LazyButtonGrid(
         modifier = modifier,
         gridCells = GridCells.Fixed(gridCells),
     ) {
-        itemsIndexed(items, itemId = { index, _ -> index.toLong() }) { index, item ->
+        itemsIndexed(items, itemId = ::gridButtonItemId) { index, item ->
             val row = index / gridCells
             val column = index % gridCells
 
