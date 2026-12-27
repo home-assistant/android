@@ -64,12 +64,12 @@ import kotlin.math.ceil
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 
-// Width below which tiles render compact (icon-only); also used as minimum height for the title bar.
-private val SMALL_WIDTH_BREAKPOINT = 180.dp
+// Minimum widget width and height for showing the title bar.
+private val TITLE_BAR_MIN_SIZE = 180.dp
 
-// Target minimum cell widths used to calculate how many columns fit in the current widget size.
-private val SMALL_CELL_WIDTH = 128.dp
-private val NORMAL_CELL_WIDTH = 260.dp
+// Target minimum cell width used to calculate how many columns fit in the current widget size;
+// widths below this render a single-column list.
+private val MIN_CELL_WIDTH = 260.dp
 
 private const val EMPTY_STATE_PLACEHOLDER = "—"
 
@@ -199,31 +199,16 @@ private fun GridContentWithData(state: GridStateWithData, gridCells: Int, modifi
     }
 }
 
-/**
- * Size of the widget per the reference breakpoints. Each size has its own display
- * characteristics such as showing compact icon-only buttons vs icon and text.
- */
-private enum class GridWidgetLayoutSize {
-    Small,
-    Normal,
-}
-
-@Composable
-@ReadOnlyComposable
-private fun gridWidgetLayoutSize(): GridWidgetLayoutSize =
-    if (LocalSize.current.width >= SMALL_WIDTH_BREAKPOINT) GridWidgetLayoutSize.Normal else GridWidgetLayoutSize.Small
-
 @Composable
 @ReadOnlyComposable
 private fun showTitleBar(): Boolean =
-    gridWidgetLayoutSize() == GridWidgetLayoutSize.Normal && LocalSize.current.height >= SMALL_WIDTH_BREAKPOINT
+    LocalSize.current.width >= TITLE_BAR_MIN_SIZE && LocalSize.current.height >= TITLE_BAR_MIN_SIZE
 
 @Composable
 @ReadOnlyComposable
 private fun gridCells(): Int {
     val width = LocalSize.current.width
-    val cellWidth = if (width <= SMALL_WIDTH_BREAKPOINT) SMALL_CELL_WIDTH else NORMAL_CELL_WIDTH
-    return ceil(width / cellWidth).toInt().coerceAtLeast(1)
+    return ceil(width / MIN_CELL_WIDTH).toInt().coerceAtLeast(1)
 }
 
 /**
@@ -318,8 +303,6 @@ private fun GridButton(
     isInteractive: Boolean = true,
     buttonColors: GridButtonColors = GridButtonColors.Default,
 ) {
-    val isCompact = gridWidgetLayoutSize() == GridWidgetLayoutSize.Small
-    val horizontalAlignment = if (isCompact) Alignment.CenterHorizontally else Alignment.Start
     val backgroundColor = when {
         !isInteractive -> buttonColors.nonInteractiveBackgroundColor
         isActive -> buttonColors.activeBackgroundColor
@@ -339,24 +322,21 @@ private fun GridButton(
             .padding(HADimens.SPACE3)
             .background(backgroundColor),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalAlignment = horizontalAlignment,
     ) {
         GridButtonIcon(icon, colorFilter = ColorFilter.tint(contentColor))
 
-        if (!isCompact) {
-            Spacer(GlanceModifier.width(HADimens.SPACE2))
-            Column {
-                Text(
-                    text = label,
-                    style = HomeAssistantGlanceTypography.bodyLarge.copy(color = contentColor),
-                    maxLines = 1,
-                )
-                Text(
-                    text = state ?: EMPTY_STATE_PLACEHOLDER,
-                    style = HomeAssistantGlanceTypography.bodySmall.copy(color = contentColor),
-                    maxLines = 1,
-                )
-            }
+        Spacer(GlanceModifier.width(HADimens.SPACE2))
+        Column {
+            Text(
+                text = label,
+                style = HomeAssistantGlanceTypography.bodyLarge.copy(color = contentColor),
+                maxLines = 1,
+            )
+            Text(
+                text = state ?: EMPTY_STATE_PLACEHOLDER,
+                style = HomeAssistantGlanceTypography.bodySmall.copy(color = contentColor),
+                maxLines = 1,
+            )
         }
     }
 }

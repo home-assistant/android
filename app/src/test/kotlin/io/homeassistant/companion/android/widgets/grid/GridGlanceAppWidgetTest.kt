@@ -102,9 +102,9 @@ class GridGlanceAppWidgetTest {
     }
 
     @Test
-    fun `Given GridStateWithData in compact mode then items do not show labels`() = runGlanceAppWidgetUnitTest {
+    fun `Given GridStateWithData in narrow width then items show labels in a list`() = runGlanceAppWidgetUnitTest {
         setContext(context)
-        setAppWidgetSize(DpSize(100.dp, 400.dp)) // Small width -> Compact mode
+        setAppWidgetSize(DpSize(100.dp, 400.dp)) // Narrow width -> single-column list
 
         val items = persistentListOf(
             GridButtonData("1", "Light", "mdi:lightbulb", "On", true),
@@ -115,9 +115,8 @@ class GridGlanceAppWidgetTest {
             GridWidgetContent(state)
         }
 
-        // In compact mode, text is not shown
-        onNode(hasTextEqualTo("Light")).assertDoesNotExist()
-        onNode(hasTextEqualTo("On")).assertDoesNotExist()
+        onNode(hasTextEqualTo("Light")).assertExists()
+        onNode(hasTextEqualTo("On")).assertExists()
     }
 
     @Test
