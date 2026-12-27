@@ -23,7 +23,7 @@ class WakeWordListeningUseCaseTest {
             useCase.stopListening()
             useCase.startListening()
 
-            assertEquals(WakeWordCommand.Resume, awaitItem())
+            assertEquals(WakeWordCommand.Resume(), awaitItem())
             assertTrue(awaitItem() is WakeWordCommand.Stop)
             assertEquals(WakeWordCommand.Start, awaitItem())
         }
@@ -80,11 +80,14 @@ class WakeWordListeningUseCaseTest {
     }
 
     @Test
-    fun `Given collector when Assist opens then emit assistOpened`() = runTest {
+    fun `Given collector when Assist opens then emit monotonic session token`() = runTest {
         useCase.assistOpened.test {
-            useCase.notifyAssistOpened()
+            val first = useCase.notifyAssistOpened()
+            assertEquals(first, awaitItem())
 
-            awaitItem()
+            val second = useCase.notifyAssistOpened()
+            assertEquals(second, awaitItem())
+            assertTrue(second > first)
         }
     }
 

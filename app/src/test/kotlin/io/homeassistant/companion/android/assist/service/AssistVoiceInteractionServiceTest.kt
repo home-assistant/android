@@ -815,4 +815,117 @@ class AssistVoiceInteractionServiceTest {
         coVerify(exactly = 2) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
         coVerify(exactly = 1) { assistConfigManager.isWakeWordEnabled() }
     }
+
+    @Test
+    fun `Given model-change start suspending in stop when stale detection arrives then ignores detection and finishes restart`() = runTest {
+        val shadow = Shadows.shadowOf(service) as ShadowVoiceInteractionService
+        val isListening = stubTrackableListening()
+        readyService()
+        coVerify(exactly = 1) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
+
+        // Suspend stop() during the model-change Start so a queued detection from the old listener can run
+        val stopGate = CompletableDeferred<Unit>()
+        coEvery { wakeWordListener.stop() } coAnswers {
+            stopGate.await()
+        }
+        coEvery { assistConfigManager.getSelectedWakeWordModel() } returns microWakeWordModelConfigs[1]
+
+        wakeWordListeningUseCase.startListening()
+        runCurrent()
+
+        // Stale detection from the old listener must be ignored because listeningRequested was cleared before stop()
+        onWakeWordDetectedSlot.captured.invoke(microWakeWordModelConfigs[0])
+        runCurrent()
+        assertNull(shadow.lastSessionBundle)
+
+        stopGate.complete(Unit)
+        advanceUntilIdle()
+
+        assertNull(shadow.lastSessionBundle)
+        coVerify(exactly = 1) { wakeWordListener.start(any(), microWakeWordModelConfigs[1]) }
+        assertTrue(isListening())
+    }
+
+    @Test
+    fun `Given new wake word launch waiting for Assist to open when delayed resume from previous session arrives then ignores stale resume and keeps watchdog`() = runTest {
+        val isListening = stubTrackableListening()
+        readyService()
+
+        // First wake word session opens
+        onWakeWordDetectedSlot.captured.invoke(microWakeWordModelConfigs[0])
+        runCurrent()
+        val firstSessionToken = wakeWordListeningUseCase.notifyAssistOpened()
+        runCurrent()
+
+        // Listener explicitly resumes (e.g. audio strategy) and detects a second wake word before session 1 destroys
+        wakeWordListeningUseCase.resumeListening()
+        runCurrent()
+        assertTrue(isListening())
+
+        onWakeWordDetectedSlot.captured.invoke(microWakeWordModelConfigs[0])
+        runCurrent()
+        assertFalse(isListening())
+
+        // Delayed Resume from session 1 arrives after showSession() returned while watchdog is waiting for session 2
+        wakeWordListeningUseCase.resumeListening(sessionToken = firstSessionToken)
+        runCurrent()
+        assertFalse(isListening())
+
+        // Watchdog is still active and resumes after timeout if session 2 never opens
+        advanceTimeBy(ASSIST_LAUNCH_TIMEOUT)
+        runCurrent()
+        assertTrue(isListening())
+    }
+
+    @Test
+    fun `Given second Assist session opened when delayed resume from first session arrives then ignores stale resume until second session closes`() = runTest {
+        val isListening = stubTrackableListening()
+        readyService()
+
+        // Session 1 opens
+        onWakeWordDetectedSlot.captured.invoke(microWakeWordModelConfigs[0])
+        runCurrent()
+        val firstSessionToken = wakeWordListeningUseCase.notifyAssistOpened()
+        runCurrent()
+
+        // Listener resumes and session 2 launches, opens, and stops the background listener via stopListeningAndWait
+        wakeWordListeningUseCase.resumeListening()
+        runCurrent()
+        onWakeWordDetectedSlot.captured.invoke(microWakeWordModelConfigs[0])
+        runCurrent()
+        val secondSessionToken = wakeWordListeningUseCase.notifyAssistOpened()
+        wakeWordListeningUseCase.stopListeningAndWait()
+        runCurrent()
+        assertFalse(isListening())
+
+        // Delayed Resume from session 1 must not restart listening even after Stop ran for session 2
+        wakeWordListeningUseCase.resumeListening(sessionToken = firstSessionToken)
+        runCurrent()
+        assertFalse(isListening())
+
+        // Resume from session 2 restarts listening normally
+        wakeWordListeningUseCase.resumeListening(sessionToken = secondSessionToken)
+        runCurrent()
+        assertTrue(isListening())
+    }
+
+    @Test
+    fun `Given queued detection from old listener when non-suspending start restarts listener then stale detection is ignored`() = runTest {
+        val shadow = Shadows.shadowOf(service) as ShadowVoiceInteractionService
+        val isListening = stubTrackableListening()
+        readyService()
+        coVerify(exactly = 1) { wakeWordListener.start(any(), microWakeWordModelConfigs[0]) }
+
+        // Simulate a stale detection queued while non-suspending Start is mid-restart before start(model[1]) runs
+        coEvery { assistConfigManager.getSelectedWakeWordModel() } answers {
+            onWakeWordDetectedSlot.captured.invoke(microWakeWordModelConfigs[0])
+            microWakeWordModelConfigs[1]
+        }
+        wakeWordListeningUseCase.startListening()
+        advanceUntilIdle()
+
+        assertNull(shadow.lastSessionBundle)
+        coVerify(exactly = 1) { wakeWordListener.start(any(), microWakeWordModelConfigs[1]) }
+        assertTrue(isListening())
+    }
 }

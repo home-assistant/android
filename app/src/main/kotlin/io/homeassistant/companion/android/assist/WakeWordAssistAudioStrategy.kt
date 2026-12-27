@@ -56,12 +56,15 @@ class WakeWordAssistAudioStrategy @Inject constructor(
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
 
+    @Volatile
+    private var activeSessionToken: Long? = null
+
     private val listener by lazy {
         wakeWordListenerFactory.create(
             onWakeWordDetected = { modelConfig ->
                 detections.tryEmit(modelConfig.wakeWord)
             },
-            onListenerStopped = { wakeWordListeningUseCase.resumeListening() },
+            onListenerStopped = { wakeWordListeningUseCase.resumeListening(sessionToken = activeSessionToken) },
         )
     }
 
@@ -86,6 +89,7 @@ class WakeWordAssistAudioStrategy @Inject constructor(
         // before stopping the background listener
         listener.stop()
         wakeWordListeningUseCase.stopListeningAndWait()
+        activeSessionToken = wakeWordListeningUseCase.latestAssistSessionToken.takeIf { it > 0L }
         listener.start(coroutineScope = this, modelConfig = model)
 
         detections.collect {

@@ -138,6 +138,8 @@ class AssistViewModel @VisibleForTesting internal constructor(
     private var sessionTrigger: AssistTrigger = AssistTrigger.ScreenUi
     private var inactivityTimerJob: Job? = null
 
+    private var assistSessionToken: Long? = null
+
     /**
      * Sets up the session from what launched Assist: its server, pipeline and input.
      *
@@ -152,7 +154,7 @@ class AssistViewModel @VisibleForTesting internal constructor(
         startListening: Boolean?,
         launchTrigger: AssistTrigger,
     ) {
-        wakeWordListeningUseCase.notifyAssistOpened()
+        assistSessionToken = wakeWordListeningUseCase.notifyAssistOpened()
         this.hasPermission = hasPermission
         wakeWordPhrase = (launchTrigger as? AssistTrigger.WakeWord)?.phrase
         sessionTrigger = launchTrigger
@@ -241,7 +243,7 @@ class AssistViewModel @VisibleForTesting internal constructor(
      * the initial launch so a reused session keeps its real trigger (e.g. a wake word)
      */
     fun onNewIntent(intent: Intent, lockedMatches: Boolean, launchTrigger: AssistTrigger) {
-        wakeWordListeningUseCase.notifyAssistOpened()
+        assistSessionToken = wakeWordListeningUseCase.notifyAssistOpened()
         val broughtToFront = intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT != 0
         if (broughtToFront || launchTrigger != AssistTrigger.ScreenUi) {
             if (!lockedMatches && inputMode != AssistInputMode.BLOCKED) {
@@ -610,6 +612,6 @@ class AssistViewModel @VisibleForTesting internal constructor(
         inactivityTimerJob?.cancel()
         stopRecording()
         stopPlayback()
-        wakeWordListeningUseCase.resumeListening()
+        wakeWordListeningUseCase.resumeListening(sessionToken = assistSessionToken)
     }
 }

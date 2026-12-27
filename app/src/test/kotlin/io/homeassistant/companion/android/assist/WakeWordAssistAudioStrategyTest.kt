@@ -49,7 +49,9 @@ class WakeWordAssistAudioStrategyTest {
     private val defaultAssistantManager: DefaultAssistantManager = mockk {
         every { isDefaultAssistant() } returns true
     }
-    private val wakeWordListeningUseCase: WakeWordListeningUseCase = mockk(relaxUnitFun = true)
+    private val wakeWordListeningUseCase: WakeWordListeningUseCase = mockk(relaxUnitFun = true) {
+        every { latestAssistSessionToken } returns 0L
+    }
     private lateinit var strategy: WakeWordAssistAudioStrategy
     private lateinit var audioFlow: MutableSharedFlow<ShortArray>
 
@@ -253,6 +255,18 @@ class WakeWordAssistAudioStrategyTest {
             onListenerStoppedSlot.captured.invoke(WakeWordListenerStopReason.Stopped)
 
             verify(exactly = 1) { wakeWordListeningUseCase.resumeListening() }
+        }
+    }
+
+    @Test
+    fun `Given active Assist session token when listener stops then resumes with that session token`() = runTest {
+        coEvery { assistConfigManager.getAvailableModels() } returns availableModels
+        every { wakeWordListeningUseCase.latestAssistSessionToken } returns 42L
+
+        strategy.wakeWordDetected.test {
+            onListenerStoppedSlot.captured.invoke(WakeWordListenerStopReason.Stopped)
+
+            verify(exactly = 1) { wakeWordListeningUseCase.resumeListening(sessionToken = 42L) }
         }
     }
 

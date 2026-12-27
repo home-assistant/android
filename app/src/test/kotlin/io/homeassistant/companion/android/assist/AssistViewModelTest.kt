@@ -58,6 +58,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
@@ -186,7 +187,8 @@ class AssistViewModelTest {
         wakeWordListeningUseCase.commands.test {
             viewModel.onDestroy()
 
-            assertEquals(WakeWordCommand.Resume, awaitItem())
+            val command = awaitItem() as WakeWordCommand.Resume
+            assertNotNull(command.sessionToken)
         }
     }
 
@@ -987,7 +989,8 @@ class AssistViewModelTest {
     }
 
     @Test
-    fun `Given Assist opens when initialize and onNewIntent are called then notifyAssistOpened emits`() = runTest {
+    fun `Given Assist opens when initialize and onNewIntent are called then notifyAssistOpened emits monotonic tokens and onDestroy sends latest token`() = runTest {
+        var secondToken = 0L
         wakeWordListeningUseCase.assistOpened.test {
             viewModel = createViewModel()
             viewModel.initialize(
@@ -997,15 +1000,22 @@ class AssistViewModelTest {
                 startListening = false,
                 launchTrigger = AssistTrigger.WakeWord("Hey Jarvis"),
             )
-            awaitItem()
+            val firstToken = awaitItem()
 
             viewModel.onNewIntent(
                 intent = mockk(relaxed = true),
                 lockedMatches = true,
                 launchTrigger = AssistTrigger.WakeWord("Hey Jarvis"),
             )
-            awaitItem()
+            secondToken = awaitItem()
+            assertTrue(secondToken > firstToken)
             expectNoEvents()
+        }
+
+        wakeWordListeningUseCase.commands.test {
+            viewModel.onDestroy()
+
+            assertEquals(WakeWordCommand.Resume(sessionToken = secondToken), awaitItem())
         }
     }
 }
