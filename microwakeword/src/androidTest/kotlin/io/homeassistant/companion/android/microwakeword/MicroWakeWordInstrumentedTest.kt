@@ -187,6 +187,26 @@ class MicroWakeWordInstrumentedTest {
         assertEquals("Failed to create native MicroWakeWord engine", exception.message)
     }
 
+    @Test
+    fun createWithRecursiveCallOnceModelThrows() {
+        // The first operator of the test model is CALL_ONCE with init_subgraph_index 1. Set it to 0,
+        // so it calls its own subgraph, which would recurse until the native stack overflows.
+        val bytes = readLargeArenaModel()
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals("Unexpected test model", 1, buffer.getInt(CALL_ONCE_INIT_SUBGRAPH_OFFSET))
+        buffer.putInt(CALL_ONCE_INIT_SUBGRAPH_OFFSET, 0)
+
+        val exception = assertThrows(IllegalStateException::class.java) {
+            MicroWakeWord(
+                modelBuffer = directBuffer(bytes),
+                featureStepSizeMs = 10,
+                probabilityCutoff = 0.97f,
+                slidingWindowSize = 5,
+            )
+        }
+        assertEquals("Failed to create native MicroWakeWord engine", exception.message)
+    }
+
     private fun String.decodeHex(): ByteArray = chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
     private fun readLargeArenaModel(): ByteArray = InstrumentationRegistry.getInstrumentation().context.assets
@@ -210,5 +230,10 @@ class MicroWakeWordInstrumentedTest {
         }
         assertEquals("The test model must have exactly one input shape", 1, offsets.size)
         return offsets.single() + 8
+    }
+
+    private companion object {
+        /** Offset of `init_subgraph_index` in the CALL_ONCE options of large_arena_model.tflite. */
+        const val CALL_ONCE_INIT_SUBGRAPH_OFFSET = 84_988
     }
 }

@@ -17,6 +17,9 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkAll
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -187,6 +190,33 @@ class AssistConfigManagerTest {
             assertTrue(deleted)
             coVerify(exactly = 0) { prefsRepository.setWakeWordEnabled(any()) }
             coVerify(exactly = 0) { wakeWordListeningUseCase.startListening() }
+        }
+
+        @Test
+        fun `Given a word selected while a deletion falls back to the default model then the new selection is kept`() = runTest {
+            var selectedWakeWord: String? = "Hey Custom"
+            coEvery { prefsRepository.getSelectedWakeWord() } answers { selectedWakeWord }
+            coEvery { prefsRepository.setSelectedWakeWord(any()) } answers { selectedWakeWord = firstArg() }
+            coEvery { prefsRepository.isWakeWordEnabled() } returns false
+            val fallbackLookup = CompletableDeferred<Unit>()
+            coEvery { customWakeWordModelStore.delete(any()) } answers {
+                // The deletion is suspended while it looks for the fallback model
+                coEvery { customWakeWordModelStore.getModels() } coAnswers {
+                    fallbackLookup.await()
+                    emptyList()
+                }
+                true
+            }
+            val newSelection = microWakeWordModelConfigs[1]
+
+            launch { manager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig) }
+            advanceUntilIdle()
+            launch { manager.setSelectedWakeWordModel(newSelection) }
+            advanceUntilIdle()
+            fallbackLookup.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(newSelection.wakeWord, selectedWakeWord)
         }
 
         @Test

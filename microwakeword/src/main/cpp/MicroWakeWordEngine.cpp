@@ -89,12 +89,32 @@ static bool areTensorIndicesValid(const flatbuffers::Vector<int32_t>* indices, u
     return true;
 }
 
+// CALL_ONCE runs another subgraph to initialize the model. TFLite Micro runs the target before it marks
+// the operator as done, so a target that leads back to the same subgraph recurses until the native stack
+// overflows. The converter puts the initialization subgraph after the subgraph that calls it, so only a
+// later subgraph is accepted. This also prevents all cycles. Call after the opcode index is checked.
+static bool isCallOnceTargetValid(const tflite::Model* model, const tflite::Operator* op,
+                                  uint32_t subgraphIndex, uint32_t subgraphCount) {
+    const tflite::OperatorCode* opcode = model->operator_codes()->Get(op->opcode_index());
+    if (opcode == nullptr) return false;
+    // Same as tflite::GetBuiltinCode: old models set only the deprecated field
+    const int32_t code = std::max<int32_t>(opcode->builtin_code(), opcode->deprecated_builtin_code());
+    if (code != tflite::BuiltinOperator_CALL_ONCE) return true;
+
+    const tflite::CallOnceOptions* options = op->builtin_options_as_CallOnceOptions();
+    if (options == nullptr) return false;
+    const int32_t target = options->init_subgraph_index();
+    return target > static_cast<int32_t>(subgraphIndex) && static_cast<uint32_t>(target) < subgraphCount;
+}
+
 // The flatbuffer verifier does not check the indices between the tables, but the TFLite Micro allocator
 // uses them without a bounds check. An index out of range would read outside the model and can crash the app.
 static bool hasValidIndices(const tflite::Model* model) {
     const uint32_t bufferCount = model->buffers()->size();
     const uint32_t opcodeCount = model->operator_codes()->size();
-    for (const tflite::SubGraph* subgraph : *model->subgraphs()) {
+    const uint32_t subgraphCount = model->subgraphs()->size();
+    for (uint32_t subgraphIndex = 0; subgraphIndex < subgraphCount; ++subgraphIndex) {
+        const tflite::SubGraph* subgraph = model->subgraphs()->Get(subgraphIndex);
         const uint32_t tensorCount = subgraph->tensors()->size();
         for (const tflite::Tensor* tensor : *subgraph->tensors()) {
             if (tensor == nullptr || tensor->buffer() >= bufferCount) {
@@ -114,6 +134,10 @@ static bool hasValidIndices(const tflite::Model* model) {
                 (op->intermediates() != nullptr &&
                  !areTensorIndicesValid(op->intermediates(), tensorCount, false))) {
                 LOGE(LOG_TAG, "Model has an operator with an invalid operator code or tensor index");
+                return false;
+            }
+            if (!isCallOnceTargetValid(model, op, subgraphIndex, subgraphCount)) {
+                LOGE(LOG_TAG, "Model has a CALL_ONCE operator with an invalid or recursive subgraph");
                 return false;
             }
         }

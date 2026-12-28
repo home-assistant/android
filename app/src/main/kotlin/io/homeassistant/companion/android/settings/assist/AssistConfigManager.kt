@@ -13,6 +13,8 @@ import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.util.FailFast
 import io.homeassistant.companion.android.common.util.SuspendLazy
 import javax.inject.Inject
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private const val DEFAULT_WAKE_WORD = "Okay Nabu"
 
@@ -94,6 +96,12 @@ class AssistConfigManagerImpl @Inject constructor(
 
     private val bundledModels = SuspendLazy { MicroWakeWordModelConfig.loadAvailableModels(context) }
 
+    /**
+     * Serializes the changes to the selected wake word. Otherwise an import that selects its word
+     * while a removal falls back to the default model can lose its selection.
+     */
+    private val selectionMutex = Mutex()
+
     override suspend fun getAvailableModels(): List<MicroWakeWordModelConfig> {
         return bundledModels.get() + customWakeWordModelStore.getModels().sortedBy { it.wakeWord }
     }
@@ -102,6 +110,11 @@ class AssistConfigManagerImpl @Inject constructor(
 
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
     override suspend fun setWakeWordEnabled(enabled: Boolean) {
+        selectionMutex.withLock { setWakeWordEnabledLocked(enabled) }
+    }
+
+    @RequiresPermission(Manifest.permission.RECORD_AUDIO)
+    private suspend fun setWakeWordEnabledLocked(enabled: Boolean) {
         prefsRepository.setWakeWordEnabled(enabled)
         if (!enabled) {
             wakeWordListeningUseCase.stopListening()
@@ -122,11 +135,13 @@ class AssistConfigManagerImpl @Inject constructor(
 
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
     override suspend fun setSelectedWakeWordModel(model: MicroWakeWordModelConfig) {
-        val previousWakeWord = prefsRepository.getSelectedWakeWord()
-        prefsRepository.setSelectedWakeWord(model.wakeWord)
+        selectionMutex.withLock {
+            val previousWakeWord = prefsRepository.getSelectedWakeWord()
+            prefsRepository.setSelectedWakeWord(model.wakeWord)
 
-        if (model.wakeWord != previousWakeWord && prefsRepository.isWakeWordEnabled()) {
-            wakeWordListeningUseCase.startListening()
+            if (model.wakeWord != previousWakeWord && prefsRepository.isWakeWordEnabled()) {
+                wakeWordListeningUseCase.startListening()
+            }
         }
     }
 
@@ -136,8 +151,8 @@ class AssistConfigManagerImpl @Inject constructor(
     }
 
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
-    override suspend fun deleteCustomWakeWordModel(model: MicroWakeWordModelConfig): Boolean {
-        if (!model.isCustom || !customWakeWordModelStore.delete(model)) return false
+    override suspend fun deleteCustomWakeWordModel(model: MicroWakeWordModelConfig): Boolean = selectionMutex.withLock {
+        if (!model.isCustom || !customWakeWordModelStore.delete(model)) return@withLock false
 
         if (prefsRepository.getSelectedWakeWord() == model.wakeWord) {
             val hasFallbackModel = selectDefaultModel()
@@ -146,11 +161,11 @@ class AssistConfigManagerImpl @Inject constructor(
                     wakeWordListeningUseCase.startListening()
                 } else {
                     // Nothing is left to listen for, such as on a device without bundled models
-                    setWakeWordEnabled(false)
+                    setWakeWordEnabledLocked(false)
                 }
             }
         }
-        return true
+        true
     }
 
     /**
