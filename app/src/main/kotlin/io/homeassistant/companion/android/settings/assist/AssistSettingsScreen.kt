@@ -432,8 +432,9 @@ private fun WakeWordModelSelector(
             )
         } + HADropdownItem<WakeWordOption>(key = WakeWordOption.AddCustom, label = addCustomLabel)
     }
-    // Removing deletes the model files, so it is confirmed first
-    var isRemoveDialogShown by rememberSaveable { mutableStateOf(false) }
+    // Removing deletes the model files, so it is confirmed first. The dialog keeps the word to remove,
+    // so it cannot remove another word if the selection changes while it is open.
+    var wakeWordToRemove by rememberSaveable { mutableStateOf<String?>(null) }
 
     HADropdownMenu<WakeWordOption>(
         items = items,
@@ -451,7 +452,7 @@ private fun WakeWordModelSelector(
             {
                 HAIconButton(
                     icon = Mdi.Close.rememberImageVector(),
-                    onClick = { isRemoveDialogShown = true },
+                    onClick = { wakeWordToRemove = selectedModel.wakeWord },
                     contentDescription = stringResource(commonR.string.assist_wake_word_delete),
                     variant = ButtonVariant.NEUTRAL,
                 )
@@ -461,14 +462,17 @@ private fun WakeWordModelSelector(
         },
     )
 
-    if (isRemoveDialogShown && selectedModel?.isCustom == true) {
+    val modelToRemove = wakeWordToRemove
+        ?.let { modelsByKey[WakeWordOption.Model(it)] }
+        ?.takeIf { it.isCustom }
+    if (modelToRemove != null) {
         RemoveCustomWakeWordDialog(
-            wakeWord = selectedModel.wakeWord,
+            wakeWord = modelToRemove.wakeWord,
             onConfirm = {
-                isRemoveDialogShown = false
-                onDeleteCustomWakeWord(selectedModel)
+                wakeWordToRemove = null
+                onDeleteCustomWakeWord(modelToRemove)
             },
-            onDismiss = { isRemoveDialogShown = false },
+            onDismiss = { wakeWordToRemove = null },
         )
     }
 }

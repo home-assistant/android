@@ -1,6 +1,9 @@
 package io.homeassistant.companion.android.settings.assist
 
 import androidx.annotation.StringRes
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -330,6 +333,49 @@ class AssistSettingsScreenTest {
 
         assertNull(deleted)
         composeTestRule.onNodeWithText(string(commonR.string.assist_wake_word_delete_message)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `Given the remove dialog when another custom word is selected meanwhile then the first word is removed`() {
+        val otherCustom = customMicroWakeWordModelConfig.copy(
+            wakeWord = "Other Custom",
+            customModelFilePath = "/custom_wake_words/other/other.tflite",
+        )
+        var uiState by mutableStateOf(
+            wakeWordEnabledState(selectedModel = customMicroWakeWordModelConfig).let {
+                it.copy(availableModels = it.availableModels + otherCustom)
+            },
+        )
+        var deleted: MicroWakeWordModelConfig? = null
+        composeTestRule.setContent {
+            HAThemeForPreview {
+                AssistSettingsContent(
+                    uiState = uiState,
+                    hasAudioPermission = true,
+                    onSetDefaultAssistant = {},
+                    onToggleListeningChime = {},
+                    onToggleWakeWord = {},
+                    onSelectWakeWord = {},
+                    onStartTestWakeWord = {},
+                    onStopTestWakeWord = {},
+                    onAddCustomWakeWord = {},
+                    onDeleteCustomWakeWord = { deleted = it },
+                )
+            }
+        }
+
+        removeButton().performScrollTo().performClick()
+        // For example, an import that finishes while the dialog is open selects the imported word
+        uiState = uiState.copy(selectedWakeWordModel = otherCustom)
+        composeTestRule.onNodeWithText(
+            composeTestRule.activity.getString(
+                commonR.string.assist_wake_word_delete_title,
+                customMicroWakeWordModelConfig.wakeWord,
+            ),
+        ).assertIsDisplayed()
+        composeTestRule.onNodeWithText(string(commonR.string.assist_wake_word_delete)).performClick()
+
+        assertEquals(customMicroWakeWordModelConfig, deleted)
     }
 
     @Test

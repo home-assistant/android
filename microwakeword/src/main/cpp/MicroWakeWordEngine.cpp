@@ -77,6 +77,50 @@ bool MicroWakeWordEngine::registerOps() {
     return true;
 }
 
+// Returns true if every index in the list is a tensor of the subgraph. -1 marks an optional tensor
+// that is not set, which is allowed only in operator inputs and outputs.
+static bool areTensorIndicesValid(const flatbuffers::Vector<int32_t>* indices, uint32_t tensorCount,
+                                  bool allowOptional) {
+    if (indices == nullptr) return false;
+    for (int32_t index : *indices) {
+        if (allowOptional && index == -1) continue;
+        if (index < 0 || static_cast<uint32_t>(index) >= tensorCount) return false;
+    }
+    return true;
+}
+
+// The flatbuffer verifier does not check the indices between the tables, but the TFLite Micro allocator
+// uses them without a bounds check. An index out of range would read outside the model and can crash the app.
+static bool hasValidIndices(const tflite::Model* model) {
+    const uint32_t bufferCount = model->buffers()->size();
+    const uint32_t opcodeCount = model->operator_codes()->size();
+    for (const tflite::SubGraph* subgraph : *model->subgraphs()) {
+        const uint32_t tensorCount = subgraph->tensors()->size();
+        for (const tflite::Tensor* tensor : *subgraph->tensors()) {
+            if (tensor == nullptr || tensor->buffer() >= bufferCount) {
+                LOGE(LOG_TAG, "Model has a tensor with an invalid buffer index");
+                return false;
+            }
+        }
+        if (!areTensorIndicesValid(subgraph->inputs(), tensorCount, false) ||
+            !areTensorIndicesValid(subgraph->outputs(), tensorCount, false)) {
+            LOGE(LOG_TAG, "Model has a subgraph input or output with an invalid tensor index");
+            return false;
+        }
+        for (const tflite::Operator* op : *subgraph->operators()) {
+            if (op == nullptr || op->opcode_index() >= opcodeCount ||
+                !areTensorIndicesValid(op->inputs(), tensorCount, true) ||
+                !areTensorIndicesValid(op->outputs(), tensorCount, true) ||
+                (op->intermediates() != nullptr &&
+                 !areTensorIndicesValid(op->intermediates(), tensorCount, false))) {
+                LOGE(LOG_TAG, "Model has an operator with an invalid operator code or tensor index");
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 // The flatbuffer verifier accepts a model without these optional schema fields, but the TFLite Micro
 // allocator reads them without a null check. A model without them would crash the app.
 static bool hasRequiredGraphStructure(const tflite::Model* model) {
@@ -101,7 +145,7 @@ static bool hasRequiredGraphStructure(const tflite::Model* model) {
         LOGE(LOG_TAG, "Model has no input or output tensor");
         return false;
     }
-    return true;
+    return hasValidIndices(model);
 }
 
 bool MicroWakeWordEngine::loadModel() {

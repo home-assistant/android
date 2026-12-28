@@ -152,9 +152,7 @@ class MicroWakeWordInstrumentedTest {
     fun createWithModelWithoutSubgraphsThrows() {
         // A valid TFLite flatbuffer ("TFL3") with only the version set: it has no subgraphs,
         // operator codes or buffers. The flatbuffer verifier accepts it.
-        val bytes = "1000000054464c3300000600080004000600000003000000".chunked(2)
-            .map { it.toInt(16).toByte() }
-            .toByteArray()
+        val bytes = "1000000054464c3300000600080004000600000003000000".decodeHex()
 
         val exception = assertThrows(IllegalStateException::class.java) {
             MicroWakeWord(
@@ -166,6 +164,30 @@ class MicroWakeWordInstrumentedTest {
         }
         assertEquals("Failed to create native MicroWakeWord engine", exception.message)
     }
+
+    @Test
+    fun createWithTensorBufferIndexOutOfRangeThrows() {
+        // A valid TFLite flatbuffer ("TFL3") with one buffer and one int8 [1, 3, 40] tensor that
+        // uses buffer 99. The flatbuffer verifier does not check this index.
+        val bytes = (
+            "1800000054464c3300000e00140010000c000800000004000e0000001400000018000000080000000300000000000000" +
+                "0100000010000000010000001800000004000400040000000c00140010000c00080004000c0000001000000010000000" +
+                "14000000180000000000000001000000000000000100000000000000010000001000000000000a0010000c000b000400" +
+                "0a00000063000000000000090400000003000000010000000300000028000000"
+            ).decodeHex()
+
+        val exception = assertThrows(IllegalStateException::class.java) {
+            MicroWakeWord(
+                modelBuffer = directBuffer(bytes),
+                featureStepSizeMs = 10,
+                probabilityCutoff = 0.97f,
+                slidingWindowSize = 5,
+            )
+        }
+        assertEquals("Failed to create native MicroWakeWord engine", exception.message)
+    }
+
+    private fun String.decodeHex(): ByteArray = chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
     private fun readLargeArenaModel(): ByteArray = InstrumentationRegistry.getInstrumentation().context.assets
         .open("large_arena_model.tflite")
