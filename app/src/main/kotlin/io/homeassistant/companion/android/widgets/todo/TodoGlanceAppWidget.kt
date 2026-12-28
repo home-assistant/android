@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.text.format.DateFormat
 import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -162,6 +163,7 @@ internal fun previewTodoState(context: Context): TodoStateWithData {
 }
 
 @Composable
+@ReadOnlyComposable
 private fun GlanceModifier.todoWidgetBackground(): GlanceModifier {
     return this.appWidgetBackground().fillMaxSize().background(
         GlanceTheme

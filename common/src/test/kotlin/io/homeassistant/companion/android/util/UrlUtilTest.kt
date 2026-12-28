@@ -112,6 +112,25 @@ class UrlUtilTest {
         assertEquals(expected, result.toString())
     }
 
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "media-browser/browser/app%2Cmedia-source%3A%2F%2Fradio_browser",
+            "media-browser/browser/app%2Cmedia-source%3A%2F%2Fradio_browser/music%2Cmedia-source%3A%2F%2Fradio_browser%2Ftag%2Fregional%20mexican",
+            "path/double%252Fencoded",
+            "path/question%3Fmark%23hash",
+            "history?name=a%26b%3Dc%2Bd",
+            "lovelace/default#section%2Fsub%25",
+        ],
+    )
+    fun `Given relative path with percent-encoded reserved characters when calling handle then encoding is preserved`(input: String) {
+        assertEquals("https://example.com:8123/$input", UrlUtil.handle(baseUrl, input).toString())
+        assertEquals(
+            "https://example.com:8123/$input",
+            UrlUtil.handle(baseUrl, "homeassistant://navigate/$input").toString(),
+        )
+    }
+
     @Test
     fun `Given input with homeassistant navigate prefix and absolute URL when calling handle then treats as relative path without taking care of second host and protocol`() {
         val input = "homeassistant://navigate/https://example2.com/path/subpath"

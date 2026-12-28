@@ -22,3 +22,15 @@ internal fun Project.androidConfig(block: CommonExtension.() -> Unit) {
         }
     }
 }
+
+/**
+ * Value of the Gradle property [name] (`-Pname=value`), or `null` when it is not set or blank.
+ */
+internal fun Project.stringProperty(name: String): String? = findProperty(name)?.toString()?.takeIf { it.isNotBlank() }
+
+/**
+ * Whether the Gradle property [name] is set as a flag: `-Pname` and `-Pname=true` enable it,
+ * `-Pname=false` or no property leave it off.
+ */
+internal fun Project.flagProperty(name: String): Boolean =
+    findProperty(name)?.toString()?.ifEmpty { true.toString() }?.toBoolean() ?: false

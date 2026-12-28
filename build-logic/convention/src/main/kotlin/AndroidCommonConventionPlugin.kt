@@ -1,7 +1,9 @@
 import com.android.build.api.dsl.ApplicationExtension
 import com.google.devtools.ksp.gradle.KspExtension
 import io.homeassistant.companion.android.androidConfig
+import io.homeassistant.companion.android.flagProperty
 import io.homeassistant.companion.android.getPluginId
+import io.homeassistant.companion.android.stringProperty
 import java.io.File
 import org.gradle.api.Plugin
 import org.gradle.api.Project
@@ -54,8 +56,7 @@ class AndroidCommonConventionPlugin : Plugin<Project> {
                 with(defaultConfig) {
                     minSdk = libs.versions.androidSdk.min.get().toInt()
                     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-                    val requestedAbis = project.findProperty("abis")
-                        ?.toString()
+                    val requestedAbis = stringProperty("abis")
                         ?.split(",")
                         ?.map { it.trim() }
                         ?.filter { it.isNotEmpty() }
@@ -114,8 +115,8 @@ class AndroidCommonConventionPlugin : Plugin<Project> {
                 tasks.withType<Test> {
                     useJUnitPlatform()
                     // Tests run in a forked JVM that does not inherit `org.gradle.jvmargs` and defaults to
-                    // 512m, which is not enough for our project.
-                    maxHeapSize = "1g"
+                    // 512m. The `:app` suite retains about 1.1g of live heap by the end of the run.
+                    maxHeapSize = "2g"
                 }
 
                 with(lint) {
@@ -178,10 +179,7 @@ class AndroidCommonConventionPlugin : Plugin<Project> {
                     "testImplementation"(project(":testing-unit"))
 
                     if (this@androidConfig is ApplicationExtension) {
-                        val noLeakCanary = project.findProperty("noLeakCanary")?.toString()?.ifEmpty { "true" }
-                            ?.toBoolean() ?: false
-
-                        if (!noLeakCanary) {
+                        if (!flagProperty("noLeakCanary")) {
                             "debugImplementation"(libs.leakcanary.android)
                         }
                     }

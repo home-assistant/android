@@ -112,14 +112,15 @@ object UrlUtil {
         val builder = base?.toHttpUrlOrNull()?.newBuilder() ?: return null
 
         return builder.apply {
-            uri.path?.takeIf { it.isNotBlank() }?.let {
-                addPathSegments(it.trim().removePrefix("/"))
+            // Use the raw components, decoding them would turn an escaped `%2F` into a path separator
+            uri.rawPath?.takeIf { it.isNotBlank() }?.let {
+                addEncodedPathSegments(it.removePrefix("/"))
             }
-            uri.query?.takeIf { it.isNotBlank() }?.let {
-                query(it.trim())
+            uri.rawQuery?.takeIf { it.isNotBlank() }?.let {
+                encodedQuery(it)
             }
-            uri.fragment?.takeIf { it.isNotBlank() }?.let {
-                fragment(it.trim())
+            uri.rawFragment?.takeIf { it.isNotBlank() }?.let {
+                encodedFragment(it)
             }
         }.build().toUrl()
     }

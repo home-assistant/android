@@ -5,7 +5,7 @@ description: Home Assistant Android end-to-end (Maestro) failure triage. Use whe
 
 # HA Android E2E Debugging
 
-The `E2E` workflow (`.github/workflows/e2e.yml`) runs two Maestro flows every night at 05:00 UTC. It starts a Home Assistant container (the `dev` image unless the run overrides it) and an nginx mTLS reverse proxy in front of it on port 8443 (`.github/e2e/mtls/`), boots one emulator per API level from 29 up to `androidSdk-target`, installs `app-full-debug.apk` on each, and shards each flow across all of them: `.maestro/onboarding.yaml` over plain http, then `.maestro/onboarding-mtls.yaml`, which drives the system certificate installer and the certificate chooser and onboards through the proxy. Both share the steps in `.maestro/subflows/`. Every shard talks to that one container. The mTLS flow only runs when the plain flow passed, so a failed run has exactly one failing flow.
+The `E2E` workflow (`.github/workflows/e2e.yml`) runs two Maestro flows every night at 05:00 UTC. It starts a Home Assistant container (the `dev` image unless the run overrides it) and an nginx mTLS reverse proxy in front of it on port 8443 (`.github/e2e/mtls/`), boots one emulator per API level from 29 up to `androidSdk-target`, installs `app-full-release.apk` (the R8 release build, signed with a throwaway key) on each, and shards each flow across all of them: `.maestro/onboarding.yaml` over plain http, then `.maestro/onboarding-mtls.yaml`, which drives the system certificate installer and the certificate chooser and onboards through the proxy. Both share the steps in `.maestro/subflows/`. Every shard talks to that one container. The mTLS flow only runs when the plain flow passed, so a failed run has exactly one failing flow.
 
 Read the sources in section 2 in order and stop at the first one that explains the failure, then always write the report in section 3. Once a source explains it, skip the rest.
 
@@ -20,7 +20,8 @@ gh run download <run-id> --name e2e-artifacts --dir e2e-artifacts
 | `maestro-results/<timestamp>/onboarding-shard-<N>/` | One directory per shard: `commands.json` trace, `logs/maestro.log`, `logs/device-logcat.txt`, and `screenshots/step-*.png` with `screen-hierarchy/step-*.json` captured at each tap and at the failure |
 | `maestro-results/<timestamp>/onboarding-mtls-shard-<N>/` | The same for the mTLS flow; the directory name says which flow a failure belongs to |
 | `mtls-proxy.log` | Timestamped nginx log: one line per request the emulators made through the proxy, with its status |
-| `logcat-api<N>-<serial>.txt` | Full device logcat, one file per emulator, named by API level |
+| `logcat-api<N>-<serial>.txt` | Full device logcat, one file per emulator, named by API level, already retraced with the R8 mapping |
+| `r8/` | R8 outputs of the tested APK, described in the `ha-android-r8` skill |
 | `homeassistant.log` | Timestamped container log |
 | `homeassistant-config.json` | `/api/config` response: Home Assistant `version`, loaded `components` |
 | `homeassistant-container.json` | `docker inspect` of the container: image digest and labels |
@@ -47,7 +48,9 @@ grep -nE 'AndroidRuntime|FATAL' e2e-artifacts/logcat-api<N>-*.txt | tail -40
 grep -nE 'io\.homeassistant|chromium|WebSocket|okhttp' e2e-artifacts/logcat-api<N>-*.txt | tail -40
 ```
 
-Look for a crash or ANR at the failure timestamp, TLS or DNS errors reaching `homeassistant.internal`, WebSocket disconnects, and `chromium` renderer errors.
+Look for a crash or ANR at the failure timestamp, TLS or DNS errors reaching `homeassistant.internal`, WebSocket disconnects, and `chromium` renderer errors. The release build hides values wrapped in `sensitive()`, so URLs and tokens show as `HIDDEN`.
+
+An error from the app that looks like missing code or a missing resource may be R8: check it with the `ha-android-r8` skill, using `e2e-artifacts/r8/` as the R8 outputs.
 
 For an `onboarding-mtls` shard: `CERTIFICATE_REQUIRED`, `ExternalAuthSsl`, or a `400` on `:8443` means the app did not present the client certificate; a chooser screenshot without the `e2eclient` row means the certificate installer did not finish on that API level (its dialogs are the first steps of the flow, so look at their screenshots), not that the app is broken.
 

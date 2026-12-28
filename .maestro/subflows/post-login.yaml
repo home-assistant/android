@@ -1,5 +1,5 @@
 # yamllint disable rule:document-start
-appId: io.homeassistant.companion.android.debug
+appId: io.homeassistant.companion.android
 ---
 # Shared by onboarding.yaml and onboarding-mtls.yaml: from the device name screen
 # to the Companion app settings. The frontend rendering covers the registration and

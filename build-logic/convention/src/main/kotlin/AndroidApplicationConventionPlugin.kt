@@ -1,11 +1,16 @@
 import com.android.build.api.dsl.ApplicationExtension
+import io.homeassistant.companion.android.configureInstrumentationKeepRules
+import io.homeassistant.companion.android.flagProperty
 import io.homeassistant.companion.android.getPluginId
+import io.homeassistant.companion.android.stringProperty
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.kotlin.dsl.apply
 import org.gradle.kotlin.dsl.configure
 
 private const val APPLICATION_ID = "io.homeassistant.companion.android"
+private const val BUILD_TYPE_DEBUG = "debug"
+private const val BUILD_TYPE_RELEASE = "release"
 
 /**
  * A convention plugin that applies common configurations to Android application modules.
@@ -20,9 +25,14 @@ private const val APPLICATION_ID = "io.homeassistant.companion.android"
  *
  * The application's `versionCode` can be set via the `VERSION_CODE` environment variable.
  *
- * The `debugExtraResDir` Gradle property adds a resource directory to the `debug` build type only.
- * The E2E workflow uses it to build in the trust anchor of its per-run mTLS CA
+ * The `extraResDir` Gradle property adds a resource directory that overrides the resources of
+ * `main`. The E2E workflow uses it to build in the trust anchor of its per-run mTLS CA
  * (see `.github/e2e/mtls/`); a build without the property is unchanged.
+ *
+ * The `testBuildType` Gradle property selects the build type the instrumentation tests run
+ * against (`debug` by default). With `release` the tests run against an R8 output that also
+ * keeps what the tests use from the app, so it is only close to the shipped one
+ * (see [configureInstrumentationKeepRules]).
  *
  * A `release` signing configuration is automatically created. The keystore information can be
  * provided through the following environment variables:
@@ -52,14 +62,14 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                     versionName = project.version.toString()
                     versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
 
-                    val noStrictMode = project.findProperty("noStrictMode")?.toString()?.ifEmpty { "true" }
-                        ?.toBoolean() ?: false
-                    buildConfigField("Boolean", "NO_STRICT_MODE", noStrictMode.toString())
+                    buildConfigField("Boolean", "NO_STRICT_MODE", flagProperty("noStrictMode").toString())
                 }
 
                 buildFeatures {
                     viewBinding = true
                 }
+
+                testBuildType = stringProperty("testBuildType") ?: BUILD_TYPE_DEBUG
 
                 signingConfigs {
                     create("release") {
@@ -73,20 +83,39 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                 }
 
                 buildTypes {
-                    named("debug").configure {
+                    named(BUILD_TYPE_DEBUG).configure {
                         applicationIdSuffix = ".debug"
                     }
-                    named("release").configure {
+                    named(BUILD_TYPE_RELEASE).configure {
                         isDebuggable = false
                         isJniDebuggable = false
                         signingConfig = signingConfigs.getByName("release")
+                        optimization {
+                            enable = true
+                        }
+                        proguardFiles(
+                            rootProject.file(".r8/apps.pro"),
+                            "proguard-rules.pro",
+                        )
+                        testProguardFile(rootProject.file(".r8/instrumentation-apk.pro"))
                     }
                 }
 
-                project.findProperty("debugExtraResDir")?.toString()?.takeIf { it.isNotBlank() }?.let { dir ->
-                    sourceSets.getByName("debug").res.srcDir(file(dir))
-                }
+                addExtraResDir(target)
             }
+
+            configureInstrumentationKeepRules()
+        }
+    }
+
+    /**
+     * Goes on the build type source sets since a second directory on `main` would be a duplicate
+     * resource rather than an override.
+     */
+    private fun ApplicationExtension.addExtraResDir(project: Project) {
+        val dir = project.stringProperty("extraResDir") ?: return
+        listOf(BUILD_TYPE_DEBUG, BUILD_TYPE_RELEASE).forEach { buildType ->
+            sourceSets.getByName(buildType).res.directories += project.file(dir).path
         }
     }
 }

@@ -182,7 +182,7 @@ fun SensorDetailView(
                     }
                 } else {
                     SensorDetailSettingDialog(
-                        viewModel = viewModel,
+                        title = viewModel.getSettingTranslatedTitle(dialogState.setting.name),
                         state = dialogState,
                         onDismiss = viewModel::cancelSettingWithDialog,
                         onSubmit = onDialogSettingSubmitted,
@@ -597,7 +597,7 @@ fun SensorDetailRow(
 
 @Composable
 fun SensorDetailSettingDialog(
-    viewModel: SensorDetailViewModel,
+    title: String,
     state: SensorDetailViewModel.Companion.SettingDialogState,
     onDismiss: () -> Unit,
     onSubmit: (SensorDetailViewModel.Companion.SettingDialogState) -> Unit,
@@ -610,7 +610,7 @@ fun SensorDetailSettingDialog(
     MdcAlertDialog(
         modifier = modifier,
         onDismissRequest = onDismiss,
-        title = { Text(viewModel.getSettingTranslatedTitle(state.setting.name)) },
+        title = { Text(title) },
         content = {
             if (state.isLoading) {
                 Row(

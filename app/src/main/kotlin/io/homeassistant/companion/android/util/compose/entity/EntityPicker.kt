@@ -33,6 +33,7 @@ import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -239,6 +240,7 @@ fun rememberEntityDisplayState(entities: List<Entity>): EntityDisplayState<Entit
 }
 
 @Composable
+@ReadOnlyComposable
 private fun defaultAddText(): String = stringResource(commonR.string.entity_picker_add_entity)
 
 /**

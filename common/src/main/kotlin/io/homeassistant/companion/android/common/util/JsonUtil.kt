@@ -4,6 +4,9 @@ import io.homeassistant.companion.android.common.data.websocket.impl.entities.So
 import io.homeassistant.companion.android.util.sensitive
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.DurationUnit
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.InternalSerializationApi
@@ -90,6 +93,21 @@ class LocalDateTimeSerializer : KSerializer<LocalDateTime> {
     override fun deserialize(decoder: Decoder): LocalDateTime {
         return LocalDateTime.parse(decoder.decodeString(), dateFormat)
     }
+}
+
+/**
+ * Serializes a [Duration] as a JSON number of seconds, e.g. `30.5`, instead of the ISO 8601 string
+ * used by the default serializer.
+ */
+object DurationSecondsSerializer : KSerializer<Duration> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("io.homeassistant.companion.android.DurationSeconds", PrimitiveKind.DOUBLE)
+
+    override fun serialize(encoder: Encoder, value: Duration) {
+        encoder.encodeDouble(value.toDouble(DurationUnit.SECONDS))
+    }
+
+    override fun deserialize(decoder: Decoder): Duration = decoder.decodeDouble().seconds
 }
 
 /**

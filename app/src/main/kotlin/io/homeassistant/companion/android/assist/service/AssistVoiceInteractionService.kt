@@ -138,9 +138,10 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
     private suspend fun handleCommand(command: WakeWordCommand) {
         when (command) {
             WakeWordCommand.Start -> startListening()
-            WakeWordCommand.Stop -> {
+            is WakeWordCommand.Stop -> {
                 cancelFailureNotification()
                 wakeWordListener.stop()
+                command.stopped.complete(Unit)
             }
             WakeWordCommand.Resume -> resumeListening()
         }

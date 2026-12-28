@@ -1,5 +1,5 @@
 # yamllint disable rule:document-start
-appId: io.homeassistant.companion.android.debug
+appId: io.homeassistant.companion.android
 ---
 # Every step lives in subflows/ shared with onboarding-mtls.yaml. subflows/ is a
 # subdirectory so Maestro never runs them as flows of their own.

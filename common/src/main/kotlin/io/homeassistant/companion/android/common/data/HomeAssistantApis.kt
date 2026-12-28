@@ -59,7 +59,7 @@ class HomeAssistantApis @Inject constructor(
         }
     }
 
-    suspend fun getRetrofit(): Retrofit {
+    internal suspend fun getRetrofit(): Retrofit {
         return retrofit ?: retrofitMutex.withLock {
             retrofit ?: Retrofit
                 .Builder()
