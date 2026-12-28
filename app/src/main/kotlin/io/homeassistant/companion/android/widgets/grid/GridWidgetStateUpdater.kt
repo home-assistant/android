@@ -11,15 +11,17 @@ import io.homeassistant.companion.android.database.widget.GridWidgetDao
 import io.homeassistant.companion.android.database.widget.GridWidgetEntity
 import javax.inject.Inject
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.transformLatest
+import timber.log.Timber
 
 internal class GridWidgetStateUpdater @Inject constructor(
     private val gridWidgetDao: GridWidgetDao,
@@ -59,11 +61,24 @@ internal class GridWidgetStateUpdater @Inject constructor(
     }
 
     private fun getAndObserveEntities(serverId: Int, entityIds: List<String>): Flow<EntityChange> = flow {
-        val currentEntities = entityIds.asFlow().mapNotNull {
-            serverManager.integrationRepository(serverId).getEntity(it)?.let(EntityChange::StateChanged)
+        if (entityIds.isEmpty()) return@flow
+
+        val entityFilter = EntityFilter(entityIds = entityIds.toSet())
+        val currentEntities = flow {
+            val entities = try {
+                serverManager.integrationRepository(serverId)
+                    .getEntities(entityFilter)
+                    .orEmpty()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "Unable to fetch initial grid widget states for serverId=$serverId")
+                emptyList()
+            }
+            emitAll(entities.asFlow().map(EntityChange::StateChanged))
         }
         val entityUpdateFlow = serverManager.integrationRepository(serverId)
-            .getEntityChanges(EntityFilter(entityIds = entityIds.toSet()))
+            .getEntityChanges(entityFilter)
 
         emitAll(entityUpdateFlow.onStart { emitAll(currentEntities) })
     }

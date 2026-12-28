@@ -39,7 +39,9 @@ class GridWidgetStateUpdaterTest {
 
         coEvery { dao.getFlow(widgetId) } returns flowOf(entity)
         coEvery { serverManager.integrationRepository(serverId) } returns integrationRepository
-        coEvery { integrationRepository.getEntity("switch.test") } returns null
+        coEvery {
+            integrationRepository.getEntities(EntityFilter(entityIds = setOf("switch.test")))
+        } returns emptyList()
         coEvery {
             integrationRepository.getEntityChanges(EntityFilter(entityIds = setOf("switch.test")))
         } returns emptyFlow()
@@ -63,7 +65,9 @@ class GridWidgetStateUpdaterTest {
 
         coEvery { dao.getFlow(widgetId) } returns flowOf(entity)
         coEvery { serverManager.integrationRepository(serverId) } returns integrationRepository
-        coEvery { integrationRepository.getEntity("switch.test") } returns null
+        coEvery {
+            integrationRepository.getEntities(EntityFilter(entityIds = setOf("switch.test")))
+        } returns emptyList()
 
         val updatedEntity = Entity(
             entityId = "switch.test",
@@ -99,7 +103,9 @@ class GridWidgetStateUpdaterTest {
 
         coEvery { dao.getFlow(widgetId) } returns flowOf(entity)
         coEvery { serverManager.integrationRepository(serverId) } returns integrationRepository
-        coEvery { integrationRepository.getEntity("switch.test") } returns onEntity
+        coEvery {
+            integrationRepository.getEntities(EntityFilter(entityIds = setOf("switch.test")))
+        } returns listOf(onEntity)
         coEvery {
             integrationRepository.getEntityChanges(EntityFilter(entityIds = setOf("switch.test")))
         } returns flowOf(
@@ -109,7 +115,7 @@ class GridWidgetStateUpdaterTest {
         )
 
         updater.stateFlow(widgetId).test {
-            awaitItem() // Initial state before getEntity result
+            awaitItem() // Initial state before getEntities result
 
             val updatedState = awaitItem() as GridStateWithData
             assertEquals("switch.test", updatedState.items[0].id)
@@ -117,7 +123,9 @@ class GridWidgetStateUpdaterTest {
             awaitComplete()
         }
 
-        coVerify(exactly = 1) { integrationRepository.getEntity("switch.test") }
+        coVerify(exactly = 1) {
+            integrationRepository.getEntities(EntityFilter(entityIds = setOf("switch.test")))
+        }
         coVerify(exactly = 1) {
             integrationRepository.getEntityChanges(EntityFilter(entityIds = setOf("switch.test")))
         }
@@ -147,7 +155,7 @@ class GridWidgetStateUpdaterTest {
 
         coEvery { dao.getFlow(widgetId) } returns widgetFlow
         coEvery { serverManager.integrationRepository(serverId) } returns integrationRepository
-        coEvery { integrationRepository.getEntity(any()) } returns null
+        coEvery { integrationRepository.getEntities(any()) } returns emptyList()
         coEvery {
             integrationRepository.getEntityChanges(EntityFilter(entityIds = setOf("switch.one")))
         } returns firstChanges.onCompletion { cause -> if (cause != null) firstCancelled = true }
@@ -174,8 +182,12 @@ class GridWidgetStateUpdaterTest {
             cancelAndIgnoreRemainingEvents()
         }
 
-        coVerify(exactly = 1) { integrationRepository.getEntity("switch.one") }
-        coVerify(exactly = 1) { integrationRepository.getEntity("switch.two") }
+        coVerify(exactly = 1) {
+            integrationRepository.getEntities(EntityFilter(entityIds = setOf("switch.one")))
+        }
+        coVerify(exactly = 1) {
+            integrationRepository.getEntities(EntityFilter(entityIds = setOf("switch.two")))
+        }
         coVerify(exactly = 1) {
             integrationRepository.getEntityChanges(EntityFilter(entityIds = setOf("switch.one")))
         }
@@ -185,25 +197,30 @@ class GridWidgetStateUpdaterTest {
     }
 
     @Test
-    fun `Given integrationRepository throws when fetching entity then error propagates after initial state`() = runTest {
+    fun `Given snapshot fetch fails when observing stateFlow then recovers and still emits live updates`() = runTest {
         val widgetId = 42
         val serverId = 1
         val item1 = GridWidgetEntity.Item(1, "switch.test", "Switch", "mdi:switch")
         val entity = GridWidgetEntity(widgetId, serverId, "Label", listOf(item1))
         val failure = IllegalStateException("network error")
+        val liveEntity = createEntity("switch.test", "on")
 
         coEvery { dao.getFlow(widgetId) } returns flowOf(entity)
         coEvery { serverManager.integrationRepository(serverId) } returns integrationRepository
-        coEvery { integrationRepository.getEntity("switch.test") } throws failure
+        coEvery {
+            integrationRepository.getEntities(EntityFilter(entityIds = setOf("switch.test")))
+        } throws failure
         coEvery {
             integrationRepository.getEntityChanges(EntityFilter(entityIds = setOf("switch.test")))
-        } returns emptyFlow()
+        } returns flowOf(EntityChange.StateChanged(liveEntity))
 
         updater.stateFlow(widgetId).test {
             assertEquals("Label", (awaitItem() as GridStateWithData).label)
-            val error = awaitError()
-            assertTrue(error is IllegalStateException)
-            assertEquals(failure.message, error.message)
+
+            val updated = awaitItem() as GridStateWithData
+            assertEquals("switch.test", updated.items[0].id)
+            assertTrue(updated.items[0].isActive)
+            awaitComplete()
         }
     }
 
