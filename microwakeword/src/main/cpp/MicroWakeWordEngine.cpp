@@ -77,6 +77,33 @@ bool MicroWakeWordEngine::registerOps() {
     return true;
 }
 
+// The flatbuffer verifier accepts a model without these optional schema fields, but the TFLite Micro
+// allocator reads them without a null check. A model without them would crash the app.
+static bool hasRequiredGraphStructure(const tflite::Model* model) {
+    if (model->operator_codes() == nullptr || model->buffers() == nullptr) {
+        LOGE(LOG_TAG, "Model has no operator codes or buffers");
+        return false;
+    }
+    const auto* subgraphs = model->subgraphs();
+    if (subgraphs == nullptr || subgraphs->size() == 0) {
+        LOGE(LOG_TAG, "Model has no subgraphs");
+        return false;
+    }
+    for (const tflite::SubGraph* subgraph : *subgraphs) {
+        if (subgraph == nullptr || subgraph->tensors() == nullptr || subgraph->inputs() == nullptr ||
+            subgraph->outputs() == nullptr || subgraph->operators() == nullptr) {
+            LOGE(LOG_TAG, "Model has a subgraph without tensors, inputs, outputs or operators");
+            return false;
+        }
+    }
+    const tflite::SubGraph* mainGraph = subgraphs->Get(0);
+    if (mainGraph->inputs()->size() == 0 || mainGraph->outputs()->size() == 0) {
+        LOGE(LOG_TAG, "Model has no input or output tensor");
+        return false;
+    }
+    return true;
+}
+
 bool MicroWakeWordEngine::loadModel() {
     if (!registerOps()) {
         LOGE(LOG_TAG, "Failed to register TFLite operators");
@@ -93,6 +120,9 @@ bool MicroWakeWordEngine::loadModel() {
     const tflite::Model* model = tflite::GetModel(modelCopy_.get());
     if (model == nullptr) {
         LOGE(LOG_TAG, "Failed to parse TFLite model");
+        return false;
+    }
+    if (!hasRequiredGraphStructure(model)) {
         return false;
     }
 

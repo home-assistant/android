@@ -148,6 +148,25 @@ class MicroWakeWordInstrumentedTest {
         assertEquals("Failed to create native MicroWakeWord engine", exception.message)
     }
 
+    @Test
+    fun createWithModelWithoutSubgraphsThrows() {
+        // A valid TFLite flatbuffer ("TFL3") with only the version set: it has no subgraphs,
+        // operator codes or buffers. The flatbuffer verifier accepts it.
+        val bytes = "1000000054464c3300000600080004000600000003000000".chunked(2)
+            .map { it.toInt(16).toByte() }
+            .toByteArray()
+
+        val exception = assertThrows(IllegalStateException::class.java) {
+            MicroWakeWord(
+                modelBuffer = directBuffer(bytes),
+                featureStepSizeMs = 10,
+                probabilityCutoff = 0.97f,
+                slidingWindowSize = 5,
+            )
+        }
+        assertEquals("Failed to create native MicroWakeWord engine", exception.message)
+    }
+
     private fun readLargeArenaModel(): ByteArray = InstrumentationRegistry.getInstrumentation().context.assets
         .open("large_arena_model.tflite")
         .use { it.readBytes() }
