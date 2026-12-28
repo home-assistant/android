@@ -118,11 +118,7 @@ class MicroWakeWordInstrumentedTest {
     fun modelNeedingMoreThan64KiBLoads() {
         // Untrained test model (mixednet, 1024 filters) that does not fit in a 64 KiB tensor arena.
         // Creating MicroWakeWord throws if the engine cannot find an arena that fits.
-        val bytes = InstrumentationRegistry.getInstrumentation().context.assets
-            .open("large_arena_model.tflite")
-            .use { it.readBytes() }
-        val modelBuffer = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes)
-        modelBuffer.rewind()
+        val modelBuffer = directBuffer(readLargeArenaModel())
 
         MicroWakeWord(
             modelBuffer = modelBuffer,
@@ -132,5 +128,46 @@ class MicroWakeWordInstrumentedTest {
         ).use { detector ->
             assertFalse(detector.processAudio(ShortArray(16_000)))
         }
+    }
+
+    @Test
+    fun createWithZeroStrideModelThrows() {
+        // A stride of 0 would make the engine divide by zero when it processes audio.
+        val bytes = readLargeArenaModel()
+        val strideOffset = findInputStrideOffset(bytes)
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(strideOffset, 0)
+
+        val exception = assertThrows(IllegalStateException::class.java) {
+            MicroWakeWord(
+                modelBuffer = directBuffer(bytes),
+                featureStepSizeMs = 10,
+                probabilityCutoff = 0.97f,
+                slidingWindowSize = 5,
+            )
+        }
+        assertEquals("Failed to create native MicroWakeWord engine", exception.message)
+    }
+
+    private fun readLargeArenaModel(): ByteArray = InstrumentationRegistry.getInstrumentation().context.assets
+        .open("large_arena_model.tflite")
+        .use { it.readBytes() }
+
+    private fun directBuffer(bytes: ByteArray): ByteBuffer =
+        ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).apply { rewind() }
+
+    /**
+     * Finds the stride in the input tensor shape `[1, stride, 40]`. The flatbuffer stores the
+     * shape as a little-endian int32 vector: its length (3) followed by the three dimensions.
+     */
+    private fun findInputStrideOffset(bytes: ByteArray): Int {
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val offsets = (0..bytes.size - 16 step 4).filter { offset ->
+            buffer.getInt(offset) == 3 &&
+                buffer.getInt(offset + 4) == 1 &&
+                buffer.getInt(offset + 8) > 0 &&
+                buffer.getInt(offset + 12) == 40
+        }
+        assertEquals("The test model must have exactly one input shape", 1, offsets.size)
+        return offsets.single() + 8
     }
 }

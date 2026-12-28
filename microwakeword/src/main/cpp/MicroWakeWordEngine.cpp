@@ -131,7 +131,12 @@ bool MicroWakeWordEngine::loadModel() {
         return false;
     }
 
-    // Read stride from model (dimension 1 of input tensor)
+    // Read stride from model (dimension 1 of input tensor). A stride that is not positive
+    // makes the stride arithmetic in processAudio divide by zero.
+    if (input->dims->data[1] <= 0) {
+        LOGE(LOG_TAG, "Model input tensor has an invalid stride (%d)", input->dims->data[1]);
+        return false;
+    }
     stride_ = input->dims->data[1];
 
     // Read input quantization parameters

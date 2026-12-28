@@ -17,7 +17,7 @@ import timber.log.Timber
  *
  * @param wakeWord Human-readable name of the wake word (e.g., "Okay Nabu")
  * @param author Author of the model
- * @param website Author's website
+ * @param website Author's website. Optional in the ESPHome format.
  * @param model Name of the .tflite model file
  * @param trainedLanguages List of language codes the model was trained on
  * @param version Model version
@@ -29,7 +29,7 @@ import timber.log.Timber
 data class MicroWakeWordModelConfig(
     val wakeWord: String,
     val author: String,
-    val website: String,
+    val website: String = "",
     val model: String,
     val trainedLanguages: List<String>,
     val version: Int,

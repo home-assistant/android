@@ -323,7 +323,7 @@ private fun parseConfig(json: String): MicroWakeWordModelConfig? {
         val type = root["type"]?.jsonPrimitive?.content
         val version = root["version"]?.jsonPrimitive?.intOrNull
         if (type != MICRO_MODEL_TYPE || version != SUPPORTED_MODEL_VERSION) {
-            Timber.w("Unsupported wake word model type=$type version=$version")
+            Timber.w("Unsupported wake word model type=${sensitive(type.orEmpty())} version=$version")
             return null
         }
         kotlinJsonMapper.decodeFromJsonElement(MicroWakeWordModelConfig.serializer(), root)

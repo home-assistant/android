@@ -232,6 +232,18 @@ class CustomWakeWordModelStoreTest {
         assertNull("A parsed configuration is not a custom model yet", config?.customModelFilePath)
     }
 
+    @Test
+    fun `Given a configuration without the optional website when import then the model is stored`() = runTest(testDispatcher) {
+        val json = VALID_CONFIG.replace("  \"website\": \"https://example.com\",\n", "")
+        assertFalse(json.contains("website"))
+
+        val result = store.import(files(pick("hey_test.json", json), pickModel()), emptySet())
+
+        val imported = (result as CustomWakeWordImportResult.Success).model
+        assertEquals("Hey Test", imported.wakeWord)
+        assertEquals("", imported.website)
+    }
+
     private suspend fun importValidModel(): MicroWakeWordModelConfig {
         val result = store.import(files(pick("hey_test.json", VALID_CONFIG), pickModel()), emptySet())
         return (result as CustomWakeWordImportResult.Success).model
