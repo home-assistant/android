@@ -587,6 +587,30 @@ class AssistSettingsViewModelTest {
         }
 
         @Test
+        fun `Given the only model deleted when onDeleteCustomWakeWord then show wake word detection disabled`() = runTest {
+            coEvery { assistConfigManager.isWakeWordEnabled() } returns true
+            coEvery { assistConfigManager.getSelectedWakeWordModel() } returns customMicroWakeWordModelConfig
+            viewModel = createViewModel()
+            runCurrent()
+            assertTrue(viewModel.uiState.value.isWakeWordEnabled)
+            coEvery { assistConfigManager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig) } coAnswers {
+                coEvery { assistConfigManager.isWakeWordEnabled() } returns false
+                coEvery { assistConfigManager.getAvailableModels() } returns emptyList()
+                coEvery { assistConfigManager.getSelectedWakeWordModel() } returns null
+                true
+            }
+
+            viewModel.events.test {
+                viewModel.onDeleteCustomWakeWord(customMicroWakeWordModelConfig)
+                runCurrent()
+
+                assertEquals(AssistSettingsEvent.CustomWakeWordDeleted("Hey Custom"), awaitItem())
+            }
+            assertFalse(viewModel.uiState.value.isWakeWordEnabled)
+            assertNull(viewModel.uiState.value.selectedWakeWordModel)
+        }
+
+        @Test
         fun `Given deleting fails when onDeleteCustomWakeWord then keep the selection and notify the failure`() = runTest {
             coEvery { assistConfigManager.getSelectedWakeWordModel() } returns customMicroWakeWordModelConfig
             coEvery { assistConfigManager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig) } returns false

@@ -160,6 +160,36 @@ class AssistConfigManagerTest {
         }
 
         @Test
+        fun `Given the selected custom model is the only model and wake word enabled when deleted then disable wake word detection`() = runTest {
+            coEvery { MicroWakeWordModelConfig.loadAvailableModels(any()) } returns emptyList()
+            manager = createManager()
+            coEvery { prefsRepository.getSelectedWakeWord() } returns "Hey Custom"
+            coEvery { prefsRepository.isWakeWordEnabled() } returns true
+
+            val deleted = manager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig)
+
+            assertTrue(deleted)
+            coVerify(exactly = 0) { prefsRepository.setSelectedWakeWord(any()) }
+            coVerify { prefsRepository.setWakeWordEnabled(false) }
+            coVerify { wakeWordListeningUseCase.stopListening() }
+            coVerify(exactly = 0) { wakeWordListeningUseCase.startListening() }
+        }
+
+        @Test
+        fun `Given the selected custom model is the only model and wake word disabled when deleted then do not listen`() = runTest {
+            coEvery { MicroWakeWordModelConfig.loadAvailableModels(any()) } returns emptyList()
+            manager = createManager()
+            coEvery { prefsRepository.getSelectedWakeWord() } returns "Hey Custom"
+            coEvery { prefsRepository.isWakeWordEnabled() } returns false
+
+            val deleted = manager.deleteCustomWakeWordModel(customMicroWakeWordModelConfig)
+
+            assertTrue(deleted)
+            coVerify(exactly = 0) { prefsRepository.setWakeWordEnabled(any()) }
+            coVerify(exactly = 0) { wakeWordListeningUseCase.startListening() }
+        }
+
+        @Test
         fun `Given another model selected when a custom model is deleted then keep the selection`() = runTest {
             coEvery { prefsRepository.getSelectedWakeWord() } returns "Hey Jarvis"
             coEvery { prefsRepository.isWakeWordEnabled() } returns true

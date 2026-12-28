@@ -163,10 +163,10 @@ class CustomWakeWordModelStore @VisibleForTesting internal constructor(
             try {
                 importInto(importDir, files, existingWakeWords)
             } catch (e: IOException) {
-                Timber.w(e, "Failed to import custom wake word model")
+                Timber.w("Failed to import custom wake word model: ${e.redactedDetails()}")
                 CustomWakeWordImportResult.StorageError
             } catch (e: SecurityException) {
-                Timber.w(e, "Failed to read selected files")
+                Timber.w("Failed to read selected files: ${e.redactedDetails()}")
                 CustomWakeWordImportResult.StorageError
             } finally {
                 importDir.deleteRecursively()
@@ -278,6 +278,12 @@ class CustomWakeWordModelStore @VisibleForTesting internal constructor(
         return config?.copy(customModelFilePath = modelFile.absolutePath)
     }
 }
+
+/**
+ * Describes an exception without its message in release builds: the message of an exception about
+ * a picked file can contain its content URI or its original name.
+ */
+private fun Throwable.redactedDetails(): String = "${javaClass.simpleName}: ${sensitive { message.orEmpty() }}"
 
 private fun Iterable<String>.containsWakeWord(wakeWord: String): Boolean = any {
     it.equals(wakeWord, ignoreCase = true)

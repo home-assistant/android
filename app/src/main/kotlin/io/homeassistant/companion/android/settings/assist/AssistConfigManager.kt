@@ -66,7 +66,8 @@ interface AssistConfigManager {
      * Deletes a custom wake word model imported by the user.
      *
      * If it was the selected model, the default model is selected instead and, when wake word
-     * detection is enabled, the listener is restarted with it.
+     * detection is enabled, the listener is restarted with it. If no other model is available,
+     * wake word detection is disabled.
      *
      * @return `true` if the model was deleted, `false` if it is not a custom model or deleting it failed
      */
@@ -139,9 +140,14 @@ class AssistConfigManagerImpl @Inject constructor(
         if (!model.isCustom || !customWakeWordModelStore.delete(model)) return false
 
         if (prefsRepository.getSelectedWakeWord() == model.wakeWord) {
-            selectDefaultModel()
+            val hasFallbackModel = selectDefaultModel()
             if (prefsRepository.isWakeWordEnabled()) {
-                wakeWordListeningUseCase.startListening()
+                if (hasFallbackModel) {
+                    wakeWordListeningUseCase.startListening()
+                } else {
+                    // Nothing is left to listen for, such as on a device without bundled models
+                    setWakeWordEnabled(false)
+                }
             }
         }
         return true

@@ -311,8 +311,11 @@ class AssistSettingsViewModel @Inject internal constructor(
             val deleted = assistConfigManager.deleteCustomWakeWordModel(model)
             val models = assistConfigManager.getAvailableModels()
             val selectedModel = assistConfigManager.getSelectedWakeWordModel() ?: models.firstOrNull()
+            // Deleting the last available model disables wake word detection
+            val isEnabled = assistConfigManager.isWakeWordEnabled()
             _uiState.update {
                 it.copy(
+                    isWakeWordEnabled = isEnabled,
                     availableModels = models,
                     selectedWakeWordModel = selectedModel,
                     isTestingWakeWord = false,
