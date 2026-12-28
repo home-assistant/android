@@ -74,7 +74,7 @@ fun SetTodoListTileView(
                         Text(
                             intervalToString(
                                 LocalContext.current,
-                                (tile?.refreshInterval ?: DEFAULT_REFRESH_INTERVAL).toInt(),
+                                (tile?.refreshInterval ?: DEFAULT_REFRESH_INTERVAL.inWholeSeconds).toInt(),
                             ),
                         )
                     },

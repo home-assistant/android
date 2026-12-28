@@ -12,7 +12,7 @@ import io.homeassistant.companion.android.tiles.RESOURCE_CHECKBOX
 import io.homeassistant.companion.android.tiles.RESOURCE_CLOCK
 import io.homeassistant.companion.android.tiles.RESOURCE_REFRESH
 import io.homeassistant.companion.android.tiles.TodoListContent
-import io.homeassistant.companion.android.tiles.TodoTileScreen
+import io.homeassistant.companion.android.tiles.TodoTileScreenSize
 import io.homeassistant.companion.android.tiles.todoListTimeline
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -69,7 +69,7 @@ private fun previewData(context: Context, items: List<TodoItem>, listName: Strin
             todoListTimeline(
                 context,
                 TodoListContent(LIST_ID, listName, items),
-                TodoTileScreen(request.deviceConfiguration.screenWidthDp, request.deviceConfiguration.screenHeightDp),
+                TodoTileScreenSize(request.deviceConfiguration.screenWidthDp, request.deviceConfiguration.screenHeightDp),
                 now = previewNow,
             ),
         )

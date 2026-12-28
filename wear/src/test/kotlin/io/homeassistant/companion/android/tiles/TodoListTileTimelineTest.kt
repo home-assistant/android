@@ -25,9 +25,11 @@ import io.homeassistant.companion.android.common.data.websocket.impl.entities.Ge
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoItem
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse.TodoResponse
 import io.homeassistant.companion.android.database.wear.TodoListTile as TodoListTileEntity
+import io.homeassistant.companion.android.database.wear.TodoListTileDao
 import io.homeassistant.companion.android.testing.unit.FakeClock
 import io.homeassistant.companion.android.theme.wearColorScheme
 import io.mockk.coEvery
+import io.mockk.coJustRun
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -69,7 +71,7 @@ class TodoListTileTimelineTest {
             items = items,
             showDueDate = showDueDate,
         ),
-        screen = TodoTileScreen(widthDp = 200, heightDp = screenHeightDp),
+        screenSize = TodoTileScreenSize(widthDp = 200, heightDp = screenHeightDp),
         now = now,
         renderId = renderId,
     ).timelineEntries.first().layout!!.root!!.withDescendants()
@@ -80,6 +82,14 @@ class TodoListTileTimelineTest {
         webSocket: WebSocketRepository = mockk(),
         showListName: Boolean = true,
         showDueDate: Boolean = true,
+        todoListTileDao: TodoListTileDao = mockk {
+            coEvery { get(tileId) } returns TodoListTileEntity(
+                id = tileId,
+                entityId = configuredEntityId,
+                showListName = showListName,
+                showDueDate = showDueDate,
+            )
+        },
     ): TodoListTileRequestHandler = TodoListTileRequestHandler(
         context = context,
         serverManager = mockk {
@@ -89,14 +99,7 @@ class TodoListTileTimelineTest {
         wearPrefsRepository = mockk {
             coEvery { getWearHapticFeedback() } returns false
         },
-        todoListTileDao = mockk {
-            coEvery { get(tileId) } returns TodoListTileEntity(
-                id = tileId,
-                entityId = configuredEntityId,
-                showListName = showListName,
-                showDueDate = showDueDate,
-            )
-        },
+        todoListTileDao = todoListTileDao,
         entitiesForDisplayManager = mockk {
             every { snapshot(any(), any()) } returns flowOf(
                 EntityDisplayState.Loaded(
@@ -346,6 +349,52 @@ class TodoListTileTimelineTest {
         handler.requestElements(tileId = 105, lastClickableId = "complete:42:todo.groceries:uid-1")
 
         coVerify(exactly = 2) { webSocket.updateTodo("todo.groceries", "uid-1", null, TodoItem.COMPLETED_STATUS) }
+    }
+
+    @Test
+    fun `Given a tile that is not stored when it is added then it is stored`() = runTest {
+        val dao = mockk<TodoListTileDao> {
+            coEvery { get(107) } returns null
+            coJustRun { add(any()) }
+        }
+
+        createRequestHandler(tileId = 107, todoListTileDao = dao).onTileAdded(107)
+
+        coVerify(exactly = 1) { dao.add(TodoListTileEntity(id = 107)) }
+    }
+
+    @Test
+    fun `Given a tile its settings already stored when it is added then its configuration is kept`() = runTest {
+        val dao = mockk<TodoListTileDao> {
+            coEvery { get(108) } returns TodoListTileEntity(id = 108, entityId = "todo.groceries")
+        }
+
+        createRequestHandler(tileId = 108, todoListTileDao = dao).onTileAdded(108)
+
+        coVerify(exactly = 0) { dao.add(any()) }
+    }
+
+    @Test
+    fun `Given a stored tile when it is removed then its configuration is deleted`() = runTest {
+        val dao = mockk<TodoListTileDao> { coJustRun { delete(109) } }
+
+        createRequestHandler(tileId = 109, todoListTileDao = dao).onTileRemoved(109)
+
+        coVerify(exactly = 1) { dao.delete(109) }
+    }
+
+    @Test
+    fun `Given refresh intervals when asked whether a tile refreshes on viewed then only the viewed one does`() = runTest {
+        val dao = mockk<TodoListTileDao> {
+            coEvery { get(110) } returns TodoListTileEntity(id = 110, refreshInterval = REFRESH_INTERVAL_ON_VIEWED.toLong())
+            coEvery { get(111) } returns TodoListTileEntity(id = 111, refreshInterval = 600)
+            coEvery { get(112) } returns null
+        }
+        val handler = createRequestHandler(tileId = 110, todoListTileDao = dao)
+
+        assertTrue(handler.isRefreshedOnViewed(110))
+        assertFalse(handler.isRefreshedOnViewed(111))
+        assertFalse(handler.isRefreshedOnViewed(112))
     }
 
     @Test

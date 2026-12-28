@@ -551,7 +551,7 @@ class MainViewModel @Inject constructor(
      */
     private fun updateTodoListTile(tileId: Int, onSaved: () -> Unit, update: suspend () -> Unit) =
         viewModelScope.launch {
-            todoListTileDao.addIfAbsent(TodoListTile(id = tileId))
+            if (todoListTileDao.get(tileId) == null) todoListTileDao.add(TodoListTile(id = tileId))
             update()
             onSaved()
         }

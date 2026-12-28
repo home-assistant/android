@@ -649,7 +649,7 @@ private fun NavGraphBuilder.todoListTileValueScreens(
         RefreshIntervalPickerView(
             currentInterval = (
                 mainViewModel.todoListTiles.value.firstOrNull { it.id == tileId }?.refreshInterval
-                    ?: TodoListTile.DEFAULT_REFRESH_INTERVAL
+                    ?: TodoListTile.DEFAULT_REFRESH_INTERVAL.inWholeSeconds
                 ).toInt(),
         ) { interval ->
             tileId?.let {

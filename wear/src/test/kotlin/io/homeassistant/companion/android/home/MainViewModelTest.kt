@@ -99,7 +99,7 @@ class MainViewModelTest {
         advanceUntilIdle()
 
         coVerifyOrder {
-            todoListTileDao.addIfAbsent(TodoListTile(id = 7))
+            todoListTileDao.get(7)
             todoListTileDao.updateEntityId(7, "todo.shopping")
         }
         coVerify(exactly = 0) { todoListTileDao.add(any()) }
@@ -114,7 +114,7 @@ class MainViewModelTest {
         advanceUntilIdle()
 
         coVerifyOrder {
-            todoListTileDao.addIfAbsent(TodoListTile(id = 7))
+            todoListTileDao.get(7)
             todoListTileDao.updateRefreshInterval(7, 600L)
         }
         coVerify(exactly = 0) { todoListTileDao.add(any()) }
@@ -129,7 +129,7 @@ class MainViewModelTest {
         advanceUntilIdle()
 
         coVerifyOrder {
-            todoListTileDao.addIfAbsent(TodoListTile(id = 7))
+            todoListTileDao.get(7)
             todoListTileDao.updateShowListName(7, false)
         }
         coVerify(exactly = 0) { todoListTileDao.add(any()) }
@@ -144,10 +144,25 @@ class MainViewModelTest {
         advanceUntilIdle()
 
         coVerifyOrder {
-            todoListTileDao.addIfAbsent(TodoListTile(id = 7))
+            todoListTileDao.get(7)
             todoListTileDao.updateShowDueDate(7, false)
         }
         coVerify(exactly = 0) { todoListTileDao.add(any()) }
+    }
+
+    @Test
+    fun `Given a tile that is not stored yet when setting its list then the tile is added first`() = runTest {
+        stubTodoListTileWrites()
+        coEvery { todoListTileDao.get(7) } returns null
+        val viewModel = createViewModel()
+
+        viewModel.setTodoListTileEntity(7, "todo.shopping")
+        advanceUntilIdle()
+
+        coVerifyOrder {
+            todoListTileDao.add(TodoListTile(id = 7))
+            todoListTileDao.updateEntityId(7, "todo.shopping")
+        }
     }
 
     @Test
@@ -164,7 +179,8 @@ class MainViewModelTest {
     }
 
     private fun stubTodoListTileWrites() {
-        coEvery { todoListTileDao.addIfAbsent(any()) } returns Unit
+        coEvery { todoListTileDao.get(any()) } returns TodoListTile(id = 7)
+        coEvery { todoListTileDao.add(any()) } returns Unit
         coEvery { todoListTileDao.updateEntityId(any(), any()) } returns Unit
         coEvery { todoListTileDao.updateRefreshInterval(any(), any()) } returns Unit
         coEvery { todoListTileDao.updateShowListName(any(), any()) } returns Unit
