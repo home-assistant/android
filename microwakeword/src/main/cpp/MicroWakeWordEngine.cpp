@@ -139,10 +139,13 @@ static bool isConstantDataLongEnough(const tflite::Tensor* tensor, const tflite:
     // A tensor without a shape is a scalar. The limit keeps the product from overflowing.
     uint64_t requiredBytes = elementSize;
     if (tensor->shape() != nullptr) {
+        const uint64_t bufferSize = buffer->data()->size();
         for (int32_t dimension : *tensor->shape()) {
             if (dimension < 0) return false;
+            if (dimension == 0) return true;
+            // Checked before the multiplication, so it cannot overflow
+            if (requiredBytes > bufferSize / static_cast<uint64_t>(dimension)) return false;
             requiredBytes *= static_cast<uint64_t>(dimension);
-            if (requiredBytes > buffer->data()->size()) return false;
         }
     }
     return requiredBytes <= buffer->data()->size();
@@ -297,14 +300,20 @@ bool MicroWakeWordEngine::loadModel() {
     }
     stride_ = input->dims->data[1];
 
-    // Read input quantization parameters
-    if (input->quantization.type == kTfLiteAffineQuantization) {
-        auto* params = static_cast<TfLiteAffineQuantization*>(input->quantization.params);
-        if (params != nullptr && params->scale != nullptr && params->zero_point != nullptr) {
-            inputScale_ = params->scale->data[0];
-            inputZeroPoint_ = params->zero_point->data[0];
-        }
+    // Read input quantization parameters. The engine divides the features by the scale, so it must be
+    // a finite number greater than 0.
+    const auto* params = input->quantization.type == kTfLiteAffineQuantization
+        ? static_cast<const TfLiteAffineQuantization*>(input->quantization.params)
+        : nullptr;
+    if (params == nullptr || params->scale == nullptr || params->zero_point == nullptr ||
+        params->scale->size < 1 || params->zero_point->size < 1 ||
+        !std::isfinite(params->scale->data[0]) || params->scale->data[0] <= 0.0f ||
+        params->zero_point->data[0] < -128 || params->zero_point->data[0] > 127) {
+        LOGE(LOG_TAG, "Model input tensor has invalid quantization parameters");
+        return false;
     }
+    inputScale_ = params->scale->data[0];
+    inputZeroPoint_ = params->zero_point->data[0];
 
     // Validate output tensor
     TfLiteTensor* output = interpreter->output(0);
@@ -374,8 +383,9 @@ bool MicroWakeWordEngine::processAudio(const int16_t* samples, size_t numSamples
         int8_t quantizedFeatures[PREPROCESSOR_FEATURE_SIZE]{};
         for (size_t index = 0; index < PREPROCESSOR_FEATURE_SIZE && index < frame.size(); index++) {
             float quantized = (frame[index] / inputScale_) + static_cast<float>(inputZeroPoint_);
-            int rounded = static_cast<int>(std::round(quantized));
-            quantizedFeatures[index] = static_cast<int8_t>(std::max(-128, std::min(127, rounded)));
+            // Clamp before the conversion: converting a float out of the int range is undefined
+            quantized = std::max(-128.0f, std::min(127.0f, std::round(quantized)));
+            quantizedFeatures[index] = static_cast<int8_t>(quantized);
         }
 
         if (processFeatureFrame(quantizedFeatures)) {

@@ -254,6 +254,25 @@ class MicroWakeWordInstrumentedTest {
         assertEquals("Failed to create native MicroWakeWord engine", exception.message)
     }
 
+    @Test
+    fun createWithZeroInputScaleModelThrows() {
+        // The engine divides the features by the input scale, so a scale of 0 must be rejected
+        val bytes = readLargeArenaModel()
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals("Unexpected test model", 0.10196079f, buffer.getFloat(INPUT_SCALE_OFFSET), 1e-6f)
+        buffer.putFloat(INPUT_SCALE_OFFSET, 0f)
+
+        val exception = assertThrows(IllegalStateException::class.java) {
+            MicroWakeWord(
+                modelBuffer = directBuffer(bytes),
+                featureStepSizeMs = 10,
+                probabilityCutoff = 0.97f,
+                slidingWindowSize = 5,
+            )
+        }
+        assertEquals("Failed to create native MicroWakeWord engine", exception.message)
+    }
+
     private fun String.decodeHex(): ByteArray = chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
     private fun readLargeArenaModel(): ByteArray = InstrumentationRegistry.getInstrumentation().context.assets
@@ -282,5 +301,8 @@ class MicroWakeWordInstrumentedTest {
     private companion object {
         /** Offset of `init_subgraph_index` in the CALL_ONCE options of large_arena_model.tflite. */
         const val CALL_ONCE_INIT_SUBGRAPH_OFFSET = 84_988
+
+        /** Offset of the input tensor quantization scale in large_arena_model.tflite. */
+        const val INPUT_SCALE_OFFSET = 114_968
     }
 }
