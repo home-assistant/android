@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 
 #include "Logging.h"
 #include "flatbuffers/flatbuffers.h"
@@ -107,6 +108,46 @@ static bool isCallOnceTargetValid(const tflite::Model* model, const tflite::Oper
     return target > static_cast<int32_t>(subgraphIndex) && static_cast<uint32_t>(target) < subgraphCount;
 }
 
+// Size in bytes of one element, or 0 if the engine does not support constants of this type.
+static size_t constantElementSize(tflite::TensorType type) {
+    switch (type) {
+        case tflite::TensorType_INT8:
+        case tflite::TensorType_UINT8:
+        case tflite::TensorType_BOOL:
+            return 1;
+        case tflite::TensorType_INT16:
+        case tflite::TensorType_FLOAT16:
+            return 2;
+        case tflite::TensorType_INT32:
+        case tflite::TensorType_FLOAT32:
+            return 4;
+        case tflite::TensorType_INT64:
+        case tflite::TensorType_FLOAT64:
+            return 8;
+        default:
+            return 0;
+    }
+}
+
+// TFLite Micro uses the model data of a constant tensor in place and the kernels read as many elements
+// as the shape gives. Data shorter than the shape would make them read outside the model.
+static bool isConstantDataLongEnough(const tflite::Tensor* tensor, const tflite::Buffer* buffer) {
+    if (buffer == nullptr || buffer->data() == nullptr || buffer->data()->size() == 0) return true;
+
+    const size_t elementSize = constantElementSize(tensor->type());
+    if (elementSize == 0) return false;
+    // A tensor without a shape is a scalar. The limit keeps the product from overflowing.
+    uint64_t requiredBytes = elementSize;
+    if (tensor->shape() != nullptr) {
+        for (int32_t dimension : *tensor->shape()) {
+            if (dimension < 0) return false;
+            requiredBytes *= static_cast<uint64_t>(dimension);
+            if (requiredBytes > buffer->data()->size()) return false;
+        }
+    }
+    return requiredBytes <= buffer->data()->size();
+}
+
 // The flatbuffer verifier does not check the indices between the tables, but the TFLite Micro allocator
 // uses them without a bounds check. An index out of range would read outside the model and can crash the app.
 static bool hasValidIndices(const tflite::Model* model) {
@@ -119,6 +160,10 @@ static bool hasValidIndices(const tflite::Model* model) {
         for (const tflite::Tensor* tensor : *subgraph->tensors()) {
             if (tensor == nullptr || tensor->buffer() >= bufferCount) {
                 LOGE(LOG_TAG, "Model has a tensor with an invalid buffer index");
+                return false;
+            }
+            if (!isConstantDataLongEnough(tensor, model->buffers()->Get(tensor->buffer()))) {
+                LOGE(LOG_TAG, "Model has a constant tensor with less data than its shape needs");
                 return false;
             }
         }
@@ -169,7 +214,22 @@ static bool hasRequiredGraphStructure(const tflite::Model* model) {
         LOGE(LOG_TAG, "Model has no input or output tensor");
         return false;
     }
-    return hasValidIndices(model);
+    if (!hasValidIndices(model)) {
+        return false;
+    }
+    // The engine writes the input and reads the output. TFLite Micro uses the model data of a constant
+    // tensor in place, so a constant input or output would make the engine write outside the model.
+    for (const auto* indices : {mainGraph->inputs(), mainGraph->outputs()}) {
+        for (int32_t index : *indices) {
+            const tflite::Tensor* tensor = mainGraph->tensors()->Get(index);
+            const tflite::Buffer* buffer = model->buffers()->Get(tensor->buffer());
+            if (buffer != nullptr && buffer->data() != nullptr && buffer->data()->size() > 0) {
+                LOGE(LOG_TAG, "Model input or output tensor is a constant");
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 bool MicroWakeWordEngine::loadModel() {

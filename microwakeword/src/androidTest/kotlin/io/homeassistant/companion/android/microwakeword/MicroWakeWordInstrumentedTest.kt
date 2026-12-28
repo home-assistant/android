@@ -207,6 +207,53 @@ class MicroWakeWordInstrumentedTest {
         assertEquals("Failed to create native MicroWakeWord engine", exception.message)
     }
 
+    @Test
+    fun createWithConstantInputModelThrows() {
+        // The int8 [1, 3, 40] input tensor uses a constant buffer of 120 bytes. The engine writes the input,
+        // so it would write into the model data.
+        val bytes = (
+            "1800000054464c3300000e00140010000c000800000004000e000000140000001c000000080000000300000000000000" +
+                "02000000080100007c00000001000000100000000c00140010000c00080004000c000000100000001000000014000000" +
+                "180000000000000001000000000000000100000000000000010000001000000000000a0010000c000b0004000a000000" +
+                "010000000000000904000000030000000100000003000000280000000000060008000400060000000400000078000000" +
+                "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" +
+                "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" +
+                "0000000000000000000000000000000000000000000000000400040004000000"
+            ).decodeHex()
+
+        val exception = assertThrows(IllegalStateException::class.java) {
+            MicroWakeWord(
+                modelBuffer = directBuffer(bytes),
+                featureStepSizeMs = 10,
+                probabilityCutoff = 0.97f,
+                slidingWindowSize = 5,
+            )
+        }
+        assertEquals("Failed to create native MicroWakeWord engine", exception.message)
+    }
+
+    @Test
+    fun createWithShortConstantModelThrows() {
+        // The int8 [10] constant tensor has 1 byte of data, so a kernel would read outside the model.
+        val bytes = (
+            "1800000054464c3300000e00140010000c000800000004000e000000140000001c000000080000000300000000000000" +
+                "02000000b40000009c00000001000000100000000c00140010000c00080004000c000000100000001000000014000000" +
+                "18000000000000000100000000000000010000000000000002000000340000001000000000000a0010000c000b000400" +
+                "0a000000010000000000000904000000010000000a00000008000c000800070008000000000000090400000003000000" +
+                "0100000003000000280000000000060008000400060000000400000001000000070000000400040004000000"
+            ).decodeHex()
+
+        val exception = assertThrows(IllegalStateException::class.java) {
+            MicroWakeWord(
+                modelBuffer = directBuffer(bytes),
+                featureStepSizeMs = 10,
+                probabilityCutoff = 0.97f,
+                slidingWindowSize = 5,
+            )
+        }
+        assertEquals("Failed to create native MicroWakeWord engine", exception.message)
+    }
+
     private fun String.decodeHex(): ByteArray = chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
     private fun readLargeArenaModel(): ByteArray = InstrumentationRegistry.getInstrumentation().context.assets
