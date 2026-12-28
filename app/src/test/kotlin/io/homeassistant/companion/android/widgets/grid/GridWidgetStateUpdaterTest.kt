@@ -93,11 +93,12 @@ class GridWidgetStateUpdaterTest {
     }
 
     @Test
-    fun `Given unchanged or removed entity updates when observing stateFlow then no duplicate state is emitted`() = runTest {
+    fun `Given unchanged or removed entity updates when observing stateFlow then duplicates are skipped and removals clear state`() = runTest {
         val widgetId = 42
         val serverId = 1
         val item1 = GridWidgetEntity.Item(1, "switch.test", "Switch", "mdi:switch")
-        val entity = GridWidgetEntity(widgetId, serverId, "Label", listOf(item1))
+        val item2 = GridWidgetEntity.Item(1, "switch.test", "Switch Copy", "mdi:switch")
+        val entity = GridWidgetEntity(widgetId, serverId, "Label", listOf(item1, item2))
         val onEntity = createEntity("switch.test", "on")
         val unrelatedEntity = createEntity("light.other", "on")
 
@@ -118,8 +119,10 @@ class GridWidgetStateUpdaterTest {
             awaitItem() // Initial state before getEntities result
 
             val updatedState = awaitItem() as GridStateWithData
-            assertEquals("switch.test", updatedState.items[0].id)
-            assertTrue(updatedState.items[0].isActive)
+            assertTrue(updatedState.items.all { it.id == "switch.test" && it.isActive })
+
+            val clearedState = awaitItem() as GridStateWithData
+            assertTrue(clearedState.items.all { it.id == "switch.test" && it.state == null && !it.isActive })
             awaitComplete()
         }
 
