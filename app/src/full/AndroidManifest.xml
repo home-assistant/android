@@ -21,8 +21,12 @@
         <meta-data android:name="io.sentry.release" android:value="${sentryRelease}" />
         <meta-data android:name="io.sentry.dsn" android:value="${sentryDsn}" />
 
+        <!--Needs its own task to avoid Android re-using the task of a finished commissioning flow,
+            which now shows the frontend, and would drop the commissioning intent. -->
         <activity
             android:name=".matter.MatterCommissioningActivity"
+            android:taskAffinity="io.homeassistant.companion.android.matter"
+            android:autoRemoveFromRecents="true"
             android:configChanges="orientation|screenSize"
             android:exported="true"
             android:theme="@style/Theme.HomeAssistant.Config"
