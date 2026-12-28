@@ -229,6 +229,8 @@ class MarkdownContentTest {
         "> Be **kind**\\n\\nOK, Be kind\\n\\nOK",
         "Above\\n\\n---\\nBelow, Above\\n\\n———\\n\\nBelow",
         "One\\\\nTwo  \\nThree<br>Four<BR/>Five, One\\nTwo\\nThree\\nFour\\nFive",
+        "Before\\n\\n<br>\\n\\nAfter, Before\\n\\n\\n\\n\\nAfter",
+        "<div>\\na<br />b\\n</div>, <div>\\na\\nb\\n</div>",
         "Tom &amp; Jerry at 21&#176;C &lt;3 R&D; x, Tom & Jerry at 21°C <3 R&D; x",
         "1. Run\\n   ```\\n   a\\n     b\\n   ```\\n   Done\\n2. Stop, 1. Run\\n    a\\n      b\\n    Done\\n2. Stop",
         "- a\\n  - b\\n    c<br>d, • a\\n    • b\\n        c\\n        d",

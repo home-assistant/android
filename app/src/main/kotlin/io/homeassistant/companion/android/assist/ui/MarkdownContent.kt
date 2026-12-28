@@ -69,6 +69,10 @@ private val LINE_BREAK_REGEX = """<br\s*/?>""".toRegex(RegexOption.IGNORE_CASE)
 private val ICON_TAG_REGEX =
     """</?ha-icon(?:\s(?:"[^"]*"|'[^']*'|[^"'>]++)*+)?/?>""".toRegex(RegexOption.IGNORE_CASE)
 
+/** Tags that are not displayed as they were written in HTML: line breaks and icon tags. */
+private val DISPLAYED_TAG_REGEX =
+    "${LINE_BREAK_REGEX.pattern}|${ICON_TAG_REGEX.pattern}".toRegex(RegexOption.IGNORE_CASE)
+
 /**
  * Icon tag that is still being received at the end of a response, from its first character until
  * the `>` that closes it. Limited to one line, so text that only mentions the tag is left out no
@@ -185,13 +189,7 @@ private class MarkdownContentVisitor(private val linkStyles: TextLinkStyles) : A
 
     override fun visit(image: Image) = visitLink(image, destination = image.destination)
 
-    override fun visit(htmlInline: HtmlInline) {
-        if (LINE_BREAK_REGEX.matches(htmlInline.literal)) {
-            appendLineBreak(htmlInline)
-        } else {
-            appendHtml(htmlInline.literal)
-        }
-    }
+    override fun visit(htmlInline: HtmlInline) = appendHtml(htmlInline, htmlInline.literal)
 
     override fun visit(paragraph: Paragraph) = visitBlock(paragraph)
 
@@ -234,7 +232,7 @@ private class MarkdownContentVisitor(private val linkStyles: TextLinkStyles) : A
 
     override fun visit(htmlBlock: HtmlBlock) {
         separateFromPrevious(htmlBlock)
-        appendHtml(htmlBlock.literal)
+        appendHtml(htmlBlock, htmlBlock.literal)
     }
 
     override fun visit(thematicBreak: ThematicBreak) {
@@ -331,12 +329,15 @@ private class MarkdownContentVisitor(private val linkStyles: TextLinkStyles) : A
         builder.append(node.indent())
     }
 
-    /** Appends [html] as it was written, with its icon elements replaced by the icons. */
-    private fun appendHtml(html: String) {
+    /**
+     * Appends [html], which [node] has, as it was written, except that its line breaks continue the text
+     * on a new line and its icon elements are replaced by the icons.
+     */
+    private fun appendHtml(node: Node, html: String) {
         var end = 0
-        ICON_TAG_REGEX.findAll(html).forEach { tag ->
+        DISPLAYED_TAG_REGEX.findAll(html).forEach { tag ->
             builder.append(html.substring(end, tag.range.first))
-            appendIcon(tag.value)
+            if (LINE_BREAK_REGEX.matches(tag.value)) appendLineBreak(node) else appendIcon(tag.value)
             end = tag.range.last + 1
         }
         builder.append(html.substring(end))
