@@ -65,9 +65,6 @@ import kotlin.math.ceil
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 
-// Minimum widget width and height for showing the title bar.
-private val TITLE_BAR_MIN_SIZE = 180.dp
-
 // Target minimum cell width used to calculate how many columns fit in the current widget size;
 // widths below this render a single-column list.
 private val MIN_CELL_WIDTH = 260.dp
@@ -135,11 +132,14 @@ internal fun GridWidgetContent(state: GridWidgetState) {
 
 @Composable
 private fun GridContentWithData(state: GridStateWithData, modifier: GlanceModifier = GlanceModifier) {
-    fun titleBar(): @Composable (() -> Unit) = {
-        state.label?.let { label ->
+    val gridCells = gridCells()
+
+    Scaffold(
+        modifier = modifier.gridWidgetBackground(),
+        titleBar = {
             TitleBar(
                 startIcon = ImageProvider(R.drawable.ic_home_variant_outline),
-                title = label,
+                title = state.label.orEmpty(),
                 actions = {
                     CircleIconButton(
                         imageProvider = ImageProvider(R.drawable.ic_refresh),
@@ -149,18 +149,7 @@ private fun GridContentWithData(state: GridStateWithData, modifier: GlanceModifi
                     )
                 },
             )
-        }
-    }
-
-    val showTitleBar = showTitleBar()
-    val gridCells = gridCells()
-    val scaffoldTopPadding = if (showTitleBar) HADimens.SPACE0 else HADimens.SPACE3
-
-    Scaffold(
-        modifier = modifier
-            .gridWidgetBackground()
-            .padding(top = scaffoldTopPadding),
-        titleBar = if (showTitleBar && state.label != null) titleBar() else null,
+        },
     ) {
         GridContentWithData(
             state = state,
@@ -199,11 +188,6 @@ private fun GridContentWithData(state: GridStateWithData, gridCells: Int, modifi
         )
     }
 }
-
-@Composable
-@ReadOnlyComposable
-private fun showTitleBar(): Boolean =
-    LocalSize.current.width >= TITLE_BAR_MIN_SIZE && LocalSize.current.height >= TITLE_BAR_MIN_SIZE
 
 @Composable
 @ReadOnlyComposable

@@ -59,7 +59,7 @@ class GridGlanceAppWidgetTest {
     }
 
     @Test
-    fun `Given GridStateWithData with label when GridWidgetContent then it displays title bar if size permits`() = runGlanceAppWidgetUnitTest {
+    fun `Given GridStateWithData with label when GridWidgetContent then title bar and refresh button are displayed`() = runGlanceAppWidgetUnitTest {
         setContext(context)
         setAppWidgetSize(DpSize(400.dp, 400.dp))
 
@@ -69,14 +69,15 @@ class GridGlanceAppWidgetTest {
             GridWidgetContent(state)
         }
 
+        onNode(hasTextEqualTo("My Grid")).assertExists()
         onNode(hasContentDescriptionEqualTo(context.getString(commonR.string.refresh)))
             .assertExists()
     }
 
     @Test
-    fun `Given GridStateWithData in small width when GridWidgetContent then it does not display title bar`() = runGlanceAppWidgetUnitTest {
+    fun `Given GridStateWithData in small width when GridWidgetContent then title bar and refresh button are displayed`() = runGlanceAppWidgetUnitTest {
         setContext(context)
-        setAppWidgetSize(DpSize(100.dp, 400.dp)) // Small width
+        setAppWidgetSize(DpSize(100.dp, 400.dp))
 
         val state = GridStateWithData(serverId = 1, label = "My Grid", items = persistentListOf())
 
@@ -84,14 +85,14 @@ class GridGlanceAppWidgetTest {
             GridWidgetContent(state)
         }
 
+        onNode(hasTextEqualTo("My Grid")).assertExists()
         onNode(hasContentDescriptionEqualTo(context.getString(commonR.string.refresh)))
-            .assertDoesNotExist()
+            .assertExists()
     }
 
     @Test
-    fun `Given GridStateWithData in normal width but small height when GridWidgetContent then it does not display title bar`() = runGlanceAppWidgetUnitTest {
+    fun `Given GridStateWithData in small height when GridWidgetContent then title bar and refresh button are displayed`() = runGlanceAppWidgetUnitTest {
         setContext(context)
-        // Normal width (>180dp), Small height (<180dp)
         setAppWidgetSize(DpSize(200.dp, 100.dp))
 
         val state = GridStateWithData(serverId = 1, label = "My Grid", items = persistentListOf())
@@ -100,8 +101,24 @@ class GridGlanceAppWidgetTest {
             GridWidgetContent(state)
         }
 
+        onNode(hasTextEqualTo("My Grid")).assertExists()
         onNode(hasContentDescriptionEqualTo(context.getString(commonR.string.refresh)))
-            .assertDoesNotExist()
+            .assertExists()
+    }
+
+    @Test
+    fun `Given GridStateWithData without label when GridWidgetContent then title bar refresh button is displayed`() = runGlanceAppWidgetUnitTest {
+        setContext(context)
+        setAppWidgetSize(DpSize(400.dp, 400.dp))
+
+        val state = GridStateWithData(serverId = 1, label = null, items = persistentListOf())
+
+        provideComposable {
+            GridWidgetContent(state)
+        }
+
+        onNode(hasContentDescriptionEqualTo(context.getString(commonR.string.refresh)))
+            .assertExists()
     }
 
     @Test
@@ -139,6 +156,7 @@ class GridGlanceAppWidgetTest {
 
         onNode(hasTextEqualTo("Switch")).assertExists()
         onNode(hasTextEqualTo("Temp")).assertExists()
-        onAllNodes(hasClickAction()).assertCountEquals(2)
+        // 2 tiles + 1 refresh button
+        onAllNodes(hasClickAction()).assertCountEquals(3)
     }
 }
