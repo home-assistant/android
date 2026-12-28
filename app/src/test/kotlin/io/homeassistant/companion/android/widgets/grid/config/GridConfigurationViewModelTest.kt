@@ -59,6 +59,13 @@ class GridConfigurationViewModelTest {
             icon = Mdi.CeilingFan,
         ),
     )
+    private val switch = EntityDisplayWithContext(
+        EntityDisplayWithoutContext(
+            entityId = "switch.kitchen",
+            name = "Kitchen switch",
+            icon = Mdi.CeilingLight,
+        ),
+    )
 
     @BeforeEach
     fun setUp() {
@@ -69,7 +76,7 @@ class GridConfigurationViewModelTest {
         coEvery { dao.get(any()) } returns null
         every {
             entitiesForDisplayManager.snapshotInContext(any(), any())
-        } returns flowOf(EntityDisplayState.Loaded(listOf(light, fan)))
+        } returns flowOf(EntityDisplayState.Loaded(listOf(light, fan, switch)))
     }
 
     @Test
@@ -107,7 +114,7 @@ class GridConfigurationViewModelTest {
     }
 
     @Test
-    fun `Given the same entity added twice when added then both items get unique ids`() = runTest {
+    fun `Given an entity already in the grid when added again then it is ignored`() = runTest {
         val viewModel = createViewModel()
         advanceUntilIdle()
 
@@ -115,9 +122,8 @@ class GridConfigurationViewModelTest {
         viewModel.onItemAdded(light.entityId)
 
         val items = viewModel.state.value.items
-        assertEquals(2, items.size)
-        assertEquals(listOf(light.entityId, light.entityId), items.map { it.entityId })
-        assertEquals(2, items.map { it.id }.toSet().size)
+        assertEquals(1, items.size)
+        assertEquals(listOf(light.entityId), items.map { it.entityId })
         assertTrue(viewModel.state.value.isActionEnabled)
     }
 
@@ -136,33 +142,36 @@ class GridConfigurationViewModelTest {
     }
 
     @Test
-    fun `Given duplicate items when one is edited then only that index changes and its id is kept`() = runTest {
-        val viewModel = createViewModel()
-        advanceUntilIdle()
-
-        viewModel.onItemAdded(light.entityId)
-        viewModel.onItemAdded(light.entityId)
-        val firstId = viewModel.state.value.items[0].id
-        val secondId = viewModel.state.value.items[1].id
-
-        viewModel.onItemEdited(selectedIndex = 1, entityId = fan.entityId)
-
-        val items = viewModel.state.value.items
-        assertEquals(listOf(light.entityId, fan.entityId), items.map { it.entityId })
-        assertEquals(firstId, items[0].id)
-        assertEquals(secondId, items[1].id)
-        assertEquals(fan.name, items[1].label)
-        assertEquals(fan.icon.name, items[1].icon)
-    }
-
-    @Test
-    fun `Given multiple items including duplicates when moved then exact index is moved`() = runTest {
+    fun `Given multiple items when one is edited then unused entity updates while duplicate is ignored`() = runTest {
         val viewModel = createViewModel()
         advanceUntilIdle()
 
         viewModel.onItemAdded(light.entityId)
         viewModel.onItemAdded(fan.entityId)
+        val firstId = viewModel.state.value.items[0].id
+        val secondId = viewModel.state.value.items[1].id
+
+        viewModel.onItemEdited(selectedIndex = 1, entityId = light.entityId)
+        assertEquals(listOf(light.entityId, fan.entityId), viewModel.state.value.items.map { it.entityId })
+
+        viewModel.onItemEdited(selectedIndex = 1, entityId = switch.entityId)
+
+        val items = viewModel.state.value.items
+        assertEquals(listOf(light.entityId, switch.entityId), items.map { it.entityId })
+        assertEquals(firstId, items[0].id)
+        assertEquals(secondId, items[1].id)
+        assertEquals(switch.name, items[1].label)
+        assertEquals(switch.icon.name, items[1].icon)
+    }
+
+    @Test
+    fun `Given multiple items when moved then exact index is moved`() = runTest {
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
         viewModel.onItemAdded(light.entityId)
+        viewModel.onItemAdded(fan.entityId)
+        viewModel.onItemAdded(switch.entityId)
         val (first, second, third) = viewModel.state.value.items
 
         viewModel.onItemMoved(fromIndex = 2, toIndex = 0)
@@ -177,13 +186,13 @@ class GridConfigurationViewModelTest {
     }
 
     @Test
-    fun `Given duplicate items when one is deleted then only that index is removed`() = runTest {
+    fun `Given multiple items when one is deleted then only that index is removed`() = runTest {
         val viewModel = createViewModel()
         advanceUntilIdle()
 
         viewModel.onItemAdded(light.entityId)
         viewModel.onItemAdded(fan.entityId)
-        viewModel.onItemAdded(light.entityId)
+        viewModel.onItemAdded(switch.entityId)
         val (_, second, third) = viewModel.state.value.items
 
         viewModel.onItemDeleted(0)

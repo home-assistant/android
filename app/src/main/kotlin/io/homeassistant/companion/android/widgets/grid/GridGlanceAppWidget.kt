@@ -29,6 +29,7 @@ import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.lazy.GridCells
 import androidx.glance.appwidget.lazy.LazyColumn
 import androidx.glance.appwidget.lazy.LazyVerticalGrid
+import androidx.glance.appwidget.lazy.items
 import androidx.glance.appwidget.lazy.itemsIndexed
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
@@ -211,11 +212,8 @@ private fun gridCells(): Int {
     return ceil(width / MIN_CELL_WIDTH).toInt().coerceAtLeast(1)
 }
 
-/**
- * Glance item id for the tile at [index], derived from its entity id and position so the same
- * entity added twice still gets distinct ids.
- */
-private fun gridButtonItemId(index: Int, item: GridButtonData): Long = "${item.id}_$index".hashCode().toLong()
+/** Glance item id for [item], derived from its entity id. */
+private fun gridButtonItemId(item: GridButtonData): Long = item.id.hashCode().toLong()
 
 @Composable
 private fun LazyButtonColumn(
@@ -227,7 +225,7 @@ private fun LazyButtonColumn(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        itemsIndexed(items, itemId = ::gridButtonItemId) { _, item ->
+        items(items, itemId = ::gridButtonItemId) { item ->
             Box(
                 modifier = GlanceModifier
                     .fillMaxSize()
@@ -269,7 +267,7 @@ private fun LazyButtonGrid(
         modifier = modifier,
         gridCells = GridCells.Fixed(gridCells),
     ) {
-        itemsIndexed(items, itemId = ::gridButtonItemId) { index, item ->
+        itemsIndexed(items, itemId = { _, item -> gridButtonItemId(item) }) { index, item ->
             val row = index / gridCells
             val column = index % gridCells
 

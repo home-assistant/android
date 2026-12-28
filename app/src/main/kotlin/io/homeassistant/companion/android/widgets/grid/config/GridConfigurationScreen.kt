@@ -119,6 +119,8 @@ private fun GridEntitiesSection(
     onItemMoved: (Int, Int) -> Unit,
     onItemDeleted: (Int) -> Unit,
 ) {
+    val selectedEntityIds = remember(items) { items.mapTo(mutableSetOf()) { it.entityId } }
+
     Column(
         modifier = Modifier.formControlWidth(),
         verticalArrangement = Arrangement.spacedBy(HADimens.SPACE2),
@@ -136,12 +138,15 @@ private fun GridEntitiesSection(
             verticalArrangement = Arrangement.spacedBy(HADimens.SPACE2),
         ) { index, item, _ ->
             key(item.id) {
+                val itemDisplayState = remember(entityDisplayState, selectedEntityIds, item.entityId) {
+                    entityDisplayState.excludingEntityIds(selectedEntityIds - item.entityId)
+                }
                 ReorderableItem {
                     EntityPicker(
                         modifier = Modifier
                             .fillMaxWidth()
                             .longPressDraggableHandle(),
-                        displayState = entityDisplayState,
+                        displayState = itemDisplayState,
                         selectedEntityId = item.entityId,
                         onSelectionChanged = { entityId ->
                             if (entityId != null) {
@@ -155,15 +160,25 @@ private fun GridEntitiesSection(
             }
         }
 
+        val addDisplayState = remember(entityDisplayState, selectedEntityIds) {
+            entityDisplayState.excludingEntityIds(selectedEntityIds)
+        }
         EntityPicker(
             modifier = Modifier.fillMaxWidth(),
-            displayState = entityDisplayState,
+            displayState = addDisplayState,
             selectedEntityId = null,
             onSelectionChanged = { entityId ->
                 entityId?.let(onItemAdded)
             },
         )
     }
+}
+
+private fun EntityDisplayState<EntityDisplayWithContext>.excludingEntityIds(
+    excludedIds: Set<String>,
+): EntityDisplayState<EntityDisplayWithContext> = when (this) {
+    is EntityDisplayState.Loaded -> EntityDisplayState.Loaded(entities.filterNot { it.entityId in excludedIds })
+    else -> this
 }
 
 @Preview

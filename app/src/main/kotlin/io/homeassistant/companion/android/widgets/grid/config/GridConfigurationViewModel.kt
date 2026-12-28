@@ -51,6 +51,10 @@ internal class GridConfigurationViewModel @AssistedInject constructor(
             return
         }
         updateState { state ->
+            if (state.items.any { it.entityId == entityId }) {
+                Timber.w("Cannot add item, entity $entityId is already in the grid")
+                return@updateState state
+            }
             state.copy(items = state.items + entity.asGridItem(id = nextItemId++))
         }
     }
@@ -63,6 +67,13 @@ internal class GridConfigurationViewModel @AssistedInject constructor(
         }
         updateState { state ->
             if (selectedIndex !in state.items.indices) return@updateState state
+            if (state.items.indices.any { index ->
+                    index != selectedIndex && state.items[index].entityId == entityId
+                }
+            ) {
+                Timber.w("Cannot edit item, entity $entityId is already in the grid")
+                return@updateState state
+            }
             state.copy(
                 items = state.items.mapIndexed { index, item ->
                     if (index == selectedIndex) entity.asGridItem(id = item.id) else item
