@@ -1064,12 +1064,12 @@ class MessagingManager @Inject constructor(
 
                     "String[].urlencoded" -> intent.putExtra(
                         name,
-                        value.split(";").map { URLDecoder.decode(value, "UTF-8") }.toTypedArray(),
+                        value.split(";").map { URLDecoder.decode(it, "UTF-8") }.toTypedArray(),
                     )
 
                     "ArrayList<String>.urlencoded" -> intent.putStringArrayListExtra(
                         name,
-                        value.split(";").map { URLDecoder.decode(value, "UTF-8") }.toCollection(ArrayList()),
+                        value.split(";").map { URLDecoder.decode(it, "UTF-8") }.toCollection(ArrayList()),
                     )
 
                     else -> {
