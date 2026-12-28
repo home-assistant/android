@@ -225,6 +225,11 @@ static bool hasRequiredGraphStructure(const tflite::Model* model) {
     for (const auto* indices : {mainGraph->inputs(), mainGraph->outputs()}) {
         for (int32_t index : *indices) {
             const tflite::Tensor* tensor = mainGraph->tensors()->Get(index);
+            // The engine reads the input and output shape
+            if (tensor->shape() == nullptr) {
+                LOGE(LOG_TAG, "Model input or output tensor has no shape");
+                return false;
+            }
             const tflite::Buffer* buffer = model->buffers()->Get(tensor->buffer());
             if (buffer != nullptr && buffer->data() != nullptr && buffer->data()->size() > 0) {
                 LOGE(LOG_TAG, "Model input or output tensor is a constant");
@@ -277,6 +282,10 @@ bool MicroWakeWordEngine::loadModel() {
         LOGE(LOG_TAG, "Model input tensor is null");
         return false;
     }
+    if (input->dims == nullptr) {
+        LOGE(LOG_TAG, "Model input tensor has no shape");
+        return false;
+    }
     if (input->dims->size != 3) {
         LOGE(LOG_TAG, "Model input tensor has wrong rank (expected 3, got %d)", input->dims->size);
         return false;
@@ -319,6 +328,10 @@ bool MicroWakeWordEngine::loadModel() {
     TfLiteTensor* output = interpreter->output(0);
     if (output == nullptr) {
         LOGE(LOG_TAG, "Model output tensor is null");
+        return false;
+    }
+    if (output->dims == nullptr) {
+        LOGE(LOG_TAG, "Model output tensor has no shape");
         return false;
     }
     if (output->dims->size != 2) {

@@ -273,6 +273,27 @@ class MicroWakeWordInstrumentedTest {
         assertEquals("Failed to create native MicroWakeWord engine", exception.message)
     }
 
+    @Test
+    fun createWithInputWithoutShapeModelThrows() {
+        // The int8 input tensor has no shape. The flatbuffer verifier accepts it, as the shape is optional.
+        val bytes = (
+            "1800000054464c3300000e00140010000c000800000004000e0000001400000018000000080000000300000000000000" +
+                "010000005c00000001000000100000000c00140010000c00080004000c00000010000000100000001400000018000000" +
+                "0000000001000000000000000100000000000000010000000c0000000800080000000700080000000000000904000400" +
+                "04000000"
+            ).decodeHex()
+
+        val exception = assertThrows(IllegalStateException::class.java) {
+            MicroWakeWord(
+                modelBuffer = directBuffer(bytes),
+                featureStepSizeMs = 10,
+                probabilityCutoff = 0.97f,
+                slidingWindowSize = 5,
+            )
+        }
+        assertEquals("Failed to create native MicroWakeWord engine", exception.message)
+    }
+
     private fun String.decodeHex(): ByteArray = chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
     private fun readLargeArenaModel(): ByteArray = InstrumentationRegistry.getInstrumentation().context.assets
