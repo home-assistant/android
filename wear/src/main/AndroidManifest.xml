@@ -139,6 +139,7 @@
             android:name=".todo.TodoListActivity"
             android:icon="@mipmap/ic_todo_launcher"
             android:label="@string/todo_lists"
+            android:launchMode="singleTask"
             android:theme="@style/Theme.HomeAssistant"
             android:exported="true"
             android:taskAffinity="io.homeassistant.companion.android.todo">
