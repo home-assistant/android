@@ -96,7 +96,7 @@ class ServerSessionManager @Inject constructor(private val serverManager: Server
     }
 
     /**
-     * Revoke session for JavaScript callback.
+     * Revoke session for JavaScript callback and remove the server once it is logged out.
      *
      * @param serverId The server ID to revoke session for
      * @param payload The auth payload containing callback name
@@ -106,6 +106,8 @@ class ServerSessionManager @Inject constructor(private val serverManager: Server
         return try {
             serverManager.authenticationRepository(serverId).revokeSession()
             Timber.d("External auth revoked successfully")
+            // A server without a session is unusable, removing it sends the user back to onboarding
+            serverManager.removeServer(serverId)
             RevokeAuthResult.Success(callbackScript = "${payload.callback}(true)")
         } catch (e: CancellationException) {
             throw e
