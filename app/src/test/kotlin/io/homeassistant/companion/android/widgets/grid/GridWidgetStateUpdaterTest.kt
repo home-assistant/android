@@ -227,6 +227,24 @@ class GridWidgetStateUpdaterTest {
         }
     }
 
+    @Test
+    fun `Given widget with no items when observing stateFlow then no repository calls are made`() = runTest {
+        val widgetId = 42
+        val serverId = 1
+        val entity = GridWidgetEntity(widgetId, serverId, "Empty", emptyList())
+
+        coEvery { dao.getFlow(widgetId) } returns flowOf(entity)
+
+        updater.stateFlow(widgetId).test {
+            val state = awaitItem() as GridStateWithData
+            assertEquals("Empty", state.label)
+            assertTrue(state.items.isEmpty())
+            awaitComplete()
+        }
+
+        coVerify(exactly = 0) { serverManager.integrationRepository(any()) }
+    }
+
     private fun createEntity(entityId: String, state: String) = Entity(
         entityId = entityId,
         state = state,
