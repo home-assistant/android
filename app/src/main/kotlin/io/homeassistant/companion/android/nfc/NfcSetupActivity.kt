@@ -10,7 +10,6 @@ import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import io.homeassistant.companion.android.BaseActivity
 import io.homeassistant.companion.android.common.R as commonR
@@ -19,8 +18,6 @@ import io.homeassistant.companion.android.nfc.navigation.NfcWelcomeRoute
 import io.homeassistant.companion.android.nfc.navigation.NfcWriteRoute
 import io.homeassistant.companion.android.nfc.views.NfcSetupScreen
 import io.homeassistant.companion.android.util.UrlUtil
-import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.launch
 import timber.log.Timber
 
 @AndroidEntryPoint
@@ -114,7 +111,7 @@ class NfcSetupActivity : BaseActivity() {
         if (intent.action == NfcAdapter.ACTION_TECH_DISCOVERED) {
             when (val operation = viewModel.tagOperation) {
                 NfcTagOperation.Read -> readTag(intent)
-                is NfcTagOperation.Write -> lifecycleScope.launch { writeTag(intent, operation.identifier) }
+                is NfcTagOperation.Write -> writeTag(intent, operation.identifier)
             }
         }
     }
@@ -129,7 +126,7 @@ class NfcSetupActivity : BaseActivity() {
         }
     }
 
-    private suspend fun writeTag(intent: Intent, tagIdentifier: String) {
+    private fun writeTag(intent: Intent, tagIdentifier: String) {
         try {
             val nfcTagUrl = NFCUtil.createTagUrl(tagIdentifier)
             NFCUtil.createNFCMessage(nfcTagUrl, intent)
@@ -147,8 +144,6 @@ class NfcSetupActivity : BaseActivity() {
             } else {
                 viewModel.onNfcWriteSuccess(tagIdentifier)
             }
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
             viewModel.onNfcWriteFailure()
             Timber.e(e, "Unable to write tag.")
