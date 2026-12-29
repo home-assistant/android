@@ -20,11 +20,23 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
+/** Availability of NFC on the device. */
+sealed interface NfcState {
+    /** NFC is turned on and ready to read or write tags. */
+    data object Enabled : NfcState
+
+    /** The device has NFC but it is turned off. */
+    data object Disabled : NfcState
+
+    /** The device has no NFC adapter. */
+    data object Unavailable : NfcState
+}
+
 @HiltViewModel
 class NfcViewModel @Inject constructor(private val serverManager: ServerManager, application: Application) :
     AndroidViewModel(application) {
 
-    var isNfcEnabled by mutableStateOf(false)
+    var nfcState by mutableStateOf<NfcState>(NfcState.Disabled)
         private set
     var usesAndroidDeviceId by mutableStateOf(false)
         private set
@@ -51,7 +63,12 @@ class NfcViewModel @Inject constructor(private val serverManager: ServerManager,
     }
 
     fun checkNfcEnabled() {
-        isNfcEnabled = NfcAdapter.getDefaultAdapter(getApplication()).isEnabled
+        val adapter = NfcAdapter.getDefaultAdapter(getApplication())
+        nfcState = when {
+            adapter == null -> NfcState.Unavailable
+            adapter.isEnabled -> NfcState.Enabled
+            else -> NfcState.Disabled
+        }
     }
 
     fun setTagIdentifier(value: String) {
