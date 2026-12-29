@@ -15,7 +15,9 @@ import io.homeassistant.companion.android.common.data.integration.display.Entity
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.database.widget.GridWidgetDao
 import io.homeassistant.companion.android.database.widget.GridWidgetEntity
+import io.homeassistant.companion.android.database.widget.WidgetBackgroundType
 import io.homeassistant.companion.android.widgets.configure.BaseEntityWidgetConfigureViewModel
+import io.homeassistant.companion.android.widgets.configure.WidgetTextColor
 import io.homeassistant.companion.android.widgets.grid.GridGlanceAppWidget
 import io.homeassistant.companion.android.widgets.grid.GridWidget
 import io.homeassistant.companion.android.widgets.grid.asDbEntity
@@ -42,6 +44,10 @@ internal class GridConfigurationViewModel @AssistedInject constructor(
 
     fun onLabelChanged(label: String) {
         updateState { it.copy(label = label) }
+    }
+
+    fun onTextColorSelected(colorHex: String) {
+        updateState { it.copy(textColorHex = colorHex) }
     }
 
     fun onItemAdded(entityId: String) {
@@ -108,6 +114,8 @@ internal class GridConfigurationViewModel @AssistedInject constructor(
     override fun restoreState(state: GridWidgetConfigureState, widget: GridWidgetEntity) = state.copy(
         selectedServerId = widget.serverId,
         label = widget.label.orEmpty(),
+        selectedBackgroundType = widget.backgroundType,
+        textColorHex = widget.textColor,
         items = widget.items.map { item ->
             GridItem(
                 label = item.label,
@@ -132,6 +140,12 @@ internal class GridConfigurationViewModel @AssistedInject constructor(
                 serverId = current.selectedServerId,
                 label = current.label.ifBlank { null },
                 items = current.items.map { it.asDbEntity(widgetId) },
+                backgroundType = current.selectedBackgroundType,
+                textColor = if (current.selectedBackgroundType == WidgetBackgroundType.TRANSPARENT) {
+                    WidgetTextColor.fromHex(context, current.textColorHex).resolve(context)
+                } else {
+                    null
+                },
             )
         }
     }

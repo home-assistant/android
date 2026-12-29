@@ -9,6 +9,7 @@ import io.homeassistant.companion.android.common.data.integration.IntegrationRep
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.database.widget.GridWidgetDao
 import io.homeassistant.companion.android.database.widget.GridWidgetEntity
+import io.homeassistant.companion.android.database.widget.WidgetBackgroundType
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -35,7 +36,14 @@ class GridWidgetStateUpdaterTest {
         val widgetId = 42
         val serverId = 1
         val item1 = GridWidgetEntity.Item(1, "switch.test", "Switch", "mdi:switch")
-        val entity = GridWidgetEntity(widgetId, serverId, "Label", listOf(item1))
+        val entity = GridWidgetEntity(
+            id = widgetId,
+            serverId = serverId,
+            label = "Label",
+            items = listOf(item1),
+            backgroundType = WidgetBackgroundType.TRANSPARENT,
+            textColor = "#ffffffff",
+        )
 
         coEvery { dao.getFlow(widgetId) } returns flowOf(entity)
         coEvery { serverManager.integrationRepository(serverId) } returns integrationRepository
@@ -49,6 +57,8 @@ class GridWidgetStateUpdaterTest {
         updater.stateFlow(widgetId).test {
             val state = awaitItem() as GridStateWithData
             assertEquals("Label", state.label)
+            assertEquals(WidgetBackgroundType.TRANSPARENT, state.backgroundType)
+            assertEquals("#ffffffff", state.textColor)
             assertEquals(1, state.items.size)
             assertEquals("switch.test", state.items[0].id)
             assertEquals("Switch", state.items[0].label)

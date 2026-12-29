@@ -100,6 +100,8 @@ private fun GridWidgetEntity.toUiState() = GridStateWithData(
     serverId = serverId,
     label = label,
     items = items.map(GridWidgetEntity.Item::toUiState).toImmutableList(),
+    backgroundType = backgroundType,
+    textColor = textColor,
 )
 
 private fun GridWidgetEntity.Item.toUiState() = GridButtonData(

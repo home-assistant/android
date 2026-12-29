@@ -8,6 +8,8 @@ import io.homeassistant.companion.android.common.data.integration.display.Entity
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.database.widget.WidgetBackgroundType
 import io.homeassistant.companion.android.widgets.configure.WidgetConfigureState
+import io.homeassistant.companion.android.widgets.configure.defaultWidgetBackgroundType
+import io.homeassistant.companion.android.widgets.configure.dynamicColorAvailable
 
 @Stable
 internal data class GridWidgetConfigureState(
@@ -16,6 +18,9 @@ internal data class GridWidgetConfigureState(
     val entityDisplayState: EntityDisplayState<EntityDisplayWithContext> = EntityDisplayState.Loading,
     val label: String = "",
     val items: List<GridItem> = emptyList(),
+    val selectedBackgroundType: WidgetBackgroundType = defaultWidgetBackgroundType(),
+    val textColorHex: String? = null,
+    val dynamicColorAvailable: Boolean = dynamicColorAvailable(),
     override val isUpdateWidget: Boolean = false,
 ) : WidgetConfigureState<GridWidgetConfigureState> {
     /** Looks up a display item by [entityId] once entities have finished loading. */
@@ -30,8 +35,8 @@ internal data class GridWidgetConfigureState(
 
     override fun withSelectedServerId(serverId: Int) = copy(selectedServerId = serverId)
 
-    // Background customization is not exposed in this screen yet, but required by the interface.
-    override fun withBackgroundType(backgroundType: WidgetBackgroundType) = this
+    override fun withBackgroundType(backgroundType: WidgetBackgroundType) =
+        copy(selectedBackgroundType = backgroundType)
 
     /** Resets the state that only makes sense for the previously selected server. */
     override fun changeServer(serverId: Int): GridWidgetConfigureState = copy(

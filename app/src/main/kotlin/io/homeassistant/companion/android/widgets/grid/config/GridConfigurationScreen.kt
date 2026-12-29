@@ -27,9 +27,11 @@ import io.homeassistant.companion.android.common.compose.theme.LocalHAColorSchem
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayState
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayWithContext
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayWithoutContext
+import io.homeassistant.companion.android.database.widget.WidgetBackgroundType
 import io.homeassistant.companion.android.util.compose.entity.EntityPicker
 import io.homeassistant.companion.android.util.previewServer1
 import io.homeassistant.companion.android.util.previewServer2
+import io.homeassistant.companion.android.widgets.configure.WidgetAppearanceSection
 import io.homeassistant.companion.android.widgets.configure.WidgetConfigureScaffold
 import io.homeassistant.companion.android.widgets.configure.WidgetConfigureScreen
 import io.homeassistant.companion.android.widgets.configure.formControlWidth
@@ -61,6 +63,8 @@ internal fun GridWidgetConfigurationScreen(
             onItemEdited = viewModel::onItemEdited,
             onItemMoved = viewModel::onItemMoved,
             onItemDeleted = viewModel::onItemDeleted,
+            onBackgroundTypeSelected = viewModel::onBackgroundTypeSelected,
+            onTextColorSelected = viewModel::onTextColorSelected,
             onActionClick = onActionClick,
         )
     }
@@ -79,6 +83,8 @@ internal fun GridWidgetConfigurationContent(
     onItemEdited: (Int, String) -> Unit,
     onItemMoved: (Int, Int) -> Unit,
     onItemDeleted: (Int) -> Unit,
+    onBackgroundTypeSelected: (WidgetBackgroundType) -> Unit,
+    onTextColorSelected: (String) -> Unit,
     onActionClick: () -> Unit,
 ) {
     WidgetConfigureScaffold(
@@ -99,6 +105,13 @@ internal fun GridWidgetConfigurationContent(
 
         HAHorizontalDivider(modifier = Modifier.formControlWidth())
 
+        WidgetAppearanceSection(
+            selectedBackgroundType = state.selectedBackgroundType,
+            dynamicColorAvailable = state.dynamicColorAvailable,
+            textColorHex = state.textColorHex,
+            onBackgroundTypeSelected = onBackgroundTypeSelected,
+            onTextColorSelected = onTextColorSelected,
+        )
         GridEntitiesSection(
             items = state.items,
             entityDisplayState = state.entityDisplayState,
@@ -196,6 +209,8 @@ private fun GridConfigurationPreview() {
             onItemEdited = { _, _ -> },
             onItemMoved = { _, _ -> },
             onItemDeleted = {},
+            onBackgroundTypeSelected = {},
+            onTextColorSelected = {},
             onActionClick = {},
         )
     }

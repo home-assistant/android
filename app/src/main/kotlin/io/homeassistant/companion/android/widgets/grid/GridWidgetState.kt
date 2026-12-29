@@ -43,6 +43,8 @@ internal data class GridStateWithData(
     val serverId: Int,
     val label: String?,
     val items: ImmutableList<GridButtonData>,
+    override val backgroundType: WidgetBackgroundType = WidgetBackgroundType.DAYNIGHT,
+    override val textColor: String? = null,
 ) : GridWidgetState
 
 internal data class GridButtonData(

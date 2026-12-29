@@ -14,6 +14,7 @@ import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.widget.GridWidgetDao
 import io.homeassistant.companion.android.database.widget.GridWidgetEntity
+import io.homeassistant.companion.android.database.widget.WidgetBackgroundType
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -89,6 +90,8 @@ class GridConfigurationViewModelTest {
                 GridWidgetEntity.Item(widgetId, light.entityId, light.name, light.icon.name),
                 GridWidgetEntity.Item(widgetId, light.entityId, light.name, light.icon.name),
             ),
+            backgroundType = WidgetBackgroundType.TRANSPARENT,
+            textColor = "#ffffffff",
         )
 
         val viewModel = createViewModel()
@@ -99,6 +102,8 @@ class GridConfigurationViewModelTest {
         assertEquals(commonR.string.update_widget, state.actionButtonLabel)
         assertEquals(serverId, state.selectedServerId)
         assertEquals("My Grid", state.label)
+        assertEquals(WidgetBackgroundType.TRANSPARENT, state.selectedBackgroundType)
+        assertEquals("#ffffffff", state.textColorHex)
         assertEquals(2, state.items.size)
         assertEquals(2, state.items.map { it.id }.toSet().size)
         assertTrue(state.isActionEnabled)
@@ -172,7 +177,7 @@ class GridConfigurationViewModelTest {
         viewModel.onItemAdded(light.entityId)
         viewModel.onItemAdded(fan.entityId)
         viewModel.onItemAdded(switch.entityId)
-        val (first, second, third) = viewModel.state.value.items
+        val [first, second, third] = viewModel.state.value.items
 
         viewModel.onItemMoved(fromIndex = 2, toIndex = 0)
         assertEquals(listOf(third, first, second), viewModel.state.value.items)
@@ -193,7 +198,7 @@ class GridConfigurationViewModelTest {
         viewModel.onItemAdded(light.entityId)
         viewModel.onItemAdded(fan.entityId)
         viewModel.onItemAdded(switch.entityId)
-        val (_, second, third) = viewModel.state.value.items
+        val [_, second, third] = viewModel.state.value.items
 
         viewModel.onItemDeleted(0)
         assertEquals(listOf(second, third), viewModel.state.value.items)
@@ -232,6 +237,7 @@ class GridConfigurationViewModelTest {
         viewModel.onLabelChanged("Home controls")
         viewModel.onItemAdded(light.entityId)
         viewModel.onItemAdded(fan.entityId)
+        viewModel.onBackgroundTypeSelected(WidgetBackgroundType.DYNAMICCOLOR)
 
         assertTrue(viewModel.updateWidgetConfiguration(widgetContext))
 
@@ -245,6 +251,8 @@ class GridConfigurationViewModelTest {
                         GridWidgetEntity.Item(widgetId, light.entityId, light.name, light.icon.name),
                         GridWidgetEntity.Item(widgetId, fan.entityId, fan.name, fan.icon.name),
                     ),
+                    backgroundType = WidgetBackgroundType.DYNAMICCOLOR,
+                    textColor = null,
                 ),
             )
         }
