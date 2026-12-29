@@ -190,7 +190,7 @@ class FrontendUrlManager @Inject constructor(
 
     private fun frontendUrl(url: HttpUrl, serverId: Int, moreInfoEntityId: String?): UrlLoadResult.Success {
         // Signal the frontend that authentication is provided through the JavaScript bridge
-        val urlWithAuth = url.newBuilder().addQueryParameter(EXTERNAL_AUTH_QUERY_PARAM, "1").build().toString()
+        val urlWithAuth = url.newBuilder().setQueryParameter(EXTERNAL_AUTH_QUERY_PARAM, "1").build().toString()
         Timber.d("Loading server URL: ${sensitive(urlWithAuth)}")
         return UrlLoadResult.Success(url = urlWithAuth, serverId = serverId, moreInfoEntityId = moreInfoEntityId)
     }
