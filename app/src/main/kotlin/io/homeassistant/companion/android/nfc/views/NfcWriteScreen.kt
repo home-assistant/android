@@ -36,7 +36,7 @@ import io.homeassistant.companion.android.util.safeBottomWindowInsets
 @Composable
 fun NfcWriteScreen(
     nfcState: NfcState,
-    identifier: String?,
+    identifier: String,
     onOpenNfcSettings: () -> Unit,
     modifier: Modifier = Modifier,
     onSetIdentifier: ((String) -> Unit)? = null,
@@ -68,7 +68,7 @@ fun NfcWriteScreen(
         )
         Text(
             text = when (nfcState) {
-                NfcState.Enabled -> stringResource(commonR.string.nfc_write_tag_instructions, identifier.orEmpty())
+                NfcState.Enabled -> stringResource(commonR.string.nfc_write_tag_instructions, identifier)
                 NfcState.Disabled -> stringResource(commonR.string.nfc_write_tag_turnon)
                 NfcState.Unavailable -> stringResource(commonR.string.nfc_unavailable)
             },

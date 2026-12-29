@@ -1,22 +1,24 @@
 package io.homeassistant.companion.android.nfc
 
-import android.app.Application
-import android.nfc.NfcAdapter
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.lifecycle.AndroidViewModel
+import androidx.annotation.StringRes
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.servers.ServerManager
-import io.homeassistant.companion.android.util.Navigator
 import java.util.UUID
 import javax.inject.Inject
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
@@ -32,113 +34,121 @@ sealed interface NfcState {
     data object Unavailable : NfcState
 }
 
+/**
+ * State shared by the NFC setup screens.
+ *
+ * @property showDeviceSample whether the trigger examples include the one scoped to this device
+ */
+data class NfcSetupUiState(val nfcState: NfcState = NfcState.Disabled, val showDeviceSample: Boolean = false)
+
+/** What to do with the next discovered tag. */
+sealed interface NfcTagOperation {
+    /** The identifier held by the tag is read. */
+    data object Read : NfcTagOperation
+
+    /** [identifier] is written on the tag. */
+    data class Write(val identifier: String) : NfcTagOperation
+}
+
+/** One-shot events of the NFC setup. */
+sealed interface NfcSetupEvent {
+    /** The details of the tag holding [identifier] should be displayed. */
+    data class ShowTag(val identifier: String) : NfcSetupEvent
+
+    /** A tag should be written with [identifier], which the user can still change. */
+    data class WriteTag(val identifier: String) : NfcSetupEvent
+
+    /** A message should be displayed to the user. */
+    data class ShowMessage(@StringRes val messageRes: Int) : NfcSetupEvent
+}
+
 @HiltViewModel
-class NfcViewModel @Inject constructor(private val serverManager: ServerManager, application: Application) :
-    AndroidViewModel(application) {
+class NfcViewModel @Inject constructor(private val serverManager: ServerManager) : ViewModel() {
 
-    var nfcState by mutableStateOf<NfcState>(NfcState.Disabled)
-        private set
-    var usesAndroidDeviceId by mutableStateOf(false)
-        private set
-    var nfcTagIdentifier by mutableStateOf<String?>(null)
-        private set
-    var nfcIdentifierIsEditable by mutableStateOf(true)
-        private set
-    var nfcEventShouldWrite = false
-        private set
+    private val _uiState = MutableStateFlow(NfcSetupUiState())
+    val uiState: StateFlow<NfcSetupUiState> = _uiState.asStateFlow()
 
-    val navigator = Navigator()
+    private val _events = Channel<NfcSetupEvent>(Channel.BUFFERED)
+    val events: Flow<NfcSetupEvent> = _events.receiveAsFlow()
 
-    private val _nfcResultSnackbar = Channel<Int>(Channel.BUFFERED)
-    val nfcResultSnackbar = _nfcResultSnackbar.receiveAsFlow()
+    /** What to do with the next discovered tag. */
+    var tagOperation: NfcTagOperation = NfcTagOperation.Read
+        private set
 
     init {
         viewModelScope.launch {
-            usesAndroidDeviceId = serverManager.getServer()?.version?.isAtLeast(2022, 12, 0) == false
+            val showDeviceSample = serverManager.getServer()?.version?.isAtLeast(2022, 12, 0) == false
+            _uiState.update { it.copy(showDeviceSample = showDeviceSample) }
         }
     }
 
-    fun setDestination(destination: String?) {
-        nfcEventShouldWrite = nfcTagIdentifier != null && destination == NfcSetupActivity.NAV_WRITE
+    /** Updates the availability of NFC on the device. */
+    fun onNfcStateChanged(nfcState: NfcState) {
+        _uiState.update { it.copy(nfcState = nfcState) }
     }
 
-    fun checkNfcEnabled() {
-        val adapter = NfcAdapter.getDefaultAdapter(getApplication())
-        nfcState = when {
-            adapter == null -> NfcState.Unavailable
-            adapter.isEnabled -> NfcState.Enabled
-            else -> NfcState.Disabled
-        }
+    /** Sets what to do with the next discovered tag. */
+    fun onTagOperationChanged(operation: NfcTagOperation) {
+        tagOperation = operation
     }
 
-    fun setTagIdentifier(value: String) {
-        if (nfcIdentifierIsEditable && value.trim().isNotEmpty()) nfcTagIdentifier = value
-    }
-
-    fun writeNewTagSimple(value: String) {
-        nfcTagIdentifier = value
-        nfcIdentifierIsEditable = false
-        // We don't need to perform navigation here because it will be set as the startDestination
-    }
-
+    /** Requests the write of a new tag with a generated identifier. */
     fun writeNewTag() {
-        nfcTagIdentifier = UUID.randomUUID().toString()
-        nfcIdentifierIsEditable = true
-        navigator.navigateTo(NfcSetupActivity.NAV_WRITE)
+        _events.trySend(NfcSetupEvent.WriteTag(UUID.randomUUID().toString()))
     }
 
+    /** Requests the write of a new tag with the identifier chosen by the user, ignored when blank. */
+    fun setTagIdentifier(value: String) {
+        if (value.isNotBlank()) _events.trySend(NfcSetupEvent.WriteTag(value))
+    }
+
+    /** Shows the tag that has been read. */
     fun onNfcReadSuccess(identifier: String) {
-        nfcTagIdentifier = identifier
-
-        navigator.navigateTo(
-            Navigator.NavigatorItem(
-                id = NfcSetupActivity.NAV_EDIT,
-                popBackstackTo = NfcSetupActivity.NAV_WELCOME,
-            ),
-        )
+        _events.trySend(NfcSetupEvent.ShowTag(identifier))
     }
 
-    suspend fun onNfcReadEmpty() = _nfcResultSnackbar.send(commonR.string.nfc_invalid_tag)
-
-    suspend fun onNfcWriteSuccess(identifier: String) {
-        _nfcResultSnackbar.send(commonR.string.nfc_write_tag_success)
-        nfcTagIdentifier = identifier
-
-        navigator.navigateTo(
-            Navigator.NavigatorItem(
-                id = NfcSetupActivity.NAV_EDIT,
-                popBackstackTo = NfcSetupActivity.NAV_WELCOME,
-            ),
-        )
+    /** Tells the user that the tag that has been read holds no identifier. */
+    fun onNfcReadEmpty() {
+        _events.trySend(NfcSetupEvent.ShowMessage(commonR.string.nfc_invalid_tag))
     }
 
-    suspend fun onNfcWriteFailure() = _nfcResultSnackbar.send(commonR.string.nfc_write_tag_error)
-
-    fun duplicateNfcTag() {
-        nfcIdentifierIsEditable = false
-        navigator.navigateTo(NfcSetupActivity.NAV_WRITE)
+    /** Shows the tag that has been written. */
+    fun onNfcWriteSuccess(identifier: String) {
+        _events.trySend(NfcSetupEvent.ShowMessage(commonR.string.nfc_write_tag_success))
+        _events.trySend(NfcSetupEvent.ShowTag(identifier))
     }
 
-    fun fireNfcTagEvent() {
+    /** Tells the user that the tag could not be written. */
+    fun onNfcWriteFailure() {
+        _events.trySend(NfcSetupEvent.ShowMessage(commonR.string.nfc_write_tag_error))
+    }
+
+    /** Sends the tag holding [identifier] to every server as if it had been scanned. */
+    fun fireNfcTagEvent(identifier: String) {
         viewModelScope.launch {
-            nfcTagIdentifier?.let {
-                val results = serverManager.servers().map { server ->
-                    async {
-                        try {
-                            serverManager.integrationRepository(server.id).scanTag(hashMapOf("tag_id" to it))
-                            true
-                        } catch (e: Exception) {
-                            Timber.e(e, "Unable to send tag to Home Assistant.")
-                            false
-                        }
-                    }
-                }
-                if (results.awaitAll().any { it }) {
-                    _nfcResultSnackbar.send(commonR.string.nfc_event_fired_success)
-                } else {
-                    _nfcResultSnackbar.send(commonR.string.nfc_event_fired_fail)
-                }
-            } ?: _nfcResultSnackbar.send(commonR.string.nfc_event_fired_fail)
+            val fired = serverManager.scanTagOnAllServers(identifier)
+            _events.send(
+                NfcSetupEvent.ShowMessage(
+                    if (fired) commonR.string.nfc_event_fired_success else commonR.string.nfc_event_fired_fail,
+                ),
+            )
         }
     }
+}
+
+/** @return `true` when at least one server accepted the tag */
+private suspend fun ServerManager.scanTagOnAllServers(identifier: String): Boolean = coroutineScope {
+    servers().map { server ->
+        async {
+            try {
+                integrationRepository(server.id).scanTag(hashMapOf("tag_id" to identifier))
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Unable to send tag to Home Assistant.")
+                false
+            }
+        }
+    }.awaitAll().any { it }
 }
