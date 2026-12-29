@@ -39,6 +39,7 @@ import io.homeassistant.companion.android.common.compose.composable.ButtonVarian
 import io.homeassistant.companion.android.common.compose.theme.HADimens
 import io.homeassistant.companion.android.common.compose.theme.HATextStyle
 import io.homeassistant.companion.android.common.compose.theme.HATheme
+import io.homeassistant.companion.android.common.compose.theme.LocalHAColorScheme
 
 private sealed class CatalogScreen(val title: String, val icon: MdiIcon) {
     object ButtonsAndIndicators : CatalogScreen("Buttons & Indicators", Mdi.GestureTap)
@@ -112,7 +113,11 @@ private fun VariantDropdownMenu(onVariantClick: (ButtonVariant) -> Unit, modifie
         IconButton(onClick = { expanded = !expanded }) {
             Icon(Mdi.DotsVertical.rememberImageVector(), contentDescription = "Select variant")
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = LocalHAColorScheme.current.colorSurfaceDefault,
+        ) {
             ButtonVariant.entries.forEach { variant ->
                 DropdownMenuItem(
                     text = { Text(variant.name.lowercase().replaceFirstChar { it.uppercase() }) },
