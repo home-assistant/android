@@ -34,11 +34,12 @@ import io.github.timoptr.mdiicons.Mdi
 import io.github.timoptr.mdiicons.generated.NfcTap
 import io.github.timoptr.mdiicons.rememberImageVector
 import io.homeassistant.companion.android.common.R as commonR
+import io.homeassistant.companion.android.nfc.NfcState
 import io.homeassistant.companion.android.util.compose.MdcAlertDialog
 
 @Composable
 fun NfcWriteView(
-    isNfcEnabled: Boolean,
+    nfcState: NfcState,
     identifier: String?,
     modifier: Modifier = Modifier,
     onSetIdentifier: ((String) -> Unit)? = null,
@@ -69,28 +70,33 @@ fun NfcWriteView(
             colorFilter = ColorFilter.tint(MaterialTheme.colors.onSurface),
         )
         Text(
-            text =
-            if (isNfcEnabled) {
-                stringResource(commonR.string.nfc_write_tag_instructions, identifier ?: "")
-            } else {
-                stringResource(commonR.string.nfc_write_tag_turnon)
+            text = when (nfcState) {
+                NfcState.Enabled -> stringResource(commonR.string.nfc_write_tag_instructions, identifier ?: "")
+                NfcState.Disabled -> stringResource(commonR.string.nfc_write_tag_turnon)
+                NfcState.Unavailable -> stringResource(commonR.string.nfc_unavailable)
             },
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth(0.75f)
                 .padding(top = 16.dp),
         )
-        if (!isNfcEnabled) {
-            val context = LocalContext.current
-            TextButton(onClick = {
-                context.startActivity(Intent(Settings.ACTION_NFC_SETTINGS))
-            }) {
-                Text(stringResource(commonR.string.settings))
+        when (nfcState) {
+            NfcState.Enabled -> if (onSetIdentifier != null) {
+                TextButton(onClick = { identifierDialog = true }) {
+                    Text(stringResource(commonR.string.nfc_write_tag_change))
+                }
             }
-        } else if (onSetIdentifier != null) {
-            TextButton(onClick = { identifierDialog = true }) {
-                Text(stringResource(commonR.string.nfc_write_tag_change))
+
+            NfcState.Disabled -> {
+                val context = LocalContext.current
+                TextButton(onClick = {
+                    context.startActivity(Intent(Settings.ACTION_NFC_SETTINGS))
+                }) {
+                    Text(stringResource(commonR.string.settings))
+                }
             }
+
+            NfcState.Unavailable -> Unit
         }
     }
 }
@@ -120,11 +126,17 @@ fun NfcWriteIdentifierDialog(onCancel: () -> Unit, onSubmit: (String) -> Unit, m
 @Preview(showSystemUi = true)
 @Composable
 private fun NfcWriteViewNfcDisabledPreview() {
-    NfcWriteView(isNfcEnabled = false, identifier = "identifier")
+    NfcWriteView(nfcState = NfcState.Disabled, identifier = "identifier")
 }
 
 @Preview(showSystemUi = true)
 @Composable
 private fun NfcWriteViewNfcEnabledPreview() {
-    NfcWriteView(isNfcEnabled = true, identifier = "identifier", onSetIdentifier = {})
+    NfcWriteView(nfcState = NfcState.Enabled, identifier = "identifier", onSetIdentifier = {})
+}
+
+@Preview(showSystemUi = true)
+@Composable
+private fun NfcWriteViewNfcUnavailablePreview() {
+    NfcWriteView(nfcState = NfcState.Unavailable, identifier = "identifier")
 }

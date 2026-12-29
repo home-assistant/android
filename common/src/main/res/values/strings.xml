@@ -542,6 +542,7 @@
     <string name="nfc_tag_identifier">Tag ID</string>
     <string name="nfc_title_nfc_setup">NFC tags</string>
     <string name="nfc_title_settings">NFC tags</string>
+    <string name="nfc_unavailable">NFC is not available on this device.</string>
     <string name="nfc_welcome_message">NFC tags written by the app will fire an event once you bring your device near them.\n\nTags will work on any device with Home Assistant installed which has hardware support to read them.</string>
     <string name="nfc_welcome_turnon">NFC is turned off. To get started, please turn on NFC in your device\'s settings.</string>
     <string name="nfc_write_tag_error">Error while writing NFC tag</string>

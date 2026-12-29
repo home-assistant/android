@@ -57,28 +57,6 @@
     </issue>
 
     <issue
-        id="MissingClass"
-        message="Class referenced in the manifest, `io.homeassistant.companion.android.onboarding.OnboardingActivity`, was not found in the project or the libraries"
-        errorLine1="            android:name=&quot;.onboarding.OnboardingActivity&quot;"
-        errorLine2="                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/AndroidManifest.xml"
-            line="360"
-            column="27"/>
-    </issue>
-
-    <issue
-        id="MissingClass"
-        message="Class referenced in the manifest, `io.homeassistant.companion.android.notifications.NotificationDeleteReceiver`, was not found in the project or the libraries"
-        errorLine1="            android:name=&quot;.notifications.NotificationDeleteReceiver&quot;"
-        errorLine2="                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/AndroidManifest.xml"
-            line="1006"
-            column="27"/>
-    </issue>
-
-    <issue
         id="MissingLeanbackLauncher"
         message="Expecting an activity to have `android.intent.category.LEANBACK_LAUNCHER` intent filter"
         errorLine1="&lt;manifest xmlns:android=&quot;http://schemas.android.com/apk/res/android&quot;"

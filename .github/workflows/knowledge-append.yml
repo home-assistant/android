@@ -3,27 +3,27 @@ name: Knowledge index append
 # Adds an issue or pull request to the knowledge index as soon as it closes, so
 # its resolution is searchable by the triage before the next nightly build.
 #
-# Pull requests use pull_request_target on purpose: a pull_request run writes the
-# updated index to a cache scoped to the pull request, which the nightly build and
-# the triage never see. pull_request_target runs on the default branch, where they
-# restore it from. No pull request code is checked out, the item is read through
-# the API with a read-only token.
+# Pull requests are picked up from the push of their merge commit to main, not
+# from a pull request event: a pull_request run writes the updated index to a
+# cache scoped to the pull request, which the nightly build and the triage never
+# see, and pull_request_target is blocked by default in public repositories. A
+# pull request closed without a merge waits for the nightly build.
 
 on: # yamllint disable-line rule:truthy
   issues:
     types: [closed]
-  pull_request_target: # zizmor: ignore[dangerous-triggers] no PR code is checked out, the called workflow only reads the API
-    types: [closed]
+  push:
+    branches: [main]
 
 permissions: {}
 
 jobs:
   append:
     if: github.repository == 'home-assistant/android'
-    uses: TimoPtr/auto-triage/.github/workflows/append-on-close.yml@14c025b01c238d94c10fc80a85b8fb5562469ec4 # v0.3.2
+    uses: TimoPtr/auto-triage/.github/workflows/append-on-close.yml@92798c6fde0976e1ed1d447f14e21a98f93fa985 # v0.3.3
     permissions:
       contents: read  # the called workflow checks this repository out
       actions: read  # restores the index artifact of the last build
     with:
       slug: android
-      item: ${{ github.event_name == 'issues' && format('issue:{0}', github.event.issue.number) || format('pull:{0}', github.event.pull_request.number) }}
+      item: ${{ github.event_name == 'issues' && format('issue:{0}', github.event.issue.number) || format('commit:{0}', github.sha) }}
