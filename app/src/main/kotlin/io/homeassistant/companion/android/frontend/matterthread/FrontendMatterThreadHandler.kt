@@ -12,11 +12,14 @@ import io.homeassistant.companion.android.frontend.dialog.FrontendDialogManager
 import io.homeassistant.companion.android.frontend.externalbus.FrontendExternalBusRepository
 import io.homeassistant.companion.android.frontend.externalbus.incoming.MatterShareDevicePayload
 import io.homeassistant.companion.android.frontend.externalbus.outgoing.ErrorResultMessage
+import io.homeassistant.companion.android.frontend.externalbus.outgoing.MatterAddDeviceMessage
 import io.homeassistant.companion.android.frontend.externalbus.outgoing.MatterCommissionFinishMessage
 import io.homeassistant.companion.android.frontend.externalbus.outgoing.SuccessResultMessage
+import io.homeassistant.companion.android.matter.MatterDeviceHandover
 import io.homeassistant.companion.android.matter.MatterManager
 import io.homeassistant.companion.android.thread.ThreadManager
 import io.homeassistant.companion.android.util.sensitive
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
@@ -74,6 +77,7 @@ internal class FrontendMatterThreadHandler @Inject constructor(
     private val dialogManager: FrontendDialogManager,
     private val externalBusRepository: FrontendExternalBusRepository,
     private val serverManager: ServerManager,
+    private val matterDeviceHandover: MatterDeviceHandover,
 ) {
 
     /**
@@ -83,6 +87,11 @@ internal class FrontendMatterThreadHandler @Inject constructor(
      * correctly. `compareAndSet(null, …)` enforces the single-flow invariant.
      */
     private val inFlight = AtomicReference<InFlight?>(null)
+
+    private val sharedDeviceMessageId = AtomicInteger(0)
+
+    /** The shared device sent to the frontend by message id, until the frontend replied. */
+    private val sentSharedDevice = AtomicReference<Pair<Int, MatterDeviceHandover.Offer>?>(null)
 
     private val _events = Channel<Event>(Channel.BUFFERED)
     val events: Flow<Event> = _events.receiveAsFlow()
@@ -121,6 +130,32 @@ internal class FrontendMatterThreadHandler @Inject constructor(
             // Keep inFlight set across the intent round-trip — onMatterThreadIntentResult clears
             // it after dispatching. Clear here only on the no-intent paths (error, cancellation).
             if (!awaitingIntentResult) inFlight.set(null)
+        }
+    }
+
+    /**
+     * Sends the Matter device another app shared for the server with [serverId] to the frontend, if there is one.
+     * Must be called once the frontend is loaded.
+     */
+    suspend fun sendSharedMatterDevice(serverId: Int) {
+        val offer = matterDeviceHandover.take(serverId) ?: return
+        val messageId = sharedDeviceMessageId.incrementAndGet()
+        sentSharedDevice.set(messageId to offer)
+        externalBusRepository.send(
+            MatterAddDeviceMessage(
+                id = messageId,
+                device = offer.device,
+                remainingSeconds = (-offer.device.windowExpiration.elapsedNow()).inWholeSeconds.coerceAtLeast(0),
+            ),
+        )
+    }
+
+    /** Handles the frontend's reply to the message sent by [sendSharedMatterDevice], other replies are ignored. */
+    fun onCommandResult(messageId: Int?, success: Boolean) {
+        val sent = sentSharedDevice.get()?.takeIf { (id, _) -> id == messageId } ?: return
+        if (sentSharedDevice.compareAndSet(sent, null)) {
+            Timber.d("Frontend ${if (success) "took over" else "refused"} the shared Matter device")
+            sent.second.answer(accepted = success)
         }
     }
 

@@ -3,11 +3,36 @@ package io.homeassistant.companion.android.frontend.externalbus.outgoing
 import io.homeassistant.companion.android.common.util.AppVersion
 import io.homeassistant.companion.android.frontend.addto.ExternalEntityAddToAction
 import io.homeassistant.companion.android.frontend.externalbus.frontendExternalBusJson
+import io.homeassistant.companion.android.matter.MatterSharedDevice
+import kotlin.time.TestTimeSource
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class OutgoingExternalBusMessageTest {
+
+    @Test
+    fun `Given a Matter add device message when serializing then it matches what the frontend expects`() {
+        val json = frontendExternalBusJson.encodeToString<OutgoingExternalBusMessage>(
+            MatterAddDeviceMessage(
+                id = 1,
+                device = MatterSharedDevice(
+                    code = "34970112332",
+                    name = "Lamp",
+                    windowExpiration = TestTimeSource().markNow(),
+                    roomName = "Kitchen",
+                    vendorId = 4476,
+                    productId = 32773,
+                ),
+                remainingSeconds = 170,
+            ),
+        )
+
+        assertEquals(
+            """{"type":"command","id":1,"command":"matter/add_device","payload":{"code":"34970112332","device_name":"Lamp","remaining_seconds":170,"room_name":"Kitchen","vendor_id":4476,"product_id":32773}}""",
+            json,
+        )
+    }
 
     @Test
     fun `Given a result config message when serializing then it generates valid JSON`() {

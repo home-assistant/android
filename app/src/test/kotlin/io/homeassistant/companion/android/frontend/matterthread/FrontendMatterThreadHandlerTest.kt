@@ -14,10 +14,13 @@ import io.homeassistant.companion.android.frontend.dialog.FrontendDialogManager
 import io.homeassistant.companion.android.frontend.externalbus.FrontendExternalBusRepository
 import io.homeassistant.companion.android.frontend.externalbus.incoming.MatterShareDevicePayload
 import io.homeassistant.companion.android.frontend.externalbus.outgoing.ErrorResultMessage
+import io.homeassistant.companion.android.frontend.externalbus.outgoing.MatterAddDeviceMessage
 import io.homeassistant.companion.android.frontend.externalbus.outgoing.MatterCommissionFinishMessage
 import io.homeassistant.companion.android.frontend.externalbus.outgoing.OutgoingExternalBusMessage
 import io.homeassistant.companion.android.frontend.externalbus.outgoing.SuccessResultMessage
+import io.homeassistant.companion.android.matter.MatterDeviceHandover
 import io.homeassistant.companion.android.matter.MatterManager
+import io.homeassistant.companion.android.matter.MatterSharedDevice
 import io.homeassistant.companion.android.thread.ThreadManager
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -25,13 +28,19 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
@@ -39,6 +48,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
+import org.junit.jupiter.params.provider.ValueSource
 
 private const val SHARE_MESSAGE_ID = 42
 private val SHARE_PAYLOAD = MatterShareDevicePayload(
@@ -62,12 +72,15 @@ class FrontendMatterThreadHandlerTest {
     private val externalBusRepository: FrontendExternalBusRepository = mockk(relaxed = true)
     private val serverManager: ServerManager = mockk(relaxed = true)
 
+    private val matterDeviceHandover = MatterDeviceHandover()
+
     private fun createHandler() = FrontendMatterThreadHandler(
         matterManager = matterManager,
         threadManager = threadManager,
         dialogManager = dialogManager,
         externalBusRepository = externalBusRepository,
         serverManager = serverManager,
+        matterDeviceHandover = matterDeviceHandover,
     )
 
     @BeforeEach
@@ -87,6 +100,44 @@ class FrontendMatterThreadHandlerTest {
             every { this@mockk.version } returns version
         }
         coEvery { serverManager.getServer() } returns server
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `Given a shared Matter device when the frontend replies then the reply answers the offer`(success: Boolean) = runTest {
+        val timeSource = TestTimeSource()
+        val device = MatterSharedDevice(
+            code = "34970112332",
+            name = "Lamp",
+            windowExpiration = timeSource.markNow() + 3.minutes,
+            roomName = "Kitchen",
+            vendorId = 4476,
+            productId = 32773,
+        )
+        val handler = createHandler()
+        val result = async { matterDeviceHandover.offer(serverId = 1, device = device) }
+        runCurrent()
+        timeSource += 10.seconds
+
+        handler.sendSharedMatterDevice(serverId = 1)
+
+        coVerify(exactly = 1) {
+            externalBusRepository.send(
+                MatterAddDeviceMessage(id = 1, device = device, remainingSeconds = 170),
+            )
+        }
+        handler.onCommandResult(messageId = 99, success = !success)
+        runCurrent()
+        assertFalse(result.isCompleted)
+        handler.onCommandResult(messageId = 1, success = success)
+        assertEquals(success, result.await())
+    }
+
+    @Test
+    fun `Given no shared Matter device when the frontend is loaded then nothing is sent`() = runTest {
+        createHandler().sendSharedMatterDevice(serverId = 1)
+
+        coVerify(exactly = 0) { externalBusRepository.send(any()) }
     }
 
     @Test

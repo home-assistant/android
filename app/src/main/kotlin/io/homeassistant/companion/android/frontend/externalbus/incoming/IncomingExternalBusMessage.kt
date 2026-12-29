@@ -94,6 +94,15 @@ data class ConnectionStatusPayload(val event: String) {
 data class FrontendLoaded(override val id: Int? = null) : IncomingExternalBusMessage
 
 /**
+ * Reply of the frontend to a command sent by the app, correlated by [id].
+ *
+ * The frontend also replies with [success] `false` to commands it does not know.
+ */
+@Serializable
+@SerialName("result")
+data class CommandResultMessage(override val id: Int? = null, val success: Boolean) : IncomingExternalBusMessage
+
+/**
  * Message requesting the app's configuration and capabilities.
  *
  * The frontend sends this to discover what native features the app supports,

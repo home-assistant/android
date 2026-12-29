@@ -15,6 +15,7 @@ import io.homeassistant.companion.android.frontend.download.DownloadResult
 import io.homeassistant.companion.android.frontend.download.FrontendDownloadManager
 import io.homeassistant.companion.android.frontend.error.FrontendConnectionError
 import io.homeassistant.companion.android.frontend.externalbus.FrontendExternalBusRepository
+import io.homeassistant.companion.android.frontend.externalbus.frontendExternalBusJson
 import io.homeassistant.companion.android.frontend.externalbus.incoming.BarcodeCloseMessage
 import io.homeassistant.companion.android.frontend.externalbus.incoming.BarcodeNotifyMessage
 import io.homeassistant.companion.android.frontend.externalbus.incoming.BarcodeNotifyPayload
@@ -39,6 +40,7 @@ import io.homeassistant.companion.android.frontend.externalbus.incoming.HapticTy
 import io.homeassistant.companion.android.frontend.externalbus.incoming.ImprovConfigureDeviceMessage
 import io.homeassistant.companion.android.frontend.externalbus.incoming.ImprovConfigureDevicePayload
 import io.homeassistant.companion.android.frontend.externalbus.incoming.ImprovScanMessage
+import io.homeassistant.companion.android.frontend.externalbus.incoming.IncomingExternalBusMessage
 import io.homeassistant.companion.android.frontend.externalbus.incoming.MatterCommissionMessage
 import io.homeassistant.companion.android.frontend.externalbus.incoming.MatterShareDeviceMessage
 import io.homeassistant.companion.android.frontend.externalbus.incoming.MatterShareDevicePayload
@@ -170,6 +172,19 @@ class FrontendMessageHandlerTest {
 
         handler.messageResults().test {
             assertInstanceOf(FrontendHandlerEvent.Loaded::class.java, awaitItem())
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `Given a command reply when messageResults then emits CommandResult`() = runTest {
+        val message = frontendExternalBusJson.decodeFromString<IncomingExternalBusMessage>(
+            """{"id":7,"type":"result","success":false,"error":{"code":"unknown_command","message":"Unknown command"}}""",
+        )
+        every { externalBusRepository.incomingMessages() } returns flowOf(message)
+
+        handler.messageResults().test {
+            assertEquals(FrontendHandlerEvent.CommandResult(messageId = 7, success = false), awaitItem())
             expectNoEvents()
         }
     }

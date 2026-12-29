@@ -11,11 +11,17 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.frontend.externalbus.outgoing.MatterAddDeviceMessage
 import io.homeassistant.companion.android.settings.server.ServerChooserItem
 import io.homeassistant.companion.android.settings.server.ServerChooserItemsUseCase
 import io.homeassistant.companion.android.thread.ThreadManager
 import javax.inject.Inject
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import timber.log.Timber
 
 @HiltViewModel
 class MatterCommissioningViewModel @Inject constructor(
@@ -23,6 +29,7 @@ class MatterCommissioningViewModel @Inject constructor(
     private val threadManager: ThreadManager,
     private val serverManager: ServerManager,
     private val serverChooserItemsUseCase: ServerChooserItemsUseCase,
+    private val matterDeviceHandover: MatterDeviceHandover,
     application: Application,
 ) : AndroidViewModel(application) {
 
@@ -32,11 +39,30 @@ class MatterCommissioningViewModel @Inject constructor(
         object SelectServer : CommissioningFlowStep()
         object CheckingCore : CommissioningFlowStep()
         object NotSupported : CommissioningFlowStep()
+        object OpeningFrontend : CommissioningFlowStep()
         object Confirmation : CommissioningFlowStep()
         object Working : CommissioningFlowStep()
         object Success : CommissioningFlowStep()
         class Failure(val errorCode: Int? = null) : CommissioningFlowStep()
     }
+
+    /** One-shot actions for the activity while the device is handed over to the frontend. */
+    enum class HandoverEvent {
+        /** Open the frontend, which takes over the device once it is loaded. */
+        OPEN_FRONTEND,
+
+        /** The frontend took over, nothing is left to do here. */
+        FINISH,
+
+        /** The frontend did not take over, continue here. */
+        RETURN,
+    }
+
+    private val _handoverEvents = Channel<HandoverEvent>(Channel.BUFFERED)
+    val handoverEvents: Flow<HandoverEvent> = _handoverEvents.receiveAsFlow()
+
+    private var sharedDevice: MatterSharedDevice? = null
+    private var handoverJob: Job? = null
 
     var step by mutableStateOf<CommissioningFlowStep>(CommissioningFlowStep.NotStarted)
         private set
@@ -47,7 +73,12 @@ class MatterCommissioningViewModel @Inject constructor(
     var serverChooserItems by mutableStateOf<List<ServerChooserItem>>(emptyList())
         private set
 
-    fun checkSetup(isNewDevice: Boolean) {
+    /**
+     * Starts the flow for [device], or keeps the one in progress unless [isNewDevice].
+     */
+    fun checkSetup(isNewDevice: Boolean, device: MatterSharedDevice) {
+        if (isNewDevice) handoverJob?.cancel()
+        sharedDevice = device
         viewModelScope.launch {
             if (!isNewDevice && step != CommissioningFlowStep.NotStarted) {
                 return@launch
@@ -85,12 +116,28 @@ class MatterCommissioningViewModel @Inject constructor(
             step = CommissioningFlowStep.CheckingCore
 
             val coreSupport = matterManager.coreSupportsCommissioning(id)
-            step =
-                if (coreSupport) {
-                    CommissioningFlowStep.Confirmation
-                } else {
-                    CommissioningFlowStep.NotSupported
-                }
+            val device = sharedDevice
+            when {
+                !coreSupport -> step = CommissioningFlowStep.NotSupported
+                device != null && MatterAddDeviceMessage.isAvailable(server.version) -> handOver(id, device)
+                else -> step = CommissioningFlowStep.Confirmation
+            }
+        }
+    }
+
+    /** Lets the frontend add the [device], falling back to the confirmation here if it does not take over. */
+    private fun handOver(serverId: Int, device: MatterSharedDevice) {
+        step = CommissioningFlowStep.OpeningFrontend
+        handoverJob?.cancel()
+        handoverJob = viewModelScope.launch {
+            _handoverEvents.send(HandoverEvent.OPEN_FRONTEND)
+            if (matterDeviceHandover.offer(serverId, device)) {
+                _handoverEvents.send(HandoverEvent.FINISH)
+            } else {
+                Timber.w("The frontend did not take over the Matter device")
+                step = CommissioningFlowStep.Confirmation
+                _handoverEvents.send(HandoverEvent.RETURN)
+            }
         }
     }
 

@@ -1017,6 +1017,9 @@ internal class FrontendViewModel @VisibleForTesting constructor(
 
             is FrontendHandlerEvent.Loaded -> showContent()
 
+            is FrontendHandlerEvent.CommandResult ->
+                matterThreadHandler.onCommandResult(messageId = result.messageId, success = result.success)
+
             is FrontendHandlerEvent.ThemeUpdated -> {
                 viewModelScope.launch { updateThemeColors() }
             }
@@ -1485,6 +1488,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
             retryTarget = FrontendTarget.Default
             // Remove any previous navigation
             _webViewActions.emit(WebViewAction.ClearHistory())
+            matterThreadHandler.sendSharedMatterDevice(_viewState.value.serverId)
             checkSecurityVersion(_viewState.value.serverId)
             permissionManager.checkNotificationPermission(_viewState.value.serverId)
         }
