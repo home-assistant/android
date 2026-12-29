@@ -2,6 +2,7 @@ package io.homeassistant.companion.android.onboarding.sethomenetwork
 
 import androidx.annotation.VisibleForTesting
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -15,19 +16,23 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.timoptr.mdiicons.Mdi
@@ -226,10 +231,23 @@ private fun SelectableOption(
     testTag: String,
     icon: ImageVector,
 ) {
+    // Shared with the switch so presses anywhere on the row drive its press animation.
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         horizontalArrangement = Arrangement.spacedBy(HADimens.SPACE4),
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.widthIn(max = MaxContentWidth),
+        // One accessibility node announcing the label and the on/off state together
+        modifier = Modifier
+            .widthIn(max = MaxContentWidth)
+            .testTag(testTag)
+            .toggleable(
+                value = checked,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
+            .minimumInteractiveComponentSize(),
     ) {
         Icon(
             imageVector = icon,
@@ -244,8 +262,8 @@ private fun SelectableOption(
         )
         HASwitch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.testTag(testTag),
+            onCheckedChange = null,
+            interactionSource = interactionSource,
         )
     }
 }
