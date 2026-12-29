@@ -39,7 +39,7 @@ jobs:
 
       - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
-          ruby-version: "4.0.10"
+          ruby-version: "4.1.0"
           bundler-cache: false
 
       - uses: $/.github/actions/create-release-number
@@ -189,7 +189,7 @@ jobs:
 
       - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
-          ruby-version: "4.0.10"
+          ruby-version: "4.1.0"
           bundler-cache: false
 
       - uses: $/.github/actions/create-release-number
