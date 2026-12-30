@@ -2,12 +2,12 @@ package io.homeassistant.companion.android.common.assist
 
 import android.media.AudioManager
 import androidx.media.AudioManagerCompat
+import io.homeassistant.companion.android.common.util.SdkVersion
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
-import io.homeassistant.companion.android.common.util.SdkVersion
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
