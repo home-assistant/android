@@ -111,7 +111,7 @@ class SetHomeNetworkScreenTest {
     }
 
     @Test
-    fun `Given vpn when screen is displayed then the label and the switch state are exposed together`() {
+    fun `Given vpn when screen is displayed then the label and the switch are a single node and clicking the label toggles it`() {
         composeTestRule.apply {
             testScreen("", showEthernet = false, showVpn = true) {
                 assertLabeledSwitchIsOn(commonR.string.manage_ssids_vpn)
@@ -123,7 +123,7 @@ class SetHomeNetworkScreenTest {
     }
 
     @Test
-    fun `Given ethernet when screen is displayed then the label and the switch state are exposed together`() {
+    fun `Given ethernet when screen is displayed then the label and the switch are a single node and clicking the label toggles it`() {
         composeTestRule.apply {
             testScreen("", showEthernet = true, showVpn = false) {
                 assertLabeledSwitchIsOn(commonR.string.manage_ssids_ethernet)
