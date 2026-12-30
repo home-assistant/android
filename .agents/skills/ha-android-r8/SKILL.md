@@ -40,11 +40,16 @@ Removed, exactly as the error names it, means R8 caused it. Kept, or no exact ma
 
 ## 3. Fix it
 
-Add the narrowest keep rule next to the code that needs it, with a comment saying what reaches it and how:
+Keep the narrowest thing, next to the code that needs it, with a comment saying what reaches it and how.
+
+Use `androidx.annotation.Keep` on the declaration whenever it can express the keep, explained in its KDoc. Annotate the member that is reached (`class Foo @Keep constructor()`, a function, a field): on a class it keeps every member.
+
+A rule file is the exception, for what an annotation cannot express (a pattern over many classes, generated code, code we do not own). Never add a rule on your own: propose it to the user, since each one has to be discussed with and approved by a maintainer.
 
 - `consumer-rules.pro` of the library module for code in that module.
 - `proguard-rules.pro` of the app module for code in that module only.
-- A `tools:keep` entry in a `res/raw/*_keep.xml` for a resource resolved by name.
+
+A resource resolved by name needs a `tools:keep` entry in a `res/raw/*_keep.xml`.
 
 ## 4. Reproduce it
 

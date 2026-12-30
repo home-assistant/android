@@ -103,7 +103,7 @@ class NextAlarmManager @Inject constructor(
                 local = cal.time.toString()
 
                 val dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
-                val sdf = SimpleDateFormat(dateFormat, Locale.getDefault())
+                val sdf = SimpleDateFormat(dateFormat, Locale.ROOT)
                 sdf.timeZone = TimeZone.getTimeZone("UTC")
                 utc = sdf.format(Date(triggerTime))
             } else {
