@@ -10,6 +10,8 @@ import io.mockk.verify
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 
 class AssistAudioFocusImplTest {
 
@@ -64,6 +66,82 @@ class AssistAudioFocusImplTest {
         helper.abandonFocus()
 
         verify(exactly = 0) { AudioManagerCompat.abandonAudioFocusRequest(any(), any()) }
+    }
+
+    @Test
+    fun `Given Bluetooth SCO device When preferred Then selects communication device`() {
+        val bluetoothDevice = mockk<android.media.AudioDeviceInfo>()
+        every { bluetoothDevice.type } returns android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+        every { bluetoothDevice.id } returns 42
+        every { audioManager.availableCommunicationDevices } returns listOf(bluetoothDevice)
+        every { audioManager.communicationDevice } returns null
+        every { audioManager.setCommunicationDevice(bluetoothDevice) } returns true
+
+        val helper = AssistAudioFocusImpl(audioManager)
+
+        assertTrue(helper.preferBluetoothCommunicationDevice())
+
+        verify { audioManager.setCommunicationDevice(bluetoothDevice) }
+    }
+
+    @Test
+    fun `Given no Bluetooth SCO device When preferred Then leaves routing unchanged`() {
+        val wiredDevice = mockk<android.media.AudioDeviceInfo>()
+        every { wiredDevice.type } returns android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET
+        every { audioManager.availableCommunicationDevices } returns listOf(wiredDevice)
+
+        val helper = AssistAudioFocusImpl(audioManager)
+
+        assertFalse(helper.preferBluetoothCommunicationDevice())
+
+        verify(exactly = 0) { audioManager.setCommunicationDevice(any()) }
+    }
+
+    @Test
+    fun `Given selected Bluetooth device When focus abandoned Then clears only owned route`() {
+        val bluetoothDevice = mockk<android.media.AudioDeviceInfo>()
+        every { bluetoothDevice.type } returns android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+        every { bluetoothDevice.id } returns 42
+        every { audioManager.availableCommunicationDevices } returns listOf(bluetoothDevice)
+        every { audioManager.communicationDevice } returnsMany listOf(null, bluetoothDevice)
+        every { audioManager.setCommunicationDevice(bluetoothDevice) } returns true
+        every { audioManager.clearCommunicationDevice() } returns true
+
+        val helper = AssistAudioFocusImpl(audioManager)
+
+        assertTrue(helper.preferBluetoothCommunicationDevice())
+        helper.abandonFocus()
+
+        verify { audioManager.clearCommunicationDevice() }
+    }
+
+    @Test
+    fun `Given another route replaced selected Bluetooth device When focus abandoned Then preserves replacement`() {
+        val bluetoothDevice = mockk<android.media.AudioDeviceInfo>()
+        val otherDevice = mockk<android.media.AudioDeviceInfo>()
+        every { bluetoothDevice.type } returns android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+        every { bluetoothDevice.id } returns 42
+        every { otherDevice.id } returns 99
+        every { audioManager.availableCommunicationDevices } returns listOf(bluetoothDevice)
+        every { audioManager.communicationDevice } returnsMany listOf(null, otherDevice)
+        every { audioManager.setCommunicationDevice(bluetoothDevice) } returns true
+
+        val helper = AssistAudioFocusImpl(audioManager)
+
+        assertTrue(helper.preferBluetoothCommunicationDevice())
+        helper.abandonFocus()
+
+        verify(exactly = 0) { audioManager.clearCommunicationDevice() }
+    }
+
+    @Test
+    @org.robolectric.annotation.Config(sdk = [30])
+    fun `Given pre Android 12 When Bluetooth route preferred Then keeps existing routing`() {
+        val helper = AssistAudioFocusImpl(audioManager)
+
+        assertFalse(helper.preferBluetoothCommunicationDevice())
+
+        verify(exactly = 0) { audioManager.setCommunicationDevice(any()) }
     }
 
     @Test
