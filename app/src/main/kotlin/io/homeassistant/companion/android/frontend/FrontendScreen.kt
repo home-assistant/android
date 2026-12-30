@@ -281,7 +281,7 @@ internal fun FrontendScreenContent(
 
     FrontendScreenEffects(
         webView = webView,
-        url = viewState.url,
+        loadRequest = viewState.loadRequest,
         getWebViewClient = getWebViewClient,
         prepareUrlLoad = prepareUrlLoad,
         frontendJsCallback = frontendJsCallback,
@@ -377,7 +377,7 @@ private fun FrontendScreenHandlers(
 @Composable
 private fun FrontendScreenEffects(
     webView: WebView?,
-    url: String,
+    loadRequest: LoadRequest,
     getWebViewClient: suspend () -> WebViewClient,
     prepareUrlLoad: suspend (String) -> Unit,
     frontendJsCallback: FrontendJsCallback,
@@ -414,7 +414,7 @@ private fun FrontendScreenEffects(
 
     WebViewEffects(
         webView = webView,
-        url = url,
+        loadRequest = loadRequest,
         getWebViewClient = getWebViewClient,
         prepareUrlLoad = prepareUrlLoad,
         frontendJsCallback = frontendJsCallback,
@@ -736,7 +736,7 @@ private fun WebView.configureForFrontend(
 @Composable
 private fun WebViewEffects(
     webView: WebView?,
-    url: String,
+    loadRequest: LoadRequest,
     getWebViewClient: suspend () -> WebViewClient,
     prepareUrlLoad: suspend (String) -> Unit,
     frontendJsCallback: FrontendJsCallback,
@@ -745,7 +745,7 @@ private fun WebViewEffects(
 ) {
     if (webView != null && webViewSettings != null) {
         val currentWebViewSettings by rememberUpdatedState(webViewSettings)
-        LaunchedEffect(webView, url) {
+        LaunchedEffect(webView, loadRequest) {
             val webViewClient = getWebViewClient()
             webView.webViewClient = webViewClient
             // Every listener must be registered before loadUrl to avoid a native crash.
@@ -754,11 +754,11 @@ private fun WebViewEffects(
             frontendJsCallback.attachToWebView(webView)
             // Must run after the WebViewClient is set and before loadUrl, see
             // FrontendViewModel.prepareUrlLoad.
-            prepareUrlLoad(url)
+            prepareUrlLoad(loadRequest.url)
             // Current value, not the one captured at launch: it can change while prepareUrlLoad suspends.
             webView.applyFrontendSettings(currentWebViewSettings)
-            Timber.v("Load url ${sensitive(url)}")
-            webView.loadUrl(url)
+            Timber.v("Load url ${sensitive(loadRequest.url)}")
+            webView.loadUrl(loadRequest.url)
         }
         DisposableEffect(webView) {
             onDispose {
@@ -982,7 +982,7 @@ private fun FrontendScreenLoadingPreview() {
         FrontendScreenContent(
             viewState = FrontendViewState.Loading(
                 serverId = 1,
-                url = "https://example.com",
+                loadRequest = LoadRequest.Frontend("https://example.com"),
             ),
             getWebViewClient = { WebViewClient() },
             webChromeClient = WebChromeClient(),
@@ -1009,7 +1009,7 @@ private fun FrontendScreenErrorPreview() {
         FrontendScreenContent(
             viewState = FrontendViewState.Error(
                 serverId = 1,
-                url = "https://example.com",
+                loadRequest = LoadRequest.Frontend("https://example.com"),
                 error = FrontendConnectionError.Unreachable(
                     message = commonR.string.webview_error_HOST_LOOKUP,
                     errorDetails = "Connection timed out",

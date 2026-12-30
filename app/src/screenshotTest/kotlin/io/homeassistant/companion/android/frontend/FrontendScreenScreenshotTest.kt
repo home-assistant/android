@@ -54,7 +54,7 @@ class FrontendScreenScreenshotTest {
             FrontendScreenContent(
                 viewState = FrontendViewState.Loading(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                 ),
                 getWebViewClient = { WebViewClient() },
                 webChromeClient = WebChromeClient(),
@@ -133,7 +133,7 @@ class FrontendScreenScreenshotTest {
             FrontendScreenContent(
                 viewState = FrontendViewState.Content(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                 ),
                 getWebViewClient = { WebViewClient() },
                 webChromeClient = WebChromeClient(),
@@ -161,7 +161,7 @@ class FrontendScreenScreenshotTest {
             FrontendScreenContent(
                 viewState = FrontendViewState.Content(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                 ),
                 getWebViewClient = { WebViewClient() },
                 webChromeClient = WebChromeClient(),
@@ -189,7 +189,7 @@ class FrontendScreenScreenshotTest {
             FrontendScreenContent(
                 viewState = FrontendViewState.Content(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                 ),
                 pendingDialog = FrontendDialog.Confirm(
                     message = "Are you sure you want to proceed?",
@@ -221,7 +221,7 @@ class FrontendScreenScreenshotTest {
             FrontendScreenContent(
                 viewState = FrontendViewState.Content(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                 ),
                 pendingDialog = FrontendDialog.Confirm(
                     message = "\"My network\" will be added to the Thread credentials stored on this device. " +
@@ -257,7 +257,7 @@ class FrontendScreenScreenshotTest {
             FrontendScreenContent(
                 viewState = FrontendViewState.Content(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                 ),
                 pendingDialog = FrontendDialog.Information(
                     message = "\"My network\" has been added, but this device still prefers a different " +
@@ -290,7 +290,7 @@ class FrontendScreenScreenshotTest {
             FrontendScreenContent(
                 viewState = FrontendViewState.Error(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                     error = FrontendConnectionError.Unreachable(
                         message = commonR.string.webview_error_HOST_LOOKUP,
                         errorDetails = "Connection timed out",
@@ -322,7 +322,7 @@ class FrontendScreenScreenshotTest {
             FrontendScreenContent(
                 viewState = FrontendViewState.Content(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                 ),
                 pendingDialog = FrontendDialog.HttpAuth(
                     host = "example.com",
@@ -356,7 +356,7 @@ class FrontendScreenScreenshotTest {
             FrontendScreenContent(
                 viewState = FrontendViewState.Content(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                 ),
                 pendingDialog = FrontendDialog.HttpAuth(
                     host = "example.com",
@@ -390,7 +390,7 @@ class FrontendScreenScreenshotTest {
             FrontendScreenContent(
                 viewState = FrontendViewState.Content(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                 ),
                 pendingDialog = FrontendDialog.MatterThreadProgressDialog,
                 getWebViewClient = { WebViewClient() },
@@ -418,7 +418,7 @@ class FrontendScreenScreenshotTest {
             FrontendScreenContent(
                 viewState = FrontendViewState.Content(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                 ),
                 pendingDialog = FrontendDialog.MatterThreadTerminalDialog(
                     terminal = MatterThreadTerminal.Dialog.ThreadNoDataset,
@@ -449,7 +449,7 @@ class FrontendScreenScreenshotTest {
             FrontendScreenContent(
                 viewState = FrontendViewState.Content(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                 ),
                 pendingDialog = FrontendDialog.MatterThreadTerminalDialog(
                     terminal = MatterThreadTerminal.Dialog.ThreadNotConnected,
@@ -482,7 +482,7 @@ class FrontendScreenScreenshotTest {
             FrontendScreenContent(
                 viewState = FrontendViewState.Content(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                 ),
                 customView = view,
                 getWebViewClient = { WebViewClient() },
@@ -510,7 +510,7 @@ class FrontendScreenScreenshotTest {
             FrontendScreenContent(
                 viewState = FrontendViewState.Content(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                     barcodeScanner = BarcodeScannerUiState(
                         messageId = 1,
                         title = "Scan a code",
@@ -543,7 +543,7 @@ class FrontendScreenScreenshotTest {
             FrontendScreenContent(
                 viewState = FrontendViewState.Content(
                     serverId = 1,
-                    url = "https://example.com",
+                    loadRequest = LoadRequest.Frontend("https://example.com"),
                     barcodeScanner = BarcodeScannerUiState(
                         messageId = 1,
                         title = "Scan a code",

@@ -106,6 +106,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -959,11 +960,14 @@ class FrontendViewModelTest {
 
             // Backgrounded mid-load. The watchdog is cancelled, so the state simply stays Loading
             // however long the app stays away.
+            val interruptedRequest = viewModel.viewState.value.loadRequest
             viewModel.onScreenStartedChanged(false)
             advanceTimeBy(5.minutes)
             assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
 
             viewModel.onScreenStartedChanged(true)
+            runCurrent()
+            assertNotEquals(interruptedRequest, viewModel.viewState.value.loadRequest)
             advanceTimeBy(CONNECTION_TIMEOUT + 1.seconds)
 
             // Resuming restarts the timeout countdown, so it must also restart the load. The paused
@@ -1684,6 +1688,40 @@ class FrontendViewModelTest {
             advanceUntilIdle()
 
             verify(exactly = 2) { urlManager.serverUrlFlow(any(), any()) }
+        }
+
+        @Test
+        fun `Given automatic retries to the same URL when checks pass then each issues a new load request`() = runTest {
+            val messages = MutableSharedFlow<FrontendHandlerEvent>()
+            every { frontendBusObserver.messageResults() } returns messages
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
+            )
+            every { connectivityCheckRepository.runChecks(any()) } returns flowOf(passingChecks)
+            val viewModel = createViewModel()
+            runCurrent()
+            var previousLoad = assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
+
+            repeat(2) {
+                messages.emit(
+                    FrontendHandlerEvent.AuthError(
+                        FrontendConnectionError.Timeout(errorDetails = null, rawErrorType = "ExternalAuthTimeout"),
+                    ),
+                )
+                runCurrent()
+                val error = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+                val automaticAction = error.actions.single { it.autoTriggerAfter != null }
+
+                viewModel.onErrorAction(automaticAction.intent)
+                runCurrent()
+
+                val retry = assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
+                assertEquals(previousLoad.url, retry.url)
+                assertNotEquals(previousLoad.loadRequest, retry.loadRequest)
+                previousLoad = retry
+            }
+
+            verify(exactly = 3) { urlManager.serverUrlFlow(any(), any()) }
         }
 
         @Test
@@ -2850,6 +2888,27 @@ class FrontendViewModelTest {
             advanceTimeBy(2.seconds)
             val state = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
             assertEquals(FrontendConnectionError.ExternalBusTimeout, state.error)
+        }
+
+        @Test
+        fun `Given a retry that times out when the user waits then the same load request continues`() = runTest {
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
+            )
+            val viewModel = createViewModel()
+            runCurrent()
+            val first = viewModel.viewState.value
+            viewModel.onRetry()
+            runCurrent()
+            val retry = assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
+            assertNotEquals(first.loadRequest, retry.loadRequest)
+            advanceTimeBy(CONNECTION_TIMEOUT + 1.seconds)
+            val error = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+            assertEquals(FrontendConnectionError.ExternalBusTimeout, error.error)
+
+            viewModel.onErrorAction(ErrorActionIntent.Wait)
+
+            assertEquals(retry, viewModel.viewState.value)
         }
 
         @Test

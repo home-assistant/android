@@ -195,7 +195,7 @@ class FrontendScreenImprovScreenshotTest {
         FrontendScreenContent(
             viewState = FrontendViewState.Content(
                 serverId = 1,
-                url = "https://example.com",
+                loadRequest = LoadRequest.Frontend("https://example.com"),
                 improvUiState = improvUiState,
             ),
             pendingPermissionRequest = pendingPermissionRequest,
