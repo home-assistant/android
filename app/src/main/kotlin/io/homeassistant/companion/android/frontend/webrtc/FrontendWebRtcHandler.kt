@@ -26,8 +26,10 @@ import javax.inject.Inject
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -128,6 +130,9 @@ class FrontendWebRtcHandler @VisibleForTesting internal constructor(
 
     private var currentPage = Page()
     private val sessions get() = currentPage.sessions
+
+    // A stream still owns the audio mode while its player is being released, even after a page switch.
+    private val audioOwners = mutableSetOf<SessionId>()
     private var previousAudioMode: Int? = null
 
     /**
@@ -169,7 +174,7 @@ class FrontendWebRtcHandler @VisibleForTesting internal constructor(
      * stop itself (e.g. the app is backgrounded). Each stream is then reported as [WebRtcStreamErrorCode.Interrupted].
      * Otherwise the page is gone and even a release already in progress stays silent.
      */
-    suspend fun stopAll(notifyFrontend: Boolean = false) {
+    suspend fun stopAll(notifyFrontend: Boolean = false) = coroutineScope {
         val page = currentPage
         val reason = if (notifyFrontend) {
             StopReason.Reported(WebRtcStreamErrorCode.Interrupted, MESSAGE_INTERRUPTED)
@@ -179,7 +184,10 @@ class FrontendWebRtcHandler @VisibleForTesting internal constructor(
             currentPage = Page()
             StopReason.Silent
         }
-        page.sessions.keys.toList().forEach { release(it, reason, page) }
+        // Start every teardown before waiting so a slow release cannot keep another mic live.
+        page.sessions.keys.toList().forEach { sessionId ->
+            launch(start = CoroutineStart.UNDISPATCHED) { release(sessionId, reason, page) }
+        }
     }
 
     /**
@@ -198,7 +206,7 @@ class FrontendWebRtcHandler @VisibleForTesting internal constructor(
         try {
             val webSocketRepository = resolveTarget(sessionId, messageId, serverId)
             if (webSocketRepository != null) {
-                enterCommunicationAudio()
+                enterCommunicationAudio(sessionId)
                 val created = createSession(webSocketRepository, entityId, sessionId, messageId)
                 player = created
                 if (created != null && sessionId in sessions) {
@@ -214,8 +222,7 @@ class FrontendWebRtcHandler @VisibleForTesting internal constructor(
                 // collector took over.
                 withContext(NonCancellable) {
                     sessions.remove(sessionId)
-                    player?.release()
-                    if (sessions.isEmpty()) exitCommunicationAudio()
+                    releasePlayer(sessionId, player)
                 }
             }
         }
@@ -341,7 +348,7 @@ class FrontendWebRtcHandler @VisibleForTesting internal constructor(
             // A Starting session has no collector or player yet: its inline setup owns its teardown,
             // so only its reply is sent here.
             session.collector?.cancel()
-            session.player?.release()
+            session.player?.let { releasePlayer(sessionId, it) }
             val endMessage = (reason as? StopReason.Reported)?.let { report ->
                 if (page !== currentPage) return@let null
                 when (session) {
@@ -359,23 +366,28 @@ class FrontendWebRtcHandler @VisibleForTesting internal constructor(
                 }
             }
             endMessage?.let { externalBusRepository.send(it) }
-            if (sessions.isEmpty()) exitCommunicationAudio()
         }
     }
 
-    private fun enterCommunicationAudio() {
+    private fun enterCommunicationAudio(sessionId: SessionId) {
         val manager = audioManager ?: return
+        audioOwners += sessionId
         if (previousAudioMode != null) return
         previousAudioMode = manager.mode
         manager.mode = AudioManager.MODE_IN_COMMUNICATION
         Timber.d("enterCommunicationAudio: now ${manager.mode}")
     }
 
-    private fun exitCommunicationAudio() {
-        val manager = audioManager ?: return
-        previousAudioMode?.let { manager.mode = it }
-        Timber.d("exitCommunicationAudio: restored mode ${manager.mode}")
-        previousAudioMode = null
+    private suspend fun releasePlayer(sessionId: SessionId, player: WebRtcSession?) {
+        try {
+            player?.release()
+        } finally {
+            if (audioOwners.remove(sessionId) && audioOwners.isEmpty()) {
+                previousAudioMode?.let { audioManager?.mode = it }
+                Timber.d("releasePlayer: restored mode ${audioManager?.mode}")
+                previousAudioMode = null
+            }
+        }
     }
 }
 

@@ -266,6 +266,39 @@ class FrontendWebRtcHandlerTest {
         assertEquals(listOf(AudioManager.MODE_IN_COMMUNICATION, AudioManager.MODE_NORMAL), modes)
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = [0, 1])
+    fun `Given two streams when one release suspends on a page switch then the other stops and audio stays in communication mode`(slowIndex: Int) = runTest {
+        coEvery { permissionManager.checkMicrophonePermission() } returns true
+        every { audioManager.mode } returns AudioManager.MODE_NORMAL
+        val modes = mutableListOf<Int>()
+        every { audioManager.mode = capture(modes) } returns Unit
+        val handler = createHandler()
+        handler.start(scope = backgroundScope, serverId = SERVER_ID, messageId = 1, streamType = WebRtcStreamType.MICROPHONE, entityId = "camera.a")
+        handler.start(scope = backgroundScope, serverId = SERVER_ID, messageId = 2, streamType = WebRtcStreamType.MICROPHONE, entityId = "camera.b")
+        factory.created.forEach { it.stateFlow.value = ConnectionState.Connected }
+        runCurrent()
+        sent.clear()
+
+        val slow = factory.created[slowIndex]
+        val gate = CompletableDeferred<Unit>()
+        slow.releaseGate = gate
+        val stop = launch { handler.stopAll() }
+        runCurrent()
+
+        try {
+            assertTrue(factory.created.single { it !== slow }.released)
+            assertFalse(slow.released)
+            assertEquals(listOf(AudioManager.MODE_IN_COMMUNICATION), modes)
+        } finally {
+            gate.complete(Unit)
+        }
+        stop.join()
+        assertTrue(slow.released)
+        assertEquals(listOf(AudioManager.MODE_IN_COMMUNICATION, AudioManager.MODE_NORMAL), modes)
+        assertTrue(sent.isEmpty())
+    }
+
     @Test
     fun `Given a connected session When the frontend stops it Then it is released silently without a stopped notification`() = runTest {
         coEvery { permissionManager.checkMicrophonePermission() } returns true
