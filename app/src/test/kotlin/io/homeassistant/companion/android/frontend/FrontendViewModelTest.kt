@@ -56,6 +56,7 @@ import io.homeassistant.companion.android.frontend.handler.FrontendBusObserver
 import io.homeassistant.companion.android.frontend.handler.FrontendHandlerEvent
 import io.homeassistant.companion.android.frontend.improv.FrontendImprovHandler
 import io.homeassistant.companion.android.frontend.improv.ImprovUIState
+import io.homeassistant.companion.android.frontend.js.BridgeState
 import io.homeassistant.companion.android.frontend.js.FrontendJsBridgeFactory
 import io.homeassistant.companion.android.frontend.matterthread.FrontendMatterThreadHandler
 import io.homeassistant.companion.android.frontend.navigation.FrontendEvent
@@ -80,6 +81,7 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.runs
+import io.mockk.slot
 import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlin.time.Duration.Companion.minutes
@@ -638,8 +640,10 @@ class FrontendViewModelTest {
         }
 
         @Test
-        fun `Given a same URL retry then only errors from the new WebView are shown`() = runTest {
+        fun `Given a same URL retry then only callbacks from the new WebView are accepted`() = runTest {
             val callbacks = captureWebViewErrors()
+            val bridgeState = slot<() -> BridgeState?>()
+            every { frontendJsBridgeFactory.create(any(), capture(bridgeState)) } returns mockk()
             val messages = MutableSharedFlow<FrontendHandlerEvent>()
             every { frontendBusObserver.messageResults() } returns messages
             every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
@@ -649,10 +653,18 @@ class FrontendViewModelTest {
             val viewModel = createViewModel()
             runCurrent()
             viewModel.getWebViewClient()
+            viewModel.createFrontendJsCallback(viewModel.viewState.value.loadRequest)
             val oldError = callbacks.single()
+            val oldBridgeState = bridgeState.captured
+            val expected = BridgeState(serverId, testUrlWithAuth)
+            assertEquals(expected, oldBridgeState())
+
             viewModel.onRetry()
             runCurrent()
+            assertNull(oldBridgeState())
             viewModel.getWebViewClient()
+            viewModel.createFrontendJsCallback(viewModel.viewState.value.loadRequest)
+            assertEquals(expected, bridgeState.captured())
 
             oldError(webViewError)
             assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
