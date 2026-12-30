@@ -116,7 +116,10 @@ open class TLSWebViewClient internal constructor(
     }
 
     protected sealed interface ClientCertStatus {
+        /** No chain was sent or all certificates passed the date checks. Only HTTP 400 maps to `TlsCertNotFound`. */
         data object Required : ClientCertStatus
+
+        /** A certificate in the chain has expired or is not yet valid. Any HTTP error maps to `TlsCertExpired`. */
         data object Invalid : ClientCertStatus
     }
 
