@@ -1,5 +1,6 @@
 package io.homeassistant.companion.android.websocket
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -8,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.PowerManager
+import androidx.annotation.StringRes
 import androidx.annotation.VisibleForTesting
 import androidx.concurrent.futures.await
 import androidx.core.app.NotificationCompat
@@ -26,6 +28,7 @@ import dagger.hilt.components.SingletonComponent
 import io.homeassistant.companion.android.BuildConfig
 import io.homeassistant.companion.android.common.R
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.websocket.WebSocketState
 import io.homeassistant.companion.android.common.util.AnySerializer
 import io.homeassistant.companion.android.common.util.CHANNEL_WEBSOCKET
 import io.homeassistant.companion.android.common.util.CHANNEL_WEBSOCKET_ISSUES
@@ -39,6 +42,7 @@ import io.homeassistant.companion.android.notifications.MessagingManager
 import io.homeassistant.companion.android.settings.SettingsActivity
 import io.homeassistant.companion.android.util.hasActiveConnection
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +53,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
+
+/** Interval between two checks of the connections and of the servers to listen to. */
+private val CHECK_INTERVAL = 30.seconds
+
+/** Time given to the connections to be established, or restored, before showing their state. */
+private val CONNECTION_SETTLE_DELAY = 5.seconds
 
 /** A running collection of the notifications of a server, with the webhook ID it subscribed with. */
 private data class NotificationJob(val job: Job, val webhookId: String?)
@@ -154,9 +164,20 @@ class WebsocketManager(appContext: Context, workerParams: WorkerParameters) :
         val jobs = mutableMapOf<Int, NotificationJob>()
         manageServerJobs(jobs, this)
 
+        var notificationTitle = R.string.attempting_connection
         // play ping pong to ensure we have a connection and server changes are handled.
         do {
-            delay(30000)
+            delay(CONNECTION_SETTLE_DELAY)
+            val newTitle = if (isConnectedToAny(jobs.keys)) {
+                R.string.websocket_listening
+            } else {
+                R.string.websocket_not_connected
+            }
+            if (newTitle != notificationTitle) {
+                notificationManager.notify(NOTIFICATION_ID, buildNotification(newTitle))
+                notificationTitle = newTitle
+            }
+            delay(CHECK_INTERVAL - CONNECTION_SETTLE_DELAY)
         } while (isActive && shouldWeRun() && manageServerJobs(jobs, this))
 
         jobs.forEach { it.value.job.cancel() }
@@ -228,6 +249,14 @@ class WebsocketManager(appContext: Context, workerParams: WorkerParameters) :
         return true // for while
     }
 
+    /**
+     * Relies on the state of the connections instead of the URL of the servers, since getting the URL might
+     * trigger privacy indicators.
+     */
+    private suspend fun isConnectedToAny(serverIds: Set<Int>): Boolean = serverIds.any {
+        serverManager.webSocketRepository(it).getConnectionState() == WebSocketState.Active
+    }
+
     private suspend fun collectNotifications(serverId: Int) {
         serverManager.webSocketRepository(serverId).getNotifications()?.collect {
             if (it.containsKey("hass_confirm_id")) {
@@ -291,40 +320,7 @@ class WebsocketManager(appContext: Context, workerParams: WorkerParameters) :
             notificationManager.createNotificationChannel(notificationChannel)
         }
 
-        val intent = LaunchActivity.newInstance(applicationContext)
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        intent.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-        intent.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
-        val pendingIntent = PendingIntent.getActivity(
-            applicationContext,
-            0,
-            intent,
-            PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        val settingIntent = SettingsActivity.newInstance(applicationContext, SettingsActivity.Deeplink.Websocket)
-        settingIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        settingIntent.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-        settingIntent.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
-        val settingPendingIntent = PendingIntent.getActivity(
-            applicationContext,
-            0,
-            settingIntent,
-            PendingIntent.FLAG_IMMUTABLE,
-        )
-        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_WEBSOCKET)
-            .setSmallIcon(R.drawable.ic_stat_ic_notification)
-            .setContentTitle(applicationContext.getString(R.string.websocket_listening))
-            .setContentIntent(pendingIntent)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setOngoing(true)
-            .setGroup(CHANNEL_WEBSOCKET)
-            .addAction(
-                io.homeassistant.companion.android.R.drawable.ic_websocket,
-                applicationContext.getString(R.string.settings),
-                settingPendingIntent,
-            )
-            .build()
+        val notification = buildNotification(R.string.attempting_connection)
         return try {
             val type = if (SdkVersion.isAtLeast(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING
@@ -351,12 +347,52 @@ class WebsocketManager(appContext: Context, workerParams: WorkerParameters) :
                 .setSmallIcon(R.drawable.ic_stat_ic_notification)
                 .setContentTitle(applicationContext.getString(R.string.websocket_restricted_title))
                 .setContentText(applicationContext.getString(R.string.websocket_restricted_fix))
-                .setContentIntent(settingPendingIntent)
+                .setContentIntent(settingPendingIntent())
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setAutoCancel(true)
                 .build()
             notificationManager.notify(NOTIFICATION_RESTRICTED_ID, restrictedNotification)
             false
         }
+    }
+
+    private fun buildNotification(@StringRes title: Int): Notification {
+        val intent = LaunchActivity.newInstance(applicationContext)
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        intent.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        intent.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+        val pendingIntent = PendingIntent.getActivity(
+            applicationContext,
+            0,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        return NotificationCompat.Builder(applicationContext, CHANNEL_WEBSOCKET)
+            .setSmallIcon(R.drawable.ic_stat_ic_notification)
+            .setContentTitle(applicationContext.getString(title))
+            .setContentIntent(pendingIntent)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setOngoing(true)
+            .setGroup(CHANNEL_WEBSOCKET)
+            .addAction(
+                io.homeassistant.companion.android.R.drawable.ic_websocket,
+                applicationContext.getString(R.string.settings),
+                settingPendingIntent(),
+            )
+            .build()
+    }
+
+    private fun settingPendingIntent(): PendingIntent {
+        val settingIntent = SettingsActivity.newInstance(applicationContext, SettingsActivity.Deeplink.Websocket)
+        settingIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        settingIntent.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        settingIntent.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+        return PendingIntent.getActivity(
+            applicationContext,
+            0,
+            settingIntent,
+            PendingIntent.FLAG_IMMUTABLE,
+        )
     }
 }

@@ -13,8 +13,10 @@ import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.testing.HiltTestApplication
+import io.homeassistant.companion.android.common.R
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.websocket.WebSocketRepository
+import io.homeassistant.companion.android.common.data.websocket.WebSocketState
 import io.homeassistant.companion.android.common.util.CheckLocalNetworkPermissionUseCase
 import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.settings.SensorUpdateFrequencySetting
@@ -39,6 +41,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -58,9 +61,10 @@ import org.robolectric.annotation.Config
 class WebsocketManagerTest {
 
     private val powerManager = mockk<PowerManager>()
+    private val notificationManager = mockk<NotificationManager>(relaxed = true)
     private val context = mockk<Context>(relaxed = true) {
         every { applicationContext } returns this
-        every { getSystemService(NotificationManager::class.java) } returns mockk<NotificationManager>(relaxed = true)
+        every { getSystemService(NotificationManager::class.java) } returns notificationManager
         every { getSystemService(PowerManager::class.java) } returns powerManager
     }
 
@@ -346,6 +350,86 @@ class WebsocketManagerTest {
         coVerify(exactly = 2) { repository.getNotifications() }
 
         work.cancelAndJoin()
+    }
+
+    @Test
+    fun `Given no connection when listening for notifications then the notification never says connected`() = runTest {
+        val repository = mockListening()
+        every { repository.getConnectionState() } returns WebSocketState.Inactive
+        // Without URL the subscription fails, so the collection completes immediately
+        coEvery { repository.getNotifications() } returns emptyFlow()
+
+        val worker = spyk(TestListenableWorkerBuilder<WebsocketManager>(context).build())
+        coJustRun { worker.setForeground(any()) }
+        worker.dispatcher = StandardTestDispatcher(testScheduler)
+
+        val work = launch { worker.doWork() }
+        testScheduler.advanceTimeBy(61_000)
+        testScheduler.runCurrent()
+
+        verifyTitleShown("connecting", times = 1)
+        verifyTitleShown("not connected", times = 1)
+        verifyTitleShown("connected", times = 0)
+        verify(exactly = 1) { notificationManager.notify(any<Int>(), any()) }
+        // Getting the URL reads the Wi-Fi, which triggers the location indicator
+        coVerify(exactly = 0) { entryPoint.serverManager.connectionStateProvider(any()) }
+
+        work.cancelAndJoin()
+    }
+
+    @Test
+    fun `Given a connection lost then restored when listening for notifications then the notification follows it`() = runTest {
+        val repository = mockListening()
+        every { repository.getConnectionState() } returns WebSocketState.Active
+        coEvery { repository.getNotifications() } returns MutableSharedFlow()
+
+        val worker = spyk(TestListenableWorkerBuilder<WebsocketManager>(context).build())
+        coJustRun { worker.setForeground(any()) }
+        worker.dispatcher = StandardTestDispatcher(testScheduler)
+
+        val work = launch { worker.doWork() }
+        testScheduler.advanceTimeBy(6_000)
+        testScheduler.runCurrent()
+        verifyTitleShown("connected", times = 1)
+        verifyTitleShown("not connected", times = 0)
+
+        every { repository.getConnectionState() } returns WebSocketState.Inactive
+        testScheduler.advanceTimeBy(30_000)
+        testScheduler.runCurrent()
+        verifyTitleShown("not connected", times = 1)
+
+        every { repository.getConnectionState() } returns WebSocketState.Active
+        testScheduler.advanceTimeBy(30_000)
+        testScheduler.runCurrent()
+        verifyTitleShown("connected", times = 2)
+
+        // Nothing changed, the notification is not posted again
+        testScheduler.advanceTimeBy(30_000)
+        testScheduler.runCurrent()
+        verify(exactly = 3) { notificationManager.notify(any<Int>(), any()) }
+
+        work.cancelAndJoin()
+    }
+
+    /** Lets the worker listen to a server, and returns the repository it listens with. */
+    private fun mockListening(): WebSocketRepository {
+        mockSetting(WebsocketSetting.ALWAYS)
+        every { context.hasActiveConnection() } returns true
+        coEvery { entryPoint.serverManager.isRegistered() } returns true
+
+        every { context.getString(R.string.attempting_connection) } returns "connecting"
+        every { context.getString(R.string.websocket_listening) } returns "connected"
+        every { context.getString(R.string.websocket_not_connected) } returns "not connected"
+        mockkConstructor(NotificationCompat.Builder::class)
+        every { anyConstructed<NotificationCompat.Builder>().build() } returns mockk<Notification>()
+
+        return mockk<WebSocketRepository>(relaxed = true).also {
+            coEvery { entryPoint.serverManager.webSocketRepository(any()) } returns it
+        }
+    }
+
+    private fun verifyTitleShown(title: String, times: Int) {
+        verify(exactly = times) { anyConstructed<NotificationCompat.Builder>().setContentTitle(title) }
     }
 
     @Test
