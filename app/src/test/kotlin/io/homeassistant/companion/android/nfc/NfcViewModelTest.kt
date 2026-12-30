@@ -18,6 +18,7 @@ import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -170,10 +171,25 @@ class NfcViewModelTest {
 
         viewModel.events.test {
             viewModel.writeTag(NfcTagOperation.Write(TAG_IDENTIFIER), tagIntent)
+            runCurrent()
             viewModel.onTagOperationChanged(NfcTagOperation.Read)
             written.complete(true)
 
             assertEquals(NfcSetupEvent.ShowMessage(commonR.string.nfc_write_tag_success), awaitItem())
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `Given nobody collecting events when the tag is written then the outcome is delivered once collected`() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onTagOperationChanged(NfcTagOperation.WriteForCaller(TAG_IDENTIFIER))
+
+        viewModel.writeTag(NfcTagOperation.WriteForCaller(TAG_IDENTIFIER), tagIntent)
+        advanceUntilIdle()
+
+        viewModel.events.test {
+            assertEquals(NfcSetupEvent.WriteForCallerCompleted, awaitItem())
             expectNoEvents()
         }
     }
@@ -192,7 +208,7 @@ class NfcViewModelTest {
     }
 
     @Test
-    fun `Given a write in progress when another tag is discovered then it is ignored`() = runTest {
+    fun `Given a write in progress when another tag is discovered or the identifier changes then they are ignored`() = runTest {
         val written = CompletableDeferred<Boolean>()
         coEvery { NFCUtil.createNFCMessage(any(), any(), any()) } coAnswers { written.await() }
         val viewModel = createViewModel()
@@ -200,7 +216,10 @@ class NfcViewModelTest {
 
         viewModel.events.test {
             viewModel.writeTag(NfcTagOperation.Write(TAG_IDENTIFIER), tagIntent)
+            runCurrent()
+
             viewModel.writeTag(NfcTagOperation.Write(TAG_IDENTIFIER), tagIntent)
+            viewModel.setTagIdentifier("other")
             written.complete(true)
 
             assertEquals(NfcSetupEvent.ShowMessage(commonR.string.nfc_write_tag_success), awaitItem())
@@ -208,6 +227,22 @@ class NfcViewModelTest {
             expectNoEvents()
         }
         coVerify(exactly = 1) { NFCUtil.createNFCMessage(any(), any(), any()) }
+    }
+
+    @Test
+    fun `Given a failed write when another tag is discovered then it is written`() = runTest {
+        coEvery { NFCUtil.createNFCMessage(any(), any(), any()) } throws IOException("Tag lost") andThen true
+        val viewModel = createViewModel()
+        viewModel.onTagOperationChanged(NfcTagOperation.Write(TAG_IDENTIFIER))
+
+        viewModel.events.test {
+            viewModel.writeTag(NfcTagOperation.Write(TAG_IDENTIFIER), tagIntent)
+            assertEquals(NfcSetupEvent.ShowMessage(commonR.string.nfc_write_tag_error), awaitItem())
+
+            viewModel.writeTag(NfcTagOperation.Write(TAG_IDENTIFIER), tagIntent)
+            assertEquals(NfcSetupEvent.ShowMessage(commonR.string.nfc_write_tag_success), awaitItem())
+            assertEquals(NfcSetupEvent.ShowTag(TAG_IDENTIFIER), awaitItem())
+        }
     }
 
     @Test

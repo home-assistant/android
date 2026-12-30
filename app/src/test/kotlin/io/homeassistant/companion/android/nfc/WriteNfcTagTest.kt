@@ -32,9 +32,12 @@ class WriteNfcTagTest {
     @Test
     fun `Given a result without the written data when parsing then the write is canceled`() {
         assertEquals(WriteNfcTag.Result.Canceled, contract.parseResult(Activity.RESULT_OK, Intent()))
-        assertEquals(
-            WriteNfcTag.Result.Canceled,
-            contract.parseResult(Activity.RESULT_CANCELED, WriteNfcTag.Result.Written(MESSAGE_ID).toIntent()),
-        )
+    }
+
+    @Test
+    fun `Given the written data with a canceled result code when parsing then the write is canceled`() {
+        val result = contract.parseResult(Activity.RESULT_CANCELED, WriteNfcTag.Result.Written(MESSAGE_ID).toIntent())
+
+        assertEquals(WriteNfcTag.Result.Canceled, result)
     }
 }

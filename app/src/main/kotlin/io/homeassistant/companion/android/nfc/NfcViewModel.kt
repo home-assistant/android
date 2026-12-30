@@ -90,6 +90,8 @@ class NfcViewModel @Inject constructor(private val serverManager: ServerManager)
         private set
 
     private var writeJob: Job? = null
+    private val isWriting: Boolean
+        get() = writeJob?.isActive == true
 
     init {
         viewModelScope.launch {
@@ -113,9 +115,12 @@ class NfcViewModel @Inject constructor(private val serverManager: ServerManager)
         _events.trySend(NfcSetupEvent.WriteTag(UUID.randomUUID().toString()))
     }
 
-    /** Requests the write of a new tag with the identifier chosen by the user, ignored when blank. */
+    /**
+     * Requests the write of a new tag with the identifier chosen by the user, ignored when blank or while a
+     * tag is being written.
+     */
     fun setTagIdentifier(value: String) {
-        if (value.isNotBlank()) _events.trySend(NfcSetupEvent.WriteTag(value))
+        if (value.isNotBlank() && !isWriting) _events.trySend(NfcSetupEvent.WriteTag(value))
     }
 
     /** Shows the tag that has been read. */
@@ -130,7 +135,7 @@ class NfcViewModel @Inject constructor(private val serverManager: ServerManager)
 
     /** Runs the write [operation] on the tag held by [intent], then reports the outcome through [events]. */
     fun writeTag(operation: NfcTagOperation.Writing, intent: Intent) {
-        if (writeJob?.isActive == true) return
+        if (isWriting) return
         writeJob = viewModelScope.launch {
             try {
                 val url = NFCUtil.createTagUrl(operation.identifier)
@@ -140,7 +145,7 @@ class NfcViewModel @Inject constructor(private val serverManager: ServerManager)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Timber.e(e, "Unable to write tag.")
+                Timber.e(e, "Failed to write tag for identifier=${sensitive { operation.identifier }}")
                 _events.send(NfcSetupEvent.ShowMessage(commonR.string.nfc_write_tag_error))
             }
         }
