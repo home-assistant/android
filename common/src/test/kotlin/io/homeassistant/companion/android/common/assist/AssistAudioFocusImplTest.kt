@@ -7,6 +7,7 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import io.homeassistant.companion.android.common.util.SdkVersion
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -19,6 +20,7 @@ class AssistAudioFocusImplTest {
 
     @BeforeEach
     fun setUp() {
+        SdkVersion.sdkInt = android.os.Build.VERSION_CODES.S
         audioManager = mockk(relaxed = true)
 
         mockkStatic(AudioManagerCompat::class)
@@ -28,6 +30,7 @@ class AssistAudioFocusImplTest {
 
     @AfterEach
     fun tearDown() {
+        SdkVersion.resetSdkInt()
         unmockkStatic(AudioManagerCompat::class)
     }
 
@@ -134,8 +137,8 @@ class AssistAudioFocusImplTest {
     }
 
     @Test
-    @org.robolectric.annotation.Config(sdk = [30])
     fun `Given pre Android 12 When Bluetooth route preferred Then keeps existing routing`() {
+        SdkVersion.sdkInt = android.os.Build.VERSION_CODES.R
         val helper = AssistAudioFocusImpl(audioManager)
 
         assertFalse(helper.preferBluetoothCommunicationDevice())
