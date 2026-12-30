@@ -21,6 +21,7 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.unmockkAll
+import io.mockk.verify
 import java.net.URL
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -188,10 +189,10 @@ class ServerConnectionStateProviderImplTest {
                 internalUrl = "http://192.168.1.1:8123",
                 internalSsids = listOf("HomeWiFi"),
             )
-            every { wifiHelper.isUsingSpecificWifi(listOf("HomeWiFi")) } returns true
             every { wifiHelper.isUsingWifi() } returns false
 
             assertFalse(provider.isInternal())
+            verify(exactly = 0) { wifiHelper.isUsingSpecificWifi(any()) }
         }
 
         @Test
