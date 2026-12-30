@@ -462,7 +462,7 @@ class AssistViewModel @VisibleForTesting internal constructor(
 
         if (!recorderProactive) {
             audioStrategy.requestFocus()
-            if (sessionTrigger == AssistTrigger.SystemAssistant) {
+            if (trigger == AssistTrigger.SystemAssistant) {
                 // The Android system-assistant button is the only launch path that opts into
                 // Bluetooth hands-free microphone routing. Other Assist entry points are unchanged.
                 audioStrategy.preferBluetoothCommunicationDevice()
