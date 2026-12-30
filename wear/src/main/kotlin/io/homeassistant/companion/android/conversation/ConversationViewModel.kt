@@ -286,6 +286,8 @@ class ConversationViewModel @AssistedInject constructor(
     private fun runAssistPipeline(text: String?) {
         val isVoice = text == null
         stopPlayback()
+        // Nothing will fill what a previous run still going was about to answer
+        _conversation.removeAll { it.isPlaceholder }
 
         val userMessage = text?.let { AssistMessage(it, isInput = true) } ?: AssistMessage.placeholder(isInput = true)
         _conversation.add(userMessage)

@@ -8,6 +8,7 @@ import androidx.compose.material.lightColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
@@ -85,6 +86,7 @@ fun HomeAssistantGlanceTheme(
 object HomeAssistantGlanceTypography {
     val titleLarge: TextStyle
         @Composable
+        @ReadOnlyComposable
         get() = TextStyle(
             fontSize = 18.sp,
             fontWeight = FontWeight.Bold,
@@ -92,6 +94,7 @@ object HomeAssistantGlanceTypography {
         )
     val titleMedium: TextStyle
         @Composable
+        @ReadOnlyComposable
         get() = TextStyle(
             fontSize = 18.sp,
             fontWeight = FontWeight.Medium,
@@ -99,6 +102,7 @@ object HomeAssistantGlanceTypography {
         )
     val titleSmall: TextStyle
         @Composable
+        @ReadOnlyComposable
         get() = TextStyle(
             fontSize = 18.sp,
             fontWeight = FontWeight.Normal,
@@ -106,6 +110,7 @@ object HomeAssistantGlanceTypography {
         )
     val bodyLarge: TextStyle
         @Composable
+        @ReadOnlyComposable
         get() = TextStyle(
             fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
@@ -113,6 +118,7 @@ object HomeAssistantGlanceTypography {
         )
     val bodyMedium: TextStyle
         @Composable
+        @ReadOnlyComposable
         get() = TextStyle(
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
@@ -120,6 +126,7 @@ object HomeAssistantGlanceTypography {
         )
     val bodySmall: TextStyle
         @Composable
+        @ReadOnlyComposable
         get() = TextStyle(
             fontSize = 14.sp,
             fontWeight = FontWeight.Normal,
@@ -127,6 +134,7 @@ object HomeAssistantGlanceTypography {
         )
     val labelSmall: TextStyle
         @Composable
+        @ReadOnlyComposable
         get() = TextStyle(
             fontSize = 12.sp,
             fontWeight = FontWeight.Normal,
@@ -172,6 +180,7 @@ internal val LocalGlanceColors: ProvidableCompositionLocal<ColorProviders> = sta
 object HomeAssistantGlanceTheme {
     val colors: ColorProviders
         @Composable
+        @ReadOnlyComposable
         get() = LocalGlanceColors.current
     val typography: HomeAssistantGlanceTypography
         get() = HomeAssistantGlanceTypography

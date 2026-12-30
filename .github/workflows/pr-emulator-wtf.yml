@@ -169,6 +169,24 @@ jobs:
           test: emulator-wtf-inputs/app/build/outputs/apk/androidTest/minimal/debug/app-minimal-debug-androidTest.apk
           outputs-dir: build/test-results/minimal
 
+      # Best effort R8 coverage: these APKs keep more than the shipped ones, see
+      # InstrumentationKeepRules.kt.
+      - name: Run tests full release
+        uses: emulator-wtf/actions/run-tests@4d70e10afc72efbf6d7c68ed1d0a7480a0069f21 # v1.3.0
+        with:
+          devices: ${{ steps.devices.outputs.list }}
+          app: emulator-wtf-inputs/app/build/outputs/apk/full/release/app-full-release.apk
+          test: emulator-wtf-inputs/app/build/outputs/apk/androidTest/full/release/app-full-release-androidTest.apk
+          outputs-dir: build/test-results/full-release
+
+      - name: Run tests minimal release
+        uses: emulator-wtf/actions/run-tests@4d70e10afc72efbf6d7c68ed1d0a7480a0069f21 # v1.3.0
+        with:
+          devices: ${{ steps.devices.outputs.list }}
+          app: emulator-wtf-inputs/app/build/outputs/apk/minimal/release/app-minimal-release.apk
+          test: emulator-wtf-inputs/app/build/outputs/apk/androidTest/minimal/release/app-minimal-release-androidTest.apk
+          outputs-dir: build/test-results/minimal-release
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

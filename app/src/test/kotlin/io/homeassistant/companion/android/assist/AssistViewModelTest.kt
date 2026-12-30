@@ -2,6 +2,9 @@ package io.homeassistant.companion.android.assist
 
 import android.app.Application
 import android.content.pm.PackageManager
+import app.cash.turbine.test
+import io.homeassistant.companion.android.assist.service.WakeWordCommand
+import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
 import io.homeassistant.companion.android.common.assist.AssistAudioStrategy
 import io.homeassistant.companion.android.common.assist.AssistChimeUseCase
 import io.homeassistant.companion.android.common.assist.AssistViewModelBase
@@ -10,13 +13,17 @@ import io.homeassistant.companion.android.common.data.servers.ServerConnectionSt
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.servers.UrlState
 import io.homeassistant.companion.android.common.data.websocket.WebSocketRepository
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistChatLogDelta
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineEvent
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineEventType
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineIntentEnd
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineIntentProgress
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineListResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineRunStart
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineRunnerData
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineSttEnd
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineSttOutput
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineTtsEnd
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.ConversationResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.ConversationSpeechPlainResponse
@@ -39,6 +46,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -69,6 +77,7 @@ class AssistViewModelTest {
     private val webSocketRepository: WebSocketRepository = mockk(relaxed = true)
     private val integrationRepository: IntegrationRepository = mockk(relaxed = true)
     private val chimeUseCase: AssistChimeUseCase = mockk(relaxed = true)
+    private val wakeWordListeningUseCase = WakeWordListeningUseCase()
 
     private lateinit var viewModel: AssistViewModel
 
@@ -136,6 +145,7 @@ class AssistViewModelTest {
             serverManager = serverManager,
             audioUrlPlayer = audioUrlPlayer,
             chimeUseCase = chimeUseCase,
+            wakeWordListeningUseCase = wakeWordListeningUseCase,
             application = application,
             initialAudioStrategy = audioStrategy,
             audioDispatcher = audioDispatcher,
@@ -149,7 +159,7 @@ class AssistViewModelTest {
         audioStrategy: AssistAudioStrategy? = null,
     ): AssistViewModel {
         val vm = audioStrategy?.let { createViewModel(it) } ?: createViewModel()
-        vm.onCreate(
+        vm.initialize(
             hasPermission = hasPermission,
             serverId = null,
             pipelineId = null,
@@ -166,6 +176,18 @@ class AssistViewModelTest {
     @AfterEach
     fun tearDown() {
         unmockkAll()
+    }
+
+    @Test
+    fun `Given Assist when it is destroyed then resume the background listener`() = runTest {
+        viewModel = createAndInitialize()
+        runCurrent()
+
+        wakeWordListeningUseCase.commands.test {
+            viewModel.onDestroy()
+
+            assertEquals(WakeWordCommand.Resume, awaitItem())
+        }
     }
 
     @Nested
@@ -201,6 +223,28 @@ class AssistViewModelTest {
                 UrlState.HasUrl(URL("http://test-ha.local")),
             )
             every { audioUrlPlayer.playAudio(any(), any(), any()) } returns playbackStates
+        }
+
+        /** Only the first run gets [pipelineEvents], the next one does not receive any event. */
+        private fun setupVoicePipelineWithNextRun() {
+            coEvery {
+                webSocketRepository.runAssistPipelineForVoice(any(), any(), anyNullable(), anyNullable(), anyNullable())
+            } returns pipelineEvents andThen MutableSharedFlow()
+        }
+
+        private suspend fun emitSttEnd() {
+            pipelineEvents.emit(
+                AssistPipelineEvent(AssistPipelineEventType.STT_END, AssistPipelineSttEnd(AssistPipelineSttOutput(text = "Hi"))),
+            )
+        }
+
+        private suspend fun emitChunk(chunk: String) {
+            pipelineEvents.emit(
+                AssistPipelineEvent(
+                    AssistPipelineEventType.INTENT_PROGRESS,
+                    AssistPipelineIntentProgress(AssistChatLogDelta(chunk)),
+                ),
+            )
         }
 
         private suspend fun emitIntentEnd() {
@@ -447,6 +491,33 @@ class AssistViewModelTest {
         }
 
         @Test
+        fun `Given a turn without a response yet when the microphone starts a new one then nothing waits for that response`() = runTest {
+            setupVoicePipelineWithNextRun()
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+            emitSttEnd()
+            runCurrent()
+            assertTrue(viewModel.conversation.last().isPlaceholder)
+
+            viewModel.onMicrophoneInput(AssistTrigger.ScreenUi)
+            runCurrent()
+
+            assertEquals("Hi", viewModel.conversation.last().message)
+        }
+
+        @Test
+        fun `Given a streamed response when a chunk is empty then the next chunks are still added`() = runTest {
+            setupVoicePipeline()
+            viewModel = createAndInitialize(hasPermission = true)
+            runCurrent()
+            emitSttEnd()
+            listOf("Hello", "", " world").forEach { emitChunk(it) }
+            runCurrent()
+
+            assertEquals("Hello world", viewModel.conversation.last().message)
+        }
+
+        @Test
         fun `Given voice inactive mode with placeholder message when CLOSE_INACTIVE elapses then shouldFinish is false`() = runTest {
             setupVoicePipeline()
             coEvery {
@@ -626,7 +697,7 @@ class AssistViewModelTest {
         @Test
         fun `Given not a wake word session when CLOSE_INACTIVE elapses then shouldFinish is false`() = runTest {
             viewModel = createViewModel()
-            viewModel.onCreate(
+            viewModel.initialize(
                 hasPermission = false,
                 serverId = null,
                 pipelineId = null,
@@ -666,6 +737,17 @@ class AssistViewModelTest {
             }
         }
 
+        /** Checks the permission only when the detection starts, like [WakeWordAssistAudioStrategy]. */
+        private inner class PermissionCheckingStrategy : AssistAudioStrategy by audioStrategy {
+            var isGranted = false
+            var listenerStarts = 0
+
+            override val wakeWordDetected: Flow<String> = flow {
+                listenerStarts++
+                if (isGranted) emitAll(this@ListeningChimeTest.wakeWordDetected) else awaitCancellation()
+            }
+        }
+
         @BeforeEach
         fun setUpChime() {
             coEvery { chimeUseCase.playListeningChimeIfEnabled() } coAnswers { events += CHIME }
@@ -690,7 +772,7 @@ class AssistViewModelTest {
             // Its own scheduler, so the failure is reported before anything runs on the main dispatcher
             val audioScheduler = TestCoroutineScheduler()
             viewModel = createViewModel(failingStrategy, audioDispatcher = StandardTestDispatcher(audioScheduler))
-            viewModel.onCreate(
+            viewModel.initialize(
                 hasPermission = true,
                 serverId = null,
                 pipelineId = null,
@@ -744,6 +826,64 @@ class AssistViewModelTest {
             runCurrent()
 
             assertEquals(listOf(CHIME, CAPTURE), events)
+        }
+
+        @Test
+        fun `Given a text only pipeline when the wake word is detected then do not capture audio`() = runTest {
+            val pipeline = checkNotNull(webSocketRepository.getAssistPipeline(null))
+            coEvery { webSocketRepository.getAssistPipeline(anyNullable()) } returns pipeline.copy(sttEngine = null)
+            viewModel = createAndInitialize(hasPermission = true, audioStrategy = audioStrategy)
+            runCurrent()
+
+            wakeWordDetected.emit("Okay Nabu")
+            runCurrent()
+
+            assertTrue(events.isEmpty())
+            assertEquals(AssistViewModelBase.AssistInputMode.TEXT_ONLY, viewModel.inputMode)
+        }
+
+        @Test
+        fun `Given Assist opened without permission when it is granted from the prompt then the wake word is detected`() = runTest {
+            val permission = PermissionCheckingStrategy()
+            viewModel = createAndInitialize(hasPermission = false, audioStrategy = permission)
+            runCurrent()
+
+            permission.isGranted = true
+            viewModel.onPermissionResult(granted = true)
+            viewModel.onMicrophoneInput(AssistTrigger.ScreenUi) // Stops listening
+            runCurrent()
+            events.clear()
+            wakeWordDetected.emit("Okay Nabu")
+            runCurrent()
+
+            assertEquals(listOf(CHIME, CAPTURE), events)
+        }
+
+        @Test
+        fun `Given Assist opened without permission when it is granted from the settings then the wake word is detected`() = runTest {
+            val permission = PermissionCheckingStrategy()
+            viewModel = createAndInitialize(hasPermission = false, audioStrategy = permission)
+            runCurrent()
+
+            permission.isGranted = true
+            viewModel.setPermissionInfo(hasPermission = true) {}
+            runCurrent()
+            wakeWordDetected.emit("Okay Nabu")
+            runCurrent()
+
+            assertEquals(listOf(CHIME, CAPTURE), events)
+        }
+
+        @Test
+        fun `Given Assist opened with permission when it is resumed then its wake word listener keeps running`() = runTest {
+            val permission = PermissionCheckingStrategy().apply { isGranted = true }
+            viewModel = createAndInitialize(hasPermission = true, audioStrategy = permission)
+            runCurrent()
+
+            viewModel.setPermissionInfo(hasPermission = true) {}
+            runCurrent()
+
+            assertEquals(1, permission.listenerStarts)
         }
 
         @Test

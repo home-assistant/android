@@ -323,24 +323,9 @@ jobs:
         with:
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
           mock-google-services: "true"
-      - name: Generate dummy keystore
-        run: |
-          keytool -genkeypair -v \
-          -alias androiddebugkey \
-          -keyalg RSA \
-          -keysize 2048 \
-          -validity 10000 \
-          -keystore /home/runner/work/android/android/ci_dummy_keystore.keystore \
-          -dname "CN=Android CI dummy, O=Android, C=FR" \
-          -storepass android \
-          -keypass android
+      - uses: $/.github/actions/generate-dummy-keystore
       - name: Build Release
         uses: $/.github/actions/monitor-resources
-        env:
-          KEYSTORE_PATH: /home/runner/work/android/android/ci_dummy_keystore.keystore
-          KEYSTORE_ALIAS: androiddebugkey
-          KEYSTORE_ALIAS_PASSWORD: android
-          KEYSTORE_PASSWORD: android
         with:
           run: ./gradlew :common:assemble :app:assembleRelease :wear:assembleRelease :automotive:assembleRelease
 
@@ -393,6 +378,13 @@ jobs:
       - name: Build x86 and x86_64 APKs
         run: ./gradlew :app:assembleDebug :app:assembleAndroidTest -Pabis=x86,x86_64
 
+      - uses: $/.github/actions/generate-dummy-keystore
+
+      # The same tests against an R8 build. Best effort: R8 also keeps what the
+      # tests reference in the app, so this is close to what ships, not identical.
+      - name: Build x86 and x86_64 release APKs
+        run: ./gradlew :app:assembleRelease :app:assembleAndroidTest -PtestBuildType=release -Pabis=x86,x86_64
+
       - name: Build device list
         run: |
           MIN=$(grep '^androidSdk-min' gradle/libs.versions.toml | cut -d'"' -f2)
@@ -416,6 +408,10 @@ jobs:
             app/build/outputs/apk/minimal/debug/app-minimal-debug.apk
             app/build/outputs/apk/androidTest/full/debug/app-full-debug-androidTest.apk
             app/build/outputs/apk/androidTest/minimal/debug/app-minimal-debug-androidTest.apk
+            app/build/outputs/apk/full/release/app-full-release.apk
+            app/build/outputs/apk/minimal/release/app-minimal-release.apk
+            app/build/outputs/apk/androidTest/full/release/app-full-release-androidTest.apk
+            app/build/outputs/apk/androidTest/minimal/release/app-minimal-release-androidTest.apk
             devices.txt
 
   instrumentation_test:

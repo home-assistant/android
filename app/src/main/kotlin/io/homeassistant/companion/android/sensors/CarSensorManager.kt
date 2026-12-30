@@ -40,6 +40,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
+private const val METERS_PER_KILOMETER = 1000
+
 @Singleton
 class CarSensorManager @Inject constructor(
     @ApplicationContext override val applicationContext: Context,
@@ -534,12 +536,14 @@ class CarSensorManager @Inject constructor(
 
     @androidx.annotation.OptIn(androidx.car.app.annotations.ExperimentalCarApi::class)
     private fun onMileageAvailable(data: Mileage) {
-        val status = carValueStatus(data.odometerMeters.status)
+        val odometer = data.odometerInKilometers
+        val status = carValueStatus(odometer.status)
+        val meters = odometer.value?.times(METERS_PER_KILOMETER)
         Timber.d("Received mileage: $data")
         ioScope.launch {
             onSensorUpdated(
                 odometerValue.sensor,
-                if (status == "success") data.odometerMeters.value!! else STATE_UNKNOWN,
+                if (status == "success" && meters != null) meters else STATE_UNKNOWN,
                 odometerValue.sensor.statelessIcon,
                 mapOf(
                     "status" to status,

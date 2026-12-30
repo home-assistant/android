@@ -2,23 +2,34 @@ package io.homeassistant.companion.android.assist.service
 
 import android.Manifest
 import androidx.annotation.RequiresPermission
+import androidx.annotation.VisibleForTesting
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.withTimeoutOrNull
+import timber.log.Timber
 
 /** Commands that can wait for [AssistVoiceInteractionService] before the oldest one is dropped. */
 private const val COMMAND_BUFFER = 16
+
+/** Longest wait for the service to stop, e.g. when it is not running. */
+@VisibleForTesting
+internal val STOP_TIMEOUT = 2.seconds
 
 /** Request for [AssistVoiceInteractionService] to change its wake word listening. */
 sealed interface WakeWordCommand {
     /** Listen with the selected model, restarting the listener if it is already running. */
     data object Start : WakeWordCommand
 
-    /** Stop listening. */
-    data object Stop : WakeWordCommand
+    /** Stop listening, then complete [stopped] for the sender that may be waiting for it. */
+    class Stop : WakeWordCommand {
+        val stopped = CompletableDeferred<Unit>()
+    }
 
     /** Listen again if wake word detection is still enabled and the listener is not running. */
     data object Resume : WakeWordCommand
@@ -60,7 +71,18 @@ class WakeWordListeningUseCase @Inject constructor() {
 
     /** Stops listening for wake words. */
     fun stopListening() {
-        _commands.tryEmit(WakeWordCommand.Stop)
+        _commands.tryEmit(WakeWordCommand.Stop())
+    }
+
+    /**
+     * Stops listening for wake words and suspends until the service has stopped, so the caller can
+     * listen instead. Gives up waiting after [STOP_TIMEOUT].
+     */
+    suspend fun stopListeningAndWait() {
+        val command = WakeWordCommand.Stop()
+        _commands.tryEmit(command)
+        withTimeoutOrNull(STOP_TIMEOUT) { command.stopped.await() }
+            ?: Timber.w("The wake word service did not confirm that it stopped listening")
     }
 
     /** Resumes wake word listening if it is still enabled in settings. */

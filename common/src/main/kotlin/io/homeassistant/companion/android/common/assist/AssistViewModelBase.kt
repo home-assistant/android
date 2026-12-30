@@ -118,6 +118,9 @@ abstract class AssistViewModelBase(
      * awaits this before forwarding buffered audio to the server.
      */
     private var sttReady: CompletableDeferred<Int>? = null
+
+    /** Sends what is left of a stopped recording, until a new run replaces the one it belongs to. */
+    private var finalizeJob: Job? = null
     protected val hasMicrophone = app.packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)
     protected var hasPermission = false
 
@@ -131,9 +134,14 @@ abstract class AssistViewModelBase(
     abstract fun getInput(): AssistInputMode?
     abstract fun setInput(inputMode: AssistInputMode)
 
+    /** The latest pipeline run, collecting its events until it ends. */
+    private var pipelineRun: Job? = null
+
     protected fun clearPipelineData() {
+        pipelineRun?.cancel()
         binaryHandlerId = null
         conversationId = null
+        currentPathBeingPlayed = null
     }
 
     private var currentPlayAudioJob: Job? = null
@@ -151,6 +159,9 @@ abstract class AssistViewModelBase(
     protected var isPlayingAudio = false
 
     /**
+     * Runs a pipeline in the current conversation. A previous run that is still going is cancelled,
+     * along with what is left to send of its recording.
+     *
      * @param text input to run an intent pipeline with, or `null` to run a STT pipeline (check if
      * STT is supported _before_ calling this function)
      * @param pipeline information about the pipeline, or `null` to use the server's default
@@ -163,7 +174,8 @@ abstract class AssistViewModelBase(
         onEvent: (AssistEvent) -> Unit,
     ) {
         val isVoice = text == null
-        viewModelScope.launch {
+        cancelPreviousRun(isVoice)
+        pipelineRun = viewModelScope.launch {
             val flow = try {
                 if (isVoice) {
                     serverManager.webSocketRepository(selectedServerId).runAssistPipelineForVoice(
@@ -238,7 +250,14 @@ abstract class AssistViewModelBase(
         }
     }
 
+    private fun cancelPreviousRun(isNewRunVoice: Boolean) {
+        pipelineRun?.cancel()
+        // For voice, setupRecorder already replaced the previous recording with the one of the new run
+        if (!isNewRunVoice) clearRecorderState()
+    }
+
     private fun handleRunStart(data: AssistPipelineRunStart?, isVoice: Boolean, onEvent: (AssistEvent) -> Unit) {
+        data?.conversationId?.let { conversationId = it }
         if (!isVoice) return
 
         pipelineTimeout = data.mediaTimeout()
@@ -359,6 +378,7 @@ abstract class AssistViewModelBase(
     @VisibleForTesting(otherwise = PROTECTED)
     fun setupRecorder(onError: (Throwable) -> Unit, beforeRecording: suspend () -> Unit = {}) {
         Timber.d("Setting up recorder")
+        clearRecorderState()
         val sttReadyDeferred = CompletableDeferred<Int>()
         sttReady = sttReadyDeferred
         val serverId = selectedServerId
@@ -447,9 +467,8 @@ abstract class AssistViewModelBase(
     protected fun stopRecording(sendRecorded: Boolean = true) {
         stopAudioCapture()
 
-        binaryHandlerId?.let { handlerId ->
-            finalizeRecording(handlerId, sendRecorded)
-        } ?: clearRecorderState()
+        val handlerId = binaryHandlerId
+        if (sendRecorded && handlerId != null) finalizeRecording(handlerId) else clearRecorderState()
 
         updateInputModeAfterRecording()
     }
@@ -460,26 +479,27 @@ abstract class AssistViewModelBase(
         producerJob = null
     }
 
-    private fun finalizeRecording(handlerId: Int, sendRecorded: Boolean) {
-        viewModelScope.launch {
-            if (sendRecorded) {
-                recorderJob?.join()
-                try {
-                    serverManager.webSocketRepository(selectedServerId).sendVoiceData(
-                        handlerId,
-                        byteArrayOf(),
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Timber.e(e, "Failed to finalize recording")
-                }
+    /** Sends what is left of the current recording, then its end marker. */
+    private fun finalizeRecording(handlerId: Int) {
+        val serverId = selectedServerId
+        val sendingJob = recorderJob
+        finalizeJob?.cancel()
+        finalizeJob = viewModelScope.launch {
+            sendingJob?.join()
+            try {
+                serverManager.webSocketRepository(serverId).sendVoiceData(handlerId, byteArrayOf())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to finalize recording")
             }
             clearRecorderState()
         }
     }
 
     private fun clearRecorderState() {
+        finalizeJob?.cancel()
+        finalizeJob = null
         producerJob?.cancel()
         producerJob = null
         recorderJob?.cancel()
