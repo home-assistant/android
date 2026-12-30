@@ -4,8 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RippleConfiguration
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -22,8 +23,11 @@ fun HATheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () 
     val inverseColorScheme = if (darkTheme) LightHAColorScheme else DarkHAColorScheme
     CompositionLocalProvider(
         LocalHAColorScheme provides colorScheme,
-        // MaterialTheme does not provide a content color outside of Material containers.
-        LocalContentColor provides colorScheme.colorTextPrimary,
+        // Use the inverse scheme because the neutral quiet hover color
+        // matches the default surface color in dark mode.
+        LocalRippleConfiguration provides RippleConfiguration(
+            color = inverseColorScheme.colorFillNeutralQuietHover,
+        ),
     ) {
         MaterialTheme(
             content = content,
@@ -32,9 +36,6 @@ fun HATheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () 
                 // manually injecting the color.
                 surface = colorScheme.colorSurfaceDefault,
                 background = colorScheme.colorSurfaceDefault,
-                // Used by Scaffold and Surface to provide the content color inherited by ripples.
-                onSurface = colorScheme.colorTextPrimary,
-                onBackground = colorScheme.colorTextPrimary,
                 // Used by ModalBottomSheetDefaults.containerColor
                 surfaceContainerLow = colorScheme.colorSurfaceDefault,
                 // Used by AlertDialog container (DialogTokens.ContainerColor)
