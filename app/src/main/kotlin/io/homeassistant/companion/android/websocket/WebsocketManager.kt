@@ -1,6 +1,5 @@
 package io.homeassistant.companion.android.websocket
 
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -28,6 +27,7 @@ import dagger.hilt.components.SingletonComponent
 import io.homeassistant.companion.android.BuildConfig
 import io.homeassistant.companion.android.common.R
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.servers.webSocketRepositoryOrNull
 import io.homeassistant.companion.android.common.data.websocket.WebSocketState
 import io.homeassistant.companion.android.common.util.AnySerializer
 import io.homeassistant.companion.android.common.util.CHANNEL_WEBSOCKET
@@ -173,8 +173,7 @@ class WebsocketManager(appContext: Context, workerParams: WorkerParameters) :
             } else {
                 R.string.websocket_not_connected
             }
-            if (newTitle != notificationTitle) {
-                notificationManager.notify(NOTIFICATION_ID, buildNotification(newTitle))
+            if (newTitle != notificationTitle && updateNotification(newTitle)) {
                 notificationTitle = newTitle
             }
             delay(CHECK_INTERVAL - CONNECTION_SETTLE_DELAY)
@@ -251,10 +250,10 @@ class WebsocketManager(appContext: Context, workerParams: WorkerParameters) :
 
     /**
      * Relies on the state of the connections instead of the URL of the servers, since getting the URL might
-     * trigger privacy indicators.
+     * trigger privacy indicators. A server might have been removed since its job started, so it can be missing.
      */
     private suspend fun isConnectedToAny(serverIds: Set<Int>): Boolean = serverIds.any {
-        serverManager.webSocketRepository(it).getConnectionState() == WebSocketState.Active
+        serverManager.webSocketRepositoryOrNull(it)?.getConnectionState() == WebSocketState.Active
     }
 
     private suspend fun collectNotifications(serverId: Int) {
@@ -320,14 +319,8 @@ class WebsocketManager(appContext: Context, workerParams: WorkerParameters) :
             notificationManager.createNotificationChannel(notificationChannel)
         }
 
-        val notification = buildNotification(R.string.attempting_connection)
         return try {
-            val type = if (SdkVersion.isAtLeast(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING
-            } else {
-                0
-            }
-            setForeground(ForegroundInfo(NOTIFICATION_ID, notification, type))
+            setForeground(createForegroundInfo(R.string.attempting_connection))
             true
         } catch (e: IllegalStateException) {
             if (e is CancellationException) return false
@@ -356,7 +349,23 @@ class WebsocketManager(appContext: Context, workerParams: WorkerParameters) :
         }
     }
 
-    private fun buildNotification(@StringRes title: Int): Notification {
+    /**
+     * Updates the notification through WorkManager instead of [NotificationManager]. WorkManager keeps its own copy of
+     * the notification, and shows it again when another worker sharing the foreground service finishes.
+     *
+     * @return `true` if the notification was updated
+     */
+    private suspend fun updateNotification(@StringRes title: Int): Boolean = try {
+        setForeground(createForegroundInfo(title))
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IllegalStateException) {
+        Timber.w(e, "Unable to update the notification")
+        false
+    }
+
+    private fun createForegroundInfo(@StringRes title: Int): ForegroundInfo {
         val intent = LaunchActivity.newInstance(applicationContext)
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         intent.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
@@ -368,7 +377,7 @@ class WebsocketManager(appContext: Context, workerParams: WorkerParameters) :
             PendingIntent.FLAG_IMMUTABLE,
         )
 
-        return NotificationCompat.Builder(applicationContext, CHANNEL_WEBSOCKET)
+        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_WEBSOCKET)
             .setSmallIcon(R.drawable.ic_stat_ic_notification)
             .setContentTitle(applicationContext.getString(title))
             .setContentIntent(pendingIntent)
@@ -381,6 +390,12 @@ class WebsocketManager(appContext: Context, workerParams: WorkerParameters) :
                 settingPendingIntent(),
             )
             .build()
+        val type = if (SdkVersion.isAtLeast(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING
+        } else {
+            0
+        }
+        return ForegroundInfo(NOTIFICATION_ID, notification, type)
     }
 
     private fun settingPendingIntent(): PendingIntent {

@@ -370,7 +370,7 @@ class WebsocketManagerTest {
         verifyTitleShown("connecting", times = 1)
         verifyTitleShown("not connected", times = 1)
         verifyTitleShown("connected", times = 0)
-        verify(exactly = 1) { notificationManager.notify(any<Int>(), any()) }
+        coVerify(exactly = 2) { worker.setForeground(any()) }
         // Getting the URL reads the Wi-Fi, which triggers the location indicator
         coVerify(exactly = 0) { entryPoint.serverManager.connectionStateProvider(any()) }
 
@@ -406,7 +406,67 @@ class WebsocketManagerTest {
         // Nothing changed, the notification is not posted again
         testScheduler.advanceTimeBy(30_000)
         testScheduler.runCurrent()
-        verify(exactly = 3) { notificationManager.notify(any<Int>(), any()) }
+        // The first one starts the foreground service. The updates must go through WorkManager too, otherwise it
+        // restores the first notification when another worker finishes.
+        coVerify(exactly = 4) { worker.setForeground(any()) }
+        verify(exactly = 0) { notificationManager.notify(any<Int>(), any()) }
+
+        work.cancelAndJoin()
+    }
+
+    @Test
+    fun `Given a server removed when checking the connections then the other servers are still listened to`() = runTest {
+        val repository = mockListening()
+        every { repository.getConnectionState() } returns WebSocketState.Active
+        coEvery { repository.getNotifications() } returns MutableSharedFlow()
+        val removedServer = mockk<Server>(relaxed = true) { every { id } returns 1 }
+        val otherServer = mockk<Server>(relaxed = true) { every { id } returns 2 }
+        coEvery { entryPoint.serverManager.servers() } returns listOf(removedServer, otherServer)
+
+        val worker = spyk(TestListenableWorkerBuilder<WebsocketManager>(context).build())
+        coJustRun { worker.setForeground(any()) }
+        worker.dispatcher = StandardTestDispatcher(testScheduler)
+
+        val work = launch { worker.doWork() }
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+
+        // Removed before the first check, while the worker still has a job for it
+        coEvery { entryPoint.serverManager.servers() } returns listOf(otherServer)
+        coEvery { entryPoint.serverManager.webSocketRepository(1) } throws IllegalStateException("No server")
+        testScheduler.advanceTimeBy(35_000)
+        testScheduler.runCurrent()
+
+        assertTrue(work.isActive)
+        verifyTitleShown("connected", times = 1)
+        coVerify(exactly = 1) { repository.sendPing() }
+
+        work.cancelAndJoin()
+    }
+
+    @Test
+    fun `Given the notification update is rejected when listening for notifications then it is retried on the next interval`() = runTest {
+        val repository = mockListening()
+        every { repository.getConnectionState() } returns WebSocketState.Active
+        coEvery { repository.getNotifications() } returns MutableSharedFlow()
+
+        val worker = spyk(TestListenableWorkerBuilder<WebsocketManager>(context).build())
+        coJustRun { worker.setForeground(any()) }
+        worker.dispatcher = StandardTestDispatcher(testScheduler)
+
+        val work = launch { worker.doWork() }
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        coEvery { worker.setForeground(any()) } throws IllegalStateException("Not allowed")
+        testScheduler.advanceTimeBy(5_000)
+        testScheduler.runCurrent()
+        assertTrue(work.isActive)
+        verifyTitleShown("connected", times = 1)
+
+        coJustRun { worker.setForeground(any()) }
+        testScheduler.advanceTimeBy(60_000)
+        testScheduler.runCurrent()
+        verifyTitleShown("connected", times = 2)
 
         work.cancelAndJoin()
     }
