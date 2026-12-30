@@ -7,6 +7,9 @@ import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.frontend.error.FrontendConnectionError
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
 import io.mockk.coEvery
+import io.mockk.coJustRun
+import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.mockk
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -32,6 +35,7 @@ class ServerSessionManagerTest {
     @BeforeEach
     fun setup() {
         coEvery { serverManager.authenticationRepository(any()) } returns authRepository
+        coJustRun { serverManager.removeServer(any()) }
         manager = ServerSessionManager(serverManager)
     }
 
@@ -171,7 +175,7 @@ class ServerSessionManagerTest {
     }
 
     @Test
-    fun `Given successful revoke when revokeExternalAuth then returns Success`() = runTest {
+    fun `Given successful revoke when revokeExternalAuth then removes the server and returns Success`() = runTest {
         val payload = AuthPayload(callback = "revokeCallback", force = false)
         coEvery { authRepository.revokeSession() } returns Unit
 
@@ -179,10 +183,14 @@ class ServerSessionManagerTest {
 
         assertTrue(result is RevokeAuthResult.Success)
         assertEquals("revokeCallback(true)", (result as RevokeAuthResult.Success).callbackScript)
+        coVerifyOrder {
+            authRepository.revokeSession()
+            serverManager.removeServer(1)
+        }
     }
 
     @Test
-    fun `Given revoke failure when revokeExternalAuth then returns Failed`() = runTest {
+    fun `Given revoke failure when revokeExternalAuth then keeps the server and returns Failed`() = runTest {
         val payload = AuthPayload(callback = "revokeCallback", force = false)
         coEvery { authRepository.revokeSession() } throws Exception("Revoke failed")
 
@@ -190,6 +198,7 @@ class ServerSessionManagerTest {
 
         assertTrue(result is RevokeAuthResult.Failed)
         assertEquals("revokeCallback(false)", (result as RevokeAuthResult.Failed).callbackScript)
+        coVerify(exactly = 0) { serverManager.removeServer(any()) }
     }
 
     @Test
