@@ -128,6 +128,17 @@ class FrontendJsBridge @AssistedInject constructor(
     private var attachedVersion: BridgeVersion? = null
 
     /**
+     * The ViewModel may already be preparing a retry while the previous page still sends messages.
+     * Written on the UI thread and read by the V1 JavaScript interface on a background thread.
+     */
+    @Volatile
+    private var activeLoadRequest: LoadRequest = LoadRequest.Blank
+
+    override fun onLoadStarted(loadRequest: LoadRequest) {
+        activeLoadRequest = loadRequest
+    }
+
+    /**
      * Registers the appropriate native bridge for the current server.
      *
      * Queries the server version via [serverManager] to determine whether to use the
@@ -167,6 +178,7 @@ class FrontendJsBridge @AssistedInject constructor(
     @SuppressLint("RequiresFeature")
     override fun detachFromWebView(webView: WebView) {
         attachedVersion = null
+        activeLoadRequest = LoadRequest.Blank
         val webMessageListenerSupported = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
         webView.removeJavascriptInterface(EXTERNAL_APP_V1)
         if (webMessageListenerSupported) {
@@ -180,7 +192,7 @@ class FrontendJsBridge @AssistedInject constructor(
      * Validates auth callback names at this layer before forwarding to the handler.
      * This is the shared routing logic used by both V1 and V2 protocols.
      */
-    private fun dispatchToHandler(message: BridgeMessage, loadRequest: LoadRequest = stateProvider().loadRequest) {
+    private fun dispatchToHandler(message: BridgeMessage, loadRequest: LoadRequest = activeLoadRequest) {
         scope.launch {
             when (message) {
                 is BridgeMessage.GetExternalAuth -> {
@@ -240,7 +252,7 @@ class FrontendJsBridge @AssistedInject constructor(
 
                 @JavascriptInterface
                 fun externalBus(message: String) {
-                    val loadRequest = stateProvider().loadRequest
+                    val loadRequest = activeLoadRequest
                     val json = parseJsonElement(message) ?: return
                     dispatchToHandler(BridgeMessage.ExternalBus(payload = json), loadRequest)
                 }
@@ -271,8 +283,8 @@ class FrontendJsBridge @AssistedInject constructor(
                 Timber.w("Ignored message from iframe")
                 return@addWebMessageListener
             }
-            val loadRequest = stateProvider().loadRequest
-            val currentUri = loadRequest.url.toUri()
+            val loadRequest = activeLoadRequest
+            val currentUri = stateProvider().loadRequest.url.toUri()
             if (!sourceOrigin.hasSameOrigin(currentUri)) {
                 Timber.w(
                     "Ignored message from unexpected origin: ${sensitive(sourceOrigin.toString())} current ${
@@ -374,6 +386,7 @@ class FrontendJsBridge @AssistedInject constructor(
         /** A no-op implementation for use in tests and previews. */
         val noOp = object : FrontendJsCallback {
             override suspend fun attachToWebView(webView: WebView) {}
+            override fun onLoadStarted(loadRequest: LoadRequest) {}
             override fun detachFromWebView(webView: WebView) {}
         }
     }

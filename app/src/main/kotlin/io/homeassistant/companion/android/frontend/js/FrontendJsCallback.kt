@@ -1,6 +1,7 @@
 package io.homeassistant.companion.android.frontend.js
 
 import android.webkit.WebView
+import io.homeassistant.companion.android.frontend.LoadRequest
 
 /**
  * Interface for registering the frontend JavaScript callbacks into a WebView.
@@ -20,6 +21,9 @@ interface FrontendJsCallback {
      * @param webView The WebView to register callbacks into
      */
     suspend fun attachToWebView(webView: WebView)
+
+    /** Called immediately after [WebView.loadUrl] starts [loadRequest]. */
+    fun onLoadStarted(loadRequest: LoadRequest)
 
     /**
      * Unregisters the JavaScript callbacks from the given [webView].

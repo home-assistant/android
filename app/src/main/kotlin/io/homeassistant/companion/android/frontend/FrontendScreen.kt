@@ -759,6 +759,7 @@ private fun WebViewEffects(
             webView.applyFrontendSettings(currentWebViewSettings)
             Timber.v("Load url ${sensitive(loadRequest.url)}")
             webView.loadUrl(loadRequest.url)
+            frontendJsCallback.onLoadStarted(loadRequest)
         }
         DisposableEffect(webView) {
             onDispose {

@@ -122,6 +122,7 @@ class FrontendExternalBusRepository @Inject constructor() {
      * The message is deserialized and emitted to subscribers of [incomingMessages].
      *
      * @param messageJson The JSON message from the frontend
+     * @param loadRequest Load active when the bridge received the message, before buffering.
      */
     suspend fun onMessageReceived(messageJson: JsonElement, loadRequest: LoadRequest) {
         val message = deserializeMessage(messageJson)

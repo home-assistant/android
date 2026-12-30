@@ -57,6 +57,7 @@ import io.homeassistant.companion.android.frontend.error.FrontendConnectionError
 import io.homeassistant.companion.android.frontend.error.errorActions
 import io.homeassistant.companion.android.frontend.improv.ImprovUIState
 import io.homeassistant.companion.android.frontend.js.FrontendJsBridge
+import io.homeassistant.companion.android.frontend.js.FrontendJsCallback
 import io.homeassistant.companion.android.frontend.permissions.PermissionManager
 import io.homeassistant.companion.android.frontend.permissions.PermissionRequest
 import io.homeassistant.companion.android.launch.PipReadiness
@@ -136,6 +137,35 @@ class FrontendScreenTest {
                 state.value = FrontendViewState.Content(serverId = 1, loadRequest = retry.loadRequest)
             }
             runOnIdle { assertEquals(otherPage, webView.url) }
+        }
+    }
+
+    @Test
+    fun `Given a same URL retry when preparation suspends then the bridge keeps the previous load until navigation`() {
+        val first = FrontendViewState.Loading(serverId = 1, loadRequest = LoadRequest.Frontend("https://example.com/"))
+        val retry = first.copy(loadRequest = LoadRequest.Frontend(first.url))
+        val state = mutableStateOf(first)
+        val gate = CompletableDeferred<Unit>()
+        val started = mutableListOf<LoadRequest>()
+        val bridge = object : FrontendJsCallback by FrontendJsBridge.noOp {
+            override fun onLoadStarted(loadRequest: LoadRequest) {
+                started += loadRequest
+            }
+        }
+
+        composeTestRule.apply {
+            setFrontendScreen(
+                viewState = first,
+                currentState = { state.value },
+                frontendJsCallback = bridge,
+                prepareUrlLoad = { if (state.value === retry) gate.await() },
+            )
+            runOnIdle { state.value = retry }
+            runOnIdle {
+                assertEquals(listOf(first.loadRequest), started)
+                gate.complete(Unit)
+            }
+            runOnIdle { assertEquals(listOf(first.loadRequest, retry.loadRequest), started) }
         }
     }
 
@@ -792,6 +822,8 @@ class FrontendScreenTest {
         onImprovDismiss: () -> Unit = {},
         registry: ActivityResultRegistry? = null,
         currentState: () -> FrontendViewState = { viewState },
+        frontendJsCallback: FrontendJsCallback = FrontendJsBridge.noOp,
+        prepareUrlLoad: suspend (String) -> Unit = {},
     ) {
         setContent {
             val content: @Composable () -> Unit = {
@@ -799,7 +831,8 @@ class FrontendScreenTest {
                     viewState = currentState(),
                     getWebViewClient = { WebViewClient() },
                     webChromeClient = WebChromeClient(),
-                    frontendJsCallback = FrontendJsBridge.noOp,
+                    frontendJsCallback = frontendJsCallback,
+                    prepareUrlLoad = prepareUrlLoad,
                     errorStateProvider = errorStateProvider,
                     pendingPermissionRequest = pendingPermissionRequest,
                     onBlockInsecureRetry = onBlockInsecureRetry,
