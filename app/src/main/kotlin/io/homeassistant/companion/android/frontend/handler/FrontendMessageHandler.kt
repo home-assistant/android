@@ -6,12 +6,12 @@ import dagger.hilt.android.scopes.ViewModelScoped
 import io.homeassistant.companion.android.common.util.AppVersion
 import io.homeassistant.companion.android.di.qualifiers.IsAutomotive
 import io.homeassistant.companion.android.frontend.EvaluateJavascriptUsage
-import io.homeassistant.companion.android.frontend.LoadRequest
 import io.homeassistant.companion.android.frontend.WebViewAction
 import io.homeassistant.companion.android.frontend.addto.ExternalEntityAddToAction
 import io.homeassistant.companion.android.frontend.addto.FrontendEntityAddToManager
 import io.homeassistant.companion.android.frontend.download.FrontendDownloadManager
 import io.homeassistant.companion.android.frontend.externalbus.FrontendExternalBusRepository
+import io.homeassistant.companion.android.frontend.externalbus.ReceivedMessage
 import io.homeassistant.companion.android.frontend.externalbus.incoming.BarcodeCloseMessage
 import io.homeassistant.companion.android.frontend.externalbus.incoming.BarcodeNotifyMessage
 import io.homeassistant.companion.android.frontend.externalbus.incoming.BarcodeScanMessage
@@ -55,7 +55,9 @@ import io.homeassistant.companion.android.util.sensitive
 import javax.inject.Inject
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.serialization.json.JsonElement
@@ -90,7 +92,7 @@ class FrontendMessageHandler @Inject constructor(
 ) : FrontendJsHandler,
     FrontendBusObserver {
 
-    private val jsCallbackEvents = Channel<FrontendHandlerEvent>(Channel.BUFFERED)
+    private val jsCallbackEvents = Channel<ReceivedMessage<FrontendHandlerEvent>>(Channel.BUFFERED)
 
     /**
      * Called when the frontend requests authentication.
@@ -103,16 +105,20 @@ class FrontendMessageHandler @Inject constructor(
      * with the auth response.
      */
     @OptIn(EvaluateJavascriptUsage::class)
-    override suspend fun getExternalAuth(authPayload: AuthPayload, serverId: Int) {
+    override suspend fun getExternalAuth(authPayload: AuthPayload, serverId: Int, isCurrent: () -> Boolean) {
         Timber.d("getExternalAuth called")
-        when (val result = sessionManager.getExternalAuth(serverId, authPayload)) {
+        val result = sessionManager.getExternalAuth(serverId, authPayload)
+        if (!isCurrent()) return
+        when (result) {
             is ExternalAuthResult.Success -> {
                 externalBusRepository.evaluateScript(result.callbackScript)
             }
 
             is ExternalAuthResult.Failed -> {
                 externalBusRepository.evaluateScript(result.callbackScript)
-                result.error?.let { jsCallbackEvents.send(FrontendHandlerEvent.AuthError(it)) }
+                result.error?.let {
+                    jsCallbackEvents.send(ReceivedMessage(FrontendHandlerEvent.AuthError(it), isCurrent))
+                }
             }
         }
     }
@@ -138,9 +144,9 @@ class FrontendMessageHandler @Inject constructor(
         }
     }
 
-    override suspend fun externalBus(message: JsonElement, loadRequest: LoadRequest) {
+    override suspend fun externalBus(message: JsonElement, isCurrent: () -> Boolean) {
         Timber.v("External bus message received: ${sensitive { message.toString() }}")
-        externalBusRepository.onMessageReceived(message, loadRequest)
+        externalBusRepository.onMessageReceived(message, isCurrent)
     }
 
     /**
@@ -150,31 +156,30 @@ class FrontendMessageHandler @Inject constructor(
      * download results) into a single stream of [FrontendHandlerEvent].
      */
     override fun messageResults(): Flow<FrontendHandlerEvent> {
-        val incomingResults = externalBusRepository.incomingMessages().map { (message, loadRequest) ->
-            handleMessage(message, loadRequest)
-        }
+        val incomingResults = externalBusRepository.incomingMessages()
+            .filter { it.isCurrent() }
+            .map { ReceivedMessage(handleMessage(it.message), it.isCurrent) }
+        // A retry can retire the page while an event waits behind a suspended handler in merge.
         return merge(incomingResults, jsCallbackEvents.receiveAsFlow())
+            .mapNotNull { (event, isCurrent) -> event.takeIf { isCurrent() } }
     }
 
     override fun webViewActions(): Flow<WebViewAction> = externalBusRepository.webViewActions()
 
-    private suspend fun handleMessage(
-        message: IncomingExternalBusMessage,
-        loadRequest: LoadRequest,
-    ): FrontendHandlerEvent {
+    private suspend fun handleMessage(message: IncomingExternalBusMessage): FrontendHandlerEvent {
         return when (message) {
             is ConnectionStatusMessage -> {
                 val isConnected = message.payload.isConnected
                 Timber.d("Connection status: ${if (isConnected) "connected" else "disconnected"}")
                 if (isConnected) {
-                    FrontendHandlerEvent.Connected(loadRequest)
+                    FrontendHandlerEvent.Connected
                 } else {
                     FrontendHandlerEvent.Disconnected
                 }
             }
             is FrontendLoaded -> {
                 Timber.d("Frontend is loaded and ready to be displayed")
-                FrontendHandlerEvent.Loaded(loadRequest)
+                FrontendHandlerEvent.Loaded
             }
 
             is ConfigGetMessage -> {
@@ -333,7 +338,6 @@ class FrontendMessageHandler @Inject constructor(
             is WebRtcStreamStartMessage -> {
                 Timber.d("webrtc/stream/start received type=${message.payload.streamType}")
                 FrontendHandlerEvent.StartWebRtcStream(
-                    loadRequest = loadRequest,
                     messageId = message.id,
                     streamType = message.payload.streamType,
                     entityId = message.payload.entityId,

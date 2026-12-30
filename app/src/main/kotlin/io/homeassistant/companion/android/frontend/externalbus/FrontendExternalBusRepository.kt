@@ -3,7 +3,6 @@ package io.homeassistant.companion.android.frontend.externalbus
 import dagger.hilt.android.scopes.ViewModelScoped
 import io.homeassistant.companion.android.common.util.kotlinJsonMapper
 import io.homeassistant.companion.android.frontend.EvaluateJavascriptUsage
-import io.homeassistant.companion.android.frontend.LoadRequest
 import io.homeassistant.companion.android.frontend.WebViewAction
 import io.homeassistant.companion.android.frontend.externalbus.incoming.HapticType
 import io.homeassistant.companion.android.frontend.externalbus.incoming.IncomingExternalBusMessage
@@ -22,8 +21,8 @@ import timber.log.Timber
 
 private const val BUFFER_CAPACITY = 10
 
-/** Keep the load identity with the message across both the bus and handler buffers. */
-data class ReceivedMessage(val message: IncomingExternalBusMessage, val loadRequest: LoadRequest)
+/** A message and a check that its originating WebView still owns the active load. */
+data class ReceivedMessage<out T>(val message: T, val isCurrent: () -> Boolean)
 
 /**
  * JSON serializer configured for Home Assistant frontend communication.
@@ -56,7 +55,7 @@ class FrontendExternalBusRepository @Inject constructor() {
         extraBufferCapacity = BUFFER_CAPACITY,
     )
 
-    private val incomingFlow = MutableSharedFlow<ReceivedMessage>(
+    private val incomingFlow = MutableSharedFlow<ReceivedMessage<IncomingExternalBusMessage>>(
         extraBufferCapacity = BUFFER_CAPACITY,
     )
 
@@ -114,7 +113,7 @@ class FrontendExternalBusRepository @Inject constructor() {
      * Unknown message types are emitted as [io.homeassistant.companion.android.frontend.externalbus.incoming.UnknownIncomingMessage]
      * instead of throwing exceptions, ensuring forward compatibility with newer frontend versions.
      */
-    fun incomingMessages(): Flow<ReceivedMessage> = incomingFlow.asSharedFlow()
+    fun incomingMessages(): Flow<ReceivedMessage<IncomingExternalBusMessage>> = incomingFlow.asSharedFlow()
 
     /**
      * Called by the WebView JavaScript interface when a message is received from the frontend.
@@ -122,12 +121,12 @@ class FrontendExternalBusRepository @Inject constructor() {
      * The message is deserialized and emitted to subscribers of [incomingMessages].
      *
      * @param messageJson The JSON message from the frontend
-     * @param loadRequest Load active when the bridge received the message, before buffering.
+     * @param isCurrent Checks whether the sender is still current after buffering.
      */
-    suspend fun onMessageReceived(messageJson: JsonElement, loadRequest: LoadRequest) {
+    suspend fun onMessageReceived(messageJson: JsonElement, isCurrent: () -> Boolean) {
         val message = deserializeMessage(messageJson)
         if (message != null) {
-            incomingFlow.emit(ReceivedMessage(message, loadRequest))
+            incomingFlow.emit(ReceivedMessage(message, isCurrent))
         }
     }
 

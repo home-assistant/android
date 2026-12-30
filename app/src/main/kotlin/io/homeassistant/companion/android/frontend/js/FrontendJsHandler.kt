@@ -1,6 +1,5 @@
 package io.homeassistant.companion.android.frontend.js
 
-import io.homeassistant.companion.android.frontend.LoadRequest
 import io.homeassistant.companion.android.frontend.session.AuthPayload
 import kotlinx.serialization.json.JsonElement
 
@@ -15,8 +14,9 @@ interface FrontendJsHandler {
      *
      * @param authPayload Parsed authentication payload with callback name and force flag
      * @param serverId The server ID to authenticate against
+     * @param isCurrent Checks whether the requesting page is still current after authentication
      */
-    suspend fun getExternalAuth(authPayload: AuthPayload, serverId: Int)
+    suspend fun getExternalAuth(authPayload: AuthPayload, serverId: Int, isCurrent: () -> Boolean)
 
     /**
      * Called when the frontend requests to revoke the authentication session.
@@ -32,7 +32,7 @@ interface FrontendJsHandler {
      * Called when the frontend sends a message through the external bus.
      *
      * @param message Already-parsed JSON element containing the bus message
-     * @param loadRequest Load active when the bridge received the message
+     * @param isCurrent Checks whether the sending page is still current after buffering
      */
-    suspend fun externalBus(message: JsonElement, loadRequest: LoadRequest)
+    suspend fun externalBus(message: JsonElement, isCurrent: () -> Boolean)
 }

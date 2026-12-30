@@ -116,7 +116,6 @@ import org.junit.jupiter.api.assertNotNull
 import org.junit.jupiter.api.assertNull
 import org.junit.jupiter.api.extension.RegisterExtension
 import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 
@@ -916,7 +915,7 @@ class FrontendViewModelTest {
             assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
 
             // Emit connected message
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             advanceUntilIdle()
 
             val state = assertInstanceOf(FrontendViewState.Content::class.java, viewModel.viewState.value)
@@ -940,11 +939,11 @@ class FrontendViewModelTest {
             val viewModel = createViewModel()
             advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
 
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             advanceTimeBy(1.seconds)
             assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
 
-            messageFlow.emit(FrontendHandlerEvent.Loaded(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Loaded)
             advanceUntilIdle()
             assertInstanceOf(FrontendViewState.Content::class.java, viewModel.viewState.value)
         }
@@ -1083,32 +1082,28 @@ class FrontendViewModelTest {
         @ParameterizedTest
         @ValueSource(booleans = [false, true])
         fun `Given a late Loaded when retrying then the retry keeps its target and timeout`(urlReadyFirst: Boolean) = runTest {
-            assertRetryIgnoresLateHandshake(FrontendHandlerEvent::Loaded, urlReadyFirst)
+            assertRetryIgnoresLateHandshake(FrontendHandlerEvent.Loaded, urlReadyFirst)
         }
 
-        @ParameterizedTest(name = "reportsLoaded = {0}, Loaded queued behind Connected = {1}")
-        @CsvSource("false, false", "true, false", "true, true")
-        fun `Given a late Connected when retrying then the retry waits for its own handshake`(
-            reportsLoaded: Boolean,
-            queuedLoaded: Boolean,
-        ) = runTest {
+        @ParameterizedTest(name = "reportsLoaded = {0}")
+        @ValueSource(booleans = [false, true])
+        fun `Given a late Connected when retrying then the retry waits for its own handshake`(reportsLoaded: Boolean) = runTest {
             val server = mockServer(
                 url = "https://ha.test",
                 name = "t",
                 haVersion = if (reportsLoaded) HomeAssistantVersion(2026, 8, 0) else HomeAssistantVersion(2026, 7, 0),
                 serverId = serverId,
             )
-            assertRetryIgnoresLateHandshake(FrontendHandlerEvent::Connected, urlReadyFirst = true, server, queuedLoaded)
+            assertRetryIgnoresLateHandshake(FrontendHandlerEvent.Connected, urlReadyFirst = true, server = server)
         }
 
         private suspend fun TestScope.assertRetryIgnoresLateHandshake(
-            event: (LoadRequest) -> FrontendHandlerEvent,
+            event: FrontendHandlerEvent,
             urlReadyFirst: Boolean,
             server: Server? = null,
-            queuedLoaded: Boolean = false,
         ) {
             val target = FrontendTarget.Path("/dashboard")
-            val messageFlow = MutableSharedFlow<FrontendHandlerEvent>(extraBufferCapacity = 1)
+            val messageFlow = MutableSharedFlow<FrontendHandlerEvent>()
             every { frontendBusObserver.messageResults() } returns messageFlow
             val urlResults = MutableSharedFlow<UrlLoadResult>()
             every { urlManager.serverUrlFlow(serverId, target) } returns urlResults
@@ -1126,10 +1121,8 @@ class FrontendViewModelTest {
             // Suspend the previous attempt's handler while the retry starts.
             val serverLookup = CompletableDeferred<Server?>()
             coEvery { serverManager.getServer(serverId) } coAnswers { serverLookup.await() }
-            val previous = viewModel.viewState.value.loadRequest
-            messageFlow.emit(event(previous))
+            messageFlow.emit(event)
             runCurrent()
-            if (queuedLoaded) messageFlow.emit(FrontendHandlerEvent.Loaded(previous))
             viewModel.onRetry()
             runCurrent()
 
@@ -1151,15 +1144,6 @@ class FrontendViewModelTest {
             val state = assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
             assertEquals(target, state.target)
             assertFalse(state.connected)
-            if (queuedLoaded) {
-                messageFlow.emit(FrontendHandlerEvent.Connected(state.loadRequest))
-                messageFlow.emit(FrontendHandlerEvent.Loaded(state.loadRequest))
-                runCurrent()
-                val content = assertInstanceOf(FrontendViewState.Content::class.java, viewModel.viewState.value)
-                assertEquals(state.loadRequest, content.loadRequest)
-                return
-            }
-
             advanceTimeBy(CONNECTION_TIMEOUT + 1.seconds)
             val error = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
             assertEquals(FrontendConnectionError.ExternalBusTimeout, error.error)
@@ -1179,7 +1163,7 @@ class FrontendViewModelTest {
 
             val viewModel = createViewModel(path = "/dashboard")
             advanceTimeBy(1.seconds)
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             advanceTimeBy(1.seconds)
             assertInstanceOf(FrontendViewState.Content::class.java, viewModel.viewState.value)
 
@@ -1206,7 +1190,7 @@ class FrontendViewModelTest {
 
             val viewModel = createViewModel()
             advanceTimeBy(1.seconds)
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             advanceTimeBy(1.seconds)
             val state = assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
             assertTrue(state.connected)
@@ -1236,7 +1220,7 @@ class FrontendViewModelTest {
 
             val viewModel = createViewModel()
             advanceTimeBy(1.seconds)
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             advanceTimeBy(CONNECTION_TIMEOUT + 1.seconds)
 
             assertInstanceOf(FrontendViewState.Content::class.java, viewModel.viewState.value)
@@ -1251,7 +1235,7 @@ class FrontendViewModelTest {
             )
             val viewModel = createViewModel()
             advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             advanceUntilIdle()
 
             messageFlow.emit(
@@ -1280,7 +1264,7 @@ class FrontendViewModelTest {
             )
             val viewModel = createViewModel()
             advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             messageFlow.emit(
                 FrontendHandlerEvent.ShowBarcodeScanner(1, "Scan", "Point", alternativeOptionLabel = null),
             )
@@ -1300,7 +1284,7 @@ class FrontendViewModelTest {
             )
             val viewModel = createViewModel()
             advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             messageFlow.emit(
                 FrontendHandlerEvent.ShowBarcodeScanner(1, "Scan", "Point", alternativeOptionLabel = null),
             )
@@ -1320,7 +1304,7 @@ class FrontendViewModelTest {
             )
             val viewModel = createViewModel()
             advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             messageFlow.emit(
                 FrontendHandlerEvent.ShowBarcodeScanner(7, "Scan", "Point", alternativeOptionLabel = null),
             )
@@ -1919,10 +1903,10 @@ class FrontendViewModelTest {
                 UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
             )
 
-            val viewModel = createViewModel()
+            createViewModel()
             advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
 
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             advanceUntilIdle()
 
             coVerify { permissionManager.checkNotificationPermission(serverId) }
@@ -1942,14 +1926,14 @@ class FrontendViewModelTest {
                 serverId = serverId,
             )
 
-            val viewModel = createViewModel()
+            createViewModel()
             advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
 
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             advanceTimeBy(1.seconds)
             coVerify(exactly = 0) { permissionManager.checkNotificationPermission(any()) }
 
-            messageFlow.emit(FrontendHandlerEvent.Loaded(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Loaded)
             advanceUntilIdle()
             coVerify { permissionManager.checkNotificationPermission(serverId) }
         }
@@ -2152,7 +2136,7 @@ class FrontendViewModelTest {
             advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
 
             // Transition to Content
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             advanceUntilIdle()
 
             val handler = mockk<HttpAuthHandler>(relaxed = true)
@@ -2175,7 +2159,7 @@ class FrontendViewModelTest {
             val (viewModel, triggerAuth) = createViewModelWithAuthCapture()
             advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
 
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             advanceUntilIdle()
 
             triggerAuth(mockk(relaxed = true), "example.com", "https://example.com/", "realm")
@@ -2196,7 +2180,7 @@ class FrontendViewModelTest {
             val (viewModel, triggerAuth) = createViewModelWithAuthCapture()
             advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
 
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             advanceUntilIdle()
 
             val handler = mockk<HttpAuthHandler>(relaxed = true)
@@ -2323,7 +2307,7 @@ class FrontendViewModelTest {
 
             val (viewModel, reportCanGoBack) = createViewModelWithCanGoBackCapture()
             advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             advanceUntilIdle()
 
             assertFalse(viewModel.canGoBack())
@@ -2345,7 +2329,7 @@ class FrontendViewModelTest {
 
             val (viewModel, reportCanGoBack) = createViewModelWithCanGoBackCapture()
             advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             advanceUntilIdle()
             reportCanGoBack(true)
             assertTrue(viewModel.canGoBack())
@@ -2372,7 +2356,7 @@ class FrontendViewModelTest {
                 advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
                 // Connecting makes the dashboard the current page; clearing history drops the
                 // intermediate about:blank placeholder so it is not a reachable back entry.
-                messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+                messageFlow.emit(FrontendHandlerEvent.Connected)
                 advanceUntilIdle()
 
                 assertInstanceOf(WebViewAction.ClearHistory::class.java, awaitItem())
@@ -2395,7 +2379,7 @@ class FrontendViewModelTest {
 
             // Connect to server 1 and let it accrue in-dashboard back history.
             advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             advanceUntilIdle()
             reportCanGoBack(true)
             assertTrue(viewModel.canGoBack())
@@ -2403,7 +2387,7 @@ class FrontendViewModelTest {
             viewModel.webViewActions.test {
                 viewModel.switchServer(2)
                 advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-                messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+                messageFlow.emit(FrontendHandlerEvent.Connected)
                 advanceUntilIdle()
 
                 // The new server's history is cleared so back cannot return to the previous server.
@@ -2452,7 +2436,7 @@ class FrontendViewModelTest {
 
             viewModel.webViewActions.test {
                 advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-                messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+                messageFlow.emit(FrontendHandlerEvent.Connected)
                 advanceUntilIdle()
 
                 completeConnect(this@runTest, WebViewAction.ReadThemeColors.Companion.ThemeColors(statusBarColor, backgroundColor))
@@ -2471,7 +2455,7 @@ class FrontendViewModelTest {
 
             viewModel.webViewActions.test {
                 advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-                messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+                messageFlow.emit(FrontendHandlerEvent.Connected)
                 advanceUntilIdle()
                 completeConnect(this@runTest, themeColors = null)
 
@@ -2490,7 +2474,7 @@ class FrontendViewModelTest {
 
             viewModel.webViewActions.test {
                 advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-                messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+                messageFlow.emit(FrontendHandlerEvent.Connected)
                 advanceUntilIdle()
 
                 completeConnect(this@runTest, themeColors = null)
@@ -2515,7 +2499,7 @@ class FrontendViewModelTest {
 
             viewModel.webViewActions.test {
                 advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-                messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+                messageFlow.emit(FrontendHandlerEvent.Connected)
                 advanceUntilIdle()
 
                 completeConnect(this@runTest, themeColors = null)
@@ -2539,7 +2523,7 @@ class FrontendViewModelTest {
 
             viewModel.webViewActions.test {
                 advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-                messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+                messageFlow.emit(FrontendHandlerEvent.Connected)
                 advanceUntilIdle()
 
                 completeConnect(this@runTest, themeColors = null)
@@ -2563,7 +2547,7 @@ class FrontendViewModelTest {
 
             viewModel.webViewActions.test {
                 advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-                messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+                messageFlow.emit(FrontendHandlerEvent.Connected)
                 advanceUntilIdle()
 
                 completeConnect(this@runTest, themeColors = null)
@@ -2587,7 +2571,7 @@ class FrontendViewModelTest {
 
             viewModel.webViewActions.test {
                 advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-                messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+                messageFlow.emit(FrontendHandlerEvent.Connected)
                 advanceUntilIdle()
 
                 completeConnect(this@runTest, themeColors = null)
@@ -2612,7 +2596,7 @@ class FrontendViewModelTest {
 
             viewModel.webViewActions.test {
                 advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-                messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+                messageFlow.emit(FrontendHandlerEvent.Connected)
                 advanceUntilIdle()
                 completeConnect(this@runTest, themeColors = null)
 
@@ -2638,7 +2622,7 @@ class FrontendViewModelTest {
 
             viewModel.webViewActions.test {
                 advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-                messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+                messageFlow.emit(FrontendHandlerEvent.Connected)
                 advanceUntilIdle()
                 completeConnect(this@runTest, themeColors = null)
 
@@ -2889,7 +2873,7 @@ class FrontendViewModelTest {
             assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
 
             // Connect before timeout
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             advanceUntilIdle()
 
             // Verify content state
@@ -2975,7 +2959,7 @@ class FrontendViewModelTest {
             assertEquals(FrontendConnectionError.ExternalBusTimeout, errorState.error)
 
             // The WebView keeps loading under the error overlay and completes the handshake
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             advanceUntilIdle()
 
             val state = assertInstanceOf(FrontendViewState.Content::class.java, viewModel.viewState.value)
@@ -2994,7 +2978,7 @@ class FrontendViewModelTest {
             advanceUntilIdle()
             assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
 
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             advanceUntilIdle()
 
             assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
@@ -3017,7 +3001,7 @@ class FrontendViewModelTest {
             advanceUntilIdle()
             assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
 
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             advanceUntilIdle()
             viewModel.onRetry()
             advanceUntilIdle()
@@ -3292,7 +3276,7 @@ class FrontendViewModelTest {
 
             val viewModel = createViewModel()
             advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             advanceUntilIdle()
             assertInstanceOf(FrontendViewState.Content::class.java, viewModel.viewState.value)
 
@@ -3536,7 +3520,7 @@ class FrontendViewModelTest {
 
             val viewModel = createViewModel()
             advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             advanceTimeBy(1.seconds)
 
             improvUiStateFlow.value = ImprovUIState.SearchingDevice(deviceName = "Smart Plug")
@@ -3905,7 +3889,7 @@ class FrontendViewModelTest {
             )
             val viewModel = createViewModel()
             advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-            messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+            messageFlow.emit(FrontendHandlerEvent.Connected)
             advanceUntilIdle()
             return viewModel
         }
@@ -3915,13 +3899,13 @@ class FrontendViewModelTest {
             val messageFlow = MutableSharedFlow<FrontendHandlerEvent>()
             val viewModel = createConnectedViewModel(messageFlow)
             every { urlManager.serverUrlFlow(2, any()) } returns emptyFlow()
-            val start = FrontendHandlerEvent.StartWebRtcStream(
-                loadRequest = viewModel.viewState.value.loadRequest,
-                messageId = 7,
-                streamType = WebRtcStreamType.MICROPHONE,
-                entityId = "camera.front_door",
+            messageFlow.emit(
+                FrontendHandlerEvent.StartWebRtcStream(
+                    messageId = 7,
+                    streamType = WebRtcStreamType.MICROPHONE,
+                    entityId = "camera.front_door",
+                ),
             )
-            messageFlow.emit(start)
             advanceUntilIdle()
 
             coVerify {
@@ -3939,11 +3923,6 @@ class FrontendViewModelTest {
             runCurrent()
             assertInstanceOf(FrontendViewState.LoadServer::class.java, viewModel.viewState.value)
             coVerify(exactly = 1) { webRtcHandler.stopAll(notifyFrontend = false) }
-
-            // A delayed start from the retired page must not reopen the microphone.
-            messageFlow.emit(start)
-            runCurrent()
-            coVerify(exactly = 1) { webRtcHandler.start(any(), any(), any(), any(), any()) }
         }
 
         @Test
@@ -4322,7 +4301,7 @@ class FrontendViewModelTest {
                 val viewModel = createViewModel()
                 viewModel.events.test {
                     advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-                    messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+                    messageFlow.emit(FrontendHandlerEvent.Connected)
 
                     val event = assertInstanceOf(FrontendEvent.ShowSnackbar::class.java, awaitItem())
                     assertEquals(
@@ -4348,7 +4327,7 @@ class FrontendViewModelTest {
             val viewModel = createViewModel()
             viewModel.events.test {
                 advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
-                messageFlow.emit(FrontendHandlerEvent.Connected(viewModel.viewState.value.loadRequest))
+                messageFlow.emit(FrontendHandlerEvent.Connected)
                 advanceUntilIdle()
                 expectNoEvents()
                 cancelAndIgnoreRemainingEvents()

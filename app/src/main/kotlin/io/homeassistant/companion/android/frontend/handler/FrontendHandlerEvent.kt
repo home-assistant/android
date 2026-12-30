@@ -1,7 +1,6 @@
 package io.homeassistant.companion.android.frontend.handler
 
 import android.net.Uri
-import io.homeassistant.companion.android.frontend.LoadRequest
 import io.homeassistant.companion.android.frontend.download.DownloadResult
 import io.homeassistant.companion.android.frontend.error.FrontendConnectionError
 import io.homeassistant.companion.android.frontend.externalbus.incoming.HapticType
@@ -20,7 +19,7 @@ sealed interface FrontendHandlerEvent {
     /**
      * Frontend reported connection established.
      */
-    data class Connected(val loadRequest: LoadRequest) : FrontendHandlerEvent
+    data object Connected : FrontendHandlerEvent
 
     /**
      * Frontend reported disconnection from Home Assistant.
@@ -30,7 +29,7 @@ sealed interface FrontendHandlerEvent {
     /**
      * Frontend reported it finished rendering and is ready to be displayed.
      */
-    data class Loaded(val loadRequest: LoadRequest) : FrontendHandlerEvent
+    data object Loaded : FrontendHandlerEvent
 
     /**
      * Frontend requested app configuration and the response was sent.
@@ -214,14 +213,9 @@ sealed interface FrontendHandlerEvent {
      * @param messageId correlation id from the incoming message, carried into the reply
      * @param streamType the requested stream type
      * @param entityId the camera entity to stream to
-     * @param loadRequest the page that requested microphone capture
      */
-    data class StartWebRtcStream(
-        val messageId: Int?,
-        val streamType: WebRtcStreamType,
-        val entityId: String,
-        val loadRequest: LoadRequest,
-    ) : FrontendHandlerEvent
+    data class StartWebRtcStream(val messageId: Int?, val streamType: WebRtcStreamType, val entityId: String) :
+        FrontendHandlerEvent
 
     /** Frontend asked to stop a WebRTC session (`webrtc/stream/stop`). */
     data class StopWebRtcStream(val sessionId: String) : FrontendHandlerEvent

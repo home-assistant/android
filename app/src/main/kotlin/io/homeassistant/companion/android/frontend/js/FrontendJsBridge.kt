@@ -16,13 +16,19 @@ import io.homeassistant.companion.android.common.util.UnknownJsonContent
 import io.homeassistant.companion.android.common.util.UnknownJsonContentBuilder
 import io.homeassistant.companion.android.common.util.UnknownJsonContentDeserializer
 import io.homeassistant.companion.android.database.server.Server
-import io.homeassistant.companion.android.frontend.LoadRequest
 import io.homeassistant.companion.android.frontend.externalbus.frontendExternalBusJson
 import io.homeassistant.companion.android.frontend.session.AuthPayload
 import io.homeassistant.companion.android.util.hasSameOrigin
 import io.homeassistant.companion.android.util.sensitive
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -110,13 +116,13 @@ private val bridgeMessageJson = Json(frontendExternalBusJson) {
  * @param handler Handler that processes the JavaScript callbacks asynchronously
  * @param serverManager Used to check server version for V2 protocol support
  * @param scope Coroutine scope for launching async operations from synchronous JS calls
- * @param stateProvider Provides the current server ID and URL from the ViewModel state
+ * @param stateProvider Provides the server ID and URL, or null once this load has been replaced
  */
 class FrontendJsBridge @AssistedInject constructor(
     private val handler: FrontendJsHandler,
     private val serverManager: ServerManager,
     @Assisted private val scope: CoroutineScope,
-    @Assisted private val stateProvider: () -> BridgeState,
+    @Assisted private val stateProvider: () -> BridgeState?,
 ) : FrontendJsCallback {
 
     private sealed interface BridgeVersion {
@@ -124,8 +130,13 @@ class FrontendJsBridge @AssistedInject constructor(
         data object V2 : BridgeVersion
     }
 
-    /** The bridge version currently registered, or null when nothing is attached. */
-    private var attachedVersion: BridgeVersion? = null
+    // A listener can outlive its WebView. Bind it to its own callbacks, never to the next attachment.
+    private inner class Attachment(val version: BridgeVersion) {
+        val callbacks = scope + SupervisorJob(scope.coroutineContext.job)
+        val isCurrent = { callbacks.isActive && stateProvider() != null }
+    }
+
+    private var attached: Attachment? = null
 
     /**
      * Registers the appropriate native bridge for the current server.
@@ -141,32 +152,37 @@ class FrontendJsBridge @AssistedInject constructor(
      * external URL). See https://issues.chromium.org/issues/573671233 for more details.
      */
     @SuppressLint("RequiresFeature")
-    override suspend fun attachToWebView(webView: WebView, loadRequest: LoadRequest) {
-        val useV2 = serverManager.getServer(stateProvider().serverId).isServerSupportingExternalAppV2()
+    override suspend fun attachToWebView(webView: WebView) {
+        val state = stateProvider() ?: return
+        val useV2 = serverManager.getServer(state.serverId).isServerSupportingExternalAppV2()
+        currentCoroutineContext().ensureActive()
         val webMessageListenerSupported = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
         val bridge = if (useV2 && webMessageListenerSupported) BridgeVersion.V2 else BridgeVersion.V1
-        if (attachedVersion == bridge) {
+        if (attached?.version == bridge) {
             Timber.d("JS bridge $bridge already attached, skipping re-registration")
             return
         }
-        attachedVersion = bridge
+        attached?.callbacks?.cancel()
+        val attachment = Attachment(bridge)
+        attached = attachment
         if (bridge == BridgeVersion.V2) {
             webView.removeJavascriptInterface(EXTERNAL_APP_V1)
-            registerV2(webView, loadRequest)
+            attachment.registerV2(webView)
         } else {
             if (webMessageListenerSupported) {
                 WebViewCompat.removeWebMessageListener(webView, EXTERNAL_APP_V2_LISTENER)
             }
-            registerV1(webView, loadRequest)
+            attachment.registerV1(webView)
         }
     }
 
     /**
-     * Removes both V1 and V2 native bridges from [webView].
+     * Cancels pending callbacks, including authentication awaiting a JavaScript reply, and removes both bridges.
      */
     @SuppressLint("RequiresFeature")
     override fun detachFromWebView(webView: WebView) {
-        attachedVersion = null
+        attached?.callbacks?.cancel()
+        attached = null
         val webMessageListenerSupported = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
         webView.removeJavascriptInterface(EXTERNAL_APP_V1)
         if (webMessageListenerSupported) {
@@ -180,8 +196,9 @@ class FrontendJsBridge @AssistedInject constructor(
      * Validates auth callback names at this layer before forwarding to the handler.
      * This is the shared routing logic used by both V1 and V2 protocols.
      */
-    private fun dispatchToHandler(message: BridgeMessage, loadRequest: LoadRequest) {
-        scope.launch {
+    private fun Attachment.dispatchToHandler(message: BridgeMessage) {
+        callbacks.launch {
+            val state = stateProvider() ?: return@launch
             when (message) {
                 is BridgeMessage.GetExternalAuth -> {
                     if (FailFast.failWhen(message.payload.callback != EXPECTED_GET_AUTH_CALLBACK) {
@@ -190,7 +207,7 @@ class FrontendJsBridge @AssistedInject constructor(
                     ) {
                         return@launch
                     }
-                    handler.getExternalAuth(message.payload, stateProvider().serverId)
+                    handler.getExternalAuth(message.payload, state.serverId, isCurrent)
                 }
 
                 is BridgeMessage.RevokeExternalAuth -> {
@@ -200,10 +217,10 @@ class FrontendJsBridge @AssistedInject constructor(
                     ) {
                         return@launch
                     }
-                    handler.revokeExternalAuth(message.payload, stateProvider().serverId)
+                    handler.revokeExternalAuth(message.payload, state.serverId)
                 }
 
-                is BridgeMessage.ExternalBus -> handler.externalBus(message.payload, loadRequest)
+                is BridgeMessage.ExternalBus -> handler.externalBus(message.payload, isCurrent)
 
                 is BridgeMessage.Unknown -> FailFast.fail {
                     "Unknown bridge message type '${message.discriminator}' content ${
@@ -222,26 +239,26 @@ class FrontendJsBridge @AssistedInject constructor(
      * The HA frontend detects `window.externalApp` and calls named methods directly.
      * Each method parses its raw JSON string into the corresponding [BridgeMessage] variant.
      */
-    private fun registerV1(webView: WebView, loadRequest: LoadRequest) {
+    private fun Attachment.registerV1(webView: WebView) {
         webView.removeJavascriptInterface(EXTERNAL_APP_V1)
         webView.addJavascriptInterface(
             object : Any() {
                 @JavascriptInterface
                 fun getExternalAuth(payload: String) {
                     val authPayload = parseAuthPayload(payload) ?: return
-                    dispatchToHandler(BridgeMessage.GetExternalAuth(payload = authPayload), loadRequest)
+                    dispatchToHandler(BridgeMessage.GetExternalAuth(payload = authPayload))
                 }
 
                 @JavascriptInterface
                 fun revokeExternalAuth(payload: String) {
                     val authPayload = parseAuthPayload(payload) ?: return
-                    dispatchToHandler(BridgeMessage.RevokeExternalAuth(payload = authPayload), loadRequest)
+                    dispatchToHandler(BridgeMessage.RevokeExternalAuth(payload = authPayload))
                 }
 
                 @JavascriptInterface
                 fun externalBus(message: String) {
                     val json = parseJsonElement(message) ?: return
-                    dispatchToHandler(BridgeMessage.ExternalBus(payload = json), loadRequest)
+                    dispatchToHandler(BridgeMessage.ExternalBus(payload = json))
                 }
             },
             EXTERNAL_APP_V1,
@@ -259,7 +276,7 @@ class FrontendJsBridge @AssistedInject constructor(
      * The raw JSON envelope is deserialized directly into a [BridgeMessage] variant.
      */
     @SuppressLint("RequiresFeature")
-    private fun registerV2(webView: WebView, loadRequest: LoadRequest) {
+    private fun Attachment.registerV2(webView: WebView) {
         WebViewCompat.removeWebMessageListener(webView, EXTERNAL_APP_V2_LISTENER)
         WebViewCompat.addWebMessageListener(
             webView,
@@ -270,7 +287,7 @@ class FrontendJsBridge @AssistedInject constructor(
                 Timber.w("Ignored message from iframe")
                 return@addWebMessageListener
             }
-            val currentUri = stateProvider().url?.toUri()
+            val currentUri = stateProvider()?.url?.toUri() ?: return@addWebMessageListener
             if (!sourceOrigin.hasSameOrigin(currentUri)) {
                 Timber.w(
                     "Ignored message from unexpected origin: ${sensitive(sourceOrigin.toString())} current ${
@@ -284,7 +301,7 @@ class FrontendJsBridge @AssistedInject constructor(
 
             val data = message.data ?: return@addWebMessageListener
             val bridgeMessage = parseBridgeMessage(data) ?: return@addWebMessageListener
-            dispatchToHandler(bridgeMessage, loadRequest)
+            dispatchToHandler(bridgeMessage)
         }
         Timber.d("JS $EXTERNAL_APP_V2_LISTENER listener added")
     }
@@ -371,7 +388,7 @@ class FrontendJsBridge @AssistedInject constructor(
 
         /** A no-op implementation for use in tests and previews. */
         val noOp = object : FrontendJsCallback {
-            override suspend fun attachToWebView(webView: WebView, loadRequest: LoadRequest) {}
+            override suspend fun attachToWebView(webView: WebView) {}
             override fun detachFromWebView(webView: WebView) {}
         }
     }
@@ -386,7 +403,7 @@ interface FrontendJsBridgeFactory {
      * Creates a new [FrontendJsBridge].
      *
      * @param scope Coroutine scope for launching async operations from synchronous JS calls
-     * @param stateProvider Provides the current server ID and URL from the ViewModel state
+     * @param stateProvider Provides the server ID and URL, or null once this load has been replaced
      */
-    fun create(scope: CoroutineScope, stateProvider: () -> BridgeState): FrontendJsBridge
+    fun create(scope: CoroutineScope, stateProvider: () -> BridgeState?): FrontendJsBridge
 }

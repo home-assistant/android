@@ -66,6 +66,7 @@ import io.homeassistant.companion.android.util.FakePermissionResultRegistry
 import io.homeassistant.companion.android.util.HAWebViewClient
 import io.homeassistant.companion.android.util.HISTORY_CHANGED_LISTENER
 import io.homeassistant.companion.android.util.compose.webview.HA_WEBVIEW_TAG
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -126,17 +127,9 @@ class FrontendScreenTest {
         val state = mutableStateOf<FrontendViewState>(firstLoad)
         val retry = firstLoad.copy(loadRequest = LoadRequest.Frontend(firstLoad.url))
         val gate = CompletableDeferred<Unit>()
-        val attached = mutableListOf<Pair<WebView, LoadRequest>>()
-        val detached = mutableListOf<WebView>()
-        val bridge = object : FrontendJsCallback by FrontendJsBridge.noOp {
-            override suspend fun attachToWebView(webView: WebView, loadRequest: LoadRequest) {
-                attached += webView to loadRequest
-            }
-
-            override fun detachFromWebView(webView: WebView) {
-                assertFalse(shadowOf(webView).wasDestroyCalled())
-                detached += webView
-            }
+        val bridge = mockk<FrontendJsCallback>(relaxed = true)
+        every { bridge.detachFromWebView(any()) } answers {
+            assertFalse(shadowOf(firstArg<WebView>()).wasDestroyCalled())
         }
 
         composeTestRule.apply {
@@ -155,12 +148,15 @@ class FrontendScreenTest {
             val retriedView = runOnIdle { findWebView() }
             runOnIdle {
                 assertNotSame(webView, retriedView)
-                assertEquals(listOf(webView), detached)
+                coVerifyOrder {
+                    bridge.attachToWebView(webView)
+                    bridge.detachFromWebView(webView)
+                    bridge.attachToWebView(retriedView)
+                }
                 assertNull(webView.parent)
                 assertTrue(shadowOf(webView).wasOnPauseCalled())
                 assertTrue(shadowOf(webView).wasDestroyCalled())
                 assertFalse(shadowOf(retriedView).wasDestroyCalled())
-                assertEquals(listOf(webView to firstLoad.loadRequest, retriedView to retry.loadRequest), attached)
                 assertNull(shadowOf(retriedView).lastLoadedUrl)
                 gate.complete(Unit)
             }

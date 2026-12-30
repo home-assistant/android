@@ -66,6 +66,7 @@ import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
@@ -136,7 +137,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
     private val urlManager: FrontendUrlManager,
     private val connectivityCheckRepository: ConnectivityCheckRepository,
     private val permissionManager: PermissionManager,
-    frontendJsBridgeFactory: FrontendJsBridgeFactory,
+    private val frontendJsBridgeFactory: FrontendJsBridgeFactory,
     private val downloadManager: FrontendDownloadManager,
     private val gestureManager: FrontendGestureManager,
     private val prefsRepository: PrefsRepository,
@@ -281,15 +282,12 @@ internal class FrontendViewModel @VisibleForTesting constructor(
             .distinctUntilChanged()
             .stateIn(viewModelScope, SharingStarted.Eagerly, (_viewState.value as? FrontendViewState.Error)?.error)
 
-    /**
-     * JavaScript bridge for communication between the WebView and native code.
-     *
-     * Must be attached to the WebView via [io.homeassistant.companion.android.frontend.js.FrontendJsBridge.attachToWebView].
-     */
-    val frontendJsCallback: FrontendJsCallback = frontendJsBridgeFactory.create(
-        scope = viewModelScope,
-        stateProvider = { viewState.value.let { BridgeState(it.serverId, it.url) } },
-    )
+    /** Creates a bridge for [request]. A retry invalidates it even before the old WebView detaches. */
+    fun createFrontendJsCallback(request: LoadRequest): FrontendJsCallback =
+        frontendJsBridgeFactory.create(viewModelScope) {
+            val state = _viewState.value
+            if (state.loadRequest === request) BridgeState(state.serverId, request.url) else null
+        }
 
     private val webViewClient = SuspendLazy {
         webViewClientFactory.create(
@@ -1004,7 +1002,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
 
     private suspend fun handleMessageResult(result: FrontendHandlerEvent) {
         when (result) {
-            is FrontendHandlerEvent.Connected -> if (result.loadRequest === _viewState.value.loadRequest) onConnected()
+            is FrontendHandlerEvent.Connected -> onConnected()
 
             is FrontendHandlerEvent.Disconnected -> {
                 Timber.d("Frontend external bus disconnected")
@@ -1013,12 +1011,11 @@ internal class FrontendViewModel @VisibleForTesting constructor(
                 // TODO Proper handling of disconnection is not yet implemented https://github.com/home-assistant/android/issues/7899
             }
 
-            is FrontendHandlerEvent.StartWebRtcStream -> viewModelScope.launch {
-                val state = viewState.value
-                if (result.loadRequest !== state.loadRequest) return@launch
+            // Register the stream before another load can retire its page.
+            is FrontendHandlerEvent.StartWebRtcStream -> viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 webRtcHandler.start(
                     scope = viewModelScope,
-                    serverId = state.serverId,
+                    serverId = viewState.value.serverId,
                     messageId = result.messageId,
                     streamType = result.streamType,
                     entityId = result.entityId,
@@ -1028,7 +1025,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
             is FrontendHandlerEvent.StopWebRtcStream ->
                 viewModelScope.launch { webRtcHandler.stop(result.sessionId) }
 
-            is FrontendHandlerEvent.Loaded -> if (result.loadRequest === _viewState.value.loadRequest) showContent()
+            is FrontendHandlerEvent.Loaded -> showContent()
 
             is FrontendHandlerEvent.ThemeUpdated -> {
                 viewModelScope.launch { updateThemeColors() }

@@ -57,6 +57,7 @@ import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.verify
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
 import org.junit.Test
@@ -162,12 +163,12 @@ class HAAppTest {
     }
 
     @Test
-    fun `Given FrontendRoute as start when starts then show FrontendScreen`() {
+    fun `Given FrontendRoute as start when resolving the server then show loading without a WebView`() {
+        coEvery { serverManager.getServer(any<Int>()) } coAnswers { awaitCancellation() }
         testApp(FrontendRoute()) {
             assertTrue(navController.currentBackStackEntry?.destination?.hasRoute<FrontendRoute>() == true)
-            // With USE_FRONTEND_V2 enabled, FrontendScreen composable is shown
-            // instead of navigating to WebViewActivity. The WebView is always rendered.
-            onNodeWithTag(HA_WEBVIEW_TAG).assertIsDisplayed()
+            onNodeWithContentDescription(stringResource(R.string.loading_content_description)).assertIsDisplayed()
+            onNodeWithTag(HA_WEBVIEW_TAG).assertDoesNotExist()
         }
     }
 

@@ -182,7 +182,9 @@ internal fun FrontendScreen(
         prepareUrlLoad = viewModel::prepareUrlLoad,
         webChromeClient = webChromeClient,
         customView = customView,
-        frontendJsCallback = viewModel.frontendJsCallback,
+        frontendJsCallback = remember(viewModel, viewState.loadRequest) {
+            viewModel.createFrontendJsCallback(viewState.loadRequest)
+        },
         pendingPermissionRequest = pendingPermissionRequest,
         pendingDialog = pendingDialog,
         pendingFileChooser = pendingFileChooser,
@@ -757,7 +759,7 @@ private fun WebViewEffects(
             // Every listener must be registered before loadUrl to avoid a native crash.
             // See https://issues.chromium.org/issues/573671233.
             if (webViewClient is HAWebViewClient) webViewClient.historyObserver?.observe(webView)
-            frontendJsCallback.attachToWebView(webView, loadRequest)
+            frontendJsCallback.attachToWebView(webView)
             // Must run after the WebViewClient is set and before loadUrl, see
             // FrontendViewModel.prepareUrlLoad.
             prepareUrlLoad(loadRequest.url)
