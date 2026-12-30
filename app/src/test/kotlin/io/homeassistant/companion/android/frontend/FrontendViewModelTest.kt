@@ -86,6 +86,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -589,18 +590,18 @@ class FrontendViewModelTest {
             assertEquals(serverId, state.serverId)
         }
 
-        @Test
-        fun `Given panels unavailable when the WebView fails to load the server url then the target url is still shown`() = runTest {
-            val serverRootUrl = "https://home.example.com/"
-            val targetUrl = "https://home.example.com/dashboard"
-            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
-                UrlLoadResult.PanelsUnavailable(url = serverRootUrl, targetUrl = targetUrl, serverId = serverId),
-            )
-            var onFrontendError: ((FrontendConnectionError) -> Unit)? = null
+        private val webViewError = FrontendConnectionError.Unreachable(
+            message = commonR.string.error_connection_failed,
+            errorDetails = "Connection refused",
+            rawErrorType = "ERROR_CONNECT",
+        )
+
+        private fun captureWebViewErrors(): List<(FrontendConnectionError) -> Unit> {
+            val errors = mutableListOf<(FrontendConnectionError) -> Unit>()
             coEvery {
                 webViewClientFactory.create(
                     currentUrlFlow = any(),
-                    onFrontendError = any(),
+                    onFrontendError = capture(errors),
                     onCrash = any(),
                     onUrlIntercepted = any(),
                     onPageFinished = any(),
@@ -609,22 +610,24 @@ class FrontendViewModelTest {
                     onCanGoBackChanged = any(),
                     onSubresourceSslError = any(),
                 )
-            } answers {
-                // onFrontendError is at parameter index 1 in HAWebViewClientFactory.create
-                onFrontendError = arg(1)
-                mockk(relaxed = true)
-            }
+            } returns mockk(relaxed = true)
+            return errors
+        }
+
+        @Test
+        fun `Given panels unavailable when the WebView fails to load the server url then the target url is still shown`() = runTest {
+            val serverRootUrl = "https://home.example.com/"
+            val targetUrl = "https://home.example.com/dashboard"
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                UrlLoadResult.PanelsUnavailable(url = serverRootUrl, targetUrl = targetUrl, serverId = serverId),
+            )
+            val callbacks = captureWebViewErrors()
 
             val viewModel = createViewModel()
             viewModel.getWebViewClient()
             advanceUntilIdle()
 
-            val webViewError = FrontendConnectionError.Unreachable(
-                message = commonR.string.error_connection_failed,
-                errorDetails = "Connection refused",
-                rawErrorType = "ERROR_CONNECT",
-            )
-            onFrontendError!!.invoke(webViewError)
+            callbacks.single().invoke(webViewError)
             advanceUntilIdle()
 
             val state = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
@@ -632,6 +635,34 @@ class FrontendViewModelTest {
             assertEquals(serverRootUrl, state.url)
             assertEquals(targetUrl, state.displayUrl)
             assertEquals(targetUrl, viewModel.urlFlow.value)
+        }
+
+        @Test
+        fun `Given a same URL retry then only errors from the new WebView are shown`() = runTest {
+            val callbacks = captureWebViewErrors()
+            val messages = MutableSharedFlow<FrontendHandlerEvent>()
+            every { frontendBusObserver.messageResults() } returns messages
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
+            )
+
+            val viewModel = createViewModel()
+            runCurrent()
+            viewModel.getWebViewClient()
+            val oldError = callbacks.single()
+            viewModel.onRetry()
+            runCurrent()
+            viewModel.getWebViewClient()
+
+            oldError(webViewError)
+            assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
+            messages.emit(FrontendHandlerEvent.Loaded)
+            runCurrent()
+            assertInstanceOf(FrontendViewState.Content::class.java, viewModel.viewState.value)
+
+            callbacks.last().invoke(webViewError)
+            val state = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+            assertEquals(webViewError, state.error)
         }
 
         @Test
@@ -1077,6 +1108,29 @@ class FrontendViewModelTest {
 
             verify(exactly = 2) { urlManager.serverUrlFlow(serverId, target) }
             verify(exactly = 0) { urlManager.serverUrlFlow(serverId, FrontendTarget.Default) }
+        }
+
+        @Test
+        fun `Given a suspended message handler when retrying then the new handshake can complete`() = runTest {
+            var cancelled = false
+            every { frontendBusObserver.messageResults() } returns flow<FrontendHandlerEvent> {
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled = true
+                }
+            } andThen flowOf(FrontendHandlerEvent.Loaded)
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
+            )
+
+            val viewModel = createViewModel()
+            runCurrent()
+            viewModel.onRetry()
+            runCurrent()
+
+            assertTrue(cancelled)
+            assertInstanceOf(FrontendViewState.Content::class.java, viewModel.viewState.value)
         }
 
         @ParameterizedTest

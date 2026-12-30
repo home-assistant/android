@@ -82,6 +82,8 @@ import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonPrimitive
@@ -821,9 +823,32 @@ class FrontendMessageHandlerTest {
         coEvery { sessionManager.revokeExternalAuth(1, authPayload) } returns revokeResult
         coEvery { externalBusRepository.evaluateScript("externalAuthRevokeToken(true)") } returns null
 
-        handler.revokeExternalAuth(authPayload, serverId = 1)
+        handler.revokeExternalAuth(authPayload, serverId = 1, sessionScope = this, isCurrent = isCurrent)
 
         coVerify { externalBusRepository.evaluateScript("externalAuthRevokeToken(true)") }
+    }
+
+    @Test
+    fun `Given the page detaches during sign-out then local cleanup finishes without a JavaScript reply`() = runTest {
+        val finishRevoke = CompletableDeferred<Unit>()
+        var cleanedUp = false
+        coEvery { sessionManager.revokeExternalAuth(1, any()) } coAnswers {
+            finishRevoke.await()
+            cleanedUp = true
+            RevokeAuthResult.Success("externalAuthRevokeToken(true)")
+        }
+
+        val sessionScope = this
+        val callback = launch {
+            handler.revokeExternalAuth(AuthPayload("externalAuthRevokeToken"), 1, sessionScope) { isActive }
+        }
+        runCurrent()
+        callback.cancel()
+        finishRevoke.complete(Unit)
+        runCurrent()
+
+        assertTrue(cleanedUp)
+        coVerify(exactly = 0) { externalBusRepository.evaluateScript(any()) }
     }
 
     @Test
@@ -834,7 +859,7 @@ class FrontendMessageHandlerTest {
         coEvery { sessionManager.revokeExternalAuth(1, authPayload) } returns revokeResult
         coEvery { externalBusRepository.evaluateScript("externalAuthRevokeToken(false)") } returns null
 
-        handler.revokeExternalAuth(authPayload, serverId = 1)
+        handler.revokeExternalAuth(authPayload, serverId = 1, sessionScope = this, isCurrent = isCurrent)
 
         coVerify { externalBusRepository.evaluateScript("externalAuthRevokeToken(false)") }
     }
@@ -984,6 +1009,24 @@ class FrontendMessageHandlerTest {
         val sent = assertInstanceOf(ResultMessage::class.java, sentSlot.captured)
         assertEquals(20, sent.id)
         assertTrue(sent.success)
+    }
+
+    @Test
+    fun `Given the page detaches during an entity lookup then no response is sent to its replacement`() = runTest {
+        val message = EntityAddToGetActionsMessage(id = 20, payload = EntityAddToGetActionsPayload("light.living_room"))
+        var attached = true
+        every { externalBusRepository.incomingMessages() } returns flowOf(ReceivedMessage(message) { attached })
+        coEvery { entityAddToManager.getActionsForEntity("light.living_room") } coAnswers {
+            attached = false
+            emptyList()
+        }
+
+        handler.messageResults().test {
+            runCurrent()
+            expectNoEvents()
+        }
+        coVerify(exactly = 1) { entityAddToManager.getActionsForEntity("light.living_room") }
+        coVerify(exactly = 0) { externalBusRepository.send(any()) }
     }
 
     @Test

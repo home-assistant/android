@@ -53,6 +53,9 @@ import io.homeassistant.companion.android.matter.MatterManager
 import io.homeassistant.companion.android.thread.ThreadManager
 import io.homeassistant.companion.android.util.sensitive
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
@@ -60,6 +63,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import timber.log.Timber
 
@@ -131,9 +135,17 @@ class FrontendMessageHandler @Inject constructor(
      * invoke it directly.
      */
     @OptIn(EvaluateJavascriptUsage::class)
-    override suspend fun revokeExternalAuth(authPayload: AuthPayload, serverId: Int) {
+    override suspend fun revokeExternalAuth(
+        authPayload: AuthPayload,
+        serverId: Int,
+        sessionScope: CoroutineScope,
+        isCurrent: () -> Boolean,
+    ) {
         Timber.d("revokeExternalAuth called")
-        when (val result = sessionManager.revokeExternalAuth(serverId, authPayload)) {
+        // The server may already have revoked the token. Let local cleanup finish if the page goes away.
+        val result = sessionScope.async { sessionManager.revokeExternalAuth(serverId, authPayload) }.await()
+        if (!isCurrent()) return
+        when (result) {
             is RevokeAuthResult.Success -> {
                 externalBusRepository.evaluateScript(result.callbackScript)
             }
@@ -152,13 +164,13 @@ class FrontendMessageHandler @Inject constructor(
     /**
      * Flow of events from incoming external bus messages and JavaScript bridge callbacks.
      *
-     * Merges deserialized external bus messages with events from JS callbacks (auth errors,
-     * download results) into a single stream of [FrontendHandlerEvent].
+     * Merges deserialized external bus messages with authentication errors. Both carry the
+     * originating page's validity check through the merge buffer.
      */
     override fun messageResults(): Flow<FrontendHandlerEvent> {
         val incomingResults = externalBusRepository.incomingMessages()
             .filter { it.isCurrent() }
-            .map { ReceivedMessage(handleMessage(it.message), it.isCurrent) }
+            .map { ReceivedMessage(handleMessage(it), it.isCurrent) }
         // A retry can retire the page while an event waits behind a suspended handler in merge.
         return merge(incomingResults, jsCallbackEvents.receiveAsFlow())
             .mapNotNull { (event, isCurrent) -> event.takeIf { isCurrent() } }
@@ -166,8 +178,8 @@ class FrontendMessageHandler @Inject constructor(
 
     override fun webViewActions(): Flow<WebViewAction> = externalBusRepository.webViewActions()
 
-    private suspend fun handleMessage(message: IncomingExternalBusMessage): FrontendHandlerEvent {
-        return when (message) {
+    private suspend fun handleMessage(received: ReceivedMessage<IncomingExternalBusMessage>): FrontendHandlerEvent {
+        return when (val message = received.message) {
             is ConnectionStatusMessage -> {
                 val isConnected = message.payload.isConnected
                 Timber.d("Connection status: ${if (isConnected) "connected" else "disconnected"}")
@@ -254,7 +266,10 @@ class FrontendMessageHandler @Inject constructor(
 
             is HandleBlobMessage -> {
                 Timber.d("handleBlob called with filename=${message.filename}")
-                val result = downloadManager.handleBlob(data = message.data, filename = message.filename)
+                // Finish a file save that was already started even if the page is replaced.
+                val result = withContext(NonCancellable) {
+                    downloadManager.handleBlob(data = message.data, filename = message.filename)
+                }
                 FrontendHandlerEvent.DownloadCompleted(result)
             }
 
@@ -291,7 +306,9 @@ class FrontendMessageHandler @Inject constructor(
             is EntityAddToGetActionsMessage -> {
                 Timber.d("Entity add_to get_actions request received for: ${message.payload.entityId}")
                 val actions = entityAddToManager.getActionsForEntity(message.payload.entityId)
-                externalBusRepository.send(EntityAddToActionsResultMessage(id = message.id, actions = actions))
+                if (received.isCurrent()) {
+                    externalBusRepository.send(EntityAddToActionsResultMessage(id = message.id, actions = actions))
+                }
                 FrontendHandlerEvent.EntityAddToActionsSent
             }
 

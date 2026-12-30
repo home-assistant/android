@@ -217,7 +217,7 @@ class FrontendJsBridge @AssistedInject constructor(
                     ) {
                         return@launch
                     }
-                    handler.revokeExternalAuth(message.payload, state.serverId)
+                    handler.revokeExternalAuth(message.payload, state.serverId, scope, isCurrent)
                 }
 
                 is BridgeMessage.ExternalBus -> handler.externalBus(message.payload, isCurrent)

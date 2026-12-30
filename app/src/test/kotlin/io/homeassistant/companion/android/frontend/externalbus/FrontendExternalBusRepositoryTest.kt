@@ -9,7 +9,11 @@ import io.homeassistant.companion.android.frontend.externalbus.incoming.Connecti
 import io.homeassistant.companion.android.frontend.externalbus.incoming.UnknownIncomingMessage
 import io.homeassistant.companion.android.frontend.externalbus.outgoing.ConfigResultMessage
 import io.homeassistant.companion.android.frontend.externalbus.outgoing.OutgoingExternalBusMessage
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -45,6 +49,25 @@ class FrontendExternalBusRepositoryTest {
             val message = assertInstanceOf(ConnectionStatusMessage::class.java, received.message)
             assertEquals(1, message.id)
             assertTrue(message.payload.isConnected)
+        }
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun `Given a busy previous collector then a new page can drain more than one buffer of messages`() = runTest {
+        val json = Json.parseToJsonElement("""{"type":"config/get","id":42}""")
+        backgroundScope.launch { repository.incomingMessages().collect { awaitCancellation() } }
+        runCurrent()
+        repository.onMessageReceived(json, isCurrent)
+        runCurrent()
+
+        repository.incomingMessages().test {
+            val count = 50
+            val sender = launch { repeat(count) { repository.onMessageReceived(json, isCurrent) } }
+            runCurrent()
+
+            assertTrue(sender.isCompleted)
+            repeat(count) { assertInstanceOf(ConfigGetMessage::class.java, awaitItem().message) }
         }
     }
 

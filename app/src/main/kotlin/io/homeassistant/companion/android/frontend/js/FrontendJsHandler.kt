@@ -1,6 +1,7 @@
 package io.homeassistant.companion.android.frontend.js
 
 import io.homeassistant.companion.android.frontend.session.AuthPayload
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.JsonElement
 
 /**
@@ -25,8 +26,15 @@ interface FrontendJsHandler {
      *
      * @param authPayload Parsed authentication payload with callback name
      * @param serverId The server ID whose session should be revoked
+     * @param sessionScope Owns the revocation and local cleanup independently of the WebView
+     * @param isCurrent Checks whether the requesting page can still receive a reply
      */
-    suspend fun revokeExternalAuth(authPayload: AuthPayload, serverId: Int)
+    suspend fun revokeExternalAuth(
+        authPayload: AuthPayload,
+        serverId: Int,
+        sessionScope: CoroutineScope,
+        isCurrent: () -> Boolean,
+    )
 
     /**
      * Called when the frontend sends a message through the external bus.

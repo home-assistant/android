@@ -9,9 +9,11 @@ import io.homeassistant.companion.android.frontend.externalbus.incoming.Incoming
 import io.homeassistant.companion.android.frontend.externalbus.outgoing.OutgoingExternalBusMessage
 import io.homeassistant.companion.android.util.sensitive
 import javax.inject.Inject
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -55,9 +57,9 @@ class FrontendExternalBusRepository @Inject constructor() {
         extraBufferCapacity = BUFFER_CAPACITY,
     )
 
-    private val incomingFlow = MutableSharedFlow<ReceivedMessage<IncomingExternalBusMessage>>(
-        extraBufferCapacity = BUFFER_CAPACITY,
-    )
+    // Only the active load handles each message. A previous collector may still be saving a file
+    // and must not hold up the new page when the buffer fills.
+    private val incoming = Channel<ReceivedMessage<IncomingExternalBusMessage>>(BUFFER_CAPACITY)
 
     /**
      * Sends a typed message to the frontend via the external bus.
@@ -113,12 +115,12 @@ class FrontendExternalBusRepository @Inject constructor() {
      * Unknown message types are emitted as [io.homeassistant.companion.android.frontend.externalbus.incoming.UnknownIncomingMessage]
      * instead of throwing exceptions, ensuring forward compatibility with newer frontend versions.
      */
-    fun incomingMessages(): Flow<ReceivedMessage<IncomingExternalBusMessage>> = incomingFlow.asSharedFlow()
+    fun incomingMessages(): Flow<ReceivedMessage<IncomingExternalBusMessage>> = incoming.receiveAsFlow()
 
     /**
      * Called by the WebView JavaScript interface when a message is received from the frontend.
      *
-     * The message is deserialized and emitted to subscribers of [incomingMessages].
+     * The message is deserialized and queued for the active collector of [incomingMessages].
      *
      * @param messageJson The JSON message from the frontend
      * @param isCurrent Checks whether the sender is still current after buffering.
@@ -126,7 +128,7 @@ class FrontendExternalBusRepository @Inject constructor() {
     suspend fun onMessageReceived(messageJson: JsonElement, isCurrent: () -> Boolean) {
         val message = deserializeMessage(messageJson)
         if (message != null) {
-            incomingFlow.emit(ReceivedMessage(message, isCurrent))
+            incoming.send(ReceivedMessage(message, isCurrent))
         }
     }
 

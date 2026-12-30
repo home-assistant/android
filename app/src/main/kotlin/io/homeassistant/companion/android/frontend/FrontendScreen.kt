@@ -175,15 +175,16 @@ internal fun FrontendScreen(
             null
         }
 
+    val loadRequest = viewState.loadRequest
     FrontendScreenContent(
         viewState = viewState,
         errorStateProvider = viewModel as FrontendConnectionErrorStateProvider,
-        getWebViewClient = viewModel::getWebViewClient,
+        getWebViewClient = { viewModel.getWebViewClient(loadRequest) },
         prepareUrlLoad = viewModel::prepareUrlLoad,
         webChromeClient = webChromeClient,
         customView = customView,
-        frontendJsCallback = remember(viewModel, viewState.loadRequest) {
-            viewModel.createFrontendJsCallback(viewState.loadRequest)
+        frontendJsCallback = remember(viewModel, loadRequest) {
+            viewModel.createFrontendJsCallback(loadRequest)
         },
         pendingPermissionRequest = pendingPermissionRequest,
         pendingDialog = pendingDialog,

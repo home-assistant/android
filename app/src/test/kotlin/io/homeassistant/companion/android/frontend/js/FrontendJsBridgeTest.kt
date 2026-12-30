@@ -335,7 +335,7 @@ class FrontendJsBridgeTest {
             runCurrent()
 
             coVerify(exactly = 1) {
-                handler.revokeExternalAuth(AuthPayload(callback = "externalAuthRevokeToken"), serverId)
+                handler.revokeExternalAuth(AuthPayload(callback = "externalAuthRevokeToken"), serverId, backgroundScope, any())
             }
         }
 
@@ -440,7 +440,7 @@ class FrontendJsBridgeTest {
             invoke("revokeExternalAuth", """{"callback":"unknown"}""")
             runCurrent()
 
-            coVerify(exactly = 0) { handler.revokeExternalAuth(any(), any()) }
+            coVerify(exactly = 0) { handler.revokeExternalAuth(any(), any(), any(), any()) }
             assertTrue(failFastTriggered)
         }
     }
