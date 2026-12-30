@@ -80,8 +80,9 @@ class AssistAudioFocusImpl(private val audioManager: AudioManager?) : AssistAudi
      */
     override fun abandonFocus() {
         clearBluetoothCommunicationDevice()
-        if (audioManager == null || focusRequest == null) return
-        AudioManagerCompat.abandonAudioFocusRequest(audioManager, focusRequest!!)
+        if (audioManager != null && focusRequest != null) {
+            AudioManagerCompat.abandonAudioFocusRequest(audioManager, focusRequest!!)
+        }
     }
 
     private var selectedCommunicationDeviceId: Int? = null
@@ -94,33 +95,34 @@ class AssistAudioFocusImpl(private val audioManager: AudioManager?) : AssistAudi
      * microphone routing. Only Bluetooth SCO devices are selected here because they
      * expose the hands-free microphone profile used by motorcycle intercoms.
      */
-    override fun preferBluetoothCommunicationDevice(): Boolean {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return false
-        val manager = audioManager ?: return false
-
-        return try {
+    override fun preferBluetoothCommunicationDevice(): Boolean = try {
+        val manager = audioManager
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && manager != null) {
             val bluetoothDevice = manager.availableCommunicationDevices.firstOrNull {
                 it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
-            } ?: return false
-
-            // If Android has already selected this device, leave ownership with the system.
-            if (manager.communicationDevice?.id == bluetoothDevice.id) return true
-
-            if (manager.setCommunicationDevice(bluetoothDevice)) {
-                selectedCommunicationDeviceId = bluetoothDevice.id
-                Timber.i("Selected Bluetooth communication device for Assist microphone")
-                true
-            } else {
-                Timber.w("Android rejected Bluetooth communication device for Assist microphone")
-                false
             }
-        } catch (e: SecurityException) {
-            Timber.w(e, "Missing permission to select Bluetooth communication device")
-            false
-        } catch (e: IllegalArgumentException) {
-            Timber.w(e, "Unable to select Bluetooth communication device")
+            when {
+                bluetoothDevice == null -> false
+                manager.communicationDevice?.id == bluetoothDevice.id -> true
+                manager.setCommunicationDevice(bluetoothDevice) -> {
+                    selectedCommunicationDeviceId = bluetoothDevice.id
+                    Timber.i("Selected Bluetooth communication device for Assist microphone")
+                    true
+                }
+                else -> {
+                    Timber.w("Android rejected Bluetooth communication device for Assist microphone")
+                    false
+                }
+            }
+        } else {
             false
         }
+    } catch (e: SecurityException) {
+        Timber.w(e, "Missing permission to select Bluetooth communication device")
+        false
+    } catch (e: IllegalArgumentException) {
+        Timber.w(e, "Unable to select Bluetooth communication device")
+        false
     }
 
     /**
@@ -128,19 +130,23 @@ class AssistAudioFocusImpl(private val audioManager: AudioManager?) : AssistAudi
      * has since changed the route, it is left untouched.
      */
     private fun clearBluetoothCommunicationDevice() {
-        val manager = audioManager ?: return
-        val selectedId = selectedCommunicationDeviceId ?: return
+        val manager = audioManager
+        val selectedId = selectedCommunicationDeviceId
         selectedCommunicationDeviceId = null
 
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return
-
-        try {
-            if (manager.communicationDevice?.id == selectedId) {
-                manager.clearCommunicationDevice()
-                Timber.i("Cleared Bluetooth communication device selected for Assist")
+        if (
+            manager != null &&
+            selectedId != null &&
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+        ) {
+            try {
+                if (manager.communicationDevice?.id == selectedId) {
+                    manager.clearCommunicationDevice()
+                    Timber.i("Cleared Bluetooth communication device selected for Assist")
+                }
+            } catch (e: SecurityException) {
+                Timber.w(e, "Missing permission to clear Bluetooth communication device")
             }
-        } catch (e: SecurityException) {
-            Timber.w(e, "Missing permission to clear Bluetooth communication device")
         }
     }
 }
