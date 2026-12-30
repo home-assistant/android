@@ -26,6 +26,12 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import timber.log.Timber
 
+/** Zoom level percentage at which the page is not zoomed. */
+private const val NO_ZOOM_LEVEL = 100
+
+/** Value of [WebView.setInitialScale] that restores the default scale of the WebView. */
+private const val WEBVIEW_DEFAULT_SCALE = 0
+
 /**
  * Clicks the sidebar anchor of the frontend's default panel (read from `localStorage.defaultPanel`,
  * falling back to the first sidebar item) and scrolls to the top. Used by
@@ -346,6 +352,10 @@ sealed interface WebViewAction {
      * [android.webkit.WebSettings.setBuiltInZoomControls], and injects JavaScript to modify
      * the viewport meta tag.
      *
+     * At 100% the WebView default scale is used instead of a computed one. [WebView.setInitialScale]
+     * only accepts whole percentages, so on densities like 2.875 (460 dpi) the computed scale cannot be
+     * exact, and the page can end up slightly taller than the WebView and show a scrollbar.
+     *
      * Both [android.webkit.WebSettings.setSupportZoom] and
      * [android.webkit.WebSettings.setBuiltInZoomControls] must be toggled together: when a
      * custom initial scale is applied via [WebView.setInitialScale], leaving
@@ -391,9 +401,14 @@ sealed interface WebViewAction {
             """.trimIndent()
         }
 
+        private fun initialScale(density: Float): Int = if (zoomLevel == NO_ZOOM_LEVEL) {
+            WEBVIEW_DEFAULT_SCALE
+        } else {
+            (density * zoomLevel).toInt()
+        }
+
         override fun run(webView: WebView) {
-            val density = webView.resources.displayMetrics.density
-            webView.setInitialScale((density * zoomLevel).toInt())
+            webView.setInitialScale(initialScale(webView.resources.displayMetrics.density))
             webView.settings {
                 setSupportZoom(pinchToZoomEnabled)
                 builtInZoomControls = pinchToZoomEnabled
