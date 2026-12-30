@@ -43,32 +43,8 @@
         <item name="android:textColor">@color/colorHeadline1</item>
     </style>
 
-    <style name="TextAppearance.HomeAssistant.Title" parent="TextAppearance.MaterialComponents.Headline2">
-        <item name="android:textSize">18sp</item>
-        <item name="android:textColor">@color/colorHeadline2</item>
-    </style>
-
-    <style name="TextAppearance.HomeAssistant.Medium" parent="TextAppearance.MaterialComponents.Headline3">
-        <item name="android:textSize">16sp</item>
-    </style>
-
-    <style name="Widget.HomeAssistant.Button.Colored" parent="Widget.MaterialComponents.Button">
-        <item name="android:textColor">@color/colorOnPrimary</item>
-    </style>
-
-    <style name="Widget.HomeAssistant.Button.Outlined" parent="Widget.MaterialComponents.Button.OutlinedButton">
-        <item name="android:textColor">@color/colorPrimary</item>
-    </style>
-
     <style name="Theme.HomeAssistant.PopupTheme" parent="ThemeOverlay.MaterialComponents.Light">
         <item name="android:background">@color/colorActionBarPopupBackground</item>
-    </style>
-
-    <style name="ThemeOverlay.HomeAssistant.ActionBar" parent="ThemeOverlay.MaterialComponents.ActionBar">
-        <item name="android:background">@color/colorActionBar</item>
-        <item name="android:textColorPrimary">@color/colorOnPrimary</item>
-        <item name="colorControlNormal">@color/colorOnPrimary</item>
-        <item name="popupTheme">@style/Theme.HomeAssistant.PopupTheme</item>
     </style>
 
     <style name="ThemeOverlay.HomeAssistant.BottomSheetDialog" parent="ThemeOverlay.HomeAssistant.BottomSheetDialog.Base"/>
