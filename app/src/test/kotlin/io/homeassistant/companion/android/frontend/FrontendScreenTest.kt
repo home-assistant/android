@@ -80,7 +80,9 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -131,25 +133,30 @@ class FrontendScreenTest {
                 webView.loadUrl(otherPage)
                 state.value = retry
             }
+            val retriedView = runOnIdle { findWebView() }
             runOnIdle {
-                assertEquals(firstLoad.url, webView.url)
-                webView.loadUrl(otherPage)
+                assertNotSame(webView, retriedView)
+                assertEquals(firstLoad.url, retriedView.url)
+                retriedView.loadUrl(otherPage)
                 state.value = FrontendViewState.Content(serverId = 1, loadRequest = retry.loadRequest)
             }
-            runOnIdle { assertEquals(otherPage, webView.url) }
+            runOnIdle {
+                assertSame(retriedView, findWebView())
+                assertEquals(otherPage, retriedView.url)
+            }
         }
     }
 
     @Test
-    fun `Given a same URL retry when preparation suspends then the bridge keeps the previous load until navigation`() {
+    fun `Given a same URL retry when preparation suspends then each WebView has its own request`() {
         val first = FrontendViewState.Loading(serverId = 1, loadRequest = LoadRequest.Frontend("https://example.com/"))
         val retry = first.copy(loadRequest = LoadRequest.Frontend(first.url))
         val state = mutableStateOf(first)
         val gate = CompletableDeferred<Unit>()
-        val started = mutableListOf<LoadRequest>()
+        val attached = mutableListOf<Pair<WebView, LoadRequest>>()
         val bridge = object : FrontendJsCallback by FrontendJsBridge.noOp {
-            override fun onLoadStarted(loadRequest: LoadRequest) {
-                started += loadRequest
+            override suspend fun attachToWebView(webView: WebView, loadRequest: LoadRequest) {
+                attached += webView to loadRequest
             }
         }
 
@@ -160,12 +167,16 @@ class FrontendScreenTest {
                 frontendJsCallback = bridge,
                 prepareUrlLoad = { if (state.value === retry) gate.await() },
             )
+            val previous = runOnIdle { findWebView() }
             runOnIdle { state.value = retry }
             runOnIdle {
-                assertEquals(listOf(first.loadRequest), started)
+                val current = findWebView()
+                assertNotSame(previous, current)
+                assertEquals(listOf(previous to first.loadRequest, current to retry.loadRequest), attached)
+                assertNull(shadowOf(current).lastLoadedUrl)
                 gate.complete(Unit)
             }
-            runOnIdle { assertEquals(listOf(first.loadRequest, retry.loadRequest), started) }
+            runOnIdle { assertEquals(retry.url, shadowOf(findWebView()).lastLoadedUrl) }
         }
     }
 
@@ -577,7 +588,7 @@ class FrontendScreenTest {
     )
 
     @Test
-    fun `Given resolved URL when WebView is set up then history is observed once before the first loadUrl`() {
+    fun `Given a new request then history is observed once before each WebView loads`() {
         val firstUrl = "https://example.com"
         val secondUrl = "https://example.com/other"
         // The screen creates its own WebView, which cannot be mocked to verify the call order. Each registration
@@ -640,8 +651,8 @@ class FrontendScreenTest {
 
             composeTestRule.runOnIdle {
                 assertEquals(secondUrl, shadowOf(webView).lastLoadedUrl)
-                assertEquals(1, loadedUrlAtListenerRegistration.size)
-                assertEquals(1, loadedUrlAtScriptRegistration.size)
+                assertEquals(listOf(null, null), loadedUrlAtListenerRegistration)
+                assertEquals(listOf(null, null), loadedUrlAtScriptRegistration)
             }
         } finally {
             unmockkStatic(WebViewFeature::class, WebViewCompat::class)

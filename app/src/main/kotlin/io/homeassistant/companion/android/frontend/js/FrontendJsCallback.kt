@@ -19,11 +19,9 @@ interface FrontendJsCallback {
      * Must be called before loading a URL so the frontend can discover the bridge.
      *
      * @param webView The WebView to register callbacks into
+     * @param loadRequest The load that owns this WebView and its callbacks
      */
-    suspend fun attachToWebView(webView: WebView)
-
-    /** Called immediately after [WebView.loadUrl] starts [loadRequest]. */
-    fun onLoadStarted(loadRequest: LoadRequest)
+    suspend fun attachToWebView(webView: WebView, loadRequest: LoadRequest)
 
     /**
      * Unregisters the JavaScript callbacks from the given [webView].

@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -269,7 +270,9 @@ internal fun FrontendScreenContent(
     processImprovScanRequests: suspend () -> Unit = {},
     prepareUrlLoad: suspend (String) -> Unit = {},
 ) {
-    var webView by remember { mutableStateOf<WebView?>(null) }
+    // A previous document can still call its bridge after loadUrl returns, even for the same URL.
+    // Keep the WebView and its callbacks together for the lifetime of one load request.
+    var webView by remember(viewState.loadRequest) { mutableStateOf<WebView?>(null) }
     val content = (viewState as? FrontendViewState.Content)
 
     // Until the frontend theme is read, fall back to the loading surface color (shown behind the
@@ -307,17 +310,18 @@ internal fun FrontendScreenContent(
     )
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Always render WebView at base layer
-        SafeHAWebView(
-            onWebViewCreated = { webView = it },
-            webChromeClient = webChromeClient,
-            contentState = viewState as? FrontendViewState.Content,
-            onWebViewCreationFailed = onWebViewCreationFailed,
-            onDownloadRequested = onDownloadRequested,
-            onGesture = onGesture,
-            webViewDebugEnabled = webViewDebugEnabled,
-            nightModeTheme = nightModeTheme,
-        )
+        key(viewState.loadRequest) {
+            SafeHAWebView(
+                onWebViewCreated = { webView = it },
+                webChromeClient = webChromeClient,
+                contentState = viewState as? FrontendViewState.Content,
+                onWebViewCreationFailed = onWebViewCreationFailed,
+                onDownloadRequested = onDownloadRequested,
+                onGesture = onGesture,
+                webViewDebugEnabled = webViewDebugEnabled,
+                nightModeTheme = nightModeTheme,
+            )
+        }
 
         PipEligibleOverlays(
             contentState = viewState as? FrontendViewState.Content,
@@ -751,7 +755,7 @@ private fun WebViewEffects(
             // Every listener must be registered before loadUrl to avoid a native crash.
             // See https://issues.chromium.org/issues/573671233.
             if (webViewClient is HAWebViewClient) webViewClient.historyObserver?.observe(webView)
-            frontendJsCallback.attachToWebView(webView)
+            frontendJsCallback.attachToWebView(webView, loadRequest)
             // Must run after the WebViewClient is set and before loadUrl, see
             // FrontendViewModel.prepareUrlLoad.
             prepareUrlLoad(loadRequest.url)
@@ -759,7 +763,6 @@ private fun WebViewEffects(
             webView.applyFrontendSettings(currentWebViewSettings)
             Timber.v("Load url ${sensitive(loadRequest.url)}")
             webView.loadUrl(loadRequest.url)
-            frontendJsCallback.onLoadStarted(loadRequest)
         }
         DisposableEffect(webView) {
             onDispose {

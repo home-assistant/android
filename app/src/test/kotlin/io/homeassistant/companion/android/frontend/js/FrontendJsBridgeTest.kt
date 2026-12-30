@@ -94,19 +94,23 @@ class FrontendJsBridgeTest {
      * The returned lambda takes (methodName/type, payloadJson) and sends the message through
      * the appropriate protocol path.
      */
-    private suspend fun attach(bridge: FrontendJsBridge, bridgeVersion: BridgeVersion): (String, String) -> Unit = when (bridgeVersion) {
-        BridgeVersion.V1 -> attachV1(bridge)
-        BridgeVersion.V2 -> attachV2(bridge)
+    private suspend fun attach(
+        bridge: FrontendJsBridge,
+        bridgeVersion: BridgeVersion,
+        request: LoadRequest = loadRequest,
+        webView: WebView = mockk(relaxed = true),
+    ): (String, String) -> Unit = when (bridgeVersion) {
+        BridgeVersion.V1 -> attachV1(bridge, request, webView)
+        BridgeVersion.V2 -> attachV2(bridge, request, webView)
     }
 
-    private suspend fun attachV1(bridge: FrontendJsBridge): (String, String) -> Unit {
+    private suspend fun attachV1(bridge: FrontendJsBridge, loadRequest: LoadRequest, webView: WebView): (String, String) -> Unit {
         mockGetServer(version = "2025.12.0")
         mockWebViewFeatureSupported(supported = false)
         val jsInterfaceSlot = slot<Any>()
-        val webView: WebView = mockk(relaxed = true)
         every { webView.addJavascriptInterface(capture(jsInterfaceSlot), any()) } returns Unit
 
-        bridge.attachToWebView(webView)
+        bridge.attachToWebView(webView, loadRequest)
 
         val captured = jsInterfaceSlot.captured
         return { methodName, payload ->
@@ -114,7 +118,7 @@ class FrontendJsBridgeTest {
         }
     }
 
-    private suspend fun attachV2(bridge: FrontendJsBridge): (String, String) -> Unit {
+    private suspend fun attachV2(bridge: FrontendJsBridge, loadRequest: LoadRequest, webView: WebView): (String, String) -> Unit {
         mockGetServer(version = "2026.4.2")
         mockWebViewFeatureSupported(supported = true)
         mockkStatic(WebViewCompat::class)
@@ -128,9 +132,8 @@ class FrontendJsBridgeTest {
             every { port } returns -1
         }
         every { Uri.parse(serverUrl) } returns mockCurrentUri
-        val webView: WebView = mockk(relaxed = true)
 
-        bridge.attachToWebView(webView)
+        bridge.attachToWebView(webView, loadRequest)
 
         val listener = listenerSlot.captured
         val origin: Uri = mockk {
@@ -157,7 +160,7 @@ class FrontendJsBridgeTest {
             val webView: WebView = mockk(relaxed = true)
             val bridge = createBridge(scope = this)
 
-            bridge.attachToWebView(webView)
+            bridge.attachToWebView(webView, loadRequest)
 
             verify { WebViewCompat.removeWebMessageListener(webView, FrontendJsBridge.EXTERNAL_APP_V2_LISTENER) }
             verify { webView.addJavascriptInterface(any(), FrontendJsBridge.EXTERNAL_APP_V1) }
@@ -171,7 +174,7 @@ class FrontendJsBridgeTest {
             val webView: WebView = mockk(relaxed = true)
             val bridge = createBridge(scope = this)
 
-            bridge.attachToWebView(webView)
+            bridge.attachToWebView(webView, loadRequest)
 
             verify { WebViewCompat.addWebMessageListener(webView, FrontendJsBridge.EXTERNAL_APP_V2_LISTENER, any(), any()) }
             verify { webView.removeJavascriptInterface(FrontendJsBridge.EXTERNAL_APP_V1) }
@@ -184,7 +187,7 @@ class FrontendJsBridgeTest {
             val webView: WebView = mockk(relaxed = true)
             val bridge = createBridge(scope = this)
 
-            bridge.attachToWebView(webView)
+            bridge.attachToWebView(webView, loadRequest)
 
             verify { webView.addJavascriptInterface(any(), FrontendJsBridge.EXTERNAL_APP_V1) }
         }
@@ -197,7 +200,7 @@ class FrontendJsBridgeTest {
             val webView: WebView = mockk(relaxed = true)
             val bridge = createBridge(scope = this)
 
-            bridge.attachToWebView(webView)
+            bridge.attachToWebView(webView, loadRequest)
 
             verify { webView.addJavascriptInterface(any(), FrontendJsBridge.EXTERNAL_APP_V1) }
         }
@@ -210,8 +213,8 @@ class FrontendJsBridgeTest {
             val webView: WebView = mockk(relaxed = true)
             val bridge = createBridge(scope = this)
 
-            bridge.attachToWebView(webView)
-            bridge.attachToWebView(webView)
+            bridge.attachToWebView(webView, loadRequest)
+            bridge.attachToWebView(webView, loadRequest)
 
             verify(exactly = 1) { WebViewCompat.removeWebMessageListener(webView, FrontendJsBridge.EXTERNAL_APP_V2_LISTENER) }
             verify(exactly = 1) { WebViewCompat.addWebMessageListener(webView, FrontendJsBridge.EXTERNAL_APP_V2_LISTENER, any(), any()) }
@@ -224,8 +227,8 @@ class FrontendJsBridgeTest {
             val webView: WebView = mockk(relaxed = true)
             val bridge = createBridge(scope = this)
 
-            bridge.attachToWebView(webView)
-            bridge.attachToWebView(webView)
+            bridge.attachToWebView(webView, loadRequest)
+            bridge.attachToWebView(webView, loadRequest)
 
             verify(exactly = 1) { webView.addJavascriptInterface(any(), FrontendJsBridge.EXTERNAL_APP_V1) }
         }
@@ -238,9 +241,9 @@ class FrontendJsBridgeTest {
             val webView: WebView = mockk(relaxed = true)
             val bridge = createBridge(scope = this)
 
-            bridge.attachToWebView(webView)
+            bridge.attachToWebView(webView, loadRequest)
             mockGetServer(version = "2026.4.2")
-            bridge.attachToWebView(webView)
+            bridge.attachToWebView(webView, loadRequest)
 
             verify(exactly = 1) { webView.addJavascriptInterface(any(), FrontendJsBridge.EXTERNAL_APP_V1) }
             verify(exactly = 1) { WebViewCompat.addWebMessageListener(webView, FrontendJsBridge.EXTERNAL_APP_V2_LISTENER, any(), any()) }
@@ -254,9 +257,9 @@ class FrontendJsBridgeTest {
             val webView: WebView = mockk(relaxed = true)
             val bridge = createBridge(scope = this)
 
-            bridge.attachToWebView(webView)
+            bridge.attachToWebView(webView, loadRequest)
             bridge.detachFromWebView(webView)
-            bridge.attachToWebView(webView)
+            bridge.attachToWebView(webView, loadRequest)
 
             verify(exactly = 2) { WebViewCompat.addWebMessageListener(webView, FrontendJsBridge.EXTERNAL_APP_V2_LISTENER, any(), any()) }
         }
@@ -325,11 +328,36 @@ class FrontendJsBridgeTest {
 
         @ParameterizedTest
         @EnumSource(BridgeVersion::class)
+        fun `Given a retry already started then a callback from the previous page cannot complete it`(bridgeVersion: BridgeVersion) = runTest {
+            var currentLoad = loadRequest
+            val bridge = createBridge(stateProvider = { BridgeState(serverId, currentLoad) }, scope = this)
+            val previousView = mockk<WebView>(relaxed = true)
+            val previousPage = attach(bridge, bridgeVersion, webView = previousView)
+            val retry = LoadRequest.Frontend(serverUrl)
+            currentLoad = retry
+            bridge.detachFromWebView(previousView)
+            val newPage = attach(bridge, bridgeVersion, retry)
+
+            val connected = Json.parseToJsonElement("""{"type":"connection-status","payload":{"event":"connected"}}""")
+            val loaded = buildJsonObject { put("type", "frontend/loaded") }
+            previousPage("externalBus", connected.toString())
+            previousPage("externalBus", loaded.toString())
+            advanceUntilIdle()
+            coVerify(exactly = 0) { handler.externalBus(any(), retry) }
+
+            newPage("externalBus", connected.toString())
+            newPage("externalBus", loaded.toString())
+            advanceUntilIdle()
+            coVerify(exactly = 1) { handler.externalBus(connected, retry) }
+            coVerify(exactly = 1) { handler.externalBus(loaded, retry) }
+        }
+
+        @ParameterizedTest
+        @EnumSource(BridgeVersion::class)
         fun `Given a pending retry then Loaded still belongs to the displayed page`(bridgeVersion: BridgeVersion) = runTest {
             var currentLoad = loadRequest
             val bridge = createBridge(stateProvider = { BridgeState(serverId, currentLoad) }, scope = this)
             val invoke = attach(bridge, bridgeVersion)
-            bridge.onLoadStarted(loadRequest)
             val retry = LoadRequest.Frontend(serverUrl)
             currentLoad = retry
 
@@ -338,11 +366,6 @@ class FrontendJsBridgeTest {
             advanceUntilIdle()
             coVerify(exactly = 1) { handler.externalBus(loaded, loadRequest) }
             coVerify(exactly = 0) { handler.externalBus(loaded, retry) }
-
-            bridge.onLoadStarted(retry)
-            invoke("externalBus", loaded.toString())
-            advanceUntilIdle()
-            coVerify(exactly = 1) { handler.externalBus(loaded, retry) }
         }
 
         @ParameterizedTest
@@ -352,10 +375,8 @@ class FrontendJsBridgeTest {
             val bridge = createBridge(stateProvider = { BridgeState(serverId, currentLoad) }, scope = this)
             val invoke = attach(bridge, bridgeVersion)
 
-            bridge.onLoadStarted(loadRequest)
             invoke("externalBus", """{"type":"config/get","id":1}""")
             currentLoad = LoadRequest.Frontend(serverUrl)
-            bridge.onLoadStarted(currentLoad)
             advanceUntilIdle()
 
             val expected = buildJsonObject {
