@@ -122,7 +122,12 @@ class FrontendWebRtcHandler @VisibleForTesting internal constructor(
         data class Reported(val code: WebRtcStreamErrorCode, val message: String) : StopReason
     }
 
-    private val sessions = mutableMapOf<SessionId, ActiveSession>()
+    private class Page {
+        val sessions = mutableMapOf<SessionId, ActiveSession>()
+    }
+
+    private var currentPage = Page()
+    private val sessions get() = currentPage.sessions
     private var previousAudioMode: Int? = null
 
     /**
@@ -161,16 +166,20 @@ class FrontendWebRtcHandler @VisibleForTesting internal constructor(
 
     /**
      * Stops every active stream. Set [notifyFrontend] when the frontend is still connected and did not ask for the
-     * stop itself (e.g. the app is backgrounded); each stream is then reported as [WebRtcStreamErrorCode.Interrupted].
+     * stop itself (e.g. the app is backgrounded). Each stream is then reported as [WebRtcStreamErrorCode.Interrupted].
+     * Otherwise the page is gone and even a release already in progress stays silent.
      */
     suspend fun stopAll(notifyFrontend: Boolean = false) {
+        val page = currentPage
         val reason = if (notifyFrontend) {
             StopReason.Reported(WebRtcStreamErrorCode.Interrupted, MESSAGE_INTERRUPTED)
         } else {
+            // Even if there are no sessions left, a release may still be waiting for the
+            // player while the next page reuses the message id.
+            currentPage = Page()
             StopReason.Silent
         }
-        val sessionSnapshot = sessions.keys.toList()
-        sessionSnapshot.forEach { release(it, reason) }
+        page.sessions.keys.toList().forEach { release(it, reason, page) }
     }
 
     /**
@@ -258,7 +267,8 @@ class FrontendWebRtcHandler @VisibleForTesting internal constructor(
             }
 
             sessionId !in sessions -> null
-            else -> serverManager.webSocketRepositoryOrNull(serverId).also { repository ->
+            else -> serverManager.webSocketRepositoryOrNull(serverId).let { repository ->
+                if (sessionId !in sessions) return@let null
                 if (repository == null) {
                     externalBusRepository.send(
                         WebRtcStreamResultMessage.error(
@@ -268,6 +278,7 @@ class FrontendWebRtcHandler @VisibleForTesting internal constructor(
                         ),
                     )
                 }
+                repository
             }
         }
 
@@ -319,8 +330,12 @@ class FrontendWebRtcHandler @VisibleForTesting internal constructor(
      * Ends the session [sessionId] and tells the frontend according to [reason].
      * No-op for an unknown or already-released session.
      */
-    private suspend fun release(sessionId: SessionId, reason: StopReason = StopReason.Silent) {
-        val session = sessions.remove(sessionId) ?: return
+    private suspend fun release(
+        sessionId: SessionId,
+        reason: StopReason = StopReason.Silent,
+        page: Page = currentPage,
+    ) {
+        val session = page.sessions.remove(sessionId) ?: return
         // Non-cancellable so the suspending player.release() still runs.
         withContext(NonCancellable) {
             // A Starting session has no collector or player yet: its inline setup owns its teardown,
@@ -328,6 +343,7 @@ class FrontendWebRtcHandler @VisibleForTesting internal constructor(
             session.collector?.cancel()
             session.player?.release()
             val endMessage = (reason as? StopReason.Reported)?.let { report ->
+                if (page !== currentPage) return@let null
                 when (session) {
                     // Acknowledged: the frontend tracks the session by its id, so report a stopped event.
                     is ActiveSession.Connected ->

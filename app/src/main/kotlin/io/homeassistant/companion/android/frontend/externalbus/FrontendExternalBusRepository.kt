@@ -110,7 +110,11 @@ class FrontendExternalBusRepository @Inject constructor() {
     }
 
     /**
-     * Returns a flow of typed incoming messages from the frontend.
+     * Returns the active page's incoming messages. Each message goes to one collector,
+     * so additional collectors would compete with the page for messages.
+     *
+     * Messages are buffered even without a collector. When the buffer is full,
+     * [onMessageReceived] suspends until space is available.
      *
      * Unknown message types are emitted as [io.homeassistant.companion.android.frontend.externalbus.incoming.UnknownIncomingMessage]
      * instead of throwing exceptions, ensuring forward compatibility with newer frontend versions.

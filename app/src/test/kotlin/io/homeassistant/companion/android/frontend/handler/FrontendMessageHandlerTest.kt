@@ -82,7 +82,6 @@ import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -736,6 +735,31 @@ class FrontendMessageHandlerTest {
     }
 
     @Test
+    fun `Given a retry during authentication when the lookup fails then the old page sends no script or auth error`() = runTest {
+        val lookup = CompletableDeferred<ExternalAuthResult>()
+        coEvery { sessionManager.getExternalAuth(1, any()) } coAnswers { lookup.await() }
+        givenIncoming()
+        var current = true
+        val callback = launch { handler.getExternalAuth(AuthPayload("externalAuthSetToken"), serverId = 1) { current } }
+        runCurrent()
+
+        current = false
+        val error = FrontendConnectionError.AuthRevoked(
+            message = commonR.string.error_connection_failed,
+            errorDetails = null,
+            rawErrorType = "ExternalAuthFailed",
+        )
+        lookup.complete(ExternalAuthResult.Failed("externalAuthSetToken(false)", error))
+        callback.join()
+
+        coVerify(exactly = 0) { externalBusRepository.evaluateScript(any()) }
+        handler.messageResults().test {
+            runCurrent()
+            expectNoEvents()
+        }
+    }
+
+    @Test
     fun `Given two failed auths before collecting when collecting messageResults then both AuthErrors are delivered`() = runTest {
         val authPayload = AuthPayload(callback = "externalAuthSetToken", force = false)
         val error = FrontendConnectionError.AuthRevoked(
@@ -828,8 +852,10 @@ class FrontendMessageHandlerTest {
         coVerify { externalBusRepository.evaluateScript("externalAuthRevokeToken(true)") }
     }
 
-    @Test
-    fun `Given the page detaches during sign-out then local cleanup finishes without a JavaScript reply`() = runTest {
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `Given a retry during sign-out then cleanup finishes without a reply even before detach`(detached: Boolean) = runTest {
+        var current = true
         val finishRevoke = CompletableDeferred<Unit>()
         var cleanedUp = false
         coEvery { sessionManager.revokeExternalAuth(1, any()) } coAnswers {
@@ -840,10 +866,11 @@ class FrontendMessageHandlerTest {
 
         val sessionScope = this
         val callback = launch {
-            handler.revokeExternalAuth(AuthPayload("externalAuthRevokeToken"), 1, sessionScope) { isActive }
+            handler.revokeExternalAuth(AuthPayload("externalAuthRevokeToken"), 1, sessionScope) { current }
         }
         runCurrent()
-        callback.cancel()
+        current = false
+        if (detached) callback.cancel()
         finishRevoke.complete(Unit)
         runCurrent()
 
