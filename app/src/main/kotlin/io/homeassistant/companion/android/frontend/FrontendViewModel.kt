@@ -1455,7 +1455,11 @@ internal class FrontendViewModel @VisibleForTesting constructor(
      * otherwise the connection is the best available signal and the content is shown right away.
      */
     private suspend fun onConnected() {
-        if (serverReportsLoaded(_viewState.value.serverId)) {
+        val initialState = _viewState.value
+        val reportsLoaded = serverReportsLoaded(initialState.serverId)
+        if (_viewState.value.loadRequest !== initialState.loadRequest) return
+
+        if (reportsLoaded) {
             // Keep the loading screen up until the frontend reports Loaded; mark the handshake as
             // done so the loading timeout no longer treats the wait as a connection failure.
             _viewState.update { if (it is FrontendViewState.Loading) it.copy(connected = true) else it }

@@ -1082,6 +1082,26 @@ class FrontendViewModelTest {
         @ParameterizedTest
         @ValueSource(booleans = [false, true])
         fun `Given a late Loaded when retrying then the retry keeps its target and timeout`(urlReadyFirst: Boolean) = runTest {
+            assertRetryIgnoresLateHandshake(FrontendHandlerEvent.Loaded, urlReadyFirst)
+        }
+
+        @ParameterizedTest
+        @ValueSource(ints = [7, 8])
+        fun `Given a late Connected when retrying then the retry waits for its own handshake`(month: Int) = runTest {
+            val server = mockServer(
+                url = "https://ha.test",
+                name = "t",
+                haVersion = HomeAssistantVersion(2026, month, 0),
+                serverId = serverId,
+            )
+            assertRetryIgnoresLateHandshake(FrontendHandlerEvent.Connected, urlReadyFirst = true, server = server)
+        }
+
+        private suspend fun TestScope.assertRetryIgnoresLateHandshake(
+            event: FrontendHandlerEvent,
+            urlReadyFirst: Boolean,
+            server: Server? = null,
+        ) {
             val target = FrontendTarget.Path("/dashboard")
             val messageFlow = MutableSharedFlow<FrontendHandlerEvent>()
             every { frontendBusObserver.messageResults() } returns messageFlow
@@ -1098,10 +1118,10 @@ class FrontendViewModelTest {
             advanceTimeBy(CONNECTION_TIMEOUT + 1.seconds)
             assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
 
-            // A late handshake starts showing the content, suspended in the server lookup
+            // Suspend the previous attempt's handler while the retry starts.
             val serverLookup = CompletableDeferred<Server?>()
             coEvery { serverManager.getServer(serverId) } coAnswers { serverLookup.await() }
-            messageFlow.emit(FrontendHandlerEvent.Loaded)
+            messageFlow.emit(event)
             runCurrent()
             viewModel.onRetry()
             runCurrent()
@@ -1112,7 +1132,7 @@ class FrontendViewModelTest {
                 assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
             }
 
-            serverLookup.complete(null)
+            serverLookup.complete(server)
             runCurrent()
 
             if (!urlReadyFirst) {
@@ -1123,6 +1143,7 @@ class FrontendViewModelTest {
 
             val state = assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
             assertEquals(target, state.target)
+            assertFalse(state.connected)
             advanceTimeBy(CONNECTION_TIMEOUT + 1.seconds)
             val error = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
             assertEquals(FrontendConnectionError.ExternalBusTimeout, error.error)
