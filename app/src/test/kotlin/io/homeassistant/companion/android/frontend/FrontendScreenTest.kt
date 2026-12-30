@@ -136,6 +136,10 @@ class FrontendScreenTest {
             val retriedView = runOnIdle { findWebView() }
             runOnIdle {
                 assertNotSame(webView, retriedView)
+                assertNull(webView.parent)
+                assertTrue(shadowOf(webView).wasOnPauseCalled())
+                assertTrue(shadowOf(webView).wasDestroyCalled())
+                assertFalse(shadowOf(retriedView).wasDestroyCalled())
                 assertEquals(firstLoad.url, retriedView.url)
                 retriedView.loadUrl(otherPage)
                 state.value = FrontendViewState.Content(serverId = 1, loadRequest = retry.loadRequest)
@@ -154,9 +158,15 @@ class FrontendScreenTest {
         val state = mutableStateOf(first)
         val gate = CompletableDeferred<Unit>()
         val attached = mutableListOf<Pair<WebView, LoadRequest>>()
+        val detached = mutableListOf<WebView>()
         val bridge = object : FrontendJsCallback by FrontendJsBridge.noOp {
             override suspend fun attachToWebView(webView: WebView, loadRequest: LoadRequest) {
                 attached += webView to loadRequest
+            }
+
+            override fun detachFromWebView(webView: WebView) {
+                assertFalse(shadowOf(webView).wasDestroyCalled())
+                detached += webView
             }
         }
 
@@ -172,6 +182,8 @@ class FrontendScreenTest {
             runOnIdle {
                 val current = findWebView()
                 assertNotSame(previous, current)
+                assertEquals(listOf(previous), detached)
+                assertTrue(shadowOf(previous).wasDestroyCalled())
                 assertEquals(listOf(previous to first.loadRequest, current to retry.loadRequest), attached)
                 assertNull(shadowOf(current).lastLoadedUrl)
                 gate.complete(Unit)
@@ -181,12 +193,21 @@ class FrontendScreenTest {
     }
 
     @Test
-    fun `Given LoadServer state then loading indicator and webview are displayed`() {
+    fun `Given a retry while resolving the server then the old WebView is released without creating a blank one`() {
+        val first = FrontendViewState.Loading(serverId = 1, loadRequest = LoadRequest.Frontend("https://example.com/"))
+        val state = mutableStateOf<FrontendViewState>(first)
         composeTestRule.apply {
-            setFrontendScreen(viewState = FrontendViewState.LoadServer(serverId = 1))
+            setFrontendScreen(viewState = first, currentState = { state.value })
+            val previous = runOnIdle { findWebView() }
+            runOnIdle { state.value = FrontendViewState.LoadServer(serverId = 1) }
 
             assertIsLoading(true)
-            onNodeWithTag(HA_WEBVIEW_TAG).assertIsDisplayed()
+            onNodeWithTag(HA_WEBVIEW_TAG).assertDoesNotExist()
+            runOnIdle {
+                assertTrue(shadowOf(previous).wasDestroyCalled())
+                state.value = first.copy(loadRequest = LoadRequest.Frontend(first.url))
+            }
+            runOnIdle { assertEquals(first.url, findWebView().url) }
         }
     }
 
@@ -237,7 +258,7 @@ class FrontendScreenTest {
     }
 
     @Test
-    fun `Given Insecure state then block insecure screen is displayed and webview displayed`() {
+    fun `Given Insecure state then block insecure screen is displayed without a WebView`() {
         composeTestRule.apply {
             setFrontendScreen(
                 viewState = FrontendViewState.Insecure(serverId = 1, missingHomeSetup = true, missingLocation = false),
@@ -245,18 +266,18 @@ class FrontendScreenTest {
 
             assertIsLoading(false)
             onNodeWithText(stringResource(commonR.string.block_insecure_title)).assertIsDisplayed()
-            onNodeWithTag(HA_WEBVIEW_TAG).assertIsDisplayed()
+            onNodeWithTag(HA_WEBVIEW_TAG).assertDoesNotExist()
         }
     }
 
     @Test
-    fun `Given SecurityLevelRequired state then security level screen is displayed and webview displayed`() {
+    fun `Given SecurityLevelRequired state then security level screen is displayed without a WebView`() {
         composeTestRule.apply {
             setFrontendScreen(viewState = FrontendViewState.SecurityLevelRequired(serverId = 1))
 
             assertIsLoading(false)
             onNodeWithText(stringResource(commonR.string.location_secure_connection_title)).assertIsDisplayed()
-            onNodeWithTag(HA_WEBVIEW_TAG).assertIsDisplayed()
+            onNodeWithTag(HA_WEBVIEW_TAG).assertDoesNotExist()
         }
     }
 

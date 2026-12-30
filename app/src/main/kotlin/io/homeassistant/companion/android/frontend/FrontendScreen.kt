@@ -310,17 +310,19 @@ internal fun FrontendScreenContent(
     )
 
     Box(modifier = modifier.fillMaxSize()) {
-        key(viewState.loadRequest) {
-            SafeHAWebView(
-                onWebViewCreated = { webView = it },
-                webChromeClient = webChromeClient,
-                contentState = viewState as? FrontendViewState.Content,
-                onWebViewCreationFailed = onWebViewCreationFailed,
-                onDownloadRequested = onDownloadRequested,
-                onGesture = onGesture,
-                webViewDebugEnabled = webViewDebugEnabled,
-                nightModeTheme = nightModeTheme,
-            )
+        if (viewState.loadRequest is LoadRequest.Frontend) {
+            key(viewState.loadRequest) {
+                SafeHAWebView(
+                    onWebViewCreated = { webView = it },
+                    webChromeClient = webChromeClient,
+                    contentState = viewState as? FrontendViewState.Content,
+                    onWebViewCreationFailed = onWebViewCreationFailed,
+                    onDownloadRequested = onDownloadRequested,
+                    onGesture = onGesture,
+                    webViewDebugEnabled = webViewDebugEnabled,
+                    nightModeTheme = nightModeTheme,
+                )
+            }
         }
 
         PipEligibleOverlays(

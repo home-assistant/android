@@ -134,7 +134,7 @@ class FrontendJsBridge @AssistedInject constructor(
      * V2 bridge or the legacy V1 bridge. V2 also requires
      * [WebViewFeature.WEB_MESSAGE_LISTENER] support; falls back to V1 if unavailable.
      *
-     * Safe to call multiple times. When the same bridge version is already attached this is a
+     * Safe to call repeatedly for the same WebView and request. An unchanged bridge version is a
      * no-op until [detachFromWebView] is called: removing and re-adding the listener on a
      * WebView that still hosts a live document, right before a navigation, crashes WebView
      * natively (SIGSEGV in libwebviewchromium when switching between the internal and

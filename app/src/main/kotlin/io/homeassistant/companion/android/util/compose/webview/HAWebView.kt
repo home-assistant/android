@@ -4,6 +4,9 @@ import android.annotation.SuppressLint
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.ViewGroup
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.widget.FrameLayout
@@ -72,7 +75,7 @@ const val EXTERNAL_AUTH_QUERY_PARAM = "external_auth"
  * @param configure A lambda that allows for customization of the WebView instance.
  * @param factory A lambda that creates the WebView instance. If this returns null, a new
  *                WebView will be created with the current context. This is useful for providing
- *                a pre-configured WebView instance.
+ *                a pre-configured WebView instance. The composable destroys it on release.
  */
 @Composable
 fun HAWebView(
@@ -126,10 +129,17 @@ fun HAWebView(
                 }
             },
             modifier = modifier,
-            onRelease = {
-                Timber.d("onRelease WebView, stopping loading")
-                (it as? WebView)?.stopLoading()
+            onRelease = { view ->
                 webview = null
+                if (view is WebView) {
+                    view.stopLoading()
+                    // Let Compose finish disposing the bridge and lifecycle effects before destroy().
+                    // View.post would wait for the detached view to be attached again.
+                    Handler(Looper.getMainLooper()).post {
+                        (view.parent as? ViewGroup)?.removeView(view)
+                        view.destroy()
+                    }
+                }
             },
         )
 
