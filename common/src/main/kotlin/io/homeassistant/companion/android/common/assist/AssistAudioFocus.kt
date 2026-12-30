@@ -138,7 +138,7 @@ class AssistAudioFocusImpl(private val audioManager: AudioManager?) : AssistAudi
         if (
             manager != null &&
             selectedId != null &&
-            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+            SdkVersion.isAtLeast(android.os.Build.VERSION_CODES.S)
         ) {
             try {
                 if (manager.communicationDevice?.id == selectedId) {
