@@ -1,5 +1,6 @@
 package io.homeassistant.companion.android.nfc.views
 
+import android.content.Intent
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertIsDisplayed
@@ -20,6 +21,7 @@ import dagger.hilt.android.testing.HiltTestApplication
 import io.homeassistant.companion.android.HiltComponentActivity
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.nfc.NFCUtil
 import io.homeassistant.companion.android.nfc.NfcState
 import io.homeassistant.companion.android.nfc.NfcTagOperation
 import io.homeassistant.companion.android.nfc.NfcViewModel
@@ -27,10 +29,15 @@ import io.homeassistant.companion.android.nfc.navigation.NfcEditRoute
 import io.homeassistant.companion.android.nfc.navigation.NfcReadRoute
 import io.homeassistant.companion.android.nfc.navigation.NfcSetupStartDestinationRoute
 import io.homeassistant.companion.android.nfc.navigation.NfcWelcomeRoute
+import io.homeassistant.companion.android.nfc.navigation.NfcWriteForCallerRoute
 import io.homeassistant.companion.android.nfc.navigation.NfcWriteRoute
 import io.homeassistant.companion.android.testing.unit.stringResource
 import io.mockk.coEvery
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
+import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -59,8 +66,23 @@ class NfcSetupScreenTest {
     private lateinit var viewModel: NfcViewModel
     private lateinit var navController: TestNavHostController
     private var pressedUpAtRootCount = 0
+    private var writeForCallerCompletedCount = 0
 
-    private fun setScreen(startDestination: NfcSetupStartDestinationRoute = NfcWelcomeRoute, hasNfc: Boolean = true) {
+    @Before
+    fun setUp() {
+        mockkObject(NFCUtil)
+        coEvery { NFCUtil.createNFCMessage(any(), any(), any()) } returns true
+    }
+
+    @After
+    fun tearDown() {
+        unmockkObject(NFCUtil)
+    }
+
+    private fun setScreen(
+        startDestination: NfcSetupStartDestinationRoute = NfcWelcomeRoute,
+        hasNfc: Boolean = true,
+    ) {
         viewModel = NfcViewModel(serverManager)
         viewModel.onNfcStateChanged(if (hasNfc) NfcState.Enabled else NfcState.Unavailable)
         composeTestRule.setContent {
@@ -72,6 +94,7 @@ class NfcSetupScreenTest {
                 viewModel = viewModel,
                 startDestination = startDestination,
                 pressedUpAtRoot = { pressedUpAtRootCount++ },
+                onWriteForCallerCompleted = { writeForCallerCompletedCount++ },
                 navController = navController,
             )
         }
@@ -201,7 +224,8 @@ class NfcSetupScreenTest {
             onNodeWithText(stringResource(commonR.string.nfc_btn_write_tag)).performClick()
             assertCurrentRoute<NfcWriteRoute>()
 
-            viewModel.onNfcWriteSuccess(TAG_IDENTIFIER)
+            val identifier = checkNotNull(navController.currentBackStackEntry).toRoute<NfcWriteRoute>().identifier
+            viewModel.writeTag(NfcTagOperation.Write(identifier), Intent())
 
             assertCurrentRoute<NfcEditRoute>()
             onNodeWithText(stringResource(commonR.string.nfc_write_tag_success)).assertIsDisplayed()
@@ -231,11 +255,28 @@ class NfcSetupScreenTest {
     }
 
     @Test
-    fun `Given write as start when navigating up then pressedUpAtRoot is invoked`() {
-        setScreen(startDestination = NfcWriteRoute(identifier = TAG_IDENTIFIER, isIdentifierEditable = false))
+    fun `Given write for caller as start when the tag is written then completion is reported and write stays displayed`() {
+        setScreen(startDestination = NfcWriteForCallerRoute(TAG_IDENTIFIER))
         composeTestRule.apply {
-            assertCurrentRoute<NfcWriteRoute>()
-            assertEquals(NfcTagOperation.Write(TAG_IDENTIFIER), viewModel.tagOperation)
+            assertCurrentRoute<NfcWriteForCallerRoute>()
+            assertEquals(NfcTagOperation.WriteForCaller(TAG_IDENTIFIER), viewModel.tagOperation)
+
+            viewModel.writeTag(NfcTagOperation.WriteForCaller(TAG_IDENTIFIER), Intent())
+
+            assertCurrentRoute<NfcWriteForCallerRoute>()
+            assertEquals(1, writeForCallerCompletedCount)
+            onNodeWithText(stringResource(commonR.string.nfc_write_tag_success)).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `Given write for caller as start when navigating up then pressedUpAtRoot is invoked`() {
+        setScreen(startDestination = NfcWriteForCallerRoute(TAG_IDENTIFIER))
+        composeTestRule.apply {
+            assertCurrentRoute<NfcWriteForCallerRoute>()
+            assertEquals(NfcTagOperation.WriteForCaller(TAG_IDENTIFIER), viewModel.tagOperation)
+            onNodeWithText(activity.getString(commonR.string.nfc_write_tag_instructions, TAG_IDENTIFIER))
+                .assertIsDisplayed()
             onNodeWithText(stringResource(commonR.string.nfc_write_tag_change)).assertDoesNotExist()
 
             navigateUp()

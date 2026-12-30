@@ -6,26 +6,22 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.nfc.NfcAdapter
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.AndroidEntryPoint
 import io.homeassistant.companion.android.BaseActivity
-import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.compose.theme.HATheme
 import io.homeassistant.companion.android.nfc.navigation.NfcWelcomeRoute
-import io.homeassistant.companion.android.nfc.navigation.NfcWriteRoute
+import io.homeassistant.companion.android.nfc.navigation.NfcWriteForCallerRoute
 import io.homeassistant.companion.android.nfc.views.NfcSetupScreen
 import io.homeassistant.companion.android.util.UrlUtil
-import timber.log.Timber
 
 @AndroidEntryPoint
 class NfcSetupActivity : BaseActivity() {
 
     private val viewModel: NfcViewModel by viewModels()
     private var mNfcAdapter: NfcAdapter? = null
-    private var simpleWrite = false
     private var messageId: Int = -1
 
     private val nfcStateChangedReceiver = object : BroadcastReceiver() {
@@ -52,17 +48,15 @@ class NfcSetupActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val simpleWriteIdentifier = intent.getStringExtra(EXTRA_TAG_VALUE)
-        simpleWrite = simpleWriteIdentifier != null
+        val identifierFromCaller = intent.getStringExtra(EXTRA_TAG_VALUE)
 
         setContent {
             HATheme {
                 NfcSetupScreen(
                     viewModel = viewModel,
-                    startDestination = simpleWriteIdentifier
-                        ?.let { NfcWriteRoute(identifier = it, isIdentifierEditable = false) }
-                        ?: NfcWelcomeRoute,
+                    startDestination = identifierFromCaller?.let(::NfcWriteForCallerRoute) ?: NfcWelcomeRoute,
                     pressedUpAtRoot = { finish() },
+                    onWriteForCallerCompleted = ::finishWriteForCaller,
                 )
             }
         }
@@ -111,9 +105,14 @@ class NfcSetupActivity : BaseActivity() {
         if (intent.action == NfcAdapter.ACTION_TECH_DISCOVERED) {
             when (val operation = viewModel.tagOperation) {
                 NfcTagOperation.Read -> readTag(intent)
-                is NfcTagOperation.Write -> writeTag(intent, operation.identifier)
+                is NfcTagOperation.Writing -> viewModel.writeTag(operation, intent)
             }
         }
+    }
+
+    private fun finishWriteForCaller() {
+        setResult(RESULT_OK, WriteNfcTag.Result.Written(messageId).toIntent())
+        finish()
     }
 
     private fun readTag(intent: Intent) {
@@ -123,30 +122,6 @@ class NfcSetupActivity : BaseActivity() {
             viewModel.onNfcReadEmpty()
         } else {
             viewModel.onNfcReadSuccess(nfcTagId)
-        }
-    }
-
-    private fun writeTag(intent: Intent, tagIdentifier: String) {
-        try {
-            val nfcTagUrl = NFCUtil.createTagUrl(tagIdentifier)
-            NFCUtil.createNFCMessage(nfcTagUrl, intent)
-            Timber.d("Wrote nfc tag with url: $nfcTagUrl")
-
-            // If we are a simple write it means the frontend asked us to write. This means
-            // we should return the user as fast as possible back to the UI to continue what
-            // they were doing!
-            if (simpleWrite) {
-                val message = commonR.string.nfc_write_tag_success
-                Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
-
-                setResult(messageId)
-                finish()
-            } else {
-                viewModel.onNfcWriteSuccess(tagIdentifier)
-            }
-        } catch (e: Exception) {
-            viewModel.onNfcWriteFailure()
-            Timber.e(e, "Unable to write tag.")
         }
     }
 }

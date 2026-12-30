@@ -22,6 +22,8 @@ import junit.framework.TestCase.assertEquals
 import junit.framework.TestCase.assertNotNull
 import junit.framework.TestCase.assertTrue
 import junit.framework.TestCase.fail
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -71,7 +73,7 @@ class NFCUtilTest {
     }
 
     @Test
-    fun `Given NDEF tag with sufficient size when writing then writes expected number of records`() {
+    fun `Given NDEF tag with sufficient size when writing then writes expected number of records`() = runTest {
         val messageSlot = slot<NdefMessage>()
         val ndefMock = mockNdef(messageSlot)
 
@@ -80,7 +82,7 @@ class NFCUtilTest {
             every { ndefMock.maxSize } returns tagSize
             messageSlot.clear()
 
-            val success = NFCUtil.createNFCMessage(TAG_URL, tagDiscoveredIntent)
+            val success = NFCUtil.createNFCMessage(TAG_URL, tagDiscoveredIntent, StandardTestDispatcher(testScheduler))
 
             assertTrue(success)
             val message = messageSlot.captured
@@ -91,13 +93,13 @@ class NFCUtilTest {
     }
 
     @Test
-    fun `Given NDEF tag with tiny size when writing then throws message too large exception`() {
+    fun `Given NDEF tag with tiny size when writing then throws message too large exception`() = runTest {
         val messageSlot = slot<NdefMessage>()
         val ndefMock = mockNdef(messageSlot)
         every { ndefMock.maxSize } returns TINY_TAG_SIZE_IN_BYTES
 
         try {
-            NFCUtil.createNFCMessage(TAG_URL, tagDiscoveredIntent)
+            NFCUtil.createNFCMessage(TAG_URL, tagDiscoveredIntent, StandardTestDispatcher(testScheduler))
             fail("Expected IllegalArgumentException to be thrown")
         } catch (e: IllegalArgumentException) {
             assertEquals("Message is too large", e.message)
@@ -105,13 +107,13 @@ class NFCUtilTest {
     }
 
     @Test
-    fun `Given NDEF tag non-writable when writing then throws non-writable exception`() {
+    fun `Given NDEF tag non-writable when writing then throws non-writable exception`() = runTest {
         val messageSlot = slot<NdefMessage>()
         val ndefMock = mockNdef(messageSlot, canWrite = false)
         every { ndefMock.maxSize } returns NTAG215_TAG_SIZE_IN_BYTES
 
         try {
-            NFCUtil.createNFCMessage(TAG_URL, tagDiscoveredIntent)
+            NFCUtil.createNFCMessage(TAG_URL, tagDiscoveredIntent, StandardTestDispatcher(testScheduler))
             fail("Expected IOException to be thrown")
         } catch (e: IOException) {
             assertEquals("NFC tag is read-only", e.message)
@@ -119,7 +121,7 @@ class NFCUtilTest {
     }
 
     @Test
-    fun `Given NDEF formatable tag with sufficient size when writing then writes expected number of records`() {
+    fun `Given NDEF formatable tag with sufficient size when writing then writes expected number of records`() = runTest {
         val ndefFormatableMock = mockNdefFormatable()
 
         // Loop through cases as JUnit 4 can only parametrize the entire class
@@ -133,7 +135,7 @@ class NFCUtilTest {
                 }
             }
 
-            val success = NFCUtil.createNFCMessage(TAG_URL, tagDiscoveredIntent)
+            val success = NFCUtil.createNFCMessage(TAG_URL, tagDiscoveredIntent, StandardTestDispatcher(testScheduler))
 
             assertTrue(success)
             val message = messageSlot.captured
@@ -144,7 +146,7 @@ class NFCUtilTest {
     }
 
     @Test
-    fun `Given NDEF formatable tag non-functional when writing then throws message too large exception`() {
+    fun `Given NDEF formatable tag non-functional when writing then throws message too large exception`() = runTest {
         // Non-functional can mean: the message is too big, formatting exception, tag lost, ...
         // The specifics are inside the platforms API so we don't care about it here, but any failures
         // for NDEF formatable are expected to throw.
@@ -152,7 +154,7 @@ class NFCUtilTest {
         every { ndefFormatableMock.format(any()) } throws IOException()
 
         try {
-            NFCUtil.createNFCMessage(TAG_URL, tagDiscoveredIntent)
+            NFCUtil.createNFCMessage(TAG_URL, tagDiscoveredIntent, StandardTestDispatcher(testScheduler))
             fail("Expected IOException to be thrown")
         } catch (e: IOException) {
             assertEquals("Failed to format tag", e.message)
@@ -160,13 +162,13 @@ class NFCUtilTest {
     }
 
     @Test
-    fun `Given tag without NDEF support when writing then returns no success`() {
+    fun `Given tag without NDEF support when writing then returns no success`() = runTest {
         mockkStatic(Ndef::class)
         every { Ndef.get(tag) } returns null
         mockkStatic(NdefFormatable::class)
         every { NdefFormatable.get(tag) } returns null
 
-        assertEquals(false, NFCUtil.createNFCMessage(TAG_URL, tagDiscoveredIntent))
+        assertEquals(false, NFCUtil.createNFCMessage(TAG_URL, tagDiscoveredIntent, StandardTestDispatcher(testScheduler)))
     }
 
     private fun mockNdef(writeSlot: CapturingSlot<NdefMessage>, canWrite: Boolean = true): Ndef {

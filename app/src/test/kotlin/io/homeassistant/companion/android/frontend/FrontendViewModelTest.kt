@@ -65,6 +65,7 @@ import io.homeassistant.companion.android.frontend.url.FrontendUrlManager
 import io.homeassistant.companion.android.frontend.url.ServerPathType
 import io.homeassistant.companion.android.frontend.url.UrlLoadResult
 import io.homeassistant.companion.android.frontend.webrtc.FrontendWebRtcHandler
+import io.homeassistant.companion.android.nfc.WriteNfcTag
 import io.homeassistant.companion.android.testing.unit.FakeClock
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
 import io.homeassistant.companion.android.themes.NightModeManager
@@ -1559,18 +1560,41 @@ class FrontendViewModelTest {
         }
 
         @Test
-        fun `Given onNfcWriteCompleted when called then sends empty-result ResultMessage back to frontend`() = runTest {
+        fun `Given a written tag when onNfcWriteCompleted then result is sent to frontend and success snackbar shown`() = runTest {
             every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
                 UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
             )
 
             val viewModel = createViewModel()
 
-            viewModel.onNfcWriteCompleted(messageId = 42)
-            advanceUntilIdle()
+            viewModel.events.test {
+                viewModel.onNfcWriteCompleted(WriteNfcTag.Result.Written(messageId = 42))
 
+                assertEquals(FrontendEvent.ShowSnackbar(commonR.string.nfc_write_tag_success), awaitItem())
+                cancelAndIgnoreRemainingEvents()
+            }
             coVerify {
                 externalBusRepository.send(SuccessResultMessage(id = 42))
+            }
+        }
+
+        @Test
+        fun `Given a canceled write when onNfcWriteCompleted then nothing is sent to frontend nor shown`() = runTest {
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
+            )
+
+            val viewModel = createViewModel()
+
+            viewModel.events.test {
+                viewModel.onNfcWriteCompleted(WriteNfcTag.Result.Canceled)
+                advanceUntilIdle()
+
+                expectNoEvents()
+                cancelAndIgnoreRemainingEvents()
+            }
+            coVerify(exactly = 0) {
+                externalBusRepository.send(any())
             }
         }
     }

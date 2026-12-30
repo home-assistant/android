@@ -1,14 +1,17 @@
 package io.homeassistant.companion.android.nfc
 
+import android.content.Intent
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.util.sensitive
 import java.util.UUID
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
@@ -47,7 +50,15 @@ sealed interface NfcTagOperation {
     data object Read : NfcTagOperation
 
     /** [identifier] is written on the tag. */
-    data class Write(val identifier: String) : NfcTagOperation
+    sealed interface Writing : NfcTagOperation {
+        val identifier: String
+    }
+
+    /** The tag is written from the setup, which displays its details afterwards. */
+    data class Write(override val identifier: String) : Writing
+
+    /** The tag is written on behalf of the caller of the setup, which gets the result. */
+    data class WriteForCaller(override val identifier: String) : Writing
 }
 
 /** One-shot events of the NFC setup. */
@@ -57,6 +68,9 @@ sealed interface NfcSetupEvent {
 
     /** A tag should be written with [identifier], which the user can still change. */
     data class WriteTag(val identifier: String) : NfcSetupEvent
+
+    /** The tag requested by the caller of the setup has been written, the setup should close. */
+    data object WriteForCallerCompleted : NfcSetupEvent
 
     /** A message should be displayed to the user. */
     data class ShowMessage(@StringRes val messageRes: Int) : NfcSetupEvent
@@ -74,6 +88,8 @@ class NfcViewModel @Inject constructor(private val serverManager: ServerManager)
     /** What to do with the next discovered tag. */
     var tagOperation: NfcTagOperation = NfcTagOperation.Read
         private set
+
+    private var writeJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -112,15 +128,22 @@ class NfcViewModel @Inject constructor(private val serverManager: ServerManager)
         _events.trySend(NfcSetupEvent.ShowMessage(commonR.string.nfc_invalid_tag))
     }
 
-    /** Shows the tag that has been written. */
-    fun onNfcWriteSuccess(identifier: String) {
-        _events.trySend(NfcSetupEvent.ShowMessage(commonR.string.nfc_write_tag_success))
-        _events.trySend(NfcSetupEvent.ShowTag(identifier))
-    }
-
-    /** Tells the user that the tag could not be written. */
-    fun onNfcWriteFailure() {
-        _events.trySend(NfcSetupEvent.ShowMessage(commonR.string.nfc_write_tag_error))
+    /** Runs the write [operation] on the tag held by [intent], then reports the outcome through [events]. */
+    fun writeTag(operation: NfcTagOperation.Writing, intent: Intent) {
+        if (writeJob?.isActive == true) return
+        writeJob = viewModelScope.launch {
+            try {
+                val url = NFCUtil.createTagUrl(operation.identifier)
+                NFCUtil.createNFCMessage(url, intent)
+                Timber.d("Wrote nfc tag with url: ${sensitive { url }}")
+                onTagWritten(operation)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Unable to write tag.")
+                _events.send(NfcSetupEvent.ShowMessage(commonR.string.nfc_write_tag_error))
+            }
+        }
     }
 
     /** Sends the tag holding [identifier] to every server as if it had been scanned. */
@@ -132,6 +155,18 @@ class NfcViewModel @Inject constructor(private val serverManager: ServerManager)
                     if (fired) commonR.string.nfc_event_fired_success else commonR.string.nfc_event_fired_fail,
                 ),
             )
+        }
+    }
+
+    private suspend fun onTagWritten(operation: NfcTagOperation.Writing) {
+        when (operation) {
+            is NfcTagOperation.WriteForCaller -> _events.send(NfcSetupEvent.WriteForCallerCompleted)
+
+            is NfcTagOperation.Write -> {
+                _events.send(NfcSetupEvent.ShowMessage(commonR.string.nfc_write_tag_success))
+                // The user may have left the write screen or changed the identifier while the tag was written
+                if (tagOperation == operation) _events.send(NfcSetupEvent.ShowTag(operation.identifier))
+            }
         }
     }
 }
