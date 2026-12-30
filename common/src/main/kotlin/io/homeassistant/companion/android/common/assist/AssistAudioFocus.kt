@@ -4,6 +4,7 @@ import android.media.AudioManager
 import androidx.media.AudioAttributesCompat
 import androidx.media.AudioFocusRequestCompat
 import androidx.media.AudioManagerCompat
+import io.homeassistant.companion.android.common.util.SdkVersion
 import timber.log.Timber
 
 interface AssistAudioFocus {
@@ -97,7 +98,7 @@ class AssistAudioFocusImpl(private val audioManager: AudioManager?) : AssistAudi
      */
     override fun preferBluetoothCommunicationDevice(): Boolean = try {
         val manager = audioManager
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && manager != null) {
+        if (SdkVersion.isAtLeast(android.os.Build.VERSION_CODES.S) && manager != null) {
             val bluetoothDevice = manager.availableCommunicationDevices.firstOrNull {
                 it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
             }
