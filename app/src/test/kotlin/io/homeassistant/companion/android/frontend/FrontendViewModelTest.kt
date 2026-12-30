@@ -1079,8 +1079,9 @@ class FrontendViewModelTest {
             verify(exactly = 0) { urlManager.serverUrlFlow(serverId, FrontendTarget.Default) }
         }
 
-        @Test
-        fun `Given a deep link retried while the content is about to be shown then the retried load keeps the target`() = runTest {
+        @ParameterizedTest
+        @ValueSource(booleans = [false, true])
+        fun `Given a late Loaded when retrying then the retry keeps its target and timeout`(urlReadyFirst: Boolean) = runTest {
             val target = FrontendTarget.Path("/dashboard")
             val messageFlow = MutableSharedFlow<FrontendHandlerEvent>()
             every { frontendBusObserver.messageResults() } returns messageFlow
@@ -1104,15 +1105,27 @@ class FrontendViewModelTest {
             runCurrent()
             viewModel.onRetry()
             runCurrent()
+
+            if (urlReadyFirst) {
+                urlResults.emit(success)
+                runCurrent()
+                assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
+            }
+
             serverLookup.complete(null)
             runCurrent()
-            assertInstanceOf(FrontendViewState.LoadServer::class.java, viewModel.viewState.value)
 
-            urlResults.emit(success)
-            runCurrent()
+            if (!urlReadyFirst) {
+                assertInstanceOf(FrontendViewState.LoadServer::class.java, viewModel.viewState.value)
+                urlResults.emit(success)
+                runCurrent()
+            }
 
             val state = assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
             assertEquals(target, state.target)
+            advanceTimeBy(CONNECTION_TIMEOUT + 1.seconds)
+            val error = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+            assertEquals(FrontendConnectionError.ExternalBusTimeout, error.error)
         }
 
         @Test

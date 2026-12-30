@@ -1471,9 +1471,13 @@ internal class FrontendViewModel @VisibleForTesting constructor(
      * No-op on the state when the content is already shown.
      */
     private suspend fun showContent() {
-        val wasAwaitingConnection = _viewState.value.isAwaitingConnection()
-        val serverHandleInsets = serverHandlesInsets(_viewState.value.serverId)
-        val serverHandleTopInsets = serverHandlesTopInsets(_viewState.value.serverId)
+        val initialState = _viewState.value
+        val serverHandleInsets = serverHandlesInsets(initialState.serverId)
+        val serverHandleTopInsets = serverHandlesTopInsets(initialState.serverId)
+
+        // A retry can start a new load of the same URL during the server lookups.
+        if (_viewState.value.loadRequest !== initialState.loadRequest) return
+
         _viewState.update { currentState ->
             val loadRequest = currentState.loadRequest
             if (currentState.isAwaitingConnection() && loadRequest is LoadRequest.Frontend) {
@@ -1487,8 +1491,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
                 currentState
             }
         }
-        // A new load can have started during the server lookups above, leaving the content not shown
-        if (wasAwaitingConnection && _viewState.value is FrontendViewState.Content) {
+        if (initialState.isAwaitingConnection() && _viewState.value is FrontendViewState.Content) {
             retryTarget = FrontendTarget.Default
             // Remove any previous navigation
             _webViewActions.emit(WebViewAction.ClearHistory())
