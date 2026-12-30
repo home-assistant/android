@@ -35,9 +35,9 @@ import timber.log.Timber
  * Current state of the frontend.
  *
  * @property serverId The current server ID for authentication and version checks
- * @property loadRequest The current load, including the URL used for V2 origin validation
+ * @property url The current URL for V2 origin validation, or `null` if not yet resolved
  */
-data class BridgeState(val serverId: Int, val loadRequest: LoadRequest)
+data class BridgeState(val serverId: Int, val url: String?)
 
 /**
  * Parsed message received from the Home Assistant frontend via the JavaScript bridge.
@@ -270,7 +270,7 @@ class FrontendJsBridge @AssistedInject constructor(
                 Timber.w("Ignored message from iframe")
                 return@addWebMessageListener
             }
-            val currentUri = stateProvider().loadRequest.url.toUri()
+            val currentUri = stateProvider().url?.toUri()
             if (!sourceOrigin.hasSameOrigin(currentUri)) {
                 Timber.w(
                     "Ignored message from unexpected origin: ${sensitive(sourceOrigin.toString())} current ${

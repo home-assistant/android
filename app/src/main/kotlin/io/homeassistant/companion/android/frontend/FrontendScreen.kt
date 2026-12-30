@@ -118,8 +118,8 @@ internal const val CUSTOM_VIEW_OVERLAY_TAG = "custom_view_overlay"
 /**
  * Frontend screen that renders based on the ViewModel's current view state.
  *
- * The WebView is always rendered at the base layer to prevent it to not load the URL.
- * Loading indicators, error screens, and blocking screens are overlaid on top.
+ * Each [LoadRequest.Frontend] owns a WebView shared across loading, content and error states.
+ * A new request replaces it, even at the same URL. [LoadRequest.Blank] shows no WebView.
  *
  * @param viewModel The ViewModel providing state and handling actions
  * @param onOpenExternalLink Callback to open external links

@@ -333,6 +333,7 @@ class FrontendMessageHandler @Inject constructor(
             is WebRtcStreamStartMessage -> {
                 Timber.d("webrtc/stream/start received type=${message.payload.streamType}")
                 FrontendHandlerEvent.StartWebRtcStream(
+                    loadRequest = loadRequest,
                     messageId = message.id,
                     streamType = message.payload.streamType,
                     entityId = message.payload.entityId,

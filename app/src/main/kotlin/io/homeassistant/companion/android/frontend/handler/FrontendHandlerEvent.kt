@@ -214,9 +214,14 @@ sealed interface FrontendHandlerEvent {
      * @param messageId correlation id from the incoming message, carried into the reply
      * @param streamType the requested stream type
      * @param entityId the camera entity to stream to
+     * @param loadRequest the page that requested microphone capture
      */
-    data class StartWebRtcStream(val messageId: Int?, val streamType: WebRtcStreamType, val entityId: String) :
-        FrontendHandlerEvent
+    data class StartWebRtcStream(
+        val messageId: Int?,
+        val streamType: WebRtcStreamType,
+        val entityId: String,
+        val loadRequest: LoadRequest,
+    ) : FrontendHandlerEvent
 
     /** Frontend asked to stop a WebRTC session (`webrtc/stream/stop`). */
     data class StopWebRtcStream(val sessionId: String) : FrontendHandlerEvent

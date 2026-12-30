@@ -288,7 +288,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
      */
     val frontendJsCallback: FrontendJsCallback = frontendJsBridgeFactory.create(
         scope = viewModelScope,
-        stateProvider = { viewState.value.let { BridgeState(it.serverId, it.loadRequest) } },
+        stateProvider = { viewState.value.let { BridgeState(it.serverId, it.url) } },
     )
 
     private val webViewClient = SuspendLazy {
@@ -467,7 +467,13 @@ internal class FrontendViewModel @VisibleForTesting constructor(
 
     init {
         viewModelScope.launch {
+            var previousLoad = _viewState.value.loadRequest
             _viewState.collect { state ->
+                // A server switch can retire the page without another onPageStarted callback.
+                if (previousLoad is LoadRequest.Frontend && previousLoad !== state.loadRequest) {
+                    viewModelScope.launch { webRtcHandler.stopAll() }
+                }
+                previousLoad = state.loadRequest
                 Timber.d("Frontend state: ${state.logDescription()}")
                 if (state is FrontendViewState.LoadServer) loadServer(state.serverId, state.target)
                 releaseExoPlayerIfLeavingContent(state)
@@ -1008,9 +1014,11 @@ internal class FrontendViewModel @VisibleForTesting constructor(
             }
 
             is FrontendHandlerEvent.StartWebRtcStream -> viewModelScope.launch {
+                val state = viewState.value
+                if (result.loadRequest !== state.loadRequest) return@launch
                 webRtcHandler.start(
                     scope = viewModelScope,
-                    serverId = viewState.value.serverId,
+                    serverId = state.serverId,
                     messageId = result.messageId,
                     streamType = result.streamType,
                     entityId = result.entityId,

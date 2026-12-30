@@ -57,7 +57,7 @@ class FrontendJsBridgeTest {
     }
 
     private fun createBridge(
-        stateProvider: () -> BridgeState = { BridgeState(serverId = serverId, loadRequest = loadRequest) },
+        stateProvider: () -> BridgeState = { BridgeState(serverId = serverId, url = serverUrl) },
         scope: TestScope,
     ) = FrontendJsBridge(
         handler = handler,
@@ -328,21 +328,22 @@ class FrontendJsBridgeTest {
 
         @ParameterizedTest
         @EnumSource(BridgeVersion::class)
-        fun `Given a retry already started then a callback from the previous page cannot complete it`(bridgeVersion: BridgeVersion) = runTest {
-            var currentLoad = loadRequest
-            val bridge = createBridge(stateProvider = { BridgeState(serverId, currentLoad) }, scope = this)
+        fun `Given a same URL retry then callbacks keep the request of their original WebView`(bridgeVersion: BridgeVersion) = runTest {
+            val bridge = createBridge(scope = this)
             val previousView = mockk<WebView>(relaxed = true)
             val previousPage = attach(bridge, bridgeVersion, webView = previousView)
             val retry = LoadRequest.Frontend(serverUrl)
-            currentLoad = retry
-            bridge.detachFromWebView(previousView)
-            val newPage = attach(bridge, bridgeVersion, retry)
-
             val connected = Json.parseToJsonElement("""{"type":"connection-status","payload":{"event":"connected"}}""")
             val loaded = buildJsonObject { put("type", "frontend/loaded") }
+
+            // Queue a message before the retry and deliver another from the old page after it starts.
+            previousPage("externalBus", loaded.toString())
+            bridge.detachFromWebView(previousView)
+            val newPage = attach(bridge, bridgeVersion, retry)
             previousPage("externalBus", connected.toString())
             previousPage("externalBus", loaded.toString())
             advanceUntilIdle()
+            coVerify(exactly = 2) { handler.externalBus(loaded, loadRequest) }
             coVerify(exactly = 0) { handler.externalBus(any(), retry) }
 
             newPage("externalBus", connected.toString())
@@ -354,29 +355,11 @@ class FrontendJsBridgeTest {
 
         @ParameterizedTest
         @EnumSource(BridgeVersion::class)
-        fun `Given a pending retry then Loaded still belongs to the displayed page`(bridgeVersion: BridgeVersion) = runTest {
-            var currentLoad = loadRequest
-            val bridge = createBridge(stateProvider = { BridgeState(serverId, currentLoad) }, scope = this)
-            val invoke = attach(bridge, bridgeVersion)
-            val retry = LoadRequest.Frontend(serverUrl)
-            currentLoad = retry
-
-            val loaded = buildJsonObject { put("type", "frontend/loaded") }
-            invoke("externalBus", loaded.toString())
-            advanceUntilIdle()
-            coVerify(exactly = 1) { handler.externalBus(loaded, loadRequest) }
-            coVerify(exactly = 0) { handler.externalBus(loaded, retry) }
-        }
-
-        @ParameterizedTest
-        @EnumSource(BridgeVersion::class)
-        fun `Given a retry before dispatch then the bus message retains its original load`(bridgeVersion: BridgeVersion) = runTest {
-            var currentLoad = loadRequest
-            val bridge = createBridge(stateProvider = { BridgeState(serverId, currentLoad) }, scope = this)
+        fun `Given externalBus then handler receives parsed JsonElement`(bridgeVersion: BridgeVersion) = runTest {
+            val bridge = createBridge(scope = this)
             val invoke = attach(bridge, bridgeVersion)
 
             invoke("externalBus", """{"type":"config/get","id":1}""")
-            currentLoad = LoadRequest.Frontend(serverUrl)
             advanceUntilIdle()
 
             val expected = buildJsonObject {
@@ -391,7 +374,7 @@ class FrontendJsBridgeTest {
         fun `Given changing serverId then uses current serverId each time`(bridgeVersion: BridgeVersion) = runTest {
             var currentServerId = 1
             val bridge = createBridge(
-                stateProvider = { BridgeState(serverId = currentServerId, loadRequest = loadRequest) },
+                stateProvider = { BridgeState(serverId = currentServerId, url = serverUrl) },
                 scope = this,
             )
             val invoke = attach(bridge, bridgeVersion)

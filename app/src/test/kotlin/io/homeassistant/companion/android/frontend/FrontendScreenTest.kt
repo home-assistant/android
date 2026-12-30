@@ -124,38 +124,7 @@ class FrontendScreenTest {
         )
         val otherPage = "https://example.com/other"
         val state = mutableStateOf<FrontendViewState>(firstLoad)
-        composeTestRule.apply {
-            setFrontendScreen(viewState = firstLoad, currentState = { state.value })
-            val webView = runOnIdle { findWebView() }
-            val retry = firstLoad.copy(loadRequest = LoadRequest.Frontend(firstLoad.url))
-            runOnIdle {
-                assertEquals(firstLoad.url, webView.url)
-                webView.loadUrl(otherPage)
-                state.value = retry
-            }
-            val retriedView = runOnIdle { findWebView() }
-            runOnIdle {
-                assertNotSame(webView, retriedView)
-                assertNull(webView.parent)
-                assertTrue(shadowOf(webView).wasOnPauseCalled())
-                assertTrue(shadowOf(webView).wasDestroyCalled())
-                assertFalse(shadowOf(retriedView).wasDestroyCalled())
-                assertEquals(firstLoad.url, retriedView.url)
-                retriedView.loadUrl(otherPage)
-                state.value = FrontendViewState.Content(serverId = 1, loadRequest = retry.loadRequest)
-            }
-            runOnIdle {
-                assertSame(retriedView, findWebView())
-                assertEquals(otherPage, retriedView.url)
-            }
-        }
-    }
-
-    @Test
-    fun `Given a same URL retry when preparation suspends then each WebView has its own request`() {
-        val first = FrontendViewState.Loading(serverId = 1, loadRequest = LoadRequest.Frontend("https://example.com/"))
-        val retry = first.copy(loadRequest = LoadRequest.Frontend(first.url))
-        val state = mutableStateOf(first)
+        val retry = firstLoad.copy(loadRequest = LoadRequest.Frontend(firstLoad.url))
         val gate = CompletableDeferred<Unit>()
         val attached = mutableListOf<Pair<WebView, LoadRequest>>()
         val detached = mutableListOf<WebView>()
@@ -172,23 +141,38 @@ class FrontendScreenTest {
 
         composeTestRule.apply {
             setFrontendScreen(
-                viewState = first,
+                viewState = firstLoad,
                 currentState = { state.value },
                 frontendJsCallback = bridge,
                 prepareUrlLoad = { if (state.value === retry) gate.await() },
             )
-            val previous = runOnIdle { findWebView() }
-            runOnIdle { state.value = retry }
+            val webView = runOnIdle { findWebView() }
             runOnIdle {
-                val current = findWebView()
-                assertNotSame(previous, current)
-                assertEquals(listOf(previous), detached)
-                assertTrue(shadowOf(previous).wasDestroyCalled())
-                assertEquals(listOf(previous to first.loadRequest, current to retry.loadRequest), attached)
-                assertNull(shadowOf(current).lastLoadedUrl)
+                assertEquals(firstLoad.url, webView.url)
+                webView.loadUrl(otherPage)
+                state.value = retry
+            }
+            val retriedView = runOnIdle { findWebView() }
+            runOnIdle {
+                assertNotSame(webView, retriedView)
+                assertEquals(listOf(webView), detached)
+                assertNull(webView.parent)
+                assertTrue(shadowOf(webView).wasOnPauseCalled())
+                assertTrue(shadowOf(webView).wasDestroyCalled())
+                assertFalse(shadowOf(retriedView).wasDestroyCalled())
+                assertEquals(listOf(webView to firstLoad.loadRequest, retriedView to retry.loadRequest), attached)
+                assertNull(shadowOf(retriedView).lastLoadedUrl)
                 gate.complete(Unit)
             }
-            runOnIdle { assertEquals(retry.url, shadowOf(findWebView()).lastLoadedUrl) }
+            runOnIdle {
+                assertEquals(firstLoad.url, retriedView.url)
+                retriedView.loadUrl(otherPage)
+                state.value = FrontendViewState.Content(serverId = 1, loadRequest = retry.loadRequest)
+            }
+            runOnIdle {
+                assertSame(retriedView, findWebView())
+                assertEquals(otherPage, retriedView.url)
+            }
         }
     }
 

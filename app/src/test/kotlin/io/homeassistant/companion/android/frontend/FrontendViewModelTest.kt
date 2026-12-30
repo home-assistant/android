@@ -116,6 +116,7 @@ import org.junit.jupiter.api.assertNotNull
 import org.junit.jupiter.api.assertNull
 import org.junit.jupiter.api.extension.RegisterExtension
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 
@@ -1085,58 +1086,29 @@ class FrontendViewModelTest {
             assertRetryIgnoresLateHandshake(FrontendHandlerEvent::Loaded, urlReadyFirst)
         }
 
-        @ParameterizedTest(name = "reportsLoaded = {0}")
-        @ValueSource(booleans = [false, true])
-        fun `Given a late Connected when retrying then the retry waits for its own handshake`(reportsLoaded: Boolean) = runTest {
+        @ParameterizedTest(name = "reportsLoaded = {0}, Loaded queued behind Connected = {1}")
+        @CsvSource("false, false", "true, false", "true, true")
+        fun `Given a late Connected when retrying then the retry waits for its own handshake`(
+            reportsLoaded: Boolean,
+            queuedLoaded: Boolean,
+        ) = runTest {
             val server = mockServer(
                 url = "https://ha.test",
                 name = "t",
                 haVersion = if (reportsLoaded) HomeAssistantVersion(2026, 8, 0) else HomeAssistantVersion(2026, 7, 0),
                 serverId = serverId,
             )
-            assertRetryIgnoresLateHandshake(FrontendHandlerEvent::Connected, urlReadyFirst = true, server = server)
-        }
-
-        @Test
-        fun `Given Loaded queued behind Connected when retrying then only the new handshake shows content`() = runTest {
-            val messages = MutableSharedFlow<FrontendHandlerEvent>(extraBufferCapacity = 1)
-            every { frontendBusObserver.messageResults() } returns messages
-            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
-                UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
-            )
-            val viewModel = createViewModel()
-            advanceTimeBy(CONNECTION_TIMEOUT + 1.seconds)
-            val serverLookup = CompletableDeferred<Server?>()
-            coEvery { serverManager.getServer(serverId) } coAnswers { serverLookup.await() }
-
-            val previous = viewModel.viewState.value.loadRequest
-            messages.emit(FrontendHandlerEvent.Connected(previous))
-            runCurrent()
-            messages.emit(FrontendHandlerEvent.Loaded(previous))
-            viewModel.onRetry()
-            runCurrent()
-            val retry = assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
-
-            serverLookup.complete(
-                mockServer(url = "https://ha.test", name = "t", haVersion = HomeAssistantVersion(2026, 8, 0), serverId = serverId),
-            )
-            runCurrent()
-            assertEquals(retry, viewModel.viewState.value)
-
-            messages.emit(FrontendHandlerEvent.Connected(retry.loadRequest))
-            messages.emit(FrontendHandlerEvent.Loaded(retry.loadRequest))
-            runCurrent()
-            val content = assertInstanceOf(FrontendViewState.Content::class.java, viewModel.viewState.value)
-            assertEquals(retry.loadRequest, content.loadRequest)
+            assertRetryIgnoresLateHandshake(FrontendHandlerEvent::Connected, urlReadyFirst = true, server, queuedLoaded)
         }
 
         private suspend fun TestScope.assertRetryIgnoresLateHandshake(
             event: (LoadRequest) -> FrontendHandlerEvent,
             urlReadyFirst: Boolean,
             server: Server? = null,
+            queuedLoaded: Boolean = false,
         ) {
             val target = FrontendTarget.Path("/dashboard")
-            val messageFlow = MutableSharedFlow<FrontendHandlerEvent>()
+            val messageFlow = MutableSharedFlow<FrontendHandlerEvent>(extraBufferCapacity = 1)
             every { frontendBusObserver.messageResults() } returns messageFlow
             val urlResults = MutableSharedFlow<UrlLoadResult>()
             every { urlManager.serverUrlFlow(serverId, target) } returns urlResults
@@ -1154,8 +1126,10 @@ class FrontendViewModelTest {
             // Suspend the previous attempt's handler while the retry starts.
             val serverLookup = CompletableDeferred<Server?>()
             coEvery { serverManager.getServer(serverId) } coAnswers { serverLookup.await() }
-            messageFlow.emit(event(viewModel.viewState.value.loadRequest))
+            val previous = viewModel.viewState.value.loadRequest
+            messageFlow.emit(event(previous))
             runCurrent()
+            if (queuedLoaded) messageFlow.emit(FrontendHandlerEvent.Loaded(previous))
             viewModel.onRetry()
             runCurrent()
 
@@ -1177,6 +1151,15 @@ class FrontendViewModelTest {
             val state = assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
             assertEquals(target, state.target)
             assertFalse(state.connected)
+            if (queuedLoaded) {
+                messageFlow.emit(FrontendHandlerEvent.Connected(state.loadRequest))
+                messageFlow.emit(FrontendHandlerEvent.Loaded(state.loadRequest))
+                runCurrent()
+                val content = assertInstanceOf(FrontendViewState.Content::class.java, viewModel.viewState.value)
+                assertEquals(state.loadRequest, content.loadRequest)
+                return
+            }
+
             advanceTimeBy(CONNECTION_TIMEOUT + 1.seconds)
             val error = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
             assertEquals(FrontendConnectionError.ExternalBusTimeout, error.error)
@@ -3928,17 +3911,17 @@ class FrontendViewModelTest {
         }
 
         @Test
-        fun `Given a start stream event when handled then the handler starts it on the current server`() = runTest {
+        fun `Given talk-back when switching to a server that never loads then streams stop silently`() = runTest {
             val messageFlow = MutableSharedFlow<FrontendHandlerEvent>()
-            createConnectedViewModel(messageFlow)
-
-            messageFlow.emit(
-                FrontendHandlerEvent.StartWebRtcStream(
-                    messageId = 7,
-                    streamType = WebRtcStreamType.MICROPHONE,
-                    entityId = "camera.front_door",
-                ),
+            val viewModel = createConnectedViewModel(messageFlow)
+            every { urlManager.serverUrlFlow(2, any()) } returns emptyFlow()
+            val start = FrontendHandlerEvent.StartWebRtcStream(
+                loadRequest = viewModel.viewState.value.loadRequest,
+                messageId = 7,
+                streamType = WebRtcStreamType.MICROPHONE,
+                entityId = "camera.front_door",
             )
+            messageFlow.emit(start)
             advanceUntilIdle()
 
             coVerify {
@@ -3950,6 +3933,17 @@ class FrontendViewModelTest {
                     entityId = "camera.front_door",
                 )
             }
+            coVerify(exactly = 0) { webRtcHandler.stopAll(any()) }
+
+            viewModel.switchServer(2)
+            runCurrent()
+            assertInstanceOf(FrontendViewState.LoadServer::class.java, viewModel.viewState.value)
+            coVerify(exactly = 1) { webRtcHandler.stopAll(notifyFrontend = false) }
+
+            // A delayed start from the retired page must not reopen the microphone.
+            messageFlow.emit(start)
+            runCurrent()
+            coVerify(exactly = 1) { webRtcHandler.start(any(), any(), any(), any(), any()) }
         }
 
         @Test
