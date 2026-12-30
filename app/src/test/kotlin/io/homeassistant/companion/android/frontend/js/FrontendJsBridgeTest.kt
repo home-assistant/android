@@ -12,6 +12,7 @@ import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.server.ServerConnectionInfo
 import io.homeassistant.companion.android.database.server.ServerSessionInfo
 import io.homeassistant.companion.android.database.server.ServerUserInfo
+import io.homeassistant.companion.android.frontend.LoadRequest
 import io.homeassistant.companion.android.frontend.externalbus.frontendExternalBusJson
 import io.homeassistant.companion.android.frontend.session.AuthPayload
 import io.mockk.coEvery
@@ -45,6 +46,7 @@ class FrontendJsBridgeTest {
     private val serverManager: ServerManager = mockk(relaxed = true)
     private val serverId = 42
     private val serverUrl = "https://example.com"
+    private val loadRequest = LoadRequest.Frontend(serverUrl)
 
     /** Identifies which bridge protocol to test. */
     enum class BridgeVersion { V1, V2 }
@@ -55,7 +57,7 @@ class FrontendJsBridgeTest {
     }
 
     private fun createBridge(
-        stateProvider: () -> BridgeState = { BridgeState(serverId = serverId, url = serverUrl) },
+        stateProvider: () -> BridgeState = { BridgeState(serverId = serverId, loadRequest = loadRequest) },
         scope: TestScope,
     ) = FrontendJsBridge(
         handler = handler,
@@ -323,18 +325,20 @@ class FrontendJsBridgeTest {
 
         @ParameterizedTest
         @EnumSource(BridgeVersion::class)
-        fun `Given externalBus then handler receives parsed JsonElement`(bridgeVersion: BridgeVersion) = runTest {
-            val bridge = createBridge(scope = this)
+        fun `Given a retry before dispatch then the bus message retains its original load`(bridgeVersion: BridgeVersion) = runTest {
+            var currentLoad = loadRequest
+            val bridge = createBridge(stateProvider = { BridgeState(serverId, currentLoad) }, scope = this)
             val invoke = attach(bridge, bridgeVersion)
 
             invoke("externalBus", """{"type":"config/get","id":1}""")
+            currentLoad = LoadRequest.Frontend(serverUrl)
             advanceUntilIdle()
 
             val expected = buildJsonObject {
                 put("type", "config/get")
                 put("id", 1)
             }
-            coVerify(exactly = 1) { handler.externalBus(expected) }
+            coVerify(exactly = 1) { handler.externalBus(expected, loadRequest) }
         }
 
         @ParameterizedTest
@@ -342,7 +346,7 @@ class FrontendJsBridgeTest {
         fun `Given changing serverId then uses current serverId each time`(bridgeVersion: BridgeVersion) = runTest {
             var currentServerId = 1
             val bridge = createBridge(
-                stateProvider = { BridgeState(serverId = currentServerId, url = serverUrl) },
+                stateProvider = { BridgeState(serverId = currentServerId, loadRequest = loadRequest) },
                 scope = this,
             )
             val invoke = attach(bridge, bridgeVersion)

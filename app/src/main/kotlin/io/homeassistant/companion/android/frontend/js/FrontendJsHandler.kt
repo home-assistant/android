@@ -1,5 +1,6 @@
 package io.homeassistant.companion.android.frontend.js
 
+import io.homeassistant.companion.android.frontend.LoadRequest
 import io.homeassistant.companion.android.frontend.session.AuthPayload
 import kotlinx.serialization.json.JsonElement
 
@@ -31,6 +32,7 @@ interface FrontendJsHandler {
      * Called when the frontend sends a message through the external bus.
      *
      * @param message Already-parsed JSON element containing the bus message
+     * @param loadRequest Load active when the bridge received the message
      */
-    suspend fun externalBus(message: JsonElement)
+    suspend fun externalBus(message: JsonElement, loadRequest: LoadRequest)
 }

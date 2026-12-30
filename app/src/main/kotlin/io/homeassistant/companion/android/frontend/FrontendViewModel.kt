@@ -288,7 +288,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
      */
     val frontendJsCallback: FrontendJsCallback = frontendJsBridgeFactory.create(
         scope = viewModelScope,
-        stateProvider = { BridgeState(serverId = viewState.value.serverId, url = viewState.value.url) },
+        stateProvider = { viewState.value.let { BridgeState(it.serverId, it.loadRequest) } },
     )
 
     private val webViewClient = SuspendLazy {
@@ -998,7 +998,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
 
     private suspend fun handleMessageResult(result: FrontendHandlerEvent) {
         when (result) {
-            is FrontendHandlerEvent.Connected -> onConnected()
+            is FrontendHandlerEvent.Connected -> if (result.loadRequest === _viewState.value.loadRequest) onConnected()
 
             is FrontendHandlerEvent.Disconnected -> {
                 Timber.d("Frontend external bus disconnected")
@@ -1020,7 +1020,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
             is FrontendHandlerEvent.StopWebRtcStream ->
                 viewModelScope.launch { webRtcHandler.stop(result.sessionId) }
 
-            is FrontendHandlerEvent.Loaded -> showContent()
+            is FrontendHandlerEvent.Loaded -> if (result.loadRequest === _viewState.value.loadRequest) showContent()
 
             is FrontendHandlerEvent.ThemeUpdated -> {
                 viewModelScope.launch { updateThemeColors() }

@@ -16,6 +16,7 @@ import io.homeassistant.companion.android.common.util.UnknownJsonContent
 import io.homeassistant.companion.android.common.util.UnknownJsonContentBuilder
 import io.homeassistant.companion.android.common.util.UnknownJsonContentDeserializer
 import io.homeassistant.companion.android.database.server.Server
+import io.homeassistant.companion.android.frontend.LoadRequest
 import io.homeassistant.companion.android.frontend.externalbus.frontendExternalBusJson
 import io.homeassistant.companion.android.frontend.session.AuthPayload
 import io.homeassistant.companion.android.util.hasSameOrigin
@@ -34,9 +35,9 @@ import timber.log.Timber
  * Current state of the frontend.
  *
  * @property serverId The current server ID for authentication and version checks
- * @property url The current URL for V2 origin validation, or `null` if not yet resolved
+ * @property loadRequest The current load, including the URL used for V2 origin validation
  */
-data class BridgeState(val serverId: Int, val url: String?)
+data class BridgeState(val serverId: Int, val loadRequest: LoadRequest)
 
 /**
  * Parsed message received from the Home Assistant frontend via the JavaScript bridge.
@@ -179,7 +180,7 @@ class FrontendJsBridge @AssistedInject constructor(
      * Validates auth callback names at this layer before forwarding to the handler.
      * This is the shared routing logic used by both V1 and V2 protocols.
      */
-    private fun dispatchToHandler(message: BridgeMessage) {
+    private fun dispatchToHandler(message: BridgeMessage, loadRequest: LoadRequest = stateProvider().loadRequest) {
         scope.launch {
             when (message) {
                 is BridgeMessage.GetExternalAuth -> {
@@ -202,7 +203,7 @@ class FrontendJsBridge @AssistedInject constructor(
                     handler.revokeExternalAuth(message.payload, stateProvider().serverId)
                 }
 
-                is BridgeMessage.ExternalBus -> handler.externalBus(message.payload)
+                is BridgeMessage.ExternalBus -> handler.externalBus(message.payload, loadRequest)
 
                 is BridgeMessage.Unknown -> FailFast.fail {
                     "Unknown bridge message type '${message.discriminator}' content ${
@@ -239,8 +240,9 @@ class FrontendJsBridge @AssistedInject constructor(
 
                 @JavascriptInterface
                 fun externalBus(message: String) {
+                    val loadRequest = stateProvider().loadRequest
                     val json = parseJsonElement(message) ?: return
-                    dispatchToHandler(BridgeMessage.ExternalBus(payload = json))
+                    dispatchToHandler(BridgeMessage.ExternalBus(payload = json), loadRequest)
                 }
             },
             EXTERNAL_APP_V1,
@@ -269,7 +271,8 @@ class FrontendJsBridge @AssistedInject constructor(
                 Timber.w("Ignored message from iframe")
                 return@addWebMessageListener
             }
-            val currentUri = stateProvider().url?.toUri()
+            val loadRequest = stateProvider().loadRequest
+            val currentUri = loadRequest.url.toUri()
             if (!sourceOrigin.hasSameOrigin(currentUri)) {
                 Timber.w(
                     "Ignored message from unexpected origin: ${sensitive(sourceOrigin.toString())} current ${
@@ -283,7 +286,7 @@ class FrontendJsBridge @AssistedInject constructor(
 
             val data = message.data ?: return@addWebMessageListener
             val bridgeMessage = parseBridgeMessage(data) ?: return@addWebMessageListener
-            dispatchToHandler(bridgeMessage)
+            dispatchToHandler(bridgeMessage, loadRequest)
         }
         Timber.d("JS $EXTERNAL_APP_V2_LISTENER listener added")
     }

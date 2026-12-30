@@ -1,6 +1,7 @@
 package io.homeassistant.companion.android.frontend.handler
 
 import android.net.Uri
+import io.homeassistant.companion.android.frontend.LoadRequest
 import io.homeassistant.companion.android.frontend.download.DownloadResult
 import io.homeassistant.companion.android.frontend.error.FrontendConnectionError
 import io.homeassistant.companion.android.frontend.externalbus.incoming.HapticType
@@ -19,7 +20,7 @@ sealed interface FrontendHandlerEvent {
     /**
      * Frontend reported connection established.
      */
-    data object Connected : FrontendHandlerEvent
+    data class Connected(val loadRequest: LoadRequest) : FrontendHandlerEvent
 
     /**
      * Frontend reported disconnection from Home Assistant.
@@ -29,7 +30,7 @@ sealed interface FrontendHandlerEvent {
     /**
      * Frontend reported it finished rendering and is ready to be displayed.
      */
-    data object Loaded : FrontendHandlerEvent
+    data class Loaded(val loadRequest: LoadRequest) : FrontendHandlerEvent
 
     /**
      * Frontend requested app configuration and the response was sent.
