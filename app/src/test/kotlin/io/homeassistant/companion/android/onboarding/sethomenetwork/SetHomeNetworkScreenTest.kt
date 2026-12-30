@@ -1,7 +1,13 @@
 package io.homeassistant.companion.android.onboarding.sethomenetwork
 
+import androidx.annotation.StringRes
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -102,6 +108,37 @@ class SetHomeNetworkScreenTest {
                 assertTrue(nextClicked)
             }
         }
+    }
+
+    @Test
+    fun `Given vpn when screen is displayed then the label and the switch are a single node and clicking the label toggles it`() {
+        composeTestRule.apply {
+            testScreen("", showEthernet = false, showVpn = true) {
+                assertLabeledSwitchIsOn(commonR.string.manage_ssids_vpn)
+
+                onNodeWithText(stringResource(commonR.string.manage_ssids_vpn)).performClick()
+                assertEquals(false, usingVpnSet)
+            }
+        }
+    }
+
+    @Test
+    fun `Given ethernet when screen is displayed then the label and the switch are a single node and clicking the label toggles it`() {
+        composeTestRule.apply {
+            testScreen("", showEthernet = true, showVpn = false) {
+                assertLabeledSwitchIsOn(commonR.string.manage_ssids_ethernet)
+
+                onNodeWithText(stringResource(commonR.string.manage_ssids_ethernet)).performClick()
+                assertEquals(false, usingEthernetSet)
+            }
+        }
+    }
+
+    private fun AndroidComposeTestRule<*, *>.assertLabeledSwitchIsOn(@StringRes label: Int) {
+        onNodeWithText(stringResource(label))
+            .performScrollTo()
+            .assertIsOn()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
     }
 
     private class TestHelper {
