@@ -20,7 +20,7 @@ class AssistAudioFocusImplTest {
 
     @BeforeEach
     fun setUp() {
-        SdkVersion.sdkInt = android.os.Build.VERSION_CODES.S
+        SdkVersion.sdkInt = 31
         audioManager = mockk(relaxed = true)
 
         mockkStatic(AudioManagerCompat::class)
@@ -138,7 +138,7 @@ class AssistAudioFocusImplTest {
 
     @Test
     fun `Given pre Android 12 When Bluetooth route preferred Then keeps existing routing`() {
-        SdkVersion.sdkInt = android.os.Build.VERSION_CODES.R
+        SdkVersion.sdkInt = 30
         val helper = AssistAudioFocusImpl(audioManager)
 
         assertFalse(helper.preferBluetoothCommunicationDevice())
