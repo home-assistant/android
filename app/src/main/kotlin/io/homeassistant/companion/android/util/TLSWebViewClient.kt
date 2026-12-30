@@ -17,25 +17,38 @@ import io.homeassistant.companion.android.common.data.keychain.KeyChainRepositor
 import java.lang.ref.WeakReference
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import timber.log.Timber
 
+internal data class ClientCertEndpoint(val host: String, val port: Int) {
+    constructor(request: ClientCertRequest) : this(
+        request.host.removeSurrounding("[", "]").lowercase(Locale.ROOT),
+        request.port,
+    )
+}
+
+/**
+ * WebView remembers client certificate selections per host and port across loads. Only track the
+ * chain by weak reference so a retry can identify it without keeping old credentials alive.
+ */
+internal typealias ClientCertHistory = ConcurrentHashMap<ClientCertEndpoint, WeakReference<Array<X509Certificate>>>
+
 @SuppressLint("MissingOnRenderProcessGone")
-open class TLSWebViewClient(
+open class TLSWebViewClient internal constructor(
     private val keyChainRepository: KeyChainRepository,
     private val clientCertProvider: ClientCertProvider,
+    private val clientCertHistory: ClientCertHistory,
 ) : WebViewClient() {
     var isTLSClientAuthNeeded = false
         @VisibleForTesting set
 
-    var hasUserDeniedAccess = false
-        private set
-
-    var isCertificateChainValid = false
-        @VisibleForTesting set
+    private val requestedEndpoints = mutableSetOf<ClientCertEndpoint>()
 
     private fun getActivity(context: Context?): Activity? {
         if (context == null) {
@@ -50,6 +63,10 @@ open class TLSWebViewClient(
         Timber.d("onReceivedClientCertRequest invoked looking for cert in local storage or ask the user for it")
         // Let the WebViewClient know the endpoint requires TLS Client Auth
         isTLSClientAuthNeeded = true
+        // A fresh challenge supersedes any previous selection, even if the user declines it.
+        val endpoint = ClientCertEndpoint(request)
+        requestedEndpoints += endpoint
+        clientCertHistory.remove(endpoint)
 
         val activity = getActivity(view.context)
         if (activity == null) {
@@ -59,8 +76,7 @@ open class TLSWebViewClient(
 
         val certificate = clientCertProvider.certificate
         if (certificate != null) {
-            checkChainValidity(certificate.chain)
-            request.proceed(certificate.privateKey, certificate.chain)
+            proceed(request, certificate)
         } else {
             // If no certificate is available, then the user must be prompted for one
             selectClientCert(activity, request)
@@ -74,11 +90,9 @@ open class TLSWebViewClient(
                 activity,
                 SafeKeyChainAliasCallback(keyChainRepository) { certificate ->
                     if (certificate == null) {
-                        hasUserDeniedAccess = true
                         request.ignore()
                     } else {
-                        checkChainValidity(certificate.chain)
-                        request.proceed(certificate.privateKey, certificate.chain)
+                        proceed(request, certificate)
                     }
                 },
                 request.keyTypes,
@@ -91,19 +105,40 @@ open class TLSWebViewClient(
             // some cut-down ROMs don't have a client TLS certificate chooser activity (com.android.keychain.CHOOSER)
             // cancel the request so the WebView proceeds without presenting a cert
             Timber.w(e, "Client certificate chooser activity not available, proceeding without cert")
-            hasUserDeniedAccess = true
             request.ignore()
         }
     }
 
-    private fun checkChainValidity(chain: Array<X509Certificate>) {
-        // Ensure the whole certificate chain is valid
-        isCertificateChainValid = try {
-            chain.forEach { it.checkValidity() }
-            true
-        } catch (ex: CertificateException) {
-            false
+    private fun proceed(request: ClientCertRequest, certificate: ClientCertificate) {
+        val endpoint = ClientCertEndpoint(request)
+        clientCertHistory[endpoint] = WeakReference(certificate.chain)
+        request.proceed(certificate.privateKey, certificate.chain)
+    }
+
+    protected sealed interface ClientCertStatus {
+        data object Required : ClientCertStatus
+        data object Invalid : ClientCertStatus
+    }
+
+    /** Returns null if [url] has no matching client certificate request. */
+    protected fun clientCertStatus(url: String?): ClientCertStatus? {
+        val origin = url?.toHttpUrlOrNull()?.takeIf { it.isHttps } ?: return null
+        val endpoint = ClientCertEndpoint(origin.host, origin.port)
+        val selection = clientCertHistory[endpoint]
+        val chain = clientCertProvider.certificate?.chain
+        return when {
+            // WebView does not cache ignored requests. Only this client can report a missing certificate.
+            selection == null -> ClientCertStatus.Required.takeIf { endpoint in requestedEndpoints }
+            chain == null || selection.get() !== chain -> null
+            else -> checkChainValidity(chain)
         }
+    }
+
+    private fun checkChainValidity(chain: Array<X509Certificate>): ClientCertStatus = try {
+        chain.forEach { it.checkValidity() }
+        ClientCertStatus.Required
+    } catch (ex: CertificateException) {
+        ClientCertStatus.Invalid
     }
 }
 
