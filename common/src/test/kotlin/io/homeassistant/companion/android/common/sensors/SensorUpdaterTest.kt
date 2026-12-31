@@ -66,7 +66,7 @@ class SensorUpdaterTest {
     }
 
     @ParameterizedTest
-    @CsvSource("CONNECTED,true,1", "REVOKED,true,1", "ANONYMOUS,true,0", "CONNECTED,false,0")
+    @CsvSource("CONNECTED,true,1", "LOST,true,1", "ANONYMOUS,true,0", "CONNECTED,false,0")
     fun `Given a server when updateSensors then managers update only if it is registered and not anonymous`(
         sessionState: SessionState,
         isRegistered: Boolean,

@@ -12,5 +12,5 @@ enum class SessionState {
      * The server is registered on this device but lost its session, for instance after its token
      * was deleted or expired. Logging in again gives it a new one.
      */
-    REVOKED,
+    LOST,
 }

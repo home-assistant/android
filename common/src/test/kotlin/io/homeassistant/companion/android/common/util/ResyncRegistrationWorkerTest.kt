@@ -91,7 +91,7 @@ class ResyncRegistrationWorkerTest {
         val server1 = mockk<Server>(relaxed = true).apply { every { id } returns 1 }
         val server2 = mockk<Server>(relaxed = true).apply { every { id } returns 2 }
         coEvery { serverManager.servers() } returns listOf(server1, server2)
-        coEvery { serverManager.authenticationRepository(1).getSessionState() } returns SessionState.REVOKED
+        coEvery { serverManager.authenticationRepository(1).getSessionState() } returns SessionState.LOST
 
         val result = worker.doWork()
 

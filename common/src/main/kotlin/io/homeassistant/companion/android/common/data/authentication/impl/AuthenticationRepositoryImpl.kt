@@ -94,7 +94,7 @@ class AuthenticationRepositoryImpl internal constructor(
         return when {
             !isUsableOnThisDevice -> SessionState.ANONYMOUS
             hasSession -> SessionState.CONNECTED
-            !hasSession && isRegistered -> SessionState.REVOKED
+            !hasSession && isRegistered -> SessionState.LOST
             else -> SessionState.ANONYMOUS
         }
     }

@@ -50,7 +50,7 @@ class ServerSessionManagerTest {
     }
 
     @ParameterizedTest
-    @EnumSource(SessionState::class, names = ["ANONYMOUS", "REVOKED"])
+    @EnumSource(SessionState::class, names = ["ANONYMOUS", "LOST"])
     fun `Given session lost when isSessionConnected then returns false`(state: SessionState) = runTest {
         coEvery { authRepository.getSessionState() } returns state
 
@@ -113,7 +113,7 @@ class ServerSessionManagerTest {
     }
 
     @ParameterizedTest
-    @EnumSource(SessionState::class, names = ["ANONYMOUS", "REVOKED"])
+    @EnumSource(SessionState::class, names = ["ANONYMOUS", "LOST"])
     fun `Given auth failure with session lost when getExternalAuth then returns Failed with SessionRevoked`(
         state: SessionState,
     ) = runTest {

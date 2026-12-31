@@ -298,7 +298,7 @@ internal class LaunchViewModel @VisibleForTesting constructor(
         return serverManager.getServer(serverId) != null &&
             when (serverManager.authenticationRepository(serverId).getSessionState()) {
                 SessionState.CONNECTED -> serverManager.isRegistered()
-                SessionState.REVOKED -> true
+                SessionState.LOST -> true
                 SessionState.ANONYMOUS -> false
             }
     }
@@ -342,7 +342,7 @@ internal class LaunchViewModel @VisibleForTesting constructor(
                 try {
                     when (serverManager.authenticationRepository(it.id).getSessionState()) {
                         SessionState.ANONYMOUS -> true
-                        SessionState.REVOKED -> shouldNavigateToAutomotive
+                        SessionState.LOST -> shouldNavigateToAutomotive
                         SessionState.CONNECTED -> false
                     }
                 } catch (e: IllegalStateException) {

@@ -191,7 +191,7 @@ class WebsocketManagerTest {
         mockSetting(WebsocketSetting.HOME_WIFI)
         every { context.hasActiveConnection() } returns true
         coEvery { entryPoint.serverManager.isRegistered() } returns true
-        coEvery { entryPoint.serverManager.authenticationRepository(any()).getSessionState() } returns SessionState.REVOKED
+        coEvery { entryPoint.serverManager.authenticationRepository(any()).getSessionState() } returns SessionState.LOST
 
         val worker = TestListenableWorkerBuilder<WebsocketManager>(context).build()
         val result = worker.doWork()

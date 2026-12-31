@@ -130,10 +130,10 @@ class AuthenticationRepositoryImplTest {
         }
 
         @Test
-        fun `Given registered server without refresh token when getting the state then it is REVOKED`() = runTest {
+        fun `Given registered server without refresh token when getting the state then it is LOST`() = runTest {
             storeServer(completeSession.copy(refreshToken = null))
 
-            assertEquals(SessionState.REVOKED, repository.getSessionState())
+            assertEquals(SessionState.LOST, repository.getSessionState())
         }
 
         @Test

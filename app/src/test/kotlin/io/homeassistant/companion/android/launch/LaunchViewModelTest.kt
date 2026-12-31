@@ -249,7 +249,7 @@ class LaunchViewModelTest {
         every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
         coEvery { serverManager.isRegistered() } returns isRegistered
-        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.REVOKED
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.LOST
         val networkStateFlow = MutableStateFlow(NetworkState.CONNECTING)
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
 
@@ -276,7 +276,7 @@ class LaunchViewModelTest {
     ) = runTest {
         val revokedServer = mockk<Server>(relaxed = true) { every { id } returns 3 }
         coEvery { serverManager.servers() } returns listOf(revokedServer)
-        coEvery { serverManager.authenticationRepository(3).getSessionState() } returns SessionState.REVOKED
+        coEvery { serverManager.authenticationRepository(3).getSessionState() } returns SessionState.LOST
 
         createViewModel(isAutomotive = isAutomotive, isFullFlavor = isFullFlavor)
         advanceUntilIdle()
