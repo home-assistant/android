@@ -102,7 +102,7 @@ class AssistAudioFocusImplTest {
     }
 
     @Test
-    fun `Given selected Bluetooth device When focus abandoned Then clears only owned route`() = runTest {
+    fun `Given selected Bluetooth device When route explicitly cleared Then clears only owned route`() = runTest {
         val bluetoothDevice = mockk<android.media.AudioDeviceInfo>()
         every { bluetoothDevice.type } returns android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
         every { bluetoothDevice.id } returns 42
@@ -114,12 +114,15 @@ class AssistAudioFocusImplTest {
 
         assertTrue(helper.preferBluetoothCommunicationDevice())
         helper.abandonFocus()
+        verify(exactly = 0) { audioManager.clearCommunicationDevice() }
+
+        helper.clearBluetoothCommunicationDevice()
 
         verify { audioManager.clearCommunicationDevice() }
     }
 
     @Test
-    fun `Given another route replaced selected Bluetooth device When focus abandoned Then preserves replacement`() = runTest {
+    fun `Given another route replaced selected Bluetooth device When route explicitly cleared Then preserves replacement`() = runTest {
         val bluetoothDevice = mockk<android.media.AudioDeviceInfo>()
         val otherDevice = mockk<android.media.AudioDeviceInfo>()
         every { bluetoothDevice.type } returns android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
@@ -133,6 +136,7 @@ class AssistAudioFocusImplTest {
 
         assertTrue(helper.preferBluetoothCommunicationDevice())
         helper.abandonFocus()
+        helper.clearBluetoothCommunicationDevice()
 
         verify(exactly = 0) { audioManager.clearCommunicationDevice() }
     }
