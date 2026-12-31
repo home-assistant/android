@@ -100,10 +100,10 @@ class TagReaderViewModel @Inject constructor(
      * Called when the user taps "Allow Once" in the approval bottom sheet. Transitions
      * the sheet into its scanning state and dispatches the tag to all registered servers.
      *
-     * Has no effect unless the current state is [TagReaderUiState.ApprovingTag].
+     * Has no effect unless [tagId], the tag the user was shown, is the one awaiting approval.
      */
-    fun onAllowOnce() {
-        val current = pendingApproval ?: return
+    fun onAllowOnce(tagId: String) {
+        val current = pendingApproval?.takeIf { it.tagId == tagId } ?: return
         launchTagJob {
             scanAndFinish(current.tagId)
         }
@@ -114,10 +114,10 @@ class TagReaderViewModel @Inject constructor(
      * the tag id so future scans of the same tag skip the
      * approval step, then proceeds with the scan in the same way as [onAllowOnce].
      *
-     * Has no effect unless the current state is [TagReaderUiState.ApprovingTag].
+     * Has no effect unless [tagId], the tag the user was shown, is the one awaiting approval.
      */
-    fun onAllowAlways() {
-        val current = pendingApproval ?: return
+    fun onAllowAlways(tagId: String) {
+        val current = pendingApproval?.takeIf { it.tagId == tagId } ?: return
         launchTagJob {
             prefsRepository.addAllowedTag(current.tagId)
             scanAndFinish(current.tagId)
