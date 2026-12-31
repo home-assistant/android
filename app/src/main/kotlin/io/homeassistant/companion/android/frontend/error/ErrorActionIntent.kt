@@ -9,6 +9,9 @@ sealed interface ErrorActionIntent {
     /** Remove the current server and relaunch the app from scratch. */
     data object RemoveServerAndRelaunch : ErrorActionIntent
 
+    /** Go through the authentication flow again to give the current server a new session. */
+    data object LogInAgain : ErrorActionIntent
+
     /** Clear the stored TLS client credentials (keychain) and relaunch the app from scratch. */
     data object ClearKeychainAndRelaunch : ErrorActionIntent
 

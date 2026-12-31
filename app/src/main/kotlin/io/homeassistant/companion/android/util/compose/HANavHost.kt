@@ -28,6 +28,7 @@ import io.homeassistant.companion.android.onboarding.onboarding
 import io.homeassistant.companion.android.onboarding.sethomenetwork.navigation.navigateToSetHomeNetworkRoute
 import io.homeassistant.companion.android.onboarding.sethomenetwork.navigation.setHomeNetworkScreen
 import io.homeassistant.companion.android.onboarding.wearOnboarding
+import io.homeassistant.companion.android.reauthentication.navigation.reauthenticationScreen
 import io.homeassistant.companion.android.settings.SettingsActivity
 import io.homeassistant.companion.android.settings.server.ServerChooserFragment
 
@@ -134,6 +135,17 @@ internal fun HANavHost(
                 onUpdateWebView = { navController.updateSystemWebView(onShowSnackbar) },
                 onRequestFullscreen = onRequestFullscreen,
                 onPipReadinessChanged = onPipReadinessChanged,
+            )
+            reauthenticationScreen(
+                onReauthenticated = {
+                    // The frontend reloads on its own when it comes back with a session
+                    navController.popBackStack<FrontendRoute>(inclusive = false)
+                },
+                onBackClick = navController::popBackStack,
+                onOpenExternalLink = { uri ->
+                    navController.navigateToUri(uri.toString(), onShowSnackbar)
+                },
+                onShowSnackbar = onShowSnackbar,
             )
             changelogScreen(
                 navController = navController,

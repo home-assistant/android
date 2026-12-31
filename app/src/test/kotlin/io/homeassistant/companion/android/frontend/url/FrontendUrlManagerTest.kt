@@ -32,6 +32,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class FrontendUrlManagerTest {
@@ -515,6 +516,37 @@ class FrontendUrlManagerTest {
                 UrlLoadResult.Success(url = "https://home.example.com/?external_auth=1", serverId = 1),
                 awaitItem(),
             )
+            awaitComplete()
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `Given access token rejected when serverUrlFlow then the session is refreshed and the result tells if it is lost`(
+        isSessionKept: Boolean,
+    ) = runTest {
+        val server = createTestServer(id = 1, externalUrl = "https://home.example.com")
+        coEvery { serverManager.getServer(1) } returns server
+        coEvery { sessionManager.isSessionConnected(1) } returns true
+        coEvery { sessionManager.refreshSession(1) } returns isSessionKept
+        coEvery { serverManager.activateServer(1) } just runs
+        coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
+        every { connectionStateProvider.urlFlow(null) } returns flowOf(UrlState.HasUrl(URL("https://home.example.com")))
+        coEvery {
+            classifyServerPath(1, "https://home.example.com/dashboard".toHttpUrl())
+        } returns ServerPathType.Unauthorized
+        val expected = if (isSessionKept) {
+            UrlLoadResult.PanelsUnavailable(
+                url = "https://home.example.com/?external_auth=1",
+                targetUrl = "https://home.example.com/dashboard",
+                serverId = 1,
+            )
+        } else {
+            UrlLoadResult.SessionNotConnected(1)
+        }
+
+        urlManager.serverUrlFlow(serverId = 1, target = FrontendTarget.Path("/dashboard")).test {
+            assertEquals(expected, awaitItem())
             awaitComplete()
         }
     }

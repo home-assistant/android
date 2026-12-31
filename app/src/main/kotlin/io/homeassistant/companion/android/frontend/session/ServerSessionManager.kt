@@ -38,6 +38,23 @@ class ServerSessionManager @Inject constructor(private val serverManager: Server
     }
 
     /**
+     * Asks the server for a new access token.
+     *
+     * @param serverId The server ID to refresh the session of
+     * @return `false` when the session is lost, `true` otherwise
+     */
+    suspend fun refreshSession(serverId: Int): Boolean {
+        try {
+            serverManager.authenticationRepository(serverId).retrieveExternalAuthentication(forceRefresh = true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "Unable to get a new access token")
+        }
+        return isSessionConnected(serverId)
+    }
+
+    /**
      * Retrieve external authentication for JavaScript callback.
      *
      * @param serverId The server ID to authenticate with
@@ -79,8 +96,7 @@ class ServerSessionManager @Inject constructor(private val serverManager: Server
                     rawErrorType = "ExternalAuthTimeout",
                 )
 
-                isAnonymousSession -> FrontendConnectionError.AuthRevoked(
-                    message = commonR.string.error_connection_failed,
+                isAnonymousSession -> FrontendConnectionError.SessionRevoked(
                     errorDetails = e.message ?: "Authentication failed",
                     rawErrorType = "ExternalAuthFailed",
                 )

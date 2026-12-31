@@ -24,6 +24,7 @@ import io.homeassistant.companion.android.launch.HAStartDestinationRoute
 import io.homeassistant.companion.android.launch.LaunchActivity
 import io.homeassistant.companion.android.launch.PipReadiness
 import io.homeassistant.companion.android.nfc.WriteNfcTag
+import io.homeassistant.companion.android.reauthentication.navigation.navigateToReauthentication
 import io.homeassistant.companion.android.settings.SettingsActivity
 import io.homeassistant.companion.android.util.compose.dropUnlessResumed
 import io.homeassistant.companion.android.util.getActivity
@@ -119,6 +120,9 @@ internal fun NavGraphBuilder.frontendScreen(
                 )
                 context.getActivity()?.finish()
             },
+            onNavigateToReauthentication = { serverId, url ->
+                navController.navigateToReauthentication(serverId = serverId, url = url)
+            },
             onNavigateToAssist = { serverId, pipelineId, startListening ->
                 navController.context.startActivity(
                     AssistActivity.newInstance(
@@ -187,6 +191,7 @@ internal fun FrontendEventHandler(
     onOpenSecuritySettings: suspend () -> Unit = {},
     onUpdateWebView: suspend () -> Unit = {},
     onRelaunch: () -> Unit = {},
+    onNavigateToReauthentication: (serverId: Int, url: String) -> Unit = { _, _ -> },
 ) {
     val resources = LocalResources.current
     LaunchedEffect(Unit) {
@@ -207,6 +212,7 @@ internal fun FrontendEventHandler(
                 is FrontendEvent.OpenSecuritySettings -> onOpenSecuritySettings()
                 is FrontendEvent.UpdateWebView -> onUpdateWebView()
                 is FrontendEvent.Relaunch -> onRelaunch()
+                is FrontendEvent.NavigateToReauthentication -> onNavigateToReauthentication(event.serverId, event.url)
                 is FrontendEvent.NavigateToAssistSettings -> onNavigateToSettings(
                     SettingsActivity.Deeplink.AssistSettings,
                 )

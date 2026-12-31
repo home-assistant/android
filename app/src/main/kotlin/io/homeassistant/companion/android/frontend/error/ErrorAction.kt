@@ -72,6 +72,16 @@ fun errorActions(error: FrontendConnectionError): List<ErrorAction> {
             settings,
         )
 
+        is FrontendConnectionError.SessionRevoked -> listOf(
+            ErrorAction(
+                labelRes = commonR.string.error_action_log_in_again,
+                style = ErrorAction.Style.Primary,
+                intent = ErrorActionIntent.LogInAgain,
+            ),
+            removeServer(style = ErrorAction.Style.Secondary),
+            settings,
+        )
+
         is FrontendConnectionError.AuthRevoked -> listOf(removeServer(), settings)
 
         is FrontendConnectionError.Unrecoverable.WebViewCreationError -> listOf(

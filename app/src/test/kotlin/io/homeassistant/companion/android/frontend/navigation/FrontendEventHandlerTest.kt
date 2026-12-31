@@ -515,6 +515,34 @@ class FrontendEventHandlerTest {
     }
 
     @Test
+    fun `Given NavigateToReauthentication event then onNavigateToReauthentication is called with its server and URL`() {
+        var reauthentication: Pair<Int, String>? = null
+        val events = TestSharedFlow<FrontendEvent>()
+
+        composeTestRule.setContent {
+            FrontendEventHandler(
+                events = events,
+                onShowSnackbar = { _, _ -> false },
+                onNavigateToSettings = {},
+                onNavigateToAssist = { _, _, _ -> },
+                onOpenExternalLink = {},
+                onShowServerSwitcher = {},
+                onNavigateToNfcWrite = { _, _ -> },
+                onLaunchMatterThreadIntent = {},
+                onRequestFullscreen = {},
+                onNavigateToWidgetConfig = { _, _ -> },
+                onNavigateToReauthentication = { serverId, url -> reauthentication = serverId to url },
+            )
+        }
+
+        composeTestRule.waitForIdle()
+        events.emit(FrontendEvent.NavigateToReauthentication(serverId = 42, url = "https://home.example.com"))
+        composeTestRule.waitForIdle()
+
+        assertEquals(42 to "https://home.example.com", reauthentication)
+    }
+
+    @Test
     fun `Given ShowServerSwitcher event then onShowServerSwitcher is called`() {
         var serverSwitcherShown = false
         val events = TestSharedFlow<FrontendEvent>()

@@ -94,6 +94,7 @@ internal class ConnectionViewModel @VisibleForTesting constructor(
         permissionManager: PermissionManager,
         prefsRepository: PrefsRepository,
     ) : this(
+        // Also read from the other ConnectionUrlRoute, which share the name of the argument
         savedStateHandle.toRoute<ConnectionRoute>().url,
         webViewClientFactory,
         connectivityCheckRepository,

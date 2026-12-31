@@ -58,6 +58,9 @@ sealed interface FrontendEvent {
     /** Open the store/app page of the device's current WebView provider so the user can update it. */
     data object UpdateWebView : FrontendEvent
 
+    /** Open the authentication flow of [url] to log in again to the server [serverId]. */
+    data class NavigateToReauthentication(val serverId: Int, val url: String) : FrontendEvent
+
     /** Restart the app from scratch. */
     data object Relaunch : FrontendEvent
 

@@ -2,6 +2,7 @@ package io.homeassistant.companion.android.frontend.url
 
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.websocket.WebSocketRepository
+import io.homeassistant.companion.android.common.data.websocket.WebSocketState
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.PanelResponse
 import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.server.ServerConnectionInfo
@@ -9,6 +10,7 @@ import io.homeassistant.companion.android.database.server.ServerSessionInfo
 import io.homeassistant.companion.android.database.server.ServerUserInfo
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -125,6 +127,14 @@ class ClassifyServerPathUseCaseTest {
     }
 
     @Test
+    fun `Given access token rejected when classify then returns Unauthorized`() = runTest {
+        givenServer(isAdmin = true, panels = null)
+        every { webSocketRepository.getConnectionState() } returns WebSocketState.Unauthorized
+
+        assertEquals(ServerPathType.Unauthorized, classify("/custom-panel"))
+    }
+
+    @Test
     fun `Given panels failing to decode when classify then returns PanelsUnavailable`() = runTest {
         givenServer(isAdmin = true, panels = null)
         coEvery { webSocketRepository.getPanels() } throws SerializationException("Unexpected JSON")
@@ -213,5 +223,6 @@ class ClassifyServerPathUseCaseTest {
         )
         coEvery { serverManager.webSocketRepository(SERVER_ID) } returns webSocketRepository
         coEvery { webSocketRepository.getPanels() } returns panels?.map { PanelResponse(urlPath = it) }
+        every { webSocketRepository.getConnectionState() } returns WebSocketState.Inactive
     }
 }

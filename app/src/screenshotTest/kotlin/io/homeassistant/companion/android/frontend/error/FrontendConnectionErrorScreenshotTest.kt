@@ -192,6 +192,13 @@ class FrontendConnectionErrorScreenshotTest {
     @PreviewTest
     @Preview
     @Composable
+    fun `FrontendConnectionErrorScreen SessionRevoked actions`() = ErrorActionsPreview(
+        FrontendConnectionError.SessionRevoked("Failed to refresh token", "raw"),
+    )
+
+    @PreviewTest
+    @Preview
+    @Composable
     fun `FrontendConnectionErrorScreen SslError actions`() = ErrorActionsPreview(
         FrontendConnectionError.SslError(commonR.string.webview_error_SSL_UNTRUSTED, "SSL_UNTRUSTED", "raw"),
     )

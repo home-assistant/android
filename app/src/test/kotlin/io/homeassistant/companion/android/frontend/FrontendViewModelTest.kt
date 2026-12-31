@@ -26,6 +26,7 @@ import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.data.prefs.ScreenOrientation
 import io.homeassistant.companion.android.common.data.prefs.ZoomSettings
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.servers.UrlState
 import io.homeassistant.companion.android.common.util.GestureDirection
 import io.homeassistant.companion.android.database.authentication.Authentication
 import io.homeassistant.companion.android.database.authentication.AuthenticationDao
@@ -61,6 +62,7 @@ import io.homeassistant.companion.android.frontend.matterthread.FrontendMatterTh
 import io.homeassistant.companion.android.frontend.navigation.FrontendEvent
 import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.frontend.permissions.PermissionManager
+import io.homeassistant.companion.android.frontend.session.ServerSessionManager
 import io.homeassistant.companion.android.frontend.url.FrontendUrlManager
 import io.homeassistant.companion.android.frontend.url.ServerPathType
 import io.homeassistant.companion.android.frontend.url.UrlLoadResult
@@ -70,6 +72,7 @@ import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Exten
 import io.homeassistant.companion.android.themes.NightModeManager
 import io.homeassistant.companion.android.util.HAWebViewClientFactory
 import io.homeassistant.companion.android.util.LifecycleHandler
+import io.homeassistant.companion.android.util.compose.webview.BLANK_URL
 import io.homeassistant.companion.android.util.hasSameOrigin
 import io.homeassistant.companion.android.util.mockServer
 import io.mockk.clearMocks
@@ -82,6 +85,7 @@ import io.mockk.mockkStatic
 import io.mockk.runs
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import java.net.URL
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
@@ -136,6 +140,7 @@ class FrontendViewModelTest {
     private val serverManager: ServerManager = mockk(relaxed = true)
     private val keyChainRepository: KeyChainRepository = mockk(relaxed = true)
     private val nightModeManager: NightModeManager = mockk(relaxed = true)
+    private val sessionManager: ServerSessionManager = mockk()
     private val zoomSettingsFlow = MutableStateFlow(ZoomSettings())
     private val autoPlayVideoFlow = MutableStateFlow(false)
     private val screenOrientationFlow = MutableStateFlow(ScreenOrientation.SYSTEM)
@@ -217,6 +222,7 @@ class FrontendViewModelTest {
             webRtcHandler = webRtcHandler,
             keyChainRepository = keyChainRepository,
             nightModeManager = nightModeManager,
+            sessionManager = sessionManager,
         )
     }
 
@@ -380,6 +386,11 @@ class FrontendViewModelTest {
             assertLoadedAsFrontendTarget(ServerPathType.PanelsUnavailable)
         }
 
+        @Test
+        fun `Given server url with access token rejected when intercepted then loads it as a frontend target`() = runTest {
+            assertLoadedAsFrontendTarget(ServerPathType.Unauthorized)
+        }
+
         private suspend fun TestScope.assertLoadedAsFrontendTarget(pathType: ServerPathType) {
             withSameOrigin {
                 val panelUrl = "https://example.com/lovelace/0"
@@ -492,7 +503,7 @@ class FrontendViewModelTest {
             advanceUntilIdle()
 
             val state = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
-            assertInstanceOf(FrontendConnectionError.AuthRevoked::class.java, state.error)
+            assertInstanceOf(FrontendConnectionError.SessionRevoked::class.java, state.error)
         }
 
         @Test
@@ -977,6 +988,39 @@ class FrontendViewModelTest {
         }
 
         @Test
+        fun `Given revoked session replaced while away when the screen resumes then the load is restarted`() = runTest {
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(UrlLoadResult.SessionNotConnected(serverId))
+            val viewModel = createViewModel()
+            advanceUntilIdle()
+            assertInstanceOf(FrontendConnectionError.SessionRevoked::class.java, (viewModel.viewState.value as FrontendViewState.Error).error)
+
+            viewModel.onScreenStartedChanged(false)
+            coEvery { sessionManager.isSessionConnected(serverId) } returns true
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
+            )
+            viewModel.onScreenStartedChanged(true)
+            advanceTimeBy(1.seconds)
+
+            assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
+        }
+
+        @Test
+        fun `Given revoked session still missing when the screen resumes then the error stays without reloading`() = runTest {
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(UrlLoadResult.SessionNotConnected(serverId))
+            coEvery { sessionManager.isSessionConnected(serverId) } returns false
+            val viewModel = createViewModel()
+            advanceUntilIdle()
+
+            viewModel.onScreenStartedChanged(false)
+            viewModel.onScreenStartedChanged(true)
+            advanceUntilIdle()
+
+            assertInstanceOf(FrontendConnectionError.SessionRevoked::class.java, (viewModel.viewState.value as FrontendViewState.Error).error)
+            verify(exactly = 1) { urlManager.serverUrlFlow(any(), any()) }
+        }
+
+        @Test
         fun `Given loading a deep link when the screen is backgrounded and resumed then the load is restarted at the same target`() = runTest {
             val target = FrontendTarget.Path("/dashboard")
             every { urlManager.serverUrlFlow(serverId, target) } returns flowOf(
@@ -1310,6 +1354,29 @@ class FrontendViewModelTest {
 
             val state = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
             assertEquals(authError, state.error)
+        }
+
+        @Test
+        fun `Given a loaded page when the session is revoked then the WebView is cleared and the URL stays displayed`() = runTest {
+            val messageFlow = MutableSharedFlow<FrontendHandlerEvent>()
+            every { frontendBusObserver.messageResults() } returns messageFlow
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
+            )
+            val viewModel = createViewModel()
+            advanceTimeBy(CONNECTION_TIMEOUT - 1.seconds)
+
+            messageFlow.emit(
+                FrontendHandlerEvent.AuthError(
+                    FrontendConnectionError.SessionRevoked(errorDetails = "Token revoked", rawErrorType = "ExternalAuthFailed"),
+                ),
+            )
+            advanceTimeBy(1.seconds)
+
+            val state = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+            assertEquals(BLANK_URL, state.url)
+            assertEquals(testUrlWithAuth, state.displayUrl)
+            assertEquals(testUrlWithAuth, viewModel.urlFlow.value)
         }
 
         @Test
@@ -4163,6 +4230,42 @@ class FrontendViewModelTest {
 
             coVerify(exactly = 1) { serverManager.removeServer(serverId) }
             coVerify(exactly = 0) { serverManager.removeServer(ServerManager.SERVER_ID_ACTIVE) }
+        }
+
+        @Test
+        fun `Given active server with a URL when LogInAgain then navigates to reauthentication on it`() = runTest {
+            coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns
+                mockk { every { id } returns serverId }
+            coEvery { serverManager.connectionStateProvider(serverId).urlFlow(any()) } returns flowOf(
+                UrlState.HasUrl(URL("https://home.example.com")),
+            )
+            val viewModel = createViewModel(serverId = ServerManager.SERVER_ID_ACTIVE)
+            advanceUntilIdle()
+
+            viewModel.events.test {
+                viewModel.onErrorAction(ErrorActionIntent.LogInAgain)
+                assertEquals(
+                    FrontendEvent.NavigateToReauthentication(serverId = serverId, url = "https://home.example.com"),
+                    awaitItem(),
+                )
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+        @Test
+        fun `Given server without usable URL when LogInAgain then shows a snackbar`() = runTest {
+            coEvery { serverManager.getServer(serverId) } returns mockk { every { id } returns serverId }
+            coEvery { serverManager.connectionStateProvider(serverId).urlFlow(any()) } returns flowOf(
+                UrlState.InsecureState,
+            )
+            val viewModel = createViewModel()
+            advanceUntilIdle()
+
+            viewModel.events.test {
+                viewModel.onErrorAction(ErrorActionIntent.LogInAgain)
+                assertEquals(FrontendEvent.ShowSnackbar(commonR.string.error_connection_failed), awaitItem())
+                cancelAndIgnoreRemainingEvents()
+            }
         }
 
         @Test
