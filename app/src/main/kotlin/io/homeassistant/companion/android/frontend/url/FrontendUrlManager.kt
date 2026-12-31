@@ -81,11 +81,13 @@ class FrontendUrlManager @Inject constructor(
         val results = serverManager.connectionStateProvider(actualServerId).urlFlow().mapLatest { urlState ->
             val currentTarget = if (targetConsumed) FrontendTarget.Default else target
 
-            val result = handleUrlState(
-                serverId = actualServerId,
-                urlState = urlState,
-                target = currentTarget,
-            )
+            // The session can be lost while the URLs are observed, a new URL must not load the frontend again
+            val result = if (sessionManager.isSessionConnected(actualServerId)) {
+                handleUrlState(serverId = actualServerId, urlState = urlState, target = currentTarget)
+            } else {
+                Timber.w("Session not connected for server: $actualServerId")
+                UrlLoadResult.SessionNotConnected(actualServerId)
+            }
             // Only consume the target when a URL was actually loaded with it
             if (urlState is UrlState.HasUrl && result !is UrlLoadResult.PanelsUnavailable) {
                 targetConsumed = true
@@ -163,7 +165,15 @@ class FrontendUrlManager @Inject constructor(
         serverId: Int,
         moreInfoEntityIdForJs: String?,
     ): UrlLoadResult {
-        return when (classifyServerPath(serverId = serverId, url = url)) {
+        val pathType = classifyServerPath(serverId = serverId, url = url).let { pathType ->
+            // A rejected access token is replaced when the session is still valid, then the path can be classified
+            if (pathType == ServerPathType.Unauthorized && sessionManager.refreshSession(serverId)) {
+                classifyServerPath(serverId = serverId, url = url)
+            } else {
+                pathType
+            }
+        }
+        return when (pathType) {
             ServerPathType.Frontend -> frontendUrl(url, serverId, moreInfoEntityIdForJs)
 
             ServerPathType.NotFrontend -> {
@@ -176,8 +186,7 @@ class FrontendUrlManager @Inject constructor(
                 frontendUrl(baseUrl, serverId, moreInfoEntityIdForJs)
             }
 
-            // A new access token tells a lost session apart from a token that only had to be replaced
-            ServerPathType.Unauthorized if !sessionManager.refreshSession(serverId) -> {
+            ServerPathType.Unauthorized if !sessionManager.isSessionConnected(serverId) -> {
                 Timber.w("Session lost for server: $serverId")
                 UrlLoadResult.SessionNotConnected(serverId)
             }

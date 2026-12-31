@@ -32,7 +32,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
-import org.junit.jupiter.params.provider.ValueSource
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class FrontendUrlManagerTest {
@@ -520,35 +519,84 @@ class FrontendUrlManagerTest {
         }
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = [true, false])
-    fun `Given access token rejected when serverUrlFlow then the session is refreshed and the result tells if it is lost`(
-        isSessionKept: Boolean,
-    ) = runTest {
-        val server = createTestServer(id = 1, externalUrl = "https://home.example.com")
+    @Test
+    fun `Given access token rejected and session lost when serverUrlFlow then returns SessionNotConnected`() = runTest {
+        givenServerRejectingAccessToken(isSessionKept = false)
+
+        urlManager.serverUrlFlow(serverId = 1, target = FrontendTarget.Path("/dashboard")).test {
+            assertEquals(UrlLoadResult.SessionNotConnected(1), awaitItem())
+            awaitComplete()
+        }
+    }
+
+    @Test
+    fun `Given access token rejected and replaced when serverUrlFlow then classifies again and loads the target`() = runTest {
+        givenServerRejectingAccessToken(isSessionKept = true)
+        coEvery {
+            classifyServerPath(1, "https://home.example.com/dashboard".toHttpUrl())
+        } returnsMany listOf(ServerPathType.Unauthorized, ServerPathType.Frontend)
+
+        urlManager.serverUrlFlow(serverId = 1, target = FrontendTarget.Path("/dashboard")).test {
+            assertEquals("https://home.example.com/dashboard?external_auth=1", (awaitItem() as UrlLoadResult.Success).url)
+            awaitComplete()
+        }
+    }
+
+    @Test
+    fun `Given access token still rejected once replaced when serverUrlFlow then returns PanelsUnavailable`() = runTest {
+        givenServerRejectingAccessToken(isSessionKept = true)
+
+        urlManager.serverUrlFlow(serverId = 1, target = FrontendTarget.Path("/dashboard")).test {
+            assertEquals(
+                UrlLoadResult.PanelsUnavailable(
+                    url = "https://home.example.com/?external_auth=1",
+                    targetUrl = "https://home.example.com/dashboard",
+                    serverId = 1,
+                ),
+                awaitItem(),
+            )
+            awaitComplete()
+        }
+        coVerify(exactly = 2) { classifyServerPath(1, "https://home.example.com/dashboard".toHttpUrl()) }
+    }
+
+    @Test
+    fun `Given session lost while observing URLs when the URL changes then returns SessionNotConnected`() = runTest {
+        val server = createTestServer(id = 1, externalUrl = "https://external.example.com")
+        val urlStates = MutableStateFlow(UrlState.HasUrl(URL("https://external.example.com")))
         coEvery { serverManager.getServer(1) } returns server
         coEvery { sessionManager.isSessionConnected(1) } returns true
-        coEvery { sessionManager.refreshSession(1) } returns isSessionKept
+        coEvery { serverManager.activateServer(1) } just runs
+        coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
+        every { connectionStateProvider.urlFlow(null) } returns urlStates
+
+        urlManager.serverUrlFlow(serverId = 1, target = FrontendTarget.Default).test {
+            assertTrue(awaitItem() is UrlLoadResult.Success)
+
+            coEvery { sessionManager.isSessionConnected(1) } returns false
+            urlStates.value = UrlState.HasUrl(URL("http://internal.example.com"))
+
+            assertEquals(UrlLoadResult.SessionNotConnected(1), awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    /** The session check passes until the refresh, which keeps or loses the session. */
+    private fun givenServerRejectingAccessToken(isSessionKept: Boolean) {
+        val server = createTestServer(id = 1, externalUrl = "https://home.example.com")
+        var isSessionConnected = true
+        coEvery { serverManager.getServer(1) } returns server
+        coEvery { sessionManager.isSessionConnected(1) } answers { isSessionConnected }
+        coEvery { sessionManager.refreshSession(1) } answers {
+            isSessionConnected = isSessionKept
+            isSessionKept
+        }
         coEvery { serverManager.activateServer(1) } just runs
         coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
         every { connectionStateProvider.urlFlow(null) } returns flowOf(UrlState.HasUrl(URL("https://home.example.com")))
         coEvery {
             classifyServerPath(1, "https://home.example.com/dashboard".toHttpUrl())
         } returns ServerPathType.Unauthorized
-        val expected = if (isSessionKept) {
-            UrlLoadResult.PanelsUnavailable(
-                url = "https://home.example.com/?external_auth=1",
-                targetUrl = "https://home.example.com/dashboard",
-                serverId = 1,
-            )
-        } else {
-            UrlLoadResult.SessionNotConnected(1)
-        }
-
-        urlManager.serverUrlFlow(serverId = 1, target = FrontendTarget.Path("/dashboard")).test {
-            assertEquals(expected, awaitItem())
-            awaitComplete()
-        }
     }
 
     @Test

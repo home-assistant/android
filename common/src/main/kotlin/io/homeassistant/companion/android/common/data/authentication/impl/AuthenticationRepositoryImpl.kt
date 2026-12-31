@@ -5,6 +5,7 @@ import io.homeassistant.companion.android.common.data.LocalStorage
 import io.homeassistant.companion.android.common.data.authentication.AuthenticationRepository
 import io.homeassistant.companion.android.common.data.authentication.AuthorizationException
 import io.homeassistant.companion.android.common.data.authentication.SessionState
+import io.homeassistant.companion.android.common.data.authentication.impl.AuthenticationService.Companion.SEGMENT_AUTH_REVOKE
 import io.homeassistant.companion.android.common.data.authentication.impl.AuthenticationService.Companion.SEGMENT_AUTH_TOKEN
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.servers.firstUrlOrNull
@@ -79,7 +80,7 @@ class AuthenticationRepositoryImpl internal constructor(
         }
         if (server.version?.isAtLeast(2022, 9, 0) == true) {
             authenticationService.revokeToken(
-                url.newBuilder().addPathSegments("auth/revoke").build(),
+                url.newBuilder().addPathSegments(SEGMENT_AUTH_REVOKE).build(),
                 refreshToken,
             )
         } else {

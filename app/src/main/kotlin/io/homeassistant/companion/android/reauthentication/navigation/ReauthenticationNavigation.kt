@@ -11,8 +11,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
-import androidx.navigation.NavOptions
 import androidx.navigation.compose.composable
+import androidx.navigation.navOptions
 import io.homeassistant.companion.android.loading.LoadingScreen
 import io.homeassistant.companion.android.onboarding.connection.ConnectionErrorScreen
 import io.homeassistant.companion.android.onboarding.connection.ConnectionScreen
@@ -21,8 +21,12 @@ import io.homeassistant.companion.android.onboarding.connection.navigation.Handl
 import io.homeassistant.companion.android.reauthentication.ReauthenticationNavigationEvent
 import io.homeassistant.companion.android.reauthentication.ReauthenticationViewModel
 
-internal fun NavController.navigateToReauthentication(serverId: Int, url: String, navOptions: NavOptions? = null) {
-    navigate(route = ReauthenticationRoute(serverId = serverId, url = url), navOptions)
+internal fun NavController.navigateToReauthentication(serverId: Int, url: String) {
+    navigate(
+        route = ReauthenticationRoute(serverId = serverId, url = url),
+        // Several taps on the action must not stack the login screen
+        navOptions = navOptions { launchSingleTop = true },
+    )
 }
 
 /**

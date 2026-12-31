@@ -17,6 +17,7 @@ interface AuthenticationService {
         const val REVOKE_ACTION = "revoke"
 
         const val SEGMENT_AUTH_TOKEN = "auth/token"
+        const val SEGMENT_AUTH_REVOKE = "auth/revoke"
     }
 
     @FormUrlEncoded

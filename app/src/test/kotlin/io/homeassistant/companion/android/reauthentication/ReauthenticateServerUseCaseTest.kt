@@ -1,11 +1,8 @@
 package io.homeassistant.companion.android.reauthentication
 
-import io.homeassistant.companion.android.common.data.authentication.AuthenticationRepository
 import io.homeassistant.companion.android.common.data.authentication.ServerRegistrationRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.servers.ServerUpdater
-import io.homeassistant.companion.android.common.data.websocket.WebSocketRepository
-import io.homeassistant.companion.android.common.data.websocket.impl.entities.CurrentUserResponse
 import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.database.server.ServerConnectionInfo
 import io.homeassistant.companion.android.database.server.ServerSessionInfo
@@ -21,23 +18,25 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 
 private const val SERVER_ID = 1
 private const val URL = "https://home.example.com"
 private const val AUTH_CODE = "auth-code"
+private const val USER_ID = "user-1"
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReauthenticateServerUseCaseTest {
 
     private val serverManager: ServerManager = mockk()
     private val serverRegistrationRepository: ServerRegistrationRepository = mockk()
-    private val authenticationRepository: AuthenticationRepository = mockk()
-    private val webSocketRepository: WebSocketRepository = mockk()
+    private val verifySessionUser: VerifySessionUserUseCase = mockk()
 
-    private val storedUser = ServerUserInfo(id = "user-1", name = "Paulus", isOwner = true, isAdmin = true)
     private val newSession = ServerSessionInfo(
         accessToken = "new-access",
         refreshToken = "new-refresh",
@@ -52,7 +51,7 @@ class ReauthenticateServerUseCaseTest {
         _name = "Home",
         connection = ServerConnectionInfo(externalUrl = URL),
         session = ServerSessionInfo(accessToken = "old-access", installId = "install-id"),
-        user = storedUser,
+        user = ServerUserInfo(id = USER_ID, name = "Paulus", isOwner = true, isAdmin = true),
     )
 
     private lateinit var useCase: ReauthenticateServerUseCase
@@ -70,33 +69,24 @@ class ReauthenticateServerUseCaseTest {
                     tokenType = updater.session.tokenType,
                     installId = updater.session.installId,
                 ),
-                user = ServerUserInfo(
-                    id = updater.user.id,
-                    name = updater.user.name,
-                    isOwner = updater.user.isOwner,
-                    isAdmin = updater.user.isAdmin,
-                    picturePath = updater.user.picturePath,
-                ),
             )
         }
-        coEvery { serverManager.authenticationRepository(SERVER_ID) } returns authenticationRepository
-        coEvery { serverManager.webSocketRepository(SERVER_ID) } returns webSocketRepository
-        coJustRun { authenticationRepository.revokeSession() }
+        coJustRun { serverRegistrationRepository.revokeToken(any(), any()) }
         coEvery {
             serverRegistrationRepository.registerAuthorizationCode(URL, AUTH_CODE, allowInsecureConnection = null)
         } returns TemporaryServer(externalUrl = URL, session = newSession, allowInsecureConnection = null)
-        useCase = ReauthenticateServerUseCase(serverManager, serverRegistrationRepository)
+        useCase = ReauthenticateServerUseCase(serverManager, serverRegistrationRepository, verifySessionUser)
     }
 
     @Test
     fun `Given same user logs in when invoked then stores the new session and returns Success`() = runTest {
-        coEvery { webSocketRepository.getCurrentUser() } returns currentUser(id = "user-1")
+        givenVerification(SessionUserVerification.Verified)
 
         val result = useCase(SERVER_ID, URL, AUTH_CODE)
 
         assertEquals(ReauthenticationResult.Success, result)
         assertEquals(newSession, server.session)
-        coVerify(exactly = 0) { authenticationRepository.revokeSession() }
+        coVerify(exactly = 0) { serverRegistrationRepository.revokeToken(any(), any()) }
     }
 
     @Test
@@ -107,63 +97,51 @@ class ReauthenticateServerUseCaseTest {
 
         assertEquals(ReauthenticationResult.Success, result)
         assertEquals(newSession, server.session)
-        coVerify(exactly = 0) { webSocketRepository.getCurrentUser() }
+        coVerify(exactly = 0) { verifySessionUser(any(), any(), any()) }
     }
 
-    @Test
-    fun `Given another user logs in when invoked then revokes the session, restores the user and returns DifferentUser`() = runTest {
-        coEvery { webSocketRepository.getCurrentUser() } coAnswers {
-            // Fetching the current user stores it on the server
-            server = server.copy(user = ServerUserInfo(id = "user-2", name = "Other"))
-            currentUser(id = "user-2")
-        }
+    @ParameterizedTest
+    @CsvSource("DifferentUser,DifferentUser", "Unknown,Failed")
+    fun `Given user is not verified when invoked then revokes the session without storing it`(
+        verification: String,
+        expected: String,
+    ) = runTest {
+        val original = server
+        givenVerification(
+            when (verification) {
+                "DifferentUser" -> SessionUserVerification.DifferentUser
+                else -> SessionUserVerification.Unknown
+            },
+        )
 
         val result = useCase(SERVER_ID, URL, AUTH_CODE)
 
-        assertEquals(ReauthenticationResult.DifferentUser, result)
-        coVerify { authenticationRepository.revokeSession() }
-        assertEquals(null, server.session.refreshToken)
-        assertEquals(storedUser, server.user)
+        assertEquals(expected, result.toString())
+        assertEquals(original, server)
+        coVerify { serverRegistrationRepository.revokeToken(URL.toHttpUrl(), "new-refresh") }
     }
 
     @Test
-    fun `Given user cannot be fetched when invoked then drops the session and returns Failed`() = runTest {
-        coEvery { webSocketRepository.getCurrentUser() } returns null
+    fun `Given revoking the rejected session fails when invoked then still returns the outcome`() = runTest {
+        givenVerification(SessionUserVerification.DifferentUser)
+        coEvery { serverRegistrationRepository.revokeToken(any(), any()) } throws IOException("offline")
 
-        val result = useCase(SERVER_ID, URL, AUTH_CODE)
-
-        assertEquals(ReauthenticationResult.Failed, result)
-        coVerify { authenticationRepository.revokeSession() }
-        assertEquals(null, server.session.refreshToken)
+        assertEquals(ReauthenticationResult.DifferentUser, useCase(SERVER_ID, URL, AUTH_CODE))
     }
 
     @Test
-    fun `Given revoking the rejected session fails when invoked then still clears it locally`() = runTest {
-        coEvery { webSocketRepository.getCurrentUser() } returns currentUser(id = "user-2")
-        coEvery { authenticationRepository.revokeSession() } throws IOException("offline")
-
-        val result = useCase(SERVER_ID, URL, AUTH_CODE)
-
-        assertEquals(ReauthenticationResult.DifferentUser, result)
-        assertEquals(null, server.session.refreshToken)
-    }
-
-    @Test
-    fun `Given caller cancelled while verifying another user when invoked then still drops the session`() = runTest {
-        val currentUser = CompletableDeferred<CurrentUserResponse>()
-        coEvery { webSocketRepository.getCurrentUser() } coAnswers { currentUser.await() }
+    fun `Given caller cancelled while verifying when invoked then revokes the session without storing it`() = runTest {
+        val original = server
+        val verification = CompletableDeferred<SessionUserVerification>()
+        coEvery { verifySessionUser(any(), any(), any()) } coAnswers { verification.await() }
 
         val job = launch { useCase(SERVER_ID, URL, AUTH_CODE) }
         runCurrent()
-        assertEquals(newSession, server.session)
-
         job.cancel()
-        currentUser.complete(currentUser(id = "user-2"))
         job.join()
 
-        coVerify { authenticationRepository.revokeSession() }
-        assertEquals(null, server.session.refreshToken)
-        assertEquals(storedUser, server.user)
+        assertEquals(original, server)
+        coVerify { serverRegistrationRepository.revokeToken(URL.toHttpUrl(), "new-refresh") }
     }
 
     @Test
@@ -189,5 +167,7 @@ class ReauthenticateServerUseCaseTest {
         coVerify(exactly = 0) { serverRegistrationRepository.registerAuthorizationCode(any(), any(), any()) }
     }
 
-    private fun currentUser(id: String) = CurrentUserResponse(id = id, name = "name", isOwner = false, isAdmin = false)
+    private fun givenVerification(verification: SessionUserVerification) {
+        coEvery { verifySessionUser(URL.toHttpUrl(), "new-access", USER_ID) } returns verification
+    }
 }

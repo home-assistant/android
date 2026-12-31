@@ -1,6 +1,7 @@
 package io.homeassistant.companion.android.common.data.authentication
 
 import io.homeassistant.companion.android.common.data.authentication.impl.AuthenticationService
+import io.homeassistant.companion.android.common.data.authentication.impl.AuthenticationService.Companion.SEGMENT_AUTH_REVOKE
 import io.homeassistant.companion.android.common.data.authentication.impl.AuthenticationService.Companion.SEGMENT_AUTH_TOKEN
 import io.homeassistant.companion.android.common.data.authentication.impl.entities.Token
 import io.homeassistant.companion.android.common.data.integration.IntegrationHttpException
@@ -88,6 +89,22 @@ class ServerRegistrationRepository @Inject constructor(
             return response.body() ?: throw AuthorizationException()
         } else {
             throw IntegrationHttpException("Error calling refresh token", response)
+        }
+    }
+
+    /**
+     * Revokes [refreshToken] on the server at [baseUrl].
+     *
+     * @throws IntegrationHttpException If the revoke request failed with a non-successful HTTP status.
+     */
+    suspend fun revokeToken(baseUrl: HttpUrl, refreshToken: String) {
+        try {
+            authenticationServiceProvider().revokeToken(
+                baseUrl.newBuilder().addPathSegments(SEGMENT_AUTH_REVOKE).build(),
+                refreshToken,
+            )
+        } catch (e: HttpException) {
+            throw IntegrationHttpException("Error revoking token", e)
         }
     }
 }

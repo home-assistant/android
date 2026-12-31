@@ -238,4 +238,29 @@ class ServerRegistrationRepositoryTest {
             assertEquals(401, e.httpCode)
         }
     }
+
+    @Test
+    fun `Given unstored session when revoking its token then calls the revoke endpoint of the server`() = runTest {
+        val urlSlot = slot<HttpUrl>()
+        coEvery { authenticationService.revokeToken(capture(urlSlot), any()) } returns Unit
+
+        repository.revokeToken("https://homeassistant.local:8123".toHttpUrl(), "refresh_token_123")
+
+        assertEquals("https://homeassistant.local:8123/auth/revoke", urlSlot.captured.toString())
+        coVerify { authenticationService.revokeToken(any(), "refresh_token_123") }
+    }
+
+    @Test
+    fun `Given HTTP error from auth service, when revoking a token, then throw IntegrationHttpException with httpCode`() = runTest {
+        coEvery {
+            authenticationService.revokeToken(any(), any())
+        } throws HttpException(Response.error<Any>(500, mockk(relaxed = true)))
+
+        try {
+            repository.revokeToken("https://homeassistant.local:8123".toHttpUrl(), "refresh_token_123")
+            fail("Expected IntegrationHttpException to be thrown")
+        } catch (e: IntegrationHttpException) {
+            assertEquals(500, e.httpCode)
+        }
+    }
 }

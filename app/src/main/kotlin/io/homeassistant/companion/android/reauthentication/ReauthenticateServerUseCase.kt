@@ -8,6 +8,7 @@ import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import timber.log.Timber
 
 /** Outcome of [ReauthenticateServerUseCase]. */
@@ -24,11 +25,16 @@ sealed interface ReauthenticationResult {
 
 /**
  * Gives an existing server a new session from an authorization code, keeping its registration and
- * settings. Only the user the server was registered with is accepted.
+ * settings. Only the user the server was registered with is accepted: the session is verified
+ * before it is stored, and revoked when it is not.
+ *
+ * A server without a stored user ID accepts anyone, since rejecting would leave no way to log in
+ * again.
  */
 class ReauthenticateServerUseCase @Inject constructor(
     private val serverManager: ServerManager,
     private val serverRegistrationRepository: ServerRegistrationRepository,
+    private val verifySessionUser: VerifySessionUserUseCase,
 ) {
     /**
      * @param serverId The server to log in again to
@@ -42,14 +48,18 @@ class ReauthenticateServerUseCase @Inject constructor(
             Timber.e("Unable to log in again to server $serverId")
             return ReauthenticationResult.Failed
         }
-        // Once stored, the session has to be verified and dropped when it belongs to someone else,
-        // even when the caller is cancelled.
-        return withContext(NonCancellable) {
-            storeSession(server, session)
-            verifyUser(server).also { result ->
-                if (result != ReauthenticationResult.Success) dropSession(server)
-            }
+        val result = try {
+            verifyUser(server, url, session)
+        } catch (e: CancellationException) {
+            revokeSession(url, session)
+            throw e
         }
+        if (result == ReauthenticationResult.Success) {
+            storeSession(server, session)
+        } else {
+            revokeSession(url, session)
+        }
+        return result
     }
 
     private suspend fun storeSession(server: Server, session: ServerSessionInfo) {
@@ -78,47 +88,36 @@ class ReauthenticateServerUseCase @Inject constructor(
     }
 
     /** A server whose user was never stored has nothing to compare with and accepts anyone. */
-    private suspend fun verifyUser(server: Server): ReauthenticationResult {
+    private suspend fun verifyUser(server: Server, url: String, session: ServerSessionInfo): ReauthenticationResult {
         val expectedUserId = server.user.id ?: return ReauthenticationResult.Success
-        val userId = try {
-            serverManager.webSocketRepository(server.id).getCurrentUser()?.id
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Timber.e(e, "Unable to get the user of the new session")
-            null
+        val httpUrl = url.toHttpUrlOrNull()
+        val accessToken = session.accessToken
+        val verification = if (httpUrl == null || accessToken == null) {
+            SessionUserVerification.Unknown
+        } else {
+            verifySessionUser(httpUrl, accessToken, expectedUserId)
         }
-        return when (userId) {
-            expectedUserId -> ReauthenticationResult.Success
+        return when (verification) {
+            SessionUserVerification.Verified -> ReauthenticationResult.Success
 
-            null -> ReauthenticationResult.Failed
+            SessionUserVerification.Unknown -> ReauthenticationResult.Failed
 
-            else -> {
+            SessionUserVerification.DifferentUser -> {
                 Timber.w("Another user logged in to server ${server.id}")
                 ReauthenticationResult.DifferentUser
             }
         }
     }
 
-    /** Revokes the new session and restores the user, which fetching the current user replaced. */
-    private suspend fun dropSession(server: Server) {
+    /** Revokes a session that is not stored, so it does not stay valid on the server. */
+    private suspend fun revokeSession(url: String, session: ServerSessionInfo) = withContext(NonCancellable) {
+        val httpUrl = url.toHttpUrlOrNull()
+        val refreshToken = session.refreshToken
+        if (httpUrl == null || refreshToken == null) return@withContext
         try {
-            serverManager.authenticationRepository(server.id).revokeSession()
-        } catch (e: CancellationException) {
-            throw e
+            serverRegistrationRepository.revokeToken(httpUrl, refreshToken)
         } catch (e: Exception) {
             Timber.e(e, "Unable to revoke the rejected session")
-        }
-        serverManager.updateServer(server.id) {
-            // Revoking can fail before the session is cleared
-            session { refreshToken = null }
-            user {
-                id = server.user.id
-                name = server.user.name
-                isOwner = server.user.isOwner
-                isAdmin = server.user.isAdmin
-                picturePath = server.user.picturePath
-            }
         }
     }
 }
