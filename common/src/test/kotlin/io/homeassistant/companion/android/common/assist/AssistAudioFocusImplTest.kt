@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import kotlinx.coroutines.test.runTest
 
 class AssistAudioFocusImplTest {
 
@@ -72,12 +73,12 @@ class AssistAudioFocusImplTest {
     }
 
     @Test
-    fun `Given Bluetooth SCO device When preferred Then selects communication device`() {
+    fun `Given Bluetooth SCO device When preferred Then selects communication device`() = runTest {
         val bluetoothDevice = mockk<android.media.AudioDeviceInfo>()
         every { bluetoothDevice.type } returns android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
         every { bluetoothDevice.id } returns 42
         every { audioManager.availableCommunicationDevices } returns listOf(bluetoothDevice)
-        every { audioManager.communicationDevice } returns null
+        every { audioManager.communicationDevice } returnsMany listOf(null, bluetoothDevice)
         every { audioManager.setCommunicationDevice(bluetoothDevice) } returns true
 
         val helper = AssistAudioFocusImpl(audioManager)
@@ -88,7 +89,7 @@ class AssistAudioFocusImplTest {
     }
 
     @Test
-    fun `Given no Bluetooth SCO device When preferred Then leaves routing unchanged`() {
+    fun `Given no Bluetooth SCO device When preferred Then leaves routing unchanged`() = runTest {
         val wiredDevice = mockk<android.media.AudioDeviceInfo>()
         every { wiredDevice.type } returns android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET
         every { audioManager.availableCommunicationDevices } returns listOf(wiredDevice)
@@ -101,7 +102,7 @@ class AssistAudioFocusImplTest {
     }
 
     @Test
-    fun `Given selected Bluetooth device When focus abandoned Then clears only owned route`() {
+    fun `Given selected Bluetooth device When focus abandoned Then clears only owned route`() = runTest {
         val bluetoothDevice = mockk<android.media.AudioDeviceInfo>()
         every { bluetoothDevice.type } returns android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
         every { bluetoothDevice.id } returns 42
@@ -118,7 +119,7 @@ class AssistAudioFocusImplTest {
     }
 
     @Test
-    fun `Given another route replaced selected Bluetooth device When focus abandoned Then preserves replacement`() {
+    fun `Given another route replaced selected Bluetooth device When focus abandoned Then preserves replacement`() = runTest {
         val bluetoothDevice = mockk<android.media.AudioDeviceInfo>()
         val otherDevice = mockk<android.media.AudioDeviceInfo>()
         every { bluetoothDevice.type } returns android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
@@ -137,7 +138,7 @@ class AssistAudioFocusImplTest {
     }
 
     @Test
-    fun `Given pre Android 12 When Bluetooth route preferred Then keeps existing routing`() {
+    fun `Given pre Android 12 When Bluetooth route preferred Then keeps existing routing`() = runTest {
         SdkVersion.sdkInt = 30
         val helper = AssistAudioFocusImpl(audioManager)
 
