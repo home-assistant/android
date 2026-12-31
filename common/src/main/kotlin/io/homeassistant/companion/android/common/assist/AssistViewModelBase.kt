@@ -200,56 +200,64 @@ abstract class AssistViewModelBase(
             }
 
             flow?.collect { event ->
-                when (event.type) {
-                    AssistPipelineEventType.RUN_START -> {
-                        handleRunStart(
-                            event.data as? AssistPipelineRunStart,
-                            isVoice,
-                            onEvent,
-                        )
-                        onEvent(AssistEvent.PipelineStarted)
-                    }
-
-                    AssistPipelineEventType.STT_START -> handleSttStart()
-                    AssistPipelineEventType.STT_END -> handleSttEnd(event.data as? AssistPipelineSttEnd, onEvent)
-                    AssistPipelineEventType.INTENT_PROGRESS -> handleIntentProgress(
-                        event.data as? AssistPipelineIntentProgress,
-                        onEvent,
-                    )
-
-                    AssistPipelineEventType.INTENT_END -> handleIntentEnd(
-                        event.data as? AssistPipelineIntentEnd,
-                        onEvent,
-                    )
-
-                    AssistPipelineEventType.TTS_END -> handleTtsEnd(
-                        event.data as? AssistPipelineTtsEnd,
-                        isVoice,
-                        onEvent,
-                    )
-
-                    AssistPipelineEventType.RUN_END -> {
-                        stopRecording(sendRecorded = false)
-                        if (currentPlayAudioJob?.isActive != true) {
-                            audioStrategy.clearBluetoothCommunicationDevice()
-                        }
-                        cancel()
-                        onEvent(AssistEvent.PipelineEnded)
-                    }
-
-                    AssistPipelineEventType.ERROR -> if (handleError(event.data as? AssistPipelineError, onEvent)) {
-                        cancel()
-                    }
-
-                    else -> {
-                        /*No op*/
-                    }
-                }
+                handlePipelineEvent(event, isVoice, onEvent)
             }
             // A run that ended cancelled this job, so getting here means the pipeline could not be
             // started, or its connection was lost before it ended
             ensureActive()
             onEvent(AssistEvent.Message.Output(app.getString(R.string.assist_error)))
+        }
+    }
+
+    private fun handlePipelineEvent(
+        event: io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineEvent,
+        isVoice: Boolean,
+        onEvent: (AssistEvent) -> Unit,
+    ) {
+        when (event.type) {
+            AssistPipelineEventType.RUN_START -> {
+                handleRunStart(
+                    event.data as? AssistPipelineRunStart,
+                    isVoice,
+                    onEvent,
+                )
+                onEvent(AssistEvent.PipelineStarted)
+            }
+
+            AssistPipelineEventType.STT_START -> handleSttStart()
+            AssistPipelineEventType.STT_END -> handleSttEnd(event.data as? AssistPipelineSttEnd, onEvent)
+            AssistPipelineEventType.INTENT_PROGRESS -> handleIntentProgress(
+                event.data as? AssistPipelineIntentProgress,
+                onEvent,
+            )
+
+            AssistPipelineEventType.INTENT_END -> handleIntentEnd(
+                event.data as? AssistPipelineIntentEnd,
+                onEvent,
+            )
+
+            AssistPipelineEventType.TTS_END -> handleTtsEnd(
+                event.data as? AssistPipelineTtsEnd,
+                isVoice,
+                onEvent,
+            )
+
+            AssistPipelineEventType.RUN_END -> {
+                stopRecording(sendRecorded = false)
+                if (currentPlayAudioJob?.isActive != true) {
+                    audioStrategy.clearBluetoothCommunicationDevice()
+                }
+                cancel()
+                onEvent(AssistEvent.PipelineEnded)
+            }
+
+            AssistPipelineEventType.ERROR -> if (handleError(event.data as? AssistPipelineError, onEvent)) {
+                cancel()
+            }
+
+            else -> {
+                /*No op*/
+            }
         }
     }
 
