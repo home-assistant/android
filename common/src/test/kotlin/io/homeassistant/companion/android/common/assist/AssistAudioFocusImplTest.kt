@@ -8,12 +8,12 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import kotlinx.coroutines.test.runTest
 
 class AssistAudioFocusImplTest {
 
@@ -126,7 +126,7 @@ class AssistAudioFocusImplTest {
         every { bluetoothDevice.id } returns 42
         every { otherDevice.id } returns 99
         every { audioManager.availableCommunicationDevices } returns listOf(bluetoothDevice)
-        every { audioManager.communicationDevice } returnsMany listOf(null, otherDevice)
+        every { audioManager.communicationDevice } returnsMany listOf(null, bluetoothDevice, otherDevice)
         every { audioManager.setCommunicationDevice(bluetoothDevice) } returns true
 
         val helper = AssistAudioFocusImpl(audioManager)
