@@ -23,11 +23,8 @@ fun HATheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () 
     val inverseColorScheme = if (darkTheme) LightHAColorScheme else DarkHAColorScheme
     CompositionLocalProvider(
         LocalHAColorScheme provides colorScheme,
-        // Use the inverse scheme because the neutral quiet hover color
-        // matches the default surface color in dark mode.
-        LocalRippleConfiguration provides RippleConfiguration(
-            color = inverseColorScheme.colorFillNeutralQuietHover,
-        ),
+        // Like the frontend ripple, use a text color so it contrasts with any surface.
+        LocalRippleConfiguration provides RippleConfiguration(color = colorScheme.colorTextPrimary),
     ) {
         MaterialTheme(
             content = content,
