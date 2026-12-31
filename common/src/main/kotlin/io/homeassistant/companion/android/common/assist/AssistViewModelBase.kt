@@ -389,12 +389,19 @@ abstract class AssistViewModelBase(
         }
 
         producerJob = viewModelScope.launch(audioDispatcher) {
-            beforeRecording()
-            audioStrategy.audioData.catch {
-                Timber.e(it, "Error collecting audio data")
-                reportError(it)
-            }.collect { samples ->
-                audioChannel.send(samples.toAudioBytes())
+            try {
+                beforeRecording()
+                audioStrategy.audioData.catch {
+                    Timber.e(it, "Error collecting audio data")
+                    reportError(it)
+                }.collect { samples ->
+                    audioChannel.send(samples.toAudioBytes())
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to prepare or collect audio")
+                reportError(e)
             }
         }.apply {
             invokeOnCompletion {
