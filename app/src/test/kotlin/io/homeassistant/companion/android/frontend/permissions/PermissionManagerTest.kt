@@ -2,6 +2,10 @@ package io.homeassistant.companion.android.frontend.permissions
 
 import android.os.Build
 import android.webkit.PermissionRequest as WebViewPermissionRequest
+import androidx.concurrent.futures.CallbackToFutureAdapter
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import app.cash.turbine.turbineScope
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
@@ -16,6 +20,7 @@ import io.homeassistant.companion.android.database.settings.SettingsDao
 import io.homeassistant.companion.android.database.settings.WebsocketSetting
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -48,12 +53,15 @@ class PermissionManagerTest {
     private val permissionChecker: PermissionChecker = mockk()
     private val checkLocalNetworkPermissionUseCase: CheckLocalNetworkPermissionUseCase = mockk(relaxed = true)
     private val prefsRepository: PrefsRepository = mockk(relaxed = true)
+    private val workManager: WorkManager = mockk(relaxed = true)
 
     private val serverId = 1
 
     @BeforeEach
     fun setUp() {
         coEvery { serverManager.integrationRepository(serverId) } returns integrationRepository
+        every { workManager.getWorkInfosForUniqueWork(any()) } returns
+            CallbackToFutureAdapter.getFuture { it.set(emptyList<WorkInfo>()) }
     }
 
     @AfterEach
@@ -74,6 +82,7 @@ class PermissionManagerTest {
             permissionChecker = permissionChecker,
             checkLocalNetworkPermissionUseCase = checkLocalNetworkPermissionUseCase,
             prefsRepository = prefsRepository,
+            workManager = workManager,
         )
     }
 
@@ -229,6 +238,50 @@ class PermissionManagerTest {
             job.join()
 
             coVerify(exactly = 0) { settingsDao.insert(any()) }
+        }
+
+        @Test
+        fun `Given permission granted when doesn't have FcmPushSupport then starts websocket worker after saving the setting`() = runTest {
+            mockShouldAsk()
+            coEvery { settingsDao.get(serverId) } returns null
+            val manager = createManager(hasFcmPushSupport = false, sdkInt = Build.VERSION_CODES.TIRAMISU)
+
+            val job = launch { manager.checkNotificationPermission(serverId) }
+            advanceUntilIdle()
+            (manager.pendingPermissionRequest.value as PermissionRequest.Notification).onResult(true)
+            advanceUntilIdle()
+            job.join()
+
+            coVerifyOrder {
+                settingsDao.insert(match { it.websocketSetting == WebsocketSetting.ALWAYS })
+                workManager.enqueueUniquePeriodicWork(
+                    any(),
+                    ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE,
+                    any(),
+                )
+            }
+        }
+
+        @ParameterizedTest(name = "hasFcm={0}, granted={1} -> worker not started")
+        @CsvSource(
+            "false, false", // No FCM + denied -> persistent connection is disabled
+            "true, true", // FCM + granted -> FCM delivers the notifications
+            "true, false", // FCM + denied
+        )
+        fun `Given websocket not needed when user answers then does not start websocket worker`(
+            hasFcm: Boolean,
+            granted: Boolean,
+        ) = runTest {
+            mockShouldAsk()
+            val manager = createManager(hasFcmPushSupport = hasFcm, sdkInt = Build.VERSION_CODES.TIRAMISU)
+
+            val job = launch { manager.checkNotificationPermission(serverId) }
+            advanceUntilIdle()
+            (manager.pendingPermissionRequest.value as PermissionRequest.Notification).onResult(granted)
+            advanceUntilIdle()
+            job.join()
+
+            verify(exactly = 0) { workManager.enqueueUniquePeriodicWork(any(), any(), any()) }
         }
 
         @ParameterizedTest(name = "granted={0} -> persists do not ask again")

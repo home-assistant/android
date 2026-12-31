@@ -544,6 +544,7 @@ class FrontendScreenTest {
         permissionChecker = { false },
         checkLocalNetworkPermissionUseCase = mockk(relaxed = true),
         prefsRepository = mockk(relaxed = true),
+        workManager = mockk(relaxed = true),
     )
 
     @Test
