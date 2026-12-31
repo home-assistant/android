@@ -21,8 +21,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 
 /**
- * Upper bound on how long the chime may delay listening, guarding against a player that never reports
- * completion. The bundled chime lasts about one second, so this leaves some headroom over its duration.
+ * Upper bound on how long the chime may play, guarding against a player that never reports completion.
+ * The bundled chime lasts about one second, so this leaves some headroom over its duration.
  */
 @VisibleForTesting
 internal val CHIME_TIMEOUT = 1.5.seconds
