@@ -275,6 +275,7 @@ abstract class AssistViewModelBase(
                                 PlaybackState.PLAYING -> isPlayingAudio = true
                                 PlaybackState.STOP_PLAYING -> {
                                     isPlayingAudio = false
+                                    audioStrategy.clearBluetoothCommunicationDevice()
                                     onEvent(AssistEvent.PlaybackFinished)
                                     notifyContinueConversationIfNeeded(onEvent)
                                 }
@@ -337,6 +338,7 @@ abstract class AssistViewModelBase(
                 } finally {
                     isPlayingAudio = false
                 }
+                audioStrategy.clearBluetoothCommunicationDevice()
                 onEvent(AssistEvent.PlaybackFinished)
             }
             notifyContinueConversationIfNeeded(onEvent)
@@ -351,11 +353,13 @@ abstract class AssistViewModelBase(
             Timber.d("Duplicate wake-up detected, dismissing Assist")
             onEvent(AssistEvent.Dismiss)
             stopRecording(sendRecorded = false)
+            audioStrategy.clearBluetoothCommunicationDevice()
             return true
         }
         val errorMessage = data?.message ?: return false
         onEvent(AssistEvent.Message.Error(errorMessage))
         stopRecording(sendRecorded = false)
+        audioStrategy.clearBluetoothCommunicationDevice()
         return true
     }
 
@@ -524,6 +528,11 @@ abstract class AssistViewModelBase(
 
     protected fun stopPlayback() {
         currentPlayAudioJob?.cancel()
+    }
+
+    override fun onCleared() {
+        audioStrategy.clearBluetoothCommunicationDevice()
+        super.onCleared()
     }
 
     /**
