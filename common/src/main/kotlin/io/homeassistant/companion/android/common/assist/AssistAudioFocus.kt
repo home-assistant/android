@@ -5,6 +5,9 @@ import androidx.media.AudioAttributesCompat
 import androidx.media.AudioFocusRequestCompat
 import androidx.media.AudioManagerCompat
 import io.homeassistant.companion.android.common.util.SdkVersion
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 
 interface AssistAudioFocus {
@@ -25,7 +28,7 @@ interface AssistAudioFocus {
      * Returns false when the platform or a suitable device is unavailable. The default
      * implementation preserves existing behavior for strategies that do not support routing.
      */
-    fun preferBluetoothCommunicationDevice(): Boolean = false
+    suspend fun preferBluetoothCommunicationDevice(): Boolean = false
 }
 
 /**
@@ -96,7 +99,7 @@ class AssistAudioFocusImpl(private val audioManager: AudioManager?) : AssistAudi
      * microphone routing. Only Bluetooth SCO devices are selected here because they
      * expose the hands-free microphone profile used by motorcycle intercoms.
      */
-    override fun preferBluetoothCommunicationDevice(): Boolean = try {
+    override suspend fun preferBluetoothCommunicationDevice(): Boolean = try {
         val manager = audioManager
         if (SdkVersion.isAtLeast(android.os.Build.VERSION_CODES.S) && manager != null) {
             val bluetoothDevice = manager.availableCommunicationDevices.firstOrNull {
@@ -107,8 +110,18 @@ class AssistAudioFocusImpl(private val audioManager: AudioManager?) : AssistAudi
                 manager.communicationDevice?.id == bluetoothDevice.id -> true
                 manager.setCommunicationDevice(bluetoothDevice) -> {
                     selectedCommunicationDeviceId = bluetoothDevice.id
-                    Timber.i("Selected Bluetooth communication device for Assist microphone")
-                    true
+                    val active = withTimeoutOrNull(5.seconds) {
+                        while (manager.communicationDevice?.id != bluetoothDevice.id) {
+                            delay(50)
+                        }
+                        true
+                    } ?: false
+                    if (active) {
+                        Timber.i("Bluetooth communication device is active for Assist microphone")
+                    } else {
+                        Timber.w("Timed out waiting for Bluetooth communication device to become active")
+                    }
+                    active
                 }
                 else -> {
                     Timber.w("Android rejected Bluetooth communication device for Assist microphone")
