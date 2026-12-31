@@ -230,6 +230,9 @@ abstract class AssistViewModelBase(
 
                     AssistPipelineEventType.RUN_END -> {
                         stopRecording(sendRecorded = false)
+                        if (currentPlayAudioJob?.isActive != true) {
+                            audioStrategy.clearBluetoothCommunicationDevice()
+                        }
                         cancel()
                         onEvent(AssistEvent.PipelineEnded)
                     }
@@ -337,8 +340,8 @@ abstract class AssistViewModelBase(
                     playAudio(audioPath, pipelineTimeout).first { state -> state == PlaybackState.STOP_PLAYING }
                 } finally {
                     isPlayingAudio = false
+                    audioStrategy.clearBluetoothCommunicationDevice()
                 }
-                audioStrategy.clearBluetoothCommunicationDevice()
                 onEvent(AssistEvent.PlaybackFinished)
             }
             notifyContinueConversationIfNeeded(onEvent)
