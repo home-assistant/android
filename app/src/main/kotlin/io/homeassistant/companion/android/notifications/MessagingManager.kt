@@ -1177,7 +1177,7 @@ class MessagingManager @Inject constructor(
             }
         } else {
             val notification = notificationBuilder.build()
-            handleInsistent(notification, notificationManagerCompat, data, tag, messageId)
+            handleInsistent(notification, notificationManagerCompat, tag, messageId, data)
             notificationManagerCompat.notify(tag, messageId, notification)
         }
 
@@ -1202,13 +1202,15 @@ class MessagingManager @Inject constructor(
      *
      * Android stops the loop when a silent update carries the flag. A reply updates the notification silently, so it
      * keeps the flag to stop the loop: the user just reacted. An `alert_once` update leaves it off to keep the loop.
+     *
+     * Notifications shown with `car_ui` are never insistent: [CarNotificationManager] builds them itself.
      */
     private fun handleInsistent(
         notification: Notification,
         notificationManagerCompat: NotificationManagerCompat,
-        data: Map<String, String>,
         tag: String?,
         messageId: Int,
+        data: Map<String, String>,
     ) {
         if (!data[NotificationData.INSISTENT].toBoolean()) return
         val isReply = data.keys.any { it.startsWith(SOURCE_REPLY_HISTORY) }

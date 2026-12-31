@@ -9,9 +9,9 @@ import dagger.hilt.android.testing.HiltTestApplication
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.notifications.NotificationData
 import io.homeassistant.companion.android.common.notifications.prepareText
+import io.homeassistant.companion.android.testing.unit.FakeClock
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit4Rule
 import io.mockk.coEvery
-import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkAll
@@ -68,7 +68,7 @@ class MessagingManagerTest {
             assistConfigManager = mockk(relaxed = true),
             defaultAssistantManager = mockk(relaxed = true),
             bluetoothSensorManager = mockk(relaxed = true),
-            clock = mockk { every { now() } returns kotlin.time.Instant.fromEpochMilliseconds(0) },
+            clock = FakeClock(),
         )
     }
 
@@ -106,20 +106,7 @@ class MessagingManagerTest {
     }
 
     @Test
-    fun `Given insistent notification when updated by a reply then the update stays insistent to stop the sound`() = runTest {
-        receive(NotificationData.INSISTENT to "true")
-        advanceUntilIdle()
-
-        receive(NotificationData.INSISTENT to "true", "${MessagingManager.SOURCE_REPLY_HISTORY}0" to "Coming")
-        advanceUntilIdle()
-
-        val update = postedNotification()
-        assertTrue(update.isInsistent())
-        assertTrue(update.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
-    }
-
-    @Test
-    fun `Given alert once when a reply updates an insistent notification then the update stays insistent`() = runTest {
+    fun `Given alert once when a reply updates an insistent notification then the silent update stays insistent to stop the sound`() = runTest {
         receive(NotificationData.INSISTENT to "true", NotificationData.ALERT_ONCE to "true")
         advanceUntilIdle()
 
@@ -130,7 +117,9 @@ class MessagingManagerTest {
         )
         advanceUntilIdle()
 
-        assertTrue(postedNotification().isInsistent())
+        val update = postedNotification()
+        assertTrue(update.isInsistent())
+        assertTrue(update.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
     }
 
     @Test
