@@ -6,11 +6,14 @@ import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.SystemClock
 import io.homeassistant.companion.android.common.util.SdkVersion
 import java.net.Inet4Address
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import javax.inject.Inject
+
+private const val SSID_CONFIRMATION_DELAY_MS = 5_000L
 
 @Suppress("DEPRECATION")
 class WifiHelperImpl @Inject constructor(
@@ -18,7 +21,6 @@ class WifiHelperImpl @Inject constructor(
     private val wifiManager: WifiManager?,
 ) : WifiHelper {
     /** The last SSID and IPv4 address observed on a single active Wi-Fi network. */
-    @Volatile
     private var lastNetworkSsid: NetworkSsid? = null
 
     override fun hasWifi(): Boolean = wifiManager != null
@@ -40,8 +42,11 @@ class WifiHelperImpl @Inject constructor(
 
     /**
      * Reuses the SSID while the active network remains the only non-VPN Wi-Fi network and its address matches.
+     * A fresh read must confirm the same name and address at least five seconds after first seeing them.
+     * If Android still reports the old name then, we can cache it for the life of the new network.
      * Android reports each read of the Wi-Fi connection info as a location access.
      */
+    @Synchronized
     private fun getActiveNetworkSsid(): String? {
         val network = connectivityManager.activeNetwork
         val cached = lastNetworkSsid?.takeIf { it.network == network }
@@ -49,18 +54,19 @@ class WifiHelperImpl @Inject constructor(
             lastNetworkSsid = null
             return getWifiSsid()
         }
-        if (
-            cached != null &&
-            network.hasIpv4Address(cached.ipAddress) &&
-            connectivityManager.activeNetwork == network
-        ) {
-            return cached.ssid
+        if (cached?.confirmed == true) {
+            if (network.hasIpv4Address(cached.ipAddress) && connectivityManager.activeNetwork == network) {
+                return cached.ssid
+            }
+            lastNetworkSsid = null
+            return getWifiSsid()
         }
         lastNetworkSsid = null
-        return if (cached == null) readSsid(network) else getWifiSsid()
+        return readSsid(network, cached)
     }
 
-    private fun readSsid(network: Network): String? {
+    private fun readSsid(network: Network, previous: NetworkSsid?): String? {
+        val now = SystemClock.elapsedRealtime()
         val wifiInfo = wifiManager?.connectionInfo
         val ssid = wifiInfo?.unquotedSsid() ?: return null
         val ipAddress = wifiInfo.ipAddress
@@ -70,7 +76,11 @@ class WifiHelperImpl @Inject constructor(
             network.isOnlyWifiNetwork() &&
             connectivityManager.activeNetwork == network
         ) {
-            lastNetworkSsid = NetworkSsid(network, ssid, ipAddress)
+            lastNetworkSsid = if (previous?.ssid == ssid && previous.ipAddress == ipAddress) {
+                previous.copy(confirmed = now - previous.firstSeenMs >= SSID_CONFIRMATION_DELAY_MS)
+            } else {
+                NetworkSsid(network, ssid, ipAddress, firstSeenMs = now)
+            }
         }
         return ssid
     }
@@ -113,5 +123,11 @@ class WifiHelperImpl @Inject constructor(
                 ByteBuffer.wrap(address.address).order(ByteOrder.LITTLE_ENDIAN).int == ipAddress
         }
 
-    private class NetworkSsid(val network: Network, val ssid: String, val ipAddress: Int)
+    private data class NetworkSsid(
+        val network: Network,
+        val ssid: String,
+        val ipAddress: Int,
+        val firstSeenMs: Long,
+        val confirmed: Boolean = false,
+    )
 }
