@@ -204,7 +204,7 @@ class TagReaderViewModelTest {
     }
 
     @Test
-    fun `Given a tag awaiting approval, when Allow once is tapped while a new allowed tag is being handled, then both tags are scanned and the state ends in Done`() = runTest {
+    fun `Given a tag awaiting approval, when Allow is tapped while a new allowed tag is being handled, then only the new tag is scanned`() = runTest {
         val repo = givenOneServer(allowedTags = emptySet())
         coEvery { prefsRepository.getAllowedTags() } returns emptySet() coAndThen {
             delay(1.milliseconds)
@@ -219,14 +219,46 @@ class TagReaderViewModelTest {
 
             viewModel.onNewIntentReceived(url = uri("https://www.home-assistant.io/tag/tag-b"), isNfcTag = true)
             viewModel.onAllowOnce()
+            viewModel.onAllowAlways()
             assertEquals(TagReaderUiState.Scanning, awaitItem())
             assertEquals(TagReaderUiState.Done, awaitItem())
         }
 
-        coVerifyOrder {
-            repo.scanTag(mapOf("tag_id" to "tag-b"))
-            repo.scanTag(mapOf("tag_id" to "tag-a"))
+        coVerify(exactly = 1) { repo.scanTag(mapOf("tag_id" to "tag-b")) }
+        coVerify(exactly = 0) { repo.scanTag(mapOf("tag_id" to "tag-a")) }
+        coVerify(exactly = 0) { prefsRepository.addAllowedTag(any()) }
+    }
+
+    @Test
+    fun `Given a tag awaiting approval, when Allow is tapped while a new unknown tag is being handled, then the new tag awaits approval and nothing is scanned`() = runTest {
+        val repo = givenOneServer(allowedTags = emptySet())
+        coEvery { prefsRepository.getAllowedTags() } returns emptySet() coAndThen {
+            delay(1.milliseconds)
+            emptySet()
         }
+
+        val viewModel = createViewModel()
+        viewModel.uiState.test {
+            assertEquals(TagReaderUiState.Initial, awaitItem())
+            viewModel.onIntentReceived(url = uri("https://www.home-assistant.io/tag/tag-a"), isNfcTag = true)
+            assertEquals(TagReaderUiState.ApprovingTag("tag-a"), awaitItem())
+
+            viewModel.onNewIntentReceived(url = uri("https://www.home-assistant.io/tag/tag-b"), isNfcTag = true)
+            viewModel.onAllowOnce()
+            viewModel.onAllowAlways()
+            assertEquals(TagReaderUiState.ApprovingTag("tag-b"), awaitItem())
+            advanceUntilIdle()
+            expectNoEvents()
+
+            // The approval of the new tag is still answerable
+            viewModel.onAllowOnce()
+            assertEquals(TagReaderUiState.Scanning, awaitItem())
+            assertEquals(TagReaderUiState.Done, awaitItem())
+        }
+
+        coVerify(exactly = 1) { repo.scanTag(mapOf("tag_id" to "tag-b")) }
+        coVerify(exactly = 0) { repo.scanTag(mapOf("tag_id" to "tag-a")) }
+        coVerify(exactly = 0) { prefsRepository.addAllowedTag(any()) }
     }
 
     @Test

@@ -62,6 +62,10 @@ class TagReaderViewModel @Inject constructor(
     /** Latest tag handling job. A newer one waits for it, so a scan in flight is never cancelled. */
     private var tagJob: Job? = null
 
+    /** The tag awaiting approval, unless a newer tag is already taking its place. */
+    private val pendingApproval: TagReaderUiState.ApprovingTag?
+        get() = (_uiState.value as? TagReaderUiState.ApprovingTag)?.takeUnless { tagJob?.isActive == true }
+
     /**
      * Called by the activity once the launching intent has been parsed. Drives
      * a single tag-handling cycle and updates [uiState] accordingly. Handles the intent
@@ -99,7 +103,7 @@ class TagReaderViewModel @Inject constructor(
      * Has no effect unless the current state is [TagReaderUiState.ApprovingTag].
      */
     fun onAllowOnce() {
-        val current = _uiState.value as? TagReaderUiState.ApprovingTag ?: return
+        val current = pendingApproval ?: return
         launchTagJob {
             scanAndFinish(current.tagId)
         }
@@ -113,7 +117,7 @@ class TagReaderViewModel @Inject constructor(
      * Has no effect unless the current state is [TagReaderUiState.ApprovingTag].
      */
     fun onAllowAlways() {
-        val current = _uiState.value as? TagReaderUiState.ApprovingTag ?: return
+        val current = pendingApproval ?: return
         launchTagJob {
             prefsRepository.addAllowedTag(current.tagId)
             scanAndFinish(current.tagId)
