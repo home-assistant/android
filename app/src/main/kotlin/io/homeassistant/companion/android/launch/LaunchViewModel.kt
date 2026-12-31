@@ -17,7 +17,6 @@ import io.homeassistant.companion.android.common.data.network.NetworkStatusMonit
 import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.util.ResyncRegistrationWorker.Companion.enqueueResyncRegistration
-import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.di.qualifiers.IsAutomotive
 import io.homeassistant.companion.android.di.qualifiers.LocationTrackingSupport
 import io.homeassistant.companion.android.frontend.navigation.FrontendRoute
@@ -274,34 +273,34 @@ internal class LaunchViewModel @VisibleForTesting constructor(
 
     private suspend fun connectToServer(serverId: Int, target: FrontendTarget) {
         try {
-            getServerConnectedAndRegistered(serverId)?.let { server ->
-                Timber.d("Server (id=${server.id}) is connected and registered checking network status")
+            if (canOpenFrontend(serverId)) {
+                Timber.d("Server (id=$serverId) can be opened, checking network status")
 
-                networkStatusMonitor.observeNetworkStatus(serverManager.connectionStateProvider(server.id))
+                networkStatusMonitor.observeNetworkStatus(serverManager.connectionStateProvider(serverId))
                     .takeWhile { state ->
                         // Until the network is ready we continue to observe network status changes
                         !handleNetworkState(state, target, serverId)
                     }.collect()
-            } ?: navigateToOnboarding()
+            } else {
+                navigateToOnboarding()
+            }
         } catch (e: IllegalStateException) {
-            Timber.e(
-                e,
-                "Something went wrong while checking if any server are registered with a connected session",
-            )
+            Timber.e(e, "Something went wrong while checking the session of the server to connect to")
             navigateToOnboarding()
         }
     }
 
-    private suspend fun getServerConnectedAndRegistered(serverId: Int): Server? {
-        return serverManager.getServer(serverId)?.takeIf {
-            try {
-                serverManager.isRegistered() &&
-                    serverManager.authenticationRepository().getSessionState() == SessionState.CONNECTED
-            } catch (e: IllegalStateException) {
-                Timber.e(e, "Failed to get server state")
-                false
+    /**
+     * A server is opened in the frontend when it is connected and registered, or when it lost its
+     * session: the frontend then offers to log in again.
+     */
+    private suspend fun canOpenFrontend(serverId: Int): Boolean {
+        return serverManager.getServer(serverId) != null &&
+            when (serverManager.authenticationRepository(serverId).getSessionState()) {
+                SessionState.CONNECTED -> serverManager.isRegistered()
+                SessionState.REVOKED -> true
+                SessionState.ANONYMOUS -> false
             }
-        }
     }
 
     private fun navigateToWearOnboarding(wearName: String, urlToOnboard: String? = null) {
@@ -332,13 +331,20 @@ internal class LaunchViewModel @VisibleForTesting constructor(
         )
     }
 
+    /**
+     * Removes the servers that cannot be used: incomplete or partly migrated from another device.
+     * A server that lost its session is kept so the user can log in again, except on Automotive
+     * where no screen offers it yet.
+     */
     private suspend fun cleanupServers() {
-        // Remove any invalid servers (incomplete, partly migrated from another device)
         serverManager.servers()
             .filter {
                 try {
-                    serverManager.authenticationRepository(it.id)
-                        .getSessionState() == SessionState.ANONYMOUS
+                    when (serverManager.authenticationRepository(it.id).getSessionState()) {
+                        SessionState.ANONYMOUS -> true
+                        SessionState.REVOKED -> shouldNavigateToAutomotive
+                        SessionState.CONNECTED -> false
+                    }
                 } catch (e: IllegalStateException) {
                     Timber.w(e, "Failed to get server ${it.id} state")
                     false

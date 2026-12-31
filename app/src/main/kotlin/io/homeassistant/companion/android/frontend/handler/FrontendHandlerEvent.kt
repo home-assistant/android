@@ -69,7 +69,7 @@ sealed interface FrontendHandlerEvent {
     /**
      * Authentication failed with an error that should be displayed to the user.
      *
-     * This occurs when the session is anonymous and external auth retrieval fails.
+     * This occurs when the session is lost and external auth retrieval fails.
      */
     data class AuthError(val error: FrontendConnectionError) : FrontendHandlerEvent
 

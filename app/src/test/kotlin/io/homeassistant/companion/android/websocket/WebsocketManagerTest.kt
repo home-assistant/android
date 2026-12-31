@@ -13,6 +13,7 @@ import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.testing.HiltTestApplication
+import io.homeassistant.companion.android.common.data.authentication.SessionState
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.websocket.WebSocketRepository
 import io.homeassistant.companion.android.common.util.CheckLocalNetworkPermissionUseCase
@@ -69,6 +70,7 @@ class WebsocketManagerTest {
         val messagingManager = mockk<MessagingManager>()
         val serverManager = mockk<ServerManager>(relaxed = true).apply {
             coEvery { servers() } returns listOf(mockk<Server>(relaxed = true))
+            coEvery { authenticationRepository(any()).getSessionState() } returns SessionState.CONNECTED
             // Test does not cover websocket monitoring right now, failsafe to end quickly if it tries
             coEvery { webSocketRepository(any()) } throws IllegalStateException("Test should not interact with WS")
         }
@@ -181,6 +183,20 @@ class WebsocketManagerTest {
 
         // Has not run other settings' checks
         verify(exactly = 0) { context.getSystemService(PowerManager::class.java) }
+        coVerify(exactly = 0) { entryPoint.serverManager.connectionStateProvider(any()) }
+    }
+
+    @Test
+    fun `Given setting HOME_WIFI when job runs for a server without session then finishes without other checks`() = runTest {
+        mockSetting(WebsocketSetting.HOME_WIFI)
+        every { context.hasActiveConnection() } returns true
+        coEvery { entryPoint.serverManager.isRegistered() } returns true
+        coEvery { entryPoint.serverManager.authenticationRepository(any()).getSessionState() } returns SessionState.REVOKED
+
+        val worker = TestListenableWorkerBuilder<WebsocketManager>(context).build()
+        val result = worker.doWork()
+
+        assertEquals(ListenableWorker.Result.success(), result)
         coVerify(exactly = 0) { entryPoint.serverManager.connectionStateProvider(any()) }
     }
 

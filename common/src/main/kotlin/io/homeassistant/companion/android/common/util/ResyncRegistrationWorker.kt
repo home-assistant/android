@@ -11,6 +11,7 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.EntryPoints
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import io.homeassistant.companion.android.common.data.authentication.SessionState
 import io.homeassistant.companion.android.common.data.integration.DeviceRegistration
 import io.homeassistant.companion.android.common.data.integration.PushWebsocketSupport
 import io.homeassistant.companion.android.common.data.servers.ServerManager
@@ -20,9 +21,12 @@ import kotlinx.coroutines.launch
 import timber.log.Timber
 
 /**
- * A worker that will resync the device registration with all connected servers.
+ * A worker that will resync the device registration with all registered servers.
  * This is used to ensure that the device registration is up to date with the latest app version
  * and push token. It also retrieves the server config and current user to update the local cache.
+ *
+ * A server that lost its session is still resynced through its webhook, only its current user is
+ * left as is.
  */
 class ResyncRegistrationWorker(context: Context, params: WorkerParameters) :
     CoroutineWorker(context.applicationContext, params) {
@@ -61,15 +65,12 @@ class ResyncRegistrationWorker(context: Context, params: WorkerParameters) :
             val entryPoints = EntryPoints.get(applicationContext, ResyncRegistrationWorkerEntryPoint::class.java)
             val serverManager = entryPoints.serverManager()
 
-            if (!serverManager.isRegistered()) {
-                Timber.i("No server registered, skipping registration update")
-                return@coroutineScope Result.success()
-            }
-
             var result = Result.success()
             serverManager.servers().map {
                 launch {
                     try {
+                        val sessionState = serverManager.authenticationRepository(it.id).getSessionState()
+                        if (sessionState == SessionState.ANONYMOUS) return@launch
                         serverManager.integrationRepository(it.id).apply {
                             updateRegistration(
                                 DeviceRegistration(
@@ -80,8 +81,11 @@ class ResyncRegistrationWorker(context: Context, params: WorkerParameters) :
                             )
                             getConfig() // Update cached data
                         }
-                        serverManager.webSocketRepository(it.id)
-                            .getCurrentUser() // Update cached data
+                        // The current user comes through the WebSocket, which needs the session
+                        if (sessionState == SessionState.CONNECTED) {
+                            serverManager.webSocketRepository(it.id)
+                                .getCurrentUser() // Update cached data
+                        }
                     } catch (e: Exception) {
                         Timber.e(e, "Issue updating Registration")
                         result = Result.failure()

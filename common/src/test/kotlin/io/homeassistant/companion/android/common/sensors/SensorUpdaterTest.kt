@@ -5,6 +5,7 @@ import android.content.Context
 import io.github.timoptr.mdiicons.Mdi
 import io.github.timoptr.mdiicons.generated.FlaskEmpty
 import io.homeassistant.companion.android.common.R as commonR
+import io.homeassistant.companion.android.common.data.authentication.SessionState
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.integration.SensorRegistration
 import io.homeassistant.companion.android.common.data.servers.ServerManager
@@ -20,6 +21,8 @@ import io.mockk.slot
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 
 class SensorUpdaterTest {
 
@@ -51,9 +54,9 @@ class SensorUpdaterTest {
     )
 
     @Test
-    fun `Given device not registered when updateSensors then no manager is asked to update`() = runTest {
+    fun `Given no server when updateSensors then no manager is asked to update`() = runTest {
         val serverManager = mockk<ServerManager> {
-            coEvery { isRegistered() } returns false
+            coEvery { servers() } returns emptyList()
         }
         val manager = mockk<SensorManager>(relaxed = true)
 
@@ -62,19 +65,21 @@ class SensorUpdaterTest {
         coVerify(exactly = 0) { manager.requestSensorUpdate(any()) }
     }
 
-    @Test
-    fun `Given device registered and no servers when updateSensors then each available manager is asked to update`() = runTest {
-        val serverManager = mockk<ServerManager> {
-            coEvery { isRegistered() } returns true
-            coEvery { servers() } returns emptyList()
-        }
+    @ParameterizedTest
+    @CsvSource("CONNECTED,true,1", "REVOKED,true,1", "ANONYMOUS,true,0", "CONNECTED,false,0")
+    fun `Given a server when updateSensors then managers update only if it is registered and not anonymous`(
+        sessionState: SessionState,
+        isRegistered: Boolean,
+        expectedUpdates: Int,
+    ) = runTest {
+        val serverManager = registeredServerManager(mockk(relaxed = true), sessionState, isRegistered)
         val manager = mockk<SensorManager>(relaxed = true) {
             every { hasSensor() } returns true
         }
 
         updater(serverManager, setOf(manager)).updateSensors()
 
-        coVerify(exactly = 1) { manager.requestSensorUpdate(null) }
+        coVerify(exactly = expectedUpdates) { manager.requestSensorUpdate(null) }
     }
 
     @Test
@@ -201,9 +206,17 @@ class SensorUpdaterTest {
         assertTrue(sensorUpdateCaptured.any { it.enabled && it.registered == true })
     }
 
-    private fun registeredServerManager(integrationRepository: IntegrationRepository) = mockk<ServerManager> {
-        coEvery { isRegistered() } returns true
-        coEvery { servers() } returns listOf(mockk<Server>(relaxed = true) { every { id } returns serverId })
+    private fun registeredServerManager(
+        integrationRepository: IntegrationRepository,
+        sessionState: SessionState = SessionState.CONNECTED,
+        isRegistered: Boolean = true,
+    ) = mockk<ServerManager> {
+        val server = mockk<Server>(relaxed = true) {
+            every { id } returns serverId
+            every { connection.isRegistered } returns isRegistered
+        }
+        coEvery { servers() } returns listOf(server)
+        coEvery { authenticationRepository(serverId).getSessionState() } returns sessionState
         coEvery { integrationRepository(serverId) } returns integrationRepository
     }
 

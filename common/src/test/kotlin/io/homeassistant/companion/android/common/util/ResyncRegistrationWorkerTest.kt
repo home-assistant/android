@@ -3,6 +3,7 @@ package io.homeassistant.companion.android.common.util
 import android.content.Context
 import androidx.work.ListenableWorker
 import dagger.hilt.EntryPoints
+import io.homeassistant.companion.android.common.data.authentication.SessionState
 import io.homeassistant.companion.android.common.data.integration.DeviceRegistration
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
@@ -41,19 +42,25 @@ class ResyncRegistrationWorkerTest {
 
         coEvery { serverManager.integrationRepository(any()) } returns integrationRepository
         coEvery { serverManager.webSocketRepository(any()) } returns webSocketRepository
+        coEvery { serverManager.authenticationRepository(any()).getSessionState() } returns SessionState.CONNECTED
 
         mockkStatic(EntryPoints::class)
         mockEntryPoints()
     }
 
     @Test
-    fun `Given no servers registered when doWork then return success`() = runTest {
-        coEvery { serverManager.isRegistered() } returns false
+    fun `Given a server never set up when doWork then return success and resync nothing`() = runTest {
+        val server = mockk<Server>(relaxed = true).apply { every { id } returns 1 }
+        coEvery { serverManager.servers() } returns listOf(server)
+        coEvery { serverManager.authenticationRepository(1).getSessionState() } returns SessionState.ANONYMOUS
 
         val result = worker.doWork()
 
         assertEquals(ListenableWorker.Result.success(), result)
-        coVerify(exactly = 0) { serverManager.servers() }
+        coVerify(exactly = 0) {
+            serverManager.integrationRepository(any())
+            serverManager.webSocketRepository(any())
+        }
     }
 
     @Test
@@ -61,7 +68,6 @@ class ResyncRegistrationWorkerTest {
         val server1 = mockk<Server>(relaxed = true).apply { every { id } returns 1 }
         val server2 = mockk<Server>(relaxed = true).apply { every { id } returns 2 }
 
-        coEvery { serverManager.isRegistered() } returns true
         coEvery { serverManager.servers() } returns listOf(server1, server2)
 
         val result = worker.doWork()
@@ -81,11 +87,32 @@ class ResyncRegistrationWorkerTest {
     }
 
     @Test
+    fun `Given a server that lost its session when doWork then return success and resync it without its current user`() = runTest {
+        val server1 = mockk<Server>(relaxed = true).apply { every { id } returns 1 }
+        val server2 = mockk<Server>(relaxed = true).apply { every { id } returns 2 }
+        coEvery { serverManager.servers() } returns listOf(server1, server2)
+        coEvery { serverManager.authenticationRepository(1).getSessionState() } returns SessionState.REVOKED
+
+        val result = worker.doWork()
+
+        assertEquals(ListenableWorker.Result.success(), result)
+        coVerify(exactly = 1) {
+            serverManager.integrationRepository(1)
+            serverManager.integrationRepository(2)
+            serverManager.webSocketRepository(2)
+        }
+        coVerify(exactly = 0) { serverManager.webSocketRepository(1) }
+        coVerify(exactly = 2) {
+            integrationRepository.updateRegistration(any())
+            integrationRepository.getConfig()
+        }
+    }
+
+    @Test
     fun `Given servers registered but one throws while getting integration repository when doWork then return failure and update registration and cache only for one server`() = runTest {
         val server1 = mockk<Server>(relaxed = true).apply { every { id } returns 1 }
         val server2 = mockk<Server>(relaxed = true).apply { every { id } returns 2 }
 
-        coEvery { serverManager.isRegistered() } returns true
         coEvery { serverManager.servers() } returns listOf(server1, server2)
 
         coEvery { serverManager.integrationRepository(1) } throws IllegalStateException()
@@ -113,7 +140,6 @@ class ResyncRegistrationWorkerTest {
         val server1 = mockk<Server>(relaxed = true).apply { every { id } returns 1 }
         val server2 = mockk<Server>(relaxed = true).apply { every { id } returns 2 }
 
-        coEvery { serverManager.isRegistered() } returns true
         coEvery { serverManager.servers() } returns listOf(server1, server2)
 
         coEvery { serverManager.webSocketRepository(1) } throws IllegalStateException()
@@ -139,7 +165,6 @@ class ResyncRegistrationWorkerTest {
     fun `Given server registered when doWork then return success and update registration with proper parameters`(pushWebsocketSupport: Boolean) = runTest {
         val server1 = mockk<Server>(relaxed = true).apply { every { id } returns 1 }
 
-        coEvery { serverManager.isRegistered() } returns true
         coEvery { serverManager.servers() } returns listOf(server1)
         mockEntryPoints(pushWebsocketSupport)
 

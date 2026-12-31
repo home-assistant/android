@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.getSystemService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.homeassistant.companion.android.common.R
+import io.homeassistant.companion.android.common.data.authentication.SessionState
 import io.homeassistant.companion.android.common.data.integration.IntegrationException
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.integration.SensorRegistration
@@ -99,7 +100,7 @@ class SensorUpdater @VisibleForTesting internal constructor(
         getSensorSettingsIntent: SensorSettingsIntentProvider = this.sensorSettingsIntentProvider,
         managers: Set<SensorManager> = this.managers,
     ) {
-        if (!serverManager.isRegistered()) {
+        if (!hasServerToUpdate()) {
             Timber.w("Device not registered, skipping sensor update/registration")
             return
         }
@@ -128,6 +129,20 @@ class SensorUpdater @VisibleForTesting internal constructor(
         } catch (e: Exception) {
             Timber.e(e, "Exception while awaiting sensor updates.")
         }
+    }
+
+    /**
+     * A server that lost its session still gets the sensors: they are sent through its webhook, which
+     * does not need the session.
+     */
+    private suspend fun hasServerToUpdate(): Boolean = serverManager.servers().any { server ->
+        server.connection.isRegistered &&
+            try {
+                serverManager.authenticationRepository(server.id).getSessionState() != SessionState.ANONYMOUS
+            } catch (e: IllegalStateException) {
+                Timber.w(e, "Unable to get the session state of server ${server.id}")
+                false
+            }
     }
 
     /**

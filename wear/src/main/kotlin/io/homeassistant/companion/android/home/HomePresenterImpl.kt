@@ -54,9 +54,9 @@ class HomePresenterImpl @Inject constructor(
 
     override fun onViewReady() {
         mainScope.launch {
-            // Remove any invalid servers (incomplete, partly migrated from another device)
+            // Remove any server without a session (incomplete, partly migrated from another device, revoked)
             serverManager.servers()
-                .filter { serverManager.authenticationRepository(it.id).getSessionState() == SessionState.ANONYMOUS }
+                .filter { serverManager.authenticationRepository(it.id).getSessionState() != SessionState.CONNECTED }
                 .forEach { serverManager.removeServer(it.id) }
 
             if (

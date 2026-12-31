@@ -25,6 +25,7 @@ import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import io.homeassistant.companion.android.BuildConfig
 import io.homeassistant.companion.android.common.R
+import io.homeassistant.companion.android.common.data.authentication.SessionState
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.util.AnySerializer
 import io.homeassistant.companion.android.common.util.CHANNEL_WEBSOCKET
@@ -176,7 +177,7 @@ class WebsocketManager(appContext: Context, workerParams: WorkerParameters) :
         val setting = settingsDao.get(serverId)?.websocketSetting ?: DEFAULT_WEBSOCKET_SETTING
         if (setting == WebsocketSetting.NEVER) return false
 
-        if (!applicationContext.hasActiveConnection() || !serverManager.isRegistered()) {
+        if (!applicationContext.hasActiveConnection() || !serverManager.isRegistered() || !hasSession(serverId)) {
             return false
         }
 
@@ -191,6 +192,13 @@ class WebsocketManager(appContext: Context, workerParams: WorkerParameters) :
         }
 
         return true
+    }
+
+    private suspend fun hasSession(serverId: Int): Boolean = try {
+        serverManager.authenticationRepository(serverId).getSessionState() == SessionState.CONNECTED
+    } catch (e: IllegalStateException) {
+        Timber.w(e, "Unable to get the session state of server $serverId")
+        false
     }
 
     private suspend fun manageServerJobs(

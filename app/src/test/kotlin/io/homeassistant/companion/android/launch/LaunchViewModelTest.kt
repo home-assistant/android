@@ -240,6 +240,50 @@ class LaunchViewModelTest {
         )
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `Given session revoked, when network is READY, then navigate to frontend and resync registration`(
+        isRegistered: Boolean,
+    ) = runTest {
+        val server = mockk<Server>(relaxed = true)
+        every { workManager.enqueue(any<OneTimeWorkRequest>()) } returns mockk()
+        coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
+        coEvery { serverManager.isRegistered() } returns isRegistered
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.REVOKED
+        val networkStateFlow = MutableStateFlow(NetworkState.CONNECTING)
+        coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
+
+        createViewModel()
+        advanceUntilIdle()
+        assertEquals(LaunchUiState.Loading, viewModel.uiState.value)
+
+        networkStateFlow.value = NetworkState.READY_NET_VALIDATED
+        advanceUntilIdle()
+
+        assertEquals(
+            LaunchUiState.Ready(FrontendRoute(FrontendTarget.Default, ServerManager.SERVER_ID_ACTIVE)),
+            viewModel.uiState.value,
+        )
+        verify(exactly = 1) { workManager.enqueue(any<OneTimeWorkRequest>()) }
+    }
+
+    @ParameterizedTest
+    @CsvSource("false,true,0", "true,true,1", "true,false,0")
+    fun `Given server with revoked session, when cleaning up servers, then it is only removed on automotive`(
+        isAutomotive: Boolean,
+        isFullFlavor: Boolean,
+        expectedRemovals: Int,
+    ) = runTest {
+        val revokedServer = mockk<Server>(relaxed = true) { every { id } returns 3 }
+        coEvery { serverManager.servers() } returns listOf(revokedServer)
+        coEvery { serverManager.authenticationRepository(3).getSessionState() } returns SessionState.REVOKED
+
+        createViewModel(isAutomotive = isAutomotive, isFullFlavor = isFullFlavor)
+        advanceUntilIdle()
+
+        coVerify(exactly = expectedRemovals) { serverManager.removeServer(3) }
+    }
+
     @Test
     fun `Given IllegalStateException thrown while getting auth repository, when creating viewModel, then navigate to onboarding`() = runTest {
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns null
@@ -382,7 +426,7 @@ class LaunchViewModelTest {
 
         coEvery { serverManager.getServer(serverId) } returns server
         coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository(serverId).getSessionState() } returns SessionState.CONNECTED
         val networkStateFlow = MutableStateFlow(NetworkState.READY_NET_VALIDATED)
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
 
@@ -554,7 +598,7 @@ class LaunchViewModelTest {
 
         coEvery { serverManager.getServer(serverId) } returns server
         coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository(serverId).getSessionState() } returns SessionState.CONNECTED
         val networkStateFlow = MutableStateFlow(NetworkState.READY_NET_VALIDATED)
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
 

@@ -24,6 +24,8 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertNull
 import org.junit.jupiter.api.extension.ExtendWith
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 
 @ExtendWith(MainDispatcherJUnit5Extension::class)
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -47,9 +49,10 @@ class ServerSessionManagerTest {
         assertTrue(manager.isSessionConnected(serverId = 1))
     }
 
-    @Test
-    fun `Given anonymous session when isSessionConnected then returns false`() = runTest {
-        coEvery { authRepository.getSessionState() } returns SessionState.ANONYMOUS
+    @ParameterizedTest
+    @EnumSource(SessionState::class, names = ["ANONYMOUS", "REVOKED"])
+    fun `Given session lost when isSessionConnected then returns false`(state: SessionState) = runTest {
+        coEvery { authRepository.getSessionState() } returns state
 
         assertFalse(manager.isSessionConnected(serverId = 1))
     }
@@ -109,11 +112,14 @@ class ServerSessionManagerTest {
         assertEquals("externalAuthCallback(true, $authJson)", (result as ExternalAuthResult.Success).callbackScript)
     }
 
-    @Test
-    fun `Given auth failure with anonymous session when getExternalAuth then returns Failed with SessionRevoked`() = runTest {
+    @ParameterizedTest
+    @EnumSource(SessionState::class, names = ["ANONYMOUS", "REVOKED"])
+    fun `Given auth failure with session lost when getExternalAuth then returns Failed with SessionRevoked`(
+        state: SessionState,
+    ) = runTest {
         val payload = AuthPayload(callback = "externalAuthCallback", force = false)
         coEvery { authRepository.retrieveExternalAuthentication(false) } throws Exception("Auth failed")
-        coEvery { authRepository.getSessionState() } returns SessionState.ANONYMOUS
+        coEvery { authRepository.getSessionState() } returns state
 
         val result = manager.getExternalAuth(serverId = 1, payload = payload)
 

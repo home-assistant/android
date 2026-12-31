@@ -60,7 +60,7 @@ class ServerSessionManager @Inject constructor(private val serverManager: Server
      * @param serverId The server ID to authenticate with
      * @param payload The auth payload containing callback name and force refresh flag
      * @return [ExternalAuthResult.Success] with callback script on success,
-     *         or [ExternalAuthResult.Failed] with error for anonymous sessions
+     *         or [ExternalAuthResult.Failed] with error when the session is lost
      */
     suspend fun getExternalAuth(serverId: Int, payload: AuthPayload): ExternalAuthResult {
         return try {
@@ -75,9 +75,9 @@ class ServerSessionManager @Inject constructor(private val serverManager: Server
         } catch (e: Exception) {
             Timber.e(e, "Unable to retrieve external auth")
 
-            val isAnonymousSession = try {
+            val isSessionLost = try {
                 serverManager.authenticationRepository(serverId)
-                    .getSessionState() == SessionState.ANONYMOUS
+                    .getSessionState() != SessionState.CONNECTED
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -96,7 +96,7 @@ class ServerSessionManager @Inject constructor(private val serverManager: Server
                     rawErrorType = "ExternalAuthTimeout",
                 )
 
-                isAnonymousSession -> FrontendConnectionError.SessionRevoked(
+                isSessionLost -> FrontendConnectionError.SessionRevoked(
                     errorDetails = e.message ?: "Authentication failed",
                     rawErrorType = "ExternalAuthFailed",
                 )
