@@ -1177,9 +1177,7 @@ class MessagingManager @Inject constructor(
             }
         } else {
             val notification = notificationBuilder.build()
-            if (notificationManagerCompat.shouldBeInsistent(data, tag, messageId)) {
-                notification.flags = notification.flags or Notification.FLAG_INSISTENT
-            }
+            handleInsistent(notification, notificationManagerCompat, data, tag, messageId)
             notificationManagerCompat.notify(tag, messageId, notification)
         }
 
@@ -1198,20 +1196,27 @@ class MessagingManager @Inject constructor(
     }
 
     /**
-     * Whether the sound and vibration should repeat until the user reacts to the notification.
+     * Makes the sound and vibration repeat until the user reacts to the notification.
+     *
+     * The flag is set on the built notification because [NotificationCompat.Builder] has no setter for it.
      *
      * Android stops the loop when a silent update carries the flag. A reply updates the notification silently, so it
      * keeps the flag to stop the loop: the user just reacted. An `alert_once` update leaves it off to keep the loop.
      */
-    private fun NotificationManagerCompat.shouldBeInsistent(
+    private fun handleInsistent(
+        notification: Notification,
+        notificationManagerCompat: NotificationManagerCompat,
         data: Map<String, String>,
         tag: String?,
         messageId: Int,
-    ): Boolean {
-        if (!data[NotificationData.INSISTENT].toBoolean()) return false
+    ) {
+        if (!data[NotificationData.INSISTENT].toBoolean()) return
         val isReply = data.keys.any { it.startsWith(SOURCE_REPLY_HISTORY) }
-        return isReply ||
-            !(data[NotificationData.ALERT_ONCE].toBoolean() && getActiveNotification(tag, messageId) != null)
+        val isAlertOnceUpdate = data[NotificationData.ALERT_ONCE].toBoolean() &&
+            notificationManagerCompat.getActiveNotification(tag, messageId) != null
+        if (isReply || !isAlertOnceUpdate) {
+            notification.flags = notification.flags or Notification.FLAG_INSISTENT
+        }
     }
 
     private fun handleChronometer(builder: NotificationCompat.Builder, data: Map<String, String>) {
