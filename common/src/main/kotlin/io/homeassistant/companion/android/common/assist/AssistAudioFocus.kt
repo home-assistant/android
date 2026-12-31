@@ -29,6 +29,9 @@ interface AssistAudioFocus {
      * implementation preserves existing behavior for strategies that do not support routing.
      */
     suspend fun preferBluetoothCommunicationDevice(): Boolean = false
+
+    /** Release a Bluetooth communication route selected for the current Assist session. */
+    fun clearBluetoothCommunicationDevice() {}
 }
 
 /**
@@ -83,7 +86,6 @@ class AssistAudioFocusImpl(private val audioManager: AudioManager?) : AssistAudi
      * Does nothing when [audioManager] is `null` or [requestFocus] was never called.
      */
     override fun abandonFocus() {
-        clearBluetoothCommunicationDevice()
         if (audioManager != null && focusRequest != null) {
             AudioManagerCompat.abandonAudioFocusRequest(audioManager, focusRequest!!)
         }
@@ -143,7 +145,7 @@ class AssistAudioFocusImpl(private val audioManager: AudioManager?) : AssistAudi
      * Clears only the communication route selected by this instance. If another component
      * has since changed the route, it is left untouched.
      */
-    private fun clearBluetoothCommunicationDevice() {
+    override fun clearBluetoothCommunicationDevice() {
         val manager = audioManager
         val selectedId = selectedCommunicationDeviceId
         selectedCommunicationDeviceId = null
