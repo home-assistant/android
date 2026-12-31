@@ -1196,14 +1196,11 @@ class MessagingManager @Inject constructor(
     }
 
     /**
-     * Makes the sound and vibration repeat until the user reacts to the notification.
+     * Makes the sound and vibration loop until the user reacts to the notification.
      *
-     * The flag is set on the built notification because [NotificationCompat.Builder] has no setter for it.
-     *
-     * Android stops the loop when a silent update carries the flag. A reply updates the notification silently, so it
-     * keeps the flag to stop the loop: the user just reacted. An `alert_once` update leaves it off to keep the loop.
-     *
-     * Notifications shown with `car_ui` are never insistent: [CarNotificationManager] builds them itself.
+     * A silent update carrying the flag stops the loop, so a reply keeps it and an `alert_once` update drops it.
+     * Android loops one notification at a time: a newer alerting one takes the loop over.
+     * `car_ui` notifications are never insistent.
      */
     private fun handleInsistent(
         notification: Notification,
