@@ -214,7 +214,7 @@ abstract class AssistViewModelBase(
         isVoice: Boolean,
         onEvent: (AssistEvent) -> Unit,
     ): Boolean {
-        when (event.type) {
+        return when (event.type) {
             AssistPipelineEventType.RUN_START -> {
                 handleRunStart(
                     event.data as? AssistPipelineRunStart,
