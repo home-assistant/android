@@ -200,7 +200,7 @@ abstract class AssistViewModelBase(
             }
 
             flow?.collect { event ->
-                handlePipelineEvent(event, isVoice, onEvent)
+                if (handlePipelineEvent(event, isVoice, onEvent)) cancel()
             }
             // A run that ended cancelled this job, so getting here means the pipeline could not be
             // started, or its connection was lost before it ended
@@ -213,7 +213,7 @@ abstract class AssistViewModelBase(
         event: io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineEvent,
         isVoice: Boolean,
         onEvent: (AssistEvent) -> Unit,
-    ) {
+    ): Boolean {
         when (event.type) {
             AssistPipelineEventType.RUN_START -> {
                 handleRunStart(
@@ -247,17 +247,13 @@ abstract class AssistViewModelBase(
                 if (currentPlayAudioJob?.isActive != true) {
                     audioStrategy.clearBluetoothCommunicationDevice()
                 }
-                cancel()
                 onEvent(AssistEvent.PipelineEnded)
+                true
             }
 
-            AssistPipelineEventType.ERROR -> if (handleError(event.data as? AssistPipelineError, onEvent)) {
-                cancel()
-            }
+            AssistPipelineEventType.ERROR -> handleError(event.data as? AssistPipelineError, onEvent)
 
-            else -> {
-                /*No op*/
-            }
+            else -> false
         }
     }
 
