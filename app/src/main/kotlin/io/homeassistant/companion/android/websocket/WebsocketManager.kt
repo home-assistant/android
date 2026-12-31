@@ -196,6 +196,8 @@ class WebsocketManager(appContext: Context, workerParams: WorkerParameters) :
 
     private suspend fun hasSession(serverId: Int): Boolean = try {
         serverManager.authenticationRepository(serverId).getSessionState() == SessionState.CONNECTED
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: IllegalStateException) {
         Timber.w(e, "Unable to get the session state of server $serverId")
         false

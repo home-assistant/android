@@ -83,6 +83,31 @@ class SensorUpdaterTest {
     }
 
     @Test
+    fun `Given a registered server and one of another device when updateSensors then only the registered one is synced`() = runTest {
+        val otherServerId = serverId + 1
+        val integrationRepository = stubbedIntegrationRepository()
+        val serverManager = mockk<ServerManager> {
+            val registered = mockk<Server>(relaxed = true) {
+                every { id } returns serverId
+                every { connection.isRegistered } returns true
+            }
+            val otherDevice = mockk<Server>(relaxed = true) {
+                every { id } returns otherServerId
+                every { connection.isRegistered } returns true
+            }
+            coEvery { servers() } returns listOf(registered, otherDevice)
+            coEvery { authenticationRepository(serverId).getSessionState() } returns SessionState.LOST
+            coEvery { authenticationRepository(otherServerId).getSessionState() } returns SessionState.ANONYMOUS
+            coEvery { integrationRepository(serverId) } returns integrationRepository
+        }
+
+        updater(serverManager, setOf(sensorManager(hasPermission = true))).updateSensors()
+
+        coVerify { integrationRepository.getConfig() }
+        coVerify(exactly = 0) { serverManager.integrationRepository(otherServerId) }
+    }
+
+    @Test
     fun `Given a sensor enabled and registered when its runtime permission is revoked then it is disabled and unregistered on the server`() = runTest {
         val sensor = enabledRegisteredSensor()
         val integrationRepository = stubbedIntegrationRepository()

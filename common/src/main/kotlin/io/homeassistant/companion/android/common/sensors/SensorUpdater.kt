@@ -100,7 +100,8 @@ class SensorUpdater @VisibleForTesting internal constructor(
         getSensorSettingsIntent: SensorSettingsIntentProvider = this.sensorSettingsIntentProvider,
         managers: Set<SensorManager> = this.managers,
     ) {
-        if (!hasServerToUpdate()) {
+        val servers = serversToUpdate()
+        if (servers.isEmpty()) {
             Timber.w("Device not registered, skipping sensor update/registration")
             return
         }
@@ -119,7 +120,7 @@ class SensorUpdater @VisibleForTesting internal constructor(
 
         try {
             coroutineScope {
-                serverManager.servers().map { server ->
+                servers.map { server ->
                     async { syncSensorsWithServer(server, managers, appVersion.toString(), getSensorSettingsIntent) }
                 }.awaitAll()
             }
@@ -132,13 +133,15 @@ class SensorUpdater @VisibleForTesting internal constructor(
     }
 
     /**
-     * A server that lost its session still gets the sensors: they are sent through its webhook, which
-     * does not need the session.
+     * The registered servers of this device. A server that lost its session still gets the sensors:
+     * they are sent through its webhook, which does not need the session.
      */
-    private suspend fun hasServerToUpdate(): Boolean = serverManager.servers().any { server ->
+    private suspend fun serversToUpdate(): List<Server> = serverManager.servers().filter { server ->
         server.connection.isRegistered &&
             try {
                 serverManager.authenticationRepository(server.id).getSessionState() != SessionState.ANONYMOUS
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: IllegalStateException) {
                 Timber.w(e, "Unable to get the session state of server ${server.id}")
                 false
