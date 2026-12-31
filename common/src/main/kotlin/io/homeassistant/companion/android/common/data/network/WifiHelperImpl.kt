@@ -17,7 +17,7 @@ class WifiHelperImpl @Inject constructor(
     private val connectivityManager: ConnectivityManager,
     private val wifiManager: WifiManager?,
 ) : WifiHelper {
-    /** The last SSID known to belong to a network, null until one is known. */
+    /** The last SSID and IPv4 address observed on a single active Wi-Fi network. */
     @Volatile
     private var lastNetworkSsid: NetworkSsid? = null
 
@@ -39,22 +39,38 @@ class WifiHelperImpl @Inject constructor(
         wifiManager?.connectionInfo?.bssid // Deprecated but callback doesn't provide BSSID info instantly
 
     /**
-     * Returns the SSID like [getWifiSsid], but reads it only once for each network the device connects to.
-     *
-     * Android shows every read of the Wi-Fi connection info to the user as a location access, while this is called each
-     * time the state of the connection is evaluated. The SSID can be remembered because connecting to another one
-     * creates a new [Network].
+     * Reuses the SSID while the active network remains the only non-VPN Wi-Fi network and its address matches.
+     * Android reports each read of the Wi-Fi connection info as a location access.
      */
     private fun getActiveNetworkSsid(): String? {
         val network = connectivityManager.activeNetwork
-        return lastNetworkSsid?.takeIf { it.network == network }?.ssid ?: readSsid(network)
+        val cached = lastNetworkSsid?.takeIf { it.network == network }
+        if (network == null || !network.isOnlyWifiNetwork()) {
+            lastNetworkSsid = null
+            return getWifiSsid()
+        }
+        if (
+            cached != null &&
+            network.hasIpv4Address(cached.ipAddress) &&
+            connectivityManager.activeNetwork == network
+        ) {
+            return cached.ssid
+        }
+        lastNetworkSsid = null
+        return if (cached == null) readSsid(network) else getWifiSsid()
     }
 
-    private fun readSsid(network: Network?): String? {
+    private fun readSsid(network: Network): String? {
         val wifiInfo = wifiManager?.connectionInfo
         val ssid = wifiInfo?.unquotedSsid() ?: return null
-        if (network != null && wifiInfo.ssid != WifiManager.UNKNOWN_SSID && wifiInfo.isConnectionOf(network)) {
-            lastNetworkSsid = NetworkSsid(network, ssid)
+        val ipAddress = wifiInfo.ipAddress
+        if (
+            wifiInfo.ssid != WifiManager.UNKNOWN_SSID &&
+            network.hasIpv4Address(ipAddress) &&
+            network.isOnlyWifiNetwork() &&
+            connectivityManager.activeNetwork == network
+        ) {
+            lastNetworkSsid = NetworkSsid(network, ssid, ipAddress)
         }
         return ssid
     }
@@ -74,16 +90,28 @@ class WifiHelperImpl @Inject constructor(
         ?.takeUnless { SdkVersion.isAtLeast(Build.VERSION_CODES.R) && it == WifiManager.UNKNOWN_SSID }
         ?.removeSurrounding("\"")
 
-    /**
-     * Returns whether this Wi-Fi connection provides [network], by comparing their IPv4 address. It is not the case
-     * when the active network is a VPN, or for a short time while the device switches between networks.
-     */
-    private fun WifiInfo.isConnectionOf(network: Network): Boolean =
-        connectivityManager.getLinkProperties(network)?.linkAddresses.orEmpty().any {
+    private fun Network.isOnlyWifiNetwork(): Boolean {
+        val networks = connectivityManager.allNetworks
+        if (this !in networks) return false
+        return networks.all { network ->
+            val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return@all false
+            val wifi = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+            val vpn = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            if (network == this) {
+                wifi && !vpn && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            } else {
+                !wifi || vpn
+            }
+        }
+    }
+
+    /** A matching IPv4 address alone cannot distinguish a VPN or two Wi-Fi networks during a handover. */
+    private fun Network.hasIpv4Address(ipAddress: Int): Boolean =
+        connectivityManager.getLinkProperties(this)?.linkAddresses.orEmpty().any {
             val address = it.address
             address is Inet4Address &&
                 ByteBuffer.wrap(address.address).order(ByteOrder.LITTLE_ENDIAN).int == ipAddress
         }
 
-    private class NetworkSsid(val network: Network, val ssid: String)
+    private class NetworkSsid(val network: Network, val ssid: String, val ipAddress: Int)
 }

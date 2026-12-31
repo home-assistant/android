@@ -706,6 +706,23 @@ class ServerConnectionStateProviderImplTest {
         }
 
         @Test
+        fun `Given home SSID when mobile data takes over during lookup then HTTP credentials are blocked`() = runTest {
+            val provider = createServerConnectionStateProvider(
+                externalUrl = "http://external.example.com",
+                internalSsids = listOf("HomeWiFi"),
+                allowInsecureConnection = false,
+            )
+            var usingWifi = true
+            every { wifiHelper.isUsingWifi() } answers { usingWifi }
+            every { wifiHelper.isUsingSpecificWifi(listOf("HomeWiFi")) } answers {
+                usingWifi = false
+                true
+            }
+
+            assertFalse(provider.canSafelySendCredentials("http://external.example.com/api"))
+        }
+
+        @Test
         fun `Given HTTP URL belonging to server and allowInsecure false and not internal when calling canSafelySendCredentials then returns false`() = runTest {
             val provider = createServerConnectionStateProvider(
                 externalUrl = "http://external.example.com",

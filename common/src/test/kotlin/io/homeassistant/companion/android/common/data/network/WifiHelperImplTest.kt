@@ -4,6 +4,7 @@ import android.net.ConnectivityManager
 import android.net.LinkAddress
 import android.net.LinkProperties
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import io.homeassistant.companion.android.common.util.SdkVersion
@@ -128,12 +129,100 @@ class WifiHelperImplTest {
         assertFalse(helper.isUsingSpecificWifi(listOf("${WifiHelper.BSSID_PREFIX}aa:bb:cc:dd:ee:ff")))
     }
 
-    private fun connectTo(ssid: String, networkAddress: String = WIFI_IP) {
+    @Test
+    fun `Given a VPN with the same address when the underlying Wi-Fi changes then the SSID is read again`() {
+        val vpn = connectTo(HOME_SSID)
+        val capabilities = wifiCapabilities()
+        every { capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) } returns true
+        every { capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) } returns false
+        every { connectivityManager.getNetworkCapabilities(vpn) } returns capabilities
+        assertTrue(helper.isUsingSpecificWifi(listOf(HOME_SSID)))
+
+        every { wifiInfo.ssid } returns "\"Other\""
+
+        assertFalse(helper.isUsingSpecificWifi(listOf(HOME_SSID)))
+        verify(exactly = 2) { wifiManager.connectionInfo }
+    }
+
+    @Test
+    fun `Given two Wi-Fi networks with the same address when leaving home then the old SSID is not saved`() {
+        val home = connectTo(HOME_SSID)
+        val other = connectTo("Other")
+        every { connectivityManager.allNetworks } returns arrayOf(home, other)
+        every { wifiInfo.ssid } returns "\"$HOME_SSID\""
+        assertTrue(helper.isUsingSpecificWifi(listOf(HOME_SSID)))
+
+        every { connectivityManager.allNetworks } returns arrayOf(other)
+        every { wifiInfo.ssid } returns "\"Other\""
+
+        assertFalse(helper.isUsingSpecificWifi(listOf(HOME_SSID)))
+        verify(exactly = 2) { wifiManager.connectionInfo }
+    }
+
+    @Test
+    fun `Given a network switch during the read when the first network returns then the SSID is read again`() {
+        val network = connectTo(HOME_SSID)
+        val other = mockk<Network>()
+        var active = network
+        every { connectivityManager.activeNetwork } answers { active }
+        every { wifiManager.connectionInfo } answers {
+            active = other
+            wifiInfo
+        }
+        assertTrue(helper.isUsingSpecificWifi(listOf(HOME_SSID)))
+
+        active = network
+        every { wifiManager.connectionInfo } returns wifiInfo
+        every { wifiInfo.ssid } returns "\"Other\""
+
+        assertFalse(helper.isUsingSpecificWifi(listOf(HOME_SSID)))
+        verify(exactly = 2) { wifiManager.connectionInfo }
+    }
+
+    @Test
+    fun `Given missing active network capabilities when they become available then the SSID is read again`() {
+        val network = connectTo(HOME_SSID)
+        every { connectivityManager.getNetworkCapabilities(network) } returns null
+        assertTrue(helper.isUsingSpecificWifi(listOf(HOME_SSID)))
+
+        every { connectivityManager.getNetworkCapabilities(network) } returns wifiCapabilities()
+        every { wifiInfo.ssid } returns "\"Other\""
+
+        assertFalse(helper.isUsingSpecificWifi(listOf(HOME_SSID)))
+        verify(exactly = 2) { wifiManager.connectionInfo }
+    }
+
+    @Test
+    fun `Given a cached SSID when another network has unknown capabilities then the cached SSID is discarded`() {
+        val network = connectTo(HOME_SSID)
+        assertTrue(helper.isUsingSpecificWifi(listOf(HOME_SSID)))
+
+        val unknown = mockk<Network>()
+        every { connectivityManager.getNetworkCapabilities(unknown) } returns null
+        every { connectivityManager.allNetworks } returns arrayOf(network, unknown)
+        every { wifiInfo.ssid } returns "\"Other\""
+        assertFalse(helper.isUsingSpecificWifi(listOf(HOME_SSID)))
+
+        every { connectivityManager.allNetworks } returns arrayOf(network)
+        assertFalse(helper.isUsingSpecificWifi(listOf(HOME_SSID)))
+        verify(exactly = 3) { wifiManager.connectionInfo }
+    }
+
+    private fun wifiCapabilities() = mockk<NetworkCapabilities> {
+        every { hasTransport(NetworkCapabilities.TRANSPORT_WIFI) } returns true
+        every { hasTransport(NetworkCapabilities.TRANSPORT_VPN) } returns false
+        every { hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) } returns true
+    }
+
+    private fun connectTo(ssid: String, networkAddress: String = WIFI_IP): Network {
         val network = mockk<Network>()
         val linkAddress = mockk<LinkAddress> { every { address } returns InetAddress.getByName(networkAddress) }
         val linkProperties = mockk<LinkProperties> { every { linkAddresses } returns listOf(linkAddress) }
         every { connectivityManager.activeNetwork } returns network
+        every { connectivityManager.allNetworks } returns arrayOf(network)
+        every { connectivityManager.getNetworkCapabilities(network) } returns wifiCapabilities()
         every { connectivityManager.getLinkProperties(network) } returns linkProperties
         every { wifiInfo.ssid } returns "\"$ssid\""
+        return network
     }
 }
