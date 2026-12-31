@@ -123,10 +123,10 @@ class AuthenticationRepositoryImplTest {
         }
 
         @Test
-        fun `Given complete session of this device when getting the state then it is CONNECTED`() = runTest {
+        fun `Given complete session of this device when getting the state then it is STORED`() = runTest {
             storeServer(completeSession)
 
-            assertEquals(SessionState.CONNECTED, repository.getSessionState())
+            assertEquals(SessionState.STORED, repository.getSessionState())
         }
 
         @Test
@@ -137,31 +137,45 @@ class AuthenticationRepositoryImplTest {
         }
 
         @Test
-        fun `Given unregistered server without refresh token when getting the state then it is ANONYMOUS`() = runTest {
+        fun `Given unregistered server without refresh token when getting the state then it is INCOMPLETE`() = runTest {
             storeServer(completeSession.copy(refreshToken = null), webhookId = null)
 
-            assertEquals(SessionState.ANONYMOUS, repository.getSessionState())
+            assertEquals(SessionState.INCOMPLETE, repository.getSessionState())
         }
 
         @Test
-        fun `Given session of another device when getting the state then it is ANONYMOUS`() = runTest {
+        fun `Given session of another device when getting the state then it is FROM_ANOTHER_DEVICE`() = runTest {
             storeServer(completeSession.copy(installId = "another-device"))
 
-            assertEquals(SessionState.ANONYMOUS, repository.getSessionState())
+            assertEquals(SessionState.FROM_ANOTHER_DEVICE, repository.getSessionState())
         }
 
         @Test
-        fun `Given revoked session of another device when getting the state then it is ANONYMOUS`() = runTest {
+        fun `Given revoked session of another device when getting the state then it is FROM_ANOTHER_DEVICE`() = runTest {
             storeServer(completeSession.copy(refreshToken = null, installId = "another-device"))
 
-            assertEquals(SessionState.ANONYMOUS, repository.getSessionState())
+            assertEquals(SessionState.FROM_ANOTHER_DEVICE, repository.getSessionState())
         }
 
         @Test
-        fun `Given server without URL when getting the state then it is ANONYMOUS`() = runTest {
+        fun `Given session of another device without URL when getting the state then it is FROM_ANOTHER_DEVICE`() = runTest {
+            storeServer(completeSession.copy(installId = "another-device"), url = "")
+
+            assertEquals(SessionState.FROM_ANOTHER_DEVICE, repository.getSessionState())
+        }
+
+        @Test
+        fun `Given registered server without install ID when getting the state then it is INCOMPLETE`() = runTest {
+            storeServer(completeSession.copy(installId = null))
+
+            assertEquals(SessionState.INCOMPLETE, repository.getSessionState())
+        }
+
+        @Test
+        fun `Given server without URL when getting the state then it is INCOMPLETE`() = runTest {
             storeServer(completeSession, url = "")
 
-            assertEquals(SessionState.ANONYMOUS, repository.getSessionState())
+            assertEquals(SessionState.INCOMPLETE, repository.getSessionState())
         }
     }
 
@@ -298,7 +312,7 @@ class AuthenticationRepositoryImplTest {
 
             assertTrue(result.exceptionOrNull() is AuthorizationException)
             assertNull(serverManager.getServer(SERVER_ID)?.session?.refreshToken)
-            assertEquals(SessionState.ANONYMOUS, repository.getSessionState())
+            assertEquals(SessionState.INCOMPLETE, repository.getSessionState())
         }
 
         /** Makes the token endpoint answer with a new session once [response] completes. */

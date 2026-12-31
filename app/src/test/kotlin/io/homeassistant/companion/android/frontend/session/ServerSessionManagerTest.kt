@@ -43,31 +43,31 @@ class ServerSessionManagerTest {
     }
 
     @Test
-    fun `Given connected session when isSessionConnected then returns true`() = runTest {
-        coEvery { authRepository.getSessionState() } returns SessionState.CONNECTED
+    fun `Given stored session when hasStoredSession then returns true`() = runTest {
+        coEvery { authRepository.getSessionState() } returns SessionState.STORED
 
-        assertTrue(manager.isSessionConnected(serverId = 1))
+        assertTrue(manager.hasStoredSession(serverId = 1))
     }
 
     @ParameterizedTest
-    @EnumSource(SessionState::class, names = ["ANONYMOUS", "LOST"])
-    fun `Given session lost when isSessionConnected then returns false`(state: SessionState) = runTest {
+    @EnumSource(SessionState::class, names = ["INCOMPLETE", "FROM_ANOTHER_DEVICE", "LOST"])
+    fun `Given session lost when hasStoredSession then returns false`(state: SessionState) = runTest {
         coEvery { authRepository.getSessionState() } returns state
 
-        assertFalse(manager.isSessionConnected(serverId = 1))
+        assertFalse(manager.hasStoredSession(serverId = 1))
     }
 
     @Test
-    fun `Given exception when isSessionConnected then returns false`() = runTest {
+    fun `Given exception when hasStoredSession then returns false`() = runTest {
         coEvery { authRepository.getSessionState() } throws RuntimeException("Connection failed")
 
-        assertFalse(manager.isSessionConnected(serverId = 1))
+        assertFalse(manager.hasStoredSession(serverId = 1))
     }
 
     @Test
     fun `Given refresh succeeds when refreshSession then returns true`() = runTest {
         coEvery { authRepository.retrieveExternalAuthentication(true) } returns "{}"
-        coEvery { authRepository.getSessionState() } returns SessionState.CONNECTED
+        coEvery { authRepository.getSessionState() } returns SessionState.STORED
 
         assertTrue(manager.refreshSession(serverId = 1))
     }
@@ -75,7 +75,7 @@ class ServerSessionManagerTest {
     @Test
     fun `Given refresh revokes the session when refreshSession then returns false`() = runTest {
         coEvery { authRepository.retrieveExternalAuthentication(true) } throws AuthorizationException()
-        coEvery { authRepository.getSessionState() } returns SessionState.ANONYMOUS
+        coEvery { authRepository.getSessionState() } returns SessionState.INCOMPLETE
 
         assertFalse(manager.refreshSession(serverId = 1))
     }
@@ -83,7 +83,7 @@ class ServerSessionManagerTest {
     @Test
     fun `Given server unreachable when refreshSession then returns true`() = runTest {
         coEvery { authRepository.retrieveExternalAuthentication(true) } throws IOException("timeout")
-        coEvery { authRepository.getSessionState() } returns SessionState.CONNECTED
+        coEvery { authRepository.getSessionState() } returns SessionState.STORED
 
         assertTrue(manager.refreshSession(serverId = 1))
     }
@@ -113,7 +113,7 @@ class ServerSessionManagerTest {
     }
 
     @ParameterizedTest
-    @EnumSource(SessionState::class, names = ["ANONYMOUS", "LOST"])
+    @EnumSource(SessionState::class, names = ["INCOMPLETE", "FROM_ANOTHER_DEVICE", "LOST"])
     fun `Given auth failure with session lost when getExternalAuth then returns Failed with SessionRevoked`(
         state: SessionState,
     ) = runTest {
@@ -137,7 +137,7 @@ class ServerSessionManagerTest {
         coEvery {
             authRepository.retrieveExternalAuthentication(false)
         } throws SSLHandshakeException("handshake failed")
-        coEvery { authRepository.getSessionState() } returns SessionState.CONNECTED
+        coEvery { authRepository.getSessionState() } returns SessionState.STORED
 
         val result = manager.getExternalAuth(serverId = 1, payload = payload)
 
@@ -152,7 +152,7 @@ class ServerSessionManagerTest {
         coEvery {
             authRepository.retrieveExternalAuthentication(false)
         } throws IOException("network", SSLHandshakeException("handshake failed"))
-        coEvery { authRepository.getSessionState() } returns SessionState.CONNECTED
+        coEvery { authRepository.getSessionState() } returns SessionState.STORED
 
         val result = manager.getExternalAuth(serverId = 1, payload = payload)
 
@@ -165,7 +165,7 @@ class ServerSessionManagerTest {
     fun `Given socket timeout when getExternalAuth then returns Failed with Timeout`() = runTest {
         val payload = AuthPayload(callback = "externalAuthCallback", force = false)
         coEvery { authRepository.retrieveExternalAuthentication(false) } throws SocketTimeoutException("timed out")
-        coEvery { authRepository.getSessionState() } returns SessionState.CONNECTED
+        coEvery { authRepository.getSessionState() } returns SessionState.STORED
 
         val result = manager.getExternalAuth(serverId = 1, payload = payload)
 
@@ -175,10 +175,10 @@ class ServerSessionManagerTest {
     }
 
     @Test
-    fun `Given auth failure with connected session when getExternalAuth then returns Failed without error`() = runTest {
+    fun `Given auth failure with stored session when getExternalAuth then returns Failed without error`() = runTest {
         val payload = AuthPayload(callback = "externalAuthCallback", force = false)
         coEvery { authRepository.retrieveExternalAuthentication(false) } throws Exception("Auth failed")
-        coEvery { authRepository.getSessionState() } returns SessionState.CONNECTED
+        coEvery { authRepository.getSessionState() } returns SessionState.STORED
 
         val result = manager.getExternalAuth(serverId = 1, payload = payload)
 
@@ -196,7 +196,7 @@ class ServerSessionManagerTest {
 
         val result = manager.getExternalAuth(serverId = 1, payload = payload)
 
-        // When session check fails, treated as anonymous and returns SessionRevoked
+        // When session check fails, treated as incomplete and returns SessionRevoked
         assertTrue(result is ExternalAuthResult.Failed)
         val failed = result as ExternalAuthResult.Failed
         assertEquals("externalAuthCallback(false)", failed.callbackScript)

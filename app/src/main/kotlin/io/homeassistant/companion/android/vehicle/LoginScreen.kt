@@ -43,7 +43,7 @@ class LoginScreen(context: CarContext, val serverManager: ServerManager) : Scree
     }
 
     private suspend fun checkLoggedIn(): Boolean = serverManager.isRegistered() &&
-        serverManager.authenticationRepository().getSessionState() == SessionState.CONNECTED
+        serverManager.authenticationRepository().getSessionState() == SessionState.STORED
 
     override fun onGetTemplate(): Template {
         if (isLoggedIn == null) {

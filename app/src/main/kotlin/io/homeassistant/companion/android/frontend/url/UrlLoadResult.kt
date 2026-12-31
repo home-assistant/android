@@ -27,14 +27,14 @@ sealed interface UrlLoadResult {
     data class ServerNotFound(val serverId: Int) : UrlLoadResult
 
     /**
-     * Session not authenticated. The user needs to log in again.
+     * No session is stored for the server. The user needs to log in again.
      *
-     * This occurs when the server has no [io.homeassistant.companion.android.common.data.authentication.SessionState.CONNECTED]
+     * This occurs when the server has no [io.homeassistant.companion.android.common.data.authentication.SessionState.STORED]
      * session, indicating the stored credentials are invalid or expired.
      *
      * @property serverId The server ID with unauthenticated session
      */
-    data class SessionNotConnected(val serverId: Int) : UrlLoadResult
+    data class SessionNotStored(val serverId: Int) : UrlLoadResult
 
     /**
      * Insecure (HTTP) connection was blocked based on user's security settings.

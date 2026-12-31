@@ -92,7 +92,7 @@ class LaunchViewModelTest {
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns activeServer
         coEvery { serverManager.servers() } returns listOf(activeServer, notActiveServer)
         coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.STORED
         val networkStateFlow = MutableStateFlow(state)
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
 
@@ -116,7 +116,7 @@ class LaunchViewModelTest {
         val server = mockk<Server>(relaxed = true)
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
         coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.STORED
         val networkStateFlow = MutableStateFlow(NetworkState.CONNECTING)
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
 
@@ -132,7 +132,7 @@ class LaunchViewModelTest {
         val server = mockk<Server>(relaxed = true)
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
         coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.STORED
         val networkStateFlow = MutableStateFlow(NetworkState.UNAVAILABLE)
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
 
@@ -151,7 +151,7 @@ class LaunchViewModelTest {
 
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
         coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.STORED
         val networkStateFlow = MutableStateFlow(NetworkState.CONNECTING)
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
 
@@ -217,12 +217,15 @@ class LaunchViewModelTest {
         )
     }
 
-    @Test
-    fun `Given session not connected, when creating viewModel, then navigate to onboarding`() = runTest {
+    @ParameterizedTest
+    @EnumSource(SessionState::class, names = ["INCOMPLETE", "FROM_ANOTHER_DEVICE"])
+    fun `Given server not set up on this device, when creating viewModel, then navigate to onboarding`(
+        sessionState: SessionState,
+    ) = runTest {
         val server = mockk<Server>(relaxed = true)
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
         coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.ANONYMOUS
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns sessionState
 
         createViewModel()
         advanceUntilIdle()
@@ -306,8 +309,9 @@ class LaunchViewModelTest {
         )
     }
 
-    @Test
-    fun `given invalid servers, when creating viewModel, then cleanup servers`() = runTest {
+    @ParameterizedTest
+    @EnumSource(SessionState::class, names = ["INCOMPLETE", "FROM_ANOTHER_DEVICE"])
+    fun `given invalid servers, when creating viewModel, then cleanup servers`(invalidState: SessionState) = runTest {
         val invalidServer = Server(
             id = 1,
             _name = "Invalid Server",
@@ -337,8 +341,8 @@ class LaunchViewModelTest {
             ),
         )
         coEvery { serverManager.servers() } returns listOf(invalidServer, connectedServer)
-        coEvery { serverManager.authenticationRepository(invalidServer.id).getSessionState() } returns SessionState.ANONYMOUS
-        coEvery { serverManager.authenticationRepository(connectedServer.id).getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository(invalidServer.id).getSessionState() } returns invalidState
+        coEvery { serverManager.authenticationRepository(connectedServer.id).getSessionState() } returns SessionState.STORED
 
         createViewModel()
         advanceUntilIdle()
@@ -426,7 +430,7 @@ class LaunchViewModelTest {
 
         coEvery { serverManager.getServer(serverId) } returns server
         coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository(serverId).getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository(serverId).getSessionState() } returns SessionState.STORED
         val networkStateFlow = MutableStateFlow(NetworkState.READY_NET_VALIDATED)
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
 
@@ -472,7 +476,7 @@ class LaunchViewModelTest {
 
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
         coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.STORED
         val networkStateFlow = MutableStateFlow(NetworkState.READY_NET_VALIDATED)
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
 
@@ -493,7 +497,7 @@ class LaunchViewModelTest {
 
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
         coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.STORED
         val networkStateFlow = MutableStateFlow(NetworkState.READY_NET_VALIDATED)
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
 
@@ -514,7 +518,7 @@ class LaunchViewModelTest {
 
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
         coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository().getSessionState() } returns SessionState.STORED
         val networkStateFlow = MutableStateFlow(NetworkState.UNAVAILABLE)
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
 
@@ -581,8 +585,8 @@ class LaunchViewModelTest {
         )
 
         coEvery { serverManager.servers() } returns listOf(connectedServer1, connectedServer2)
-        coEvery { serverManager.authenticationRepository(connectedServer1.id).getSessionState() } returns SessionState.CONNECTED
-        coEvery { serverManager.authenticationRepository(connectedServer2.id).getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository(connectedServer1.id).getSessionState() } returns SessionState.STORED
+        coEvery { serverManager.authenticationRepository(connectedServer2.id).getSessionState() } returns SessionState.STORED
 
         createViewModel()
         advanceUntilIdle()
@@ -598,7 +602,7 @@ class LaunchViewModelTest {
 
         coEvery { serverManager.getServer(serverId) } returns server
         coEvery { serverManager.isRegistered() } returns true
-        coEvery { serverManager.authenticationRepository(serverId).getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository(serverId).getSessionState() } returns SessionState.STORED
         val networkStateFlow = MutableStateFlow(NetworkState.READY_NET_VALIDATED)
         coEvery { networkStatusMonitor.observeNetworkStatus(any()) } returns networkStateFlow
 

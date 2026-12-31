@@ -21,14 +21,14 @@ import timber.log.Timber
 @ViewModelScoped
 class ServerSessionManager @Inject constructor(private val serverManager: ServerManager) {
     /**
-     * Check if server has an authenticated session.
+     * Check if a session is stored for the server.
      *
      * @param serverId The server ID to check
-     * @return `true` if authenticated, `false` otherwise
+     * @return `true` if a session is stored, `false` otherwise
      */
-    suspend fun isSessionConnected(serverId: Int): Boolean {
+    suspend fun hasStoredSession(serverId: Int): Boolean {
         return try {
-            serverManager.authenticationRepository(serverId).getSessionState() == SessionState.CONNECTED
+            serverManager.authenticationRepository(serverId).getSessionState() == SessionState.STORED
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -51,7 +51,7 @@ class ServerSessionManager @Inject constructor(private val serverManager: Server
         } catch (e: Exception) {
             Timber.w(e, "Unable to get a new access token")
         }
-        return isSessionConnected(serverId)
+        return hasStoredSession(serverId)
     }
 
     /**
@@ -77,7 +77,7 @@ class ServerSessionManager @Inject constructor(private val serverManager: Server
 
             val isSessionLost = try {
                 serverManager.authenticationRepository(serverId)
-                    .getSessionState() != SessionState.CONNECTED
+                    .getSessionState() != SessionState.STORED
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

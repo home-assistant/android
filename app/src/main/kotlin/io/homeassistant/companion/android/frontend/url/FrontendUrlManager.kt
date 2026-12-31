@@ -68,9 +68,9 @@ class FrontendUrlManager @Inject constructor(
         }
 
         val actualServerId = server.id
-        if (!sessionManager.isSessionConnected(actualServerId)) {
-            Timber.w("Session not connected for server: $actualServerId")
-            emit(UrlLoadResult.SessionNotConnected(actualServerId))
+        if (!sessionManager.hasStoredSession(actualServerId)) {
+            Timber.w("No stored session for server: $actualServerId")
+            emit(UrlLoadResult.SessionNotStored(actualServerId))
             return@flow
         }
 
@@ -82,11 +82,11 @@ class FrontendUrlManager @Inject constructor(
             val currentTarget = if (targetConsumed) FrontendTarget.Default else target
 
             // The session can be lost while the URLs are observed, a new URL must not load the frontend again
-            val result = if (sessionManager.isSessionConnected(actualServerId)) {
+            val result = if (sessionManager.hasStoredSession(actualServerId)) {
                 handleUrlState(serverId = actualServerId, urlState = urlState, target = currentTarget)
             } else {
-                Timber.w("Session not connected for server: $actualServerId")
-                UrlLoadResult.SessionNotConnected(actualServerId)
+                Timber.w("No stored session for server: $actualServerId")
+                UrlLoadResult.SessionNotStored(actualServerId)
             }
             // Only consume the target when a URL was actually loaded with it
             if (urlState is UrlState.HasUrl && result !is UrlLoadResult.PanelsUnavailable) {
@@ -188,10 +188,10 @@ class FrontendUrlManager @Inject constructor(
 
             // Asking for the panels refreshes an expired access token, which ends the session when it is refused
             ServerPathType.Unauthorized, ServerPathType.PanelsUnavailable -> if (
-                !sessionManager.isSessionConnected(serverId)
+                !sessionManager.hasStoredSession(serverId)
             ) {
                 Timber.w("Session lost for server: $serverId")
-                UrlLoadResult.SessionNotConnected(serverId)
+                UrlLoadResult.SessionNotStored(serverId)
             } else {
                 Timber.w("Target ${sensitive(url.toString())} cannot be classified without the panels")
                 // The WebView loads the URL of the error state, only the server URL is known to be the frontend

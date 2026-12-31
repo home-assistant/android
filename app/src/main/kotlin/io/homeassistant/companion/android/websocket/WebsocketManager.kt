@@ -195,7 +195,7 @@ class WebsocketManager(appContext: Context, workerParams: WorkerParameters) :
     }
 
     private suspend fun hasSession(serverId: Int): Boolean = try {
-        serverManager.authenticationRepository(serverId).getSessionState() == SessionState.CONNECTED
+        serverManager.authenticationRepository(serverId).getSessionState() == SessionState.STORED
     } catch (e: CancellationException) {
         throw e
     } catch (e: IllegalStateException) {

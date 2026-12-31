@@ -2,11 +2,17 @@ package io.homeassistant.companion.android.common.data.authentication
 
 /** The state of the session of a server on this device. */
 enum class SessionState {
-    /** The server cannot be used: it was never set up completely or comes from another device. */
-    ANONYMOUS,
+    /** The server is not completely set up on this device: it has no URL or was never registered. */
+    INCOMPLETE,
 
-    /** The server has a session. */
-    CONNECTED,
+    /**
+     * The session was created by another installation of the app, for instance when the data of the
+     * app was restored on a new device.
+     */
+    FROM_ANOTHER_DEVICE,
+
+    /** A session is stored for the server. The server can still reject it. */
+    STORED,
 
     /**
      * The server is registered on this device but lost its session, for instance after its token

@@ -658,7 +658,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
 
             is FrontendViewState.Error if state.error is FrontendConnectionError.SessionRevoked -> {
                 viewModelScope.launch {
-                    if (sessionManager.isSessionConnected(state.serverId) && _viewState.value == state) onRetry()
+                    if (sessionManager.hasStoredSession(state.serverId) && _viewState.value == state) onRetry()
                 }
             }
 
@@ -1205,11 +1205,11 @@ internal class FrontendViewModel @VisibleForTesting constructor(
                 )
             }
 
-            is UrlLoadResult.SessionNotConnected -> {
+            is UrlLoadResult.SessionNotStored -> {
                 onError(
                     FrontendConnectionError.SessionRevoked(
                         errorDetails = "Session not authenticated",
-                        rawErrorType = "SessionNotConnected",
+                        rawErrorType = "SessionNotStored",
                     ),
                     serverId = result.serverId,
                 )

@@ -153,12 +153,12 @@ class ServerManagerImplTest {
         }
 
         @Test
-        fun `Given server with webhookId and with connected session when isRegistered then returns true`() = runTest {
+        fun `Given server with webhookId and with stored session when isRegistered then returns true`() = runTest {
             val server = createServer(id = 1, webhookId = "webhook123")
             val authRepo: AuthenticationRepositoryImpl = mockk()
             coEvery { serverDao.getAll() } returns listOf(server)
             coEvery { authenticationRepositoryFactory.create(1) } returns authRepo
-            coEvery { authRepo.getSessionState() } returns SessionState.CONNECTED
+            coEvery { authRepo.getSessionState() } returns SessionState.STORED
             coEvery { serverDao.get(1) } returns server
 
             val result = serverManager.isRegistered()
@@ -167,12 +167,12 @@ class ServerManagerImplTest {
         }
 
         @Test
-        fun `Given server with webhookId and with anonymous session when isRegistered then returns false`() = runTest {
+        fun `Given server with webhookId and with incomplete session when isRegistered then returns false`() = runTest {
             val server = createServer(id = 1, webhookId = "webhook123")
             val authRepo: AuthenticationRepositoryImpl = mockk()
             coEvery { serverDao.getAll() } returns listOf(server)
             coEvery { authenticationRepositoryFactory.create(1) } returns authRepo
-            coEvery { authRepo.getSessionState() } returns SessionState.ANONYMOUS
+            coEvery { authRepo.getSessionState() } returns SessionState.INCOMPLETE
             coEvery { serverDao.get(1) } returns server
 
             val result = serverManager.isRegistered()
@@ -187,7 +187,7 @@ class ServerManagerImplTest {
             val authRepo: AuthenticationRepositoryImpl = mockk()
             coEvery { serverDao.getAll() } returns listOf(server1, server2)
             coEvery { authenticationRepositoryFactory.create(2) } returns authRepo
-            coEvery { authRepo.getSessionState() } returns SessionState.CONNECTED
+            coEvery { authRepo.getSessionState() } returns SessionState.STORED
             coEvery { serverDao.get(2) } returns server2
 
             val result = serverManager.isRegistered()

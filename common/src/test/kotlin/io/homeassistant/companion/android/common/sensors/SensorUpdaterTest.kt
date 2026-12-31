@@ -66,8 +66,8 @@ class SensorUpdaterTest {
     }
 
     @ParameterizedTest
-    @CsvSource("CONNECTED,true,1", "LOST,true,1", "ANONYMOUS,true,0", "CONNECTED,false,0")
-    fun `Given a server when updateSensors then managers update only if it is registered and not anonymous`(
+    @CsvSource("STORED,true,1", "LOST,true,1", "INCOMPLETE,true,0", "FROM_ANOTHER_DEVICE,true,0", "STORED,false,0")
+    fun `Given a server when updateSensors then managers update only if it is registered and usable`(
         sessionState: SessionState,
         isRegistered: Boolean,
         expectedUpdates: Int,
@@ -97,7 +97,7 @@ class SensorUpdaterTest {
             }
             coEvery { servers() } returns listOf(registered, otherDevice)
             coEvery { authenticationRepository(serverId).getSessionState() } returns SessionState.LOST
-            coEvery { authenticationRepository(otherServerId).getSessionState() } returns SessionState.ANONYMOUS
+            coEvery { authenticationRepository(otherServerId).getSessionState() } returns SessionState.FROM_ANOTHER_DEVICE
             coEvery { integrationRepository(serverId) } returns integrationRepository
         }
 
@@ -233,7 +233,7 @@ class SensorUpdaterTest {
 
     private fun registeredServerManager(
         integrationRepository: IntegrationRepository,
-        sessionState: SessionState = SessionState.CONNECTED,
+        sessionState: SessionState = SessionState.STORED,
         isRegistered: Boolean = true,
     ) = mockk<ServerManager> {
         val server = mockk<Server>(relaxed = true) {
