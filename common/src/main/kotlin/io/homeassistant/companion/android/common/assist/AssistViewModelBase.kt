@@ -222,25 +222,43 @@ abstract class AssistViewModelBase(
                     onEvent,
                 )
                 onEvent(AssistEvent.PipelineStarted)
+                false
             }
 
-            AssistPipelineEventType.STT_START -> handleSttStart()
-            AssistPipelineEventType.STT_END -> handleSttEnd(event.data as? AssistPipelineSttEnd, onEvent)
-            AssistPipelineEventType.INTENT_PROGRESS -> handleIntentProgress(
-                event.data as? AssistPipelineIntentProgress,
-                onEvent,
-            )
+            AssistPipelineEventType.STT_START -> {
+                handleSttStart()
+                false
+            }
 
-            AssistPipelineEventType.INTENT_END -> handleIntentEnd(
-                event.data as? AssistPipelineIntentEnd,
-                onEvent,
-            )
+            AssistPipelineEventType.STT_END -> {
+                handleSttEnd(event.data as? AssistPipelineSttEnd, onEvent)
+                false
+            }
 
-            AssistPipelineEventType.TTS_END -> handleTtsEnd(
-                event.data as? AssistPipelineTtsEnd,
-                isVoice,
-                onEvent,
-            )
+            AssistPipelineEventType.INTENT_PROGRESS -> {
+                handleIntentProgress(
+                    event.data as? AssistPipelineIntentProgress,
+                    onEvent,
+                )
+                false
+            }
+
+            AssistPipelineEventType.INTENT_END -> {
+                handleIntentEnd(
+                    event.data as? AssistPipelineIntentEnd,
+                    onEvent,
+                )
+                false
+            }
+
+            AssistPipelineEventType.TTS_END -> {
+                handleTtsEnd(
+                    event.data as? AssistPipelineTtsEnd,
+                    isVoice,
+                    onEvent,
+                )
+                false
+            }
 
             AssistPipelineEventType.RUN_END -> {
                 stopRecording(sendRecorded = false)
