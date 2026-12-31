@@ -1,5 +1,6 @@
 package io.homeassistant.companion.android.common.data.authentication
 
+import io.homeassistant.companion.android.common.data.HomeAssistantVersion
 import io.homeassistant.companion.android.common.data.authentication.impl.AuthenticationService
 import io.homeassistant.companion.android.common.data.authentication.impl.AuthenticationService.Companion.SEGMENT_AUTH_TOKEN
 import io.homeassistant.companion.android.common.data.authentication.impl.entities.Token
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertNotNull
 import org.junit.jupiter.api.assertNull
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.NullSource
 import org.junit.jupiter.params.provider.ValueSource
 import retrofit2.HttpException
@@ -244,10 +246,32 @@ class ServerRegistrationRepositoryTest {
         val urlSlot = slot<HttpUrl>()
         coEvery { authenticationService.revokeToken(capture(urlSlot), any()) } returns Unit
 
-        repository.revokeToken("https://homeassistant.local:8123".toHttpUrl(), "refresh_token_123")
+        repository.revokeToken(
+            "https://homeassistant.local:8123".toHttpUrl(),
+            "refresh_token_123",
+            HomeAssistantVersion(2022, 9, 0),
+        )
 
         assertEquals("https://homeassistant.local:8123/auth/revoke", urlSlot.captured.toString())
         coVerify { authenticationService.revokeToken(any(), "refresh_token_123") }
+    }
+
+    @ParameterizedTest
+    @CsvSource("2022.8.7", "''")
+    fun `Given server without the revoke endpoint when revoking a token then calls the token endpoint with the revoke action`(
+        version: String,
+    ) = runTest {
+        val urlSlot = slot<HttpUrl>()
+        coEvery { authenticationService.revokeTokenLegacy(capture(urlSlot), any(), any()) } returns Unit
+
+        repository.revokeToken(
+            "https://homeassistant.local:8123".toHttpUrl(),
+            "refresh_token_123",
+            HomeAssistantVersion.fromString(version),
+        )
+
+        assertEquals("https://homeassistant.local:8123/auth/token", urlSlot.captured.toString())
+        coVerify { authenticationService.revokeTokenLegacy(any(), "refresh_token_123", "revoke") }
     }
 
     @Test
@@ -257,7 +281,11 @@ class ServerRegistrationRepositoryTest {
         } throws HttpException(Response.error<Any>(500, mockk(relaxed = true)))
 
         try {
-            repository.revokeToken("https://homeassistant.local:8123".toHttpUrl(), "refresh_token_123")
+            repository.revokeToken(
+                "https://homeassistant.local:8123".toHttpUrl(),
+                "refresh_token_123",
+                HomeAssistantVersion(2026, 1, 0),
+            )
             fail("Expected IntegrationHttpException to be thrown")
         } catch (e: IntegrationHttpException) {
             assertEquals(500, e.httpCode)

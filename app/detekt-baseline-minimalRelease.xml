@@ -105,7 +105,6 @@
     <ID>LargeClass:MediaPlayerControlsWidget.kt:MediaPlayerControlsWidget : BaseWidgetProvider</ID>
     <ID>LargeClass:MessagingManager.kt:MessagingManager</ID>
     <ID>LongMethod:AndroidAutoFavoritesView.kt:@RequiresApi(Build.VERSION_CODES.O) @Composable fun AndroidAutoFavoritesSettings</ID>
-    <ID>LongMethod:AssistActivity.kt:AssistActivity$@OptIn(ExperimentalMaterial3Api::class) override fun onCreate</ID>
     <ID>LongMethod:AssistSheet.kt:@Composable private fun AssistPipelineSelector</ID>
     <ID>LongMethod:AssistSheet.kt:@Composable private fun SpeechBubble</ID>
     <ID>LongMethod:AssistShortcutView.kt:@Composable fun AssistShortcutView</ID>
@@ -278,7 +277,6 @@
     <ID>MapGetWithNotNullAssertionOperator:WidgetDynamicFieldAdapter.kt:WidgetDynamicFieldAdapter$actions[actionText]!!</ID>
     <ID>MatchingDeclarationName:AutomotiveNavigation.kt:AutomotiveRoute : HAStartDestinationRoute</ID>
     <ID>MatchingDeclarationName:ChangelogNavigation.kt:ChangelogRoute</ID>
-    <ID>MatchingDeclarationName:ConnectionNavigation.kt:ConnectionRoute</ID>
     <ID>MatchingDeclarationName:FrontendNavigation.kt:FrontendRoute : HAStartDestinationRoute</ID>
     <ID>MatchingDeclarationName:LocalFirstNavigation.kt:LocalFirstRoute</ID>
     <ID>MatchingDeclarationName:LocationSharingNavigation.kt:LocationSharingRoute</ID>
@@ -400,7 +398,6 @@
     <ID>UnsafeCallOnNullableType:CarSensorManager.kt:CarSensorManager$data.fuelPercent.value!!</ID>
     <ID>UnsafeCallOnNullableType:CarSensorManager.kt:CarSensorManager$data.fuelTypes.value!!</ID>
     <ID>UnsafeCallOnNullableType:CarSensorManager.kt:CarSensorManager$data.name.value!!</ID>
-    <ID>UnsafeCallOnNullableType:CarSensorManager.kt:CarSensorManager$data.odometerMeters.value!!</ID>
     <ID>UnsafeCallOnNullableType:CarSensorManager.kt:CarSensorManager$data.rangeRemainingMeters.value!!</ID>
     <ID>UnsafeCallOnNullableType:CarSensorManager.kt:CarSensorManager$listenerLastRegistered[listener]!!</ID>
     <ID>UnsafeCallOnNullableType:ClimateControl.kt:ClimateControl$temperatureControlModeFlags[it]!!</ID>

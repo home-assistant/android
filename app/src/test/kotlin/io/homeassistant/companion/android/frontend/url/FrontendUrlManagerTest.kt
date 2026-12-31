@@ -561,6 +561,27 @@ class FrontendUrlManagerTest {
     }
 
     @Test
+    fun `Given session lost while asking for the panels when serverUrlFlow then returns SessionNotConnected`() = runTest {
+        val server = createTestServer(id = 1, externalUrl = "https://home.example.com")
+        var isSessionConnected = true
+        coEvery { serverManager.getServer(1) } returns server
+        coEvery { sessionManager.isSessionConnected(1) } answers { isSessionConnected }
+        coEvery { serverManager.activateServer(1) } just runs
+        coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
+        every { connectionStateProvider.urlFlow(null) } returns flowOf(UrlState.HasUrl(URL("https://home.example.com")))
+        coEvery { classifyServerPath(1, "https://home.example.com/dashboard".toHttpUrl()) } answers {
+            isSessionConnected = false
+            ServerPathType.PanelsUnavailable
+        }
+
+        urlManager.serverUrlFlow(serverId = 1, target = FrontendTarget.Path("/dashboard")).test {
+            assertEquals(UrlLoadResult.SessionNotConnected(1), awaitItem())
+            awaitComplete()
+        }
+        coVerify(exactly = 0) { sessionManager.refreshSession(any()) }
+    }
+
+    @Test
     fun `Given session lost while observing URLs when the URL changes then returns SessionNotConnected`() = runTest {
         val server = createTestServer(id = 1, externalUrl = "https://external.example.com")
         val urlStates = MutableStateFlow(UrlState.HasUrl(URL("https://external.example.com")))

@@ -51,18 +51,18 @@ class ReauthenticateServerUseCase @Inject constructor(
         val result = try {
             verifyUser(server, url, session)
         } catch (e: CancellationException) {
-            revokeSession(url, session)
+            revokeSession(server, url, session)
             throw e
         }
         if (result == ReauthenticationResult.Success) {
             storeSession(server, session)
         } else {
-            revokeSession(url, session)
+            revokeSession(server, url, session)
         }
         return result
     }
 
-    private suspend fun storeSession(server: Server, session: ServerSessionInfo) {
+    private suspend fun storeSession(server: Server, session: ServerSessionInfo) = withContext(NonCancellable) {
         serverManager.updateServer(server.id) {
             session {
                 accessToken = session.accessToken
@@ -110,14 +110,15 @@ class ReauthenticateServerUseCase @Inject constructor(
     }
 
     /** Revokes a session that is not stored, so it does not stay valid on the server. */
-    private suspend fun revokeSession(url: String, session: ServerSessionInfo) = withContext(NonCancellable) {
-        val httpUrl = url.toHttpUrlOrNull()
-        val refreshToken = session.refreshToken
-        if (httpUrl == null || refreshToken == null) return@withContext
-        try {
-            serverRegistrationRepository.revokeToken(httpUrl, refreshToken)
-        } catch (e: Exception) {
-            Timber.e(e, "Unable to revoke the rejected session")
+    private suspend fun revokeSession(server: Server, url: String, session: ServerSessionInfo) =
+        withContext(NonCancellable) {
+            val httpUrl = url.toHttpUrlOrNull()
+            val refreshToken = session.refreshToken
+            if (httpUrl == null || refreshToken == null) return@withContext
+            try {
+                serverRegistrationRepository.revokeToken(httpUrl, refreshToken, server.version)
+            } catch (e: Exception) {
+                Timber.e(e, "Unable to revoke the rejected session")
+            }
         }
-    }
 }

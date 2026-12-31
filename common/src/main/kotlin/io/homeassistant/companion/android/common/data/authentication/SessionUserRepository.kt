@@ -8,7 +8,6 @@ import io.homeassistant.companion.android.common.data.websocket.impl.entities.Cu
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.RawMessageSocketResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.SocketResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.openWebSocket
-import io.homeassistant.companion.android.common.util.MapAnySerializer
 import io.homeassistant.companion.android.common.util.di.SuspendProvider
 import io.homeassistant.companion.android.common.util.kotlinJsonMapper
 import java.io.IOException
@@ -19,7 +18,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.put
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -54,8 +55,11 @@ class SessionUserRepository @Inject constructor(private val okHttpClientProvider
     }
 
     private suspend fun AuthenticatedSocket.currentUserId(): String? {
-        val message = mapOf("id" to CURRENT_USER_MESSAGE_ID, "type" to CURRENT_USER_MESSAGE_TYPE)
-        if (!send(kotlinJsonMapper.encodeToString(MapAnySerializer, message))) {
+        val message = buildJsonObject {
+            put("id", CURRENT_USER_MESSAGE_ID)
+            put("type", CURRENT_USER_MESSAGE_TYPE)
+        }
+        if (!send(message.toString())) {
             throw IOException("Unable to ask for the current user")
         }
         return try {

@@ -186,12 +186,13 @@ class FrontendUrlManager @Inject constructor(
                 frontendUrl(baseUrl, serverId, moreInfoEntityIdForJs)
             }
 
-            ServerPathType.Unauthorized if !sessionManager.isSessionConnected(serverId) -> {
+            // Asking for the panels refreshes an expired access token, which ends the session when it is refused
+            ServerPathType.Unauthorized, ServerPathType.PanelsUnavailable -> if (
+                !sessionManager.isSessionConnected(serverId)
+            ) {
                 Timber.w("Session lost for server: $serverId")
                 UrlLoadResult.SessionNotConnected(serverId)
-            }
-
-            ServerPathType.Unauthorized, ServerPathType.PanelsUnavailable -> {
+            } else {
                 Timber.w("Target ${sensitive(url.toString())} cannot be classified without the panels")
                 // The WebView loads the URL of the error state, only the server URL is known to be the frontend
                 UrlLoadResult.PanelsUnavailable(

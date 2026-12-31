@@ -49,6 +49,7 @@ class ReauthenticateServerUseCaseTest {
     private var server = Server(
         id = SERVER_ID,
         _name = "Home",
+        _version = "2026.12.0",
         connection = ServerConnectionInfo(externalUrl = URL),
         session = ServerSessionInfo(accessToken = "old-access", installId = "install-id"),
         user = ServerUserInfo(id = USER_ID, name = "Paulus", isOwner = true, isAdmin = true),
@@ -71,7 +72,7 @@ class ReauthenticateServerUseCaseTest {
                 ),
             )
         }
-        coJustRun { serverRegistrationRepository.revokeToken(any(), any()) }
+        coJustRun { serverRegistrationRepository.revokeToken(any(), any(), any()) }
         coEvery {
             serverRegistrationRepository.registerAuthorizationCode(URL, AUTH_CODE, allowInsecureConnection = null)
         } returns TemporaryServer(externalUrl = URL, session = newSession, allowInsecureConnection = null)
@@ -86,7 +87,7 @@ class ReauthenticateServerUseCaseTest {
 
         assertEquals(ReauthenticationResult.Success, result)
         assertEquals(newSession, server.session)
-        coVerify(exactly = 0) { serverRegistrationRepository.revokeToken(any(), any()) }
+        coVerify(exactly = 0) { serverRegistrationRepository.revokeToken(any(), any(), any()) }
     }
 
     @Test
@@ -118,13 +119,13 @@ class ReauthenticateServerUseCaseTest {
 
         assertEquals(expected, result.toString())
         assertEquals(original, server)
-        coVerify { serverRegistrationRepository.revokeToken(URL.toHttpUrl(), "new-refresh") }
+        coVerify { serverRegistrationRepository.revokeToken(URL.toHttpUrl(), "new-refresh", server.version) }
     }
 
     @Test
     fun `Given revoking the rejected session fails when invoked then still returns the outcome`() = runTest {
         givenVerification(SessionUserVerification.DifferentUser)
-        coEvery { serverRegistrationRepository.revokeToken(any(), any()) } throws IOException("offline")
+        coEvery { serverRegistrationRepository.revokeToken(any(), any(), any()) } throws IOException("offline")
 
         assertEquals(ReauthenticationResult.DifferentUser, useCase(SERVER_ID, URL, AUTH_CODE))
     }
@@ -141,7 +142,7 @@ class ReauthenticateServerUseCaseTest {
         job.join()
 
         assertEquals(original, server)
-        coVerify { serverRegistrationRepository.revokeToken(URL.toHttpUrl(), "new-refresh") }
+        coVerify { serverRegistrationRepository.revokeToken(URL.toHttpUrl(), "new-refresh", server.version) }
     }
 
     @Test

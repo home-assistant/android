@@ -5,7 +5,6 @@ import io.homeassistant.companion.android.common.data.LocalStorage
 import io.homeassistant.companion.android.common.data.authentication.AuthenticationRepository
 import io.homeassistant.companion.android.common.data.authentication.AuthorizationException
 import io.homeassistant.companion.android.common.data.authentication.SessionState
-import io.homeassistant.companion.android.common.data.authentication.impl.AuthenticationService.Companion.SEGMENT_AUTH_REVOKE
 import io.homeassistant.companion.android.common.data.authentication.impl.AuthenticationService.Companion.SEGMENT_AUTH_TOKEN
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.servers.firstUrlOrNull
@@ -78,18 +77,7 @@ class AuthenticationRepositoryImpl internal constructor(
             Timber.e("Unable to revoke session.")
             return
         }
-        if (server.version?.isAtLeast(2022, 9, 0) == true) {
-            authenticationService.revokeToken(
-                url.newBuilder().addPathSegments(SEGMENT_AUTH_REVOKE).build(),
-                refreshToken,
-            )
-        } else {
-            authenticationService.revokeTokenLegacy(
-                url.newBuilder().addPathSegments(SEGMENT_AUTH_TOKEN).build(),
-                refreshToken,
-                AuthenticationService.REVOKE_ACTION,
-            )
-        }
+        authenticationService.revokeRefreshToken(url, refreshToken, server.version)
         serverManager.updateServer(serverId) { session { this.refreshToken = null } }
     }
 
