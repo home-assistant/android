@@ -151,7 +151,7 @@ class SensorDetailScreenTest {
         )
 
         scrollTo("Zones")
-        composeTestRule.onNodeWithText("HOME, WORK").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithText("HOME, WORK").assertIsDisplayed().assert(isButton()).performClick()
         assertEquals(listOf(zones), clickedSettings)
 
         scrollTo("Apps")
@@ -321,6 +321,8 @@ class SensorDetailScreenTest {
     }
 
     private fun isSwitch() = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)
+
+    private fun isButton() = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
 
     private fun sensor(enabled: Boolean, serverId: Int = HOME_SERVER_ID) = SensorWithAttributes(
         sensor = Sensor(id = SENSOR_ID, serverId = serverId, enabled = enabled, state = "80", unitOfMeasurement = "%"),

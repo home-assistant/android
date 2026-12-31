@@ -140,7 +140,13 @@ private fun SensorDetailRow(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                } else {
+                    Modifier
+                },
+            )
             .heightIn(min = HADimens.SPACE18)
             .padding(all = HADimens.SPACE4),
     ) {
