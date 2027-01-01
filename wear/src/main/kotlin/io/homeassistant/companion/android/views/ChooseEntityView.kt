@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -35,7 +36,6 @@ import io.homeassistant.companion.android.theme.getFilledTonalButtonColors
 import io.homeassistant.companion.android.util.playPreviewEntityScene1
 import io.homeassistant.companion.android.util.playPreviewEntityScene2
 import io.homeassistant.companion.android.util.stringForDomain
-import java.util.Locale
 
 @Composable
 fun ChooseEntityView(
@@ -49,6 +49,7 @@ fun ChooseEntityView(
     // Remember expanded state of each header
     val expandedStates = rememberExpandedStates(entitiesByDomainOrder)
     var expandedFavorites: Boolean by rememberSaveable { mutableStateOf(false) }
+    val locale = LocalLocale.current.platformLocale
 
     WearAppTheme {
         ThemeLazyColumn {
@@ -101,7 +102,7 @@ fun ChooseEntityView(
                     item {
                         ExpandableListHeader(
                             string = stringForDomain(domain, LocalContext.current)
-                                ?: domain.replace('_', ' ').capitalize(Locale.getDefault()),
+                                ?: domain.replace('_', ' ').capitalize(locale),
                             key = domain,
                             expandedStates = expandedStates,
                         )

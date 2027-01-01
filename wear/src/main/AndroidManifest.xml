@@ -295,14 +295,12 @@
             <intent-filter>
                 <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
                 <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
-                <data android:scheme="wear" android:host="*"
-                    android:path="/authenticate" />
-                <data android:scheme="wear" android:host="*"
-                    android:path="/requestConfig" />
-                <data android:scheme="wear" android:host="*"
-                    android:path="/updateFavorites" />
-                <data android:scheme="wear" android:host="*"
-                    android:path="/updateTemplateTiles" />
+                <data android:scheme="wear" />
+                <data android:host="*" />
+                <data android:path="/authenticate" />
+                <data android:path="/requestConfig" />
+                <data android:path="/updateFavorites" />
+                <data android:path="/updateTemplateTiles" />
             </intent-filter>
         </service>
 
