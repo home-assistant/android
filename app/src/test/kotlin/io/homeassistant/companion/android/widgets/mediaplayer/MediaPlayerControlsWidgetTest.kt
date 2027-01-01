@@ -145,6 +145,40 @@ class MediaPlayerControlsWidgetTest {
     }
 
     @Test
+    fun `Given playback near the start when rewinding then seek to zero`() = runTest {
+        val receiver = createReceiver()
+        coEvery { dao.get(appWidgetId) } returns createWidget().copy(showSeek = true)
+        coEvery { serverManager.integrationRepository(serverId) } returns integrationRepository
+        coJustRun { integrationRepository.callAction(any(), any(), any()) }
+        coEvery { integrationRepository.getEntity(entityId) } returns
+            createEntity("playing").copy(attributes = mapOf("media_position" to 3))
+
+        receiver.onReceiveIntentNotHandled(context, Intent(MediaPlayerControlsWidget.CALL_REWIND), appWidgetId)
+
+        coVerify(exactly = 1) {
+            integrationRepository.callAction(
+                MEDIA_PLAYER_DOMAIN,
+                "media_seek",
+                mapOf("entity_id" to entityId, "seek_position" to 0.0),
+            )
+        }
+    }
+
+    @Test
+    fun `Given a non-finite position when seeking forward then no action is sent`() = runTest {
+        val receiver = createReceiver()
+        coEvery { dao.get(appWidgetId) } returns createWidget().copy(showSeek = true)
+        coEvery { serverManager.integrationRepository(serverId) } returns integrationRepository
+        coEvery { integrationRepository.getEntity(entityId) } returns
+            createEntity("playing").copy(attributes = mapOf("media_position" to "NaN"))
+        coJustRun { integrationRepository.callAction(any(), any(), any()) }
+
+        receiver.onReceiveIntentNotHandled(context, Intent(MediaPlayerControlsWidget.CALL_FASTFORWARD), appWidgetId)
+
+        coVerify(exactly = 0) { integrationRepository.callAction(any(), any(), any()) }
+    }
+
+    @Test
     fun `Given configured controls when rendering widget then only supported controls are shown`() = runTest {
         val widget = createWidget(showSkip = true, showSeek = true, showVolume = true)
         val entity = createEntity(
