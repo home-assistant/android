@@ -60,6 +60,26 @@ class MediaPlayerControlsWidgetTest {
     }
 
     @Test
+    fun `Given a missing player when changing tracks or volume then no action is sent`() = runTest {
+        val receiver = createReceiver()
+        coEvery { dao.get(appWidgetId) } returns createWidget().copy(showSkip = true, showVolume = true)
+        coEvery { serverManager.integrationRepository(serverId) } returns integrationRepository
+        coJustRun { integrationRepository.callAction(any(), any(), any()) }
+        coEvery { integrationRepository.getEntity(entityId) } returns null
+
+        listOf(
+            MediaPlayerControlsWidget.CALL_PREV_TRACK,
+            MediaPlayerControlsWidget.CALL_NEXT_TRACK,
+            MediaPlayerControlsWidget.CALL_VOLUME_DOWN,
+            MediaPlayerControlsWidget.CALL_VOLUME_UP,
+        ).forEach { action ->
+            receiver.onReceiveIntentNotHandled(context, Intent(action), appWidgetId)
+        }
+
+        coVerify(exactly = 0) { integrationRepository.callAction(any(), any(), any()) }
+    }
+
+    @Test
     fun `Given playing entity when play pause widget action is received then pause is called`() = runTest {
         runPlaybackActionTest(
             state = "playing",
