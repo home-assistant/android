@@ -200,53 +200,78 @@ abstract class AssistViewModelBase(
             }
 
             flow?.collect { event ->
-                when (event.type) {
-                    AssistPipelineEventType.RUN_START -> {
-                        handleRunStart(
-                            event.data as? AssistPipelineRunStart,
-                            isVoice,
-                            onEvent,
-                        )
-                        onEvent(AssistEvent.PipelineStarted)
-                    }
-
-                    AssistPipelineEventType.STT_START -> handleSttStart()
-                    AssistPipelineEventType.STT_END -> handleSttEnd(event.data as? AssistPipelineSttEnd, onEvent)
-                    AssistPipelineEventType.INTENT_PROGRESS -> handleIntentProgress(
-                        event.data as? AssistPipelineIntentProgress,
-                        onEvent,
-                    )
-
-                    AssistPipelineEventType.INTENT_END -> handleIntentEnd(
-                        event.data as? AssistPipelineIntentEnd,
-                        onEvent,
-                    )
-
-                    AssistPipelineEventType.TTS_END -> handleTtsEnd(
-                        event.data as? AssistPipelineTtsEnd,
-                        isVoice,
-                        onEvent,
-                    )
-
-                    AssistPipelineEventType.RUN_END -> {
-                        stopRecording(sendRecorded = false)
-                        cancel()
-                        onEvent(AssistEvent.PipelineEnded)
-                    }
-
-                    AssistPipelineEventType.ERROR -> if (handleError(event.data as? AssistPipelineError, onEvent)) {
-                        cancel()
-                    }
-
-                    else -> {
-                        /*No op*/
-                    }
-                }
+                if (handlePipelineEvent(event, isVoice, onEvent)) cancel()
             }
             // A run that ended cancelled this job, so getting here means the pipeline could not be
             // started, or its connection was lost before it ended
             ensureActive()
             onEvent(AssistEvent.Message.Output(app.getString(R.string.assist_error)))
+        }
+    }
+
+    private fun handlePipelineEvent(
+        event: io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineEvent,
+        isVoice: Boolean,
+        onEvent: (AssistEvent) -> Unit,
+    ): Boolean {
+        return when (event.type) {
+            AssistPipelineEventType.RUN_START -> {
+                handleRunStart(
+                    event.data as? AssistPipelineRunStart,
+                    isVoice,
+                    onEvent,
+                )
+                onEvent(AssistEvent.PipelineStarted)
+                false
+            }
+
+            AssistPipelineEventType.STT_START -> {
+                handleSttStart()
+                false
+            }
+
+            AssistPipelineEventType.STT_END -> {
+                handleSttEnd(event.data as? AssistPipelineSttEnd, onEvent)
+                false
+            }
+
+            AssistPipelineEventType.INTENT_PROGRESS -> {
+                handleIntentProgress(
+                    event.data as? AssistPipelineIntentProgress,
+                    onEvent,
+                )
+                false
+            }
+
+            AssistPipelineEventType.INTENT_END -> {
+                handleIntentEnd(
+                    event.data as? AssistPipelineIntentEnd,
+                    onEvent,
+                )
+                false
+            }
+
+            AssistPipelineEventType.TTS_END -> {
+                handleTtsEnd(
+                    event.data as? AssistPipelineTtsEnd,
+                    isVoice,
+                    onEvent,
+                )
+                false
+            }
+
+            AssistPipelineEventType.RUN_END -> {
+                stopRecording(sendRecorded = false)
+                if (currentPlayAudioJob?.isActive != true) {
+                    audioStrategy.clearBluetoothCommunicationDevice()
+                }
+                onEvent(AssistEvent.PipelineEnded)
+                true
+            }
+
+            AssistPipelineEventType.ERROR -> handleError(event.data as? AssistPipelineError, onEvent)
+
+            else -> false
         }
     }
 
@@ -275,6 +300,7 @@ abstract class AssistViewModelBase(
                                 PlaybackState.PLAYING -> isPlayingAudio = true
                                 PlaybackState.STOP_PLAYING -> {
                                     isPlayingAudio = false
+                                    audioStrategy.clearBluetoothCommunicationDevice()
                                     onEvent(AssistEvent.PlaybackFinished)
                                     notifyContinueConversationIfNeeded(onEvent)
                                 }
@@ -336,6 +362,7 @@ abstract class AssistViewModelBase(
                     playAudio(audioPath, pipelineTimeout).first { state -> state == PlaybackState.STOP_PLAYING }
                 } finally {
                     isPlayingAudio = false
+                    audioStrategy.clearBluetoothCommunicationDevice()
                 }
                 onEvent(AssistEvent.PlaybackFinished)
             }
@@ -351,11 +378,13 @@ abstract class AssistViewModelBase(
             Timber.d("Duplicate wake-up detected, dismissing Assist")
             onEvent(AssistEvent.Dismiss)
             stopRecording(sendRecorded = false)
+            audioStrategy.clearBluetoothCommunicationDevice()
             return true
         }
         val errorMessage = data?.message ?: return false
         onEvent(AssistEvent.Message.Error(errorMessage))
         stopRecording(sendRecorded = false)
+        audioStrategy.clearBluetoothCommunicationDevice()
         return true
     }
 
@@ -389,12 +418,19 @@ abstract class AssistViewModelBase(
         }
 
         producerJob = viewModelScope.launch(audioDispatcher) {
-            beforeRecording()
-            audioStrategy.audioData.catch {
-                Timber.e(it, "Error collecting audio data")
-                reportError(it)
-            }.collect { samples ->
-                audioChannel.send(samples.toAudioBytes())
+            try {
+                beforeRecording()
+                audioStrategy.audioData.catch {
+                    Timber.e(it, "Error collecting audio data")
+                    reportError(it)
+                }.collect { samples ->
+                    audioChannel.send(samples.toAudioBytes())
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to prepare or collect audio")
+                reportError(e)
             }
         }.apply {
             invokeOnCompletion {
@@ -517,6 +553,10 @@ abstract class AssistViewModelBase(
 
     protected fun stopPlayback() {
         currentPlayAudioJob?.cancel()
+    }
+
+    override fun onCleared() {
+        audioStrategy.clearBluetoothCommunicationDevice()
     }
 
     /**

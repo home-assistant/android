@@ -470,6 +470,11 @@ class AssistViewModel @VisibleForTesting internal constructor(
                     )
                 },
                 beforeRecording = {
+                    if (sessionTrigger == AssistTrigger.SystemAssistant) {
+                        check(audioStrategy.preferBluetoothCommunicationDevice()) {
+                            "Bluetooth headset microphone did not become active"
+                        }
+                    }
                     if (trigger != AssistTrigger.ScreenUi) chimeUseCase.playListeningChimeIfEnabled()
                 },
             )
