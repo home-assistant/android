@@ -21,6 +21,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import io.github.timoptr.mdiicons.toBitmap
 import io.homeassistant.companion.android.common.R
 import io.homeassistant.companion.android.common.data.integration.EntityExt
+import io.homeassistant.companion.android.common.data.integration.IntegrationDomains.COVER_DOMAIN
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplay
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayState
@@ -152,13 +153,11 @@ class EntityGridVehicleScreen(
                     .setTitle(displayed.name)
                     .setText(displayed.state.resolve(carContext))
 
-            if (displayed.isExecuting) {
-                gridItem.setLoading(displayed.isExecuting)
+            // A moving cover already has a state icon. Some hosts leave loading items blank.
+            if (displayed.isExecuting && displayed.domain != COVER_DOMAIN) {
+                gridItem.setLoading(true)
             } else {
-                if (displayed.domain !in NOT_ACTIONABLE_DOMAINS ||
-                    canNavigate(displayed) ||
-                    displayed.alarm?.isActionable == true
-                ) {
+                if (isClickable(displayed)) {
                     gridItem
                         .setOnClickListener {
                             Timber.i("${displayed.entityId} clicked")
@@ -216,5 +215,11 @@ class EntityGridVehicleScreen(
             listBuilder.addItem(gridItem.build())
         }
         return listBuilder
+    }
+
+    private fun isClickable(entity: EntityDisplay): Boolean {
+        if (entity.isExecuting) return false
+
+        return entity.domain !in NOT_ACTIONABLE_DOMAINS || canNavigate(entity) || entity.alarm?.isActionable == true
     }
 }
