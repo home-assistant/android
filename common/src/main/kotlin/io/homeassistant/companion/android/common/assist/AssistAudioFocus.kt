@@ -46,10 +46,10 @@ interface AssistAudioFocus {
  * @param audioManager System audio manager. When `null`, both methods are no-ops,
  *   which allows callers to gracefully handle a missing audio service.
  */
-class AssistAudioFocusImpl(private val audioManager: AudioManager?,
- private val context: Context? = null,
-) :
-    AssistAudioFocus {
+class AssistAudioFocusImpl(
+    private val audioManager: AudioManager?,
+    private val context: Context? = null,
+) : AssistAudioFocus {
 
     private var focusRequest: AudioFocusRequestCompat? = null
     private val focusListener = AudioManager.OnAudioFocusChangeListener { /* Not used */ }
