@@ -1,9 +1,11 @@
 package io.homeassistant.companion.android.common.assist
 
+import android.content.Context
 import android.media.AudioManager
 import androidx.media.AudioAttributesCompat
 import androidx.media.AudioFocusRequestCompat
 import androidx.media.AudioManagerCompat
+import io.homeassistant.companion.android.common.util.BluetoothVoiceRoute
 import io.homeassistant.companion.android.common.util.SdkVersion
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
@@ -44,7 +46,7 @@ interface AssistAudioFocus {
  * @param audioManager System audio manager. When `null`, both methods are no-ops,
  *   which allows callers to gracefully handle a missing audio service.
  */
-class AssistAudioFocusImpl(private val audioManager: AudioManager?) : AssistAudioFocus {
+class AssistAudioFocusImpl(private val audioManager: AudioManager?, private val context: Context? = null) : AssistAudioFocus {
 
     private var focusRequest: AudioFocusRequestCompat? = null
     private val focusListener = AudioManager.OnAudioFocusChangeListener { /* Not used */ }
@@ -56,6 +58,7 @@ class AssistAudioFocusImpl(private val audioManager: AudioManager?) : AssistAudi
      * reuse the same request. Does nothing when [audioManager] is `null`.
      */
     override fun requestFocus() {
+        context?.let { BluetoothVoiceRoute.acquire(it) }
         if (audioManager == null) return
         if (focusRequest == null) {
             focusRequest = AudioFocusRequestCompat.Builder(AudioManagerCompat.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE).run {
@@ -86,6 +89,7 @@ class AssistAudioFocusImpl(private val audioManager: AudioManager?) : AssistAudi
      * Does nothing when [audioManager] is `null` or [requestFocus] was never called.
      */
     override fun abandonFocus() {
+        if (context != null) BluetoothVoiceRoute.captureStopped()
         if (audioManager != null && focusRequest != null) {
             AudioManagerCompat.abandonAudioFocusRequest(audioManager, focusRequest!!)
         }
