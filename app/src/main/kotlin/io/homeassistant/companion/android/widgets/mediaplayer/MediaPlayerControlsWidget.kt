@@ -552,11 +552,7 @@ class MediaPlayerControlsWidget : BaseWidgetProvider<MediaPlayerControlsWidgetEn
                 "entity id: " + entity.entityId + System.lineSeparator(),
         )
 
-        val currentEntityInfo = try {
-            serverManager.integrationRepository(entity.serverId).getEntity(entity.entityId)
-        } catch (e: Exception) {
-            null
-        }
+        val currentEntityInfo = getEntity(context, entity.serverId, entity.entityId.split(","), null)
         if (currentEntityInfo == null) {
             Timber.d("Failed to fetch entity or entity does not exist")
             if (lastIntent != Intent.ACTION_SCREEN_ON) {
@@ -576,12 +572,7 @@ class MediaPlayerControlsWidget : BaseWidgetProvider<MediaPlayerControlsWidgetEn
         }
 
         val action = "media_seek"
-        val entityId: String = getEntity(
-            context,
-            entity.serverId,
-            entity.entityId.split(","),
-            null,
-        )?.entityId.toString()
+        val entityId = currentEntityInfo.entityId
 
         val actionDataMap: HashMap<String, Any> = hashMapOf(
             "entity_id" to entityId,
@@ -666,13 +657,7 @@ class MediaPlayerControlsWidget : BaseWidgetProvider<MediaPlayerControlsWidgetEn
                 "entity id: " + entity.entityId + System.lineSeparator(),
         )
 
-        val currentEntityInfo = try {
-            serverManager.integrationRepository(entity.serverId).getEntity(entity.entityId)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            null
-        }
+        val currentEntityInfo = getEntity(context, entity.serverId, entity.entityId.split(","), null)
         if (currentEntityInfo == null) {
             Timber.d("Failed to fetch entity or entity does not exist")
             if (lastIntent != Intent.ACTION_SCREEN_ON) {
@@ -692,12 +677,7 @@ class MediaPlayerControlsWidget : BaseWidgetProvider<MediaPlayerControlsWidgetEn
         }
 
         val action = "media_seek"
-        val entityId: String = getEntity(
-            context,
-            entity.serverId,
-            entity.entityId.split(","),
-            null,
-        )?.entityId.toString()
+        val entityId = currentEntityInfo.entityId
 
         val actionDataMap: HashMap<String, Any> = hashMapOf(
             "entity_id" to entityId,

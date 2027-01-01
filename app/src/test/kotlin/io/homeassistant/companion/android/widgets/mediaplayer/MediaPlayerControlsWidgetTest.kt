@@ -26,6 +26,7 @@ import io.homeassistant.companion.android.database.widget.MediaPlayerControlsWid
 import io.mockk.coEvery
 import io.mockk.coJustRun
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.unmockkAll
@@ -93,6 +94,36 @@ class MediaPlayerControlsWidgetTest {
             supportedFeatures = MEDIA_PLAYER_SUPPORT_PLAY,
             expectedAction = "media_play",
         )
+    }
+
+    @Test
+    fun `Given multiple players when seeking then the position and target come from the playing player`() = runTest {
+        val playingId = "media_player.living_room"
+        val widget = createWidget().copy(entityId = "$entityId,$playingId", showSeek = true)
+        val receiver = createReceiver()
+        coEvery { dao.get(appWidgetId) } returns widget
+        coEvery { serverManager.integrationRepository(serverId) } returns integrationRepository
+        coEvery { integrationRepository.getEntity(entityId) } returns
+            createEntity("paused").copy(attributes = mapOf("media_position" to 90))
+        coEvery { integrationRepository.getEntity(playingId) } returns
+            createEntity("playing").copy(entityId = playingId, attributes = mapOf("media_position" to 12.5))
+        coJustRun { integrationRepository.callAction(any(), any(), any()) }
+
+        receiver.onReceiveIntentNotHandled(context, Intent(MediaPlayerControlsWidget.CALL_FASTFORWARD), appWidgetId)
+        receiver.onReceiveIntentNotHandled(context, Intent(MediaPlayerControlsWidget.CALL_REWIND), appWidgetId)
+
+        coVerifyOrder {
+            integrationRepository.callAction(
+                MEDIA_PLAYER_DOMAIN,
+                "media_seek",
+                mapOf("entity_id" to playingId, "seek_position" to 22.5),
+            )
+            integrationRepository.callAction(
+                MEDIA_PLAYER_DOMAIN,
+                "media_seek",
+                mapOf("entity_id" to playingId, "seek_position" to 2.5),
+            )
+        }
     }
 
     @Test
