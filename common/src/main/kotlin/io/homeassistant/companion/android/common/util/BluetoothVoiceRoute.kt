@@ -115,14 +115,14 @@ object BluetoothVoiceRoute {
         // A session still winding down (reply delay or fallback timer) must not swallow this one
         release()
         val am = context.getSystemService<AudioManager>()
-        val sco = if (armed && am != null && SdkVersion.isAtLeast(Build.VERSION_CODES.S)) am.scoDevice() else null
+        val sco = if (armed && am != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) am.scoDevice() else null
         if (sco == null) return
         audioManager = am
         captureDone = false
         decided = CompletableDeferred()
         active = true
         Timber.d("Routing Assist through Bluetooth device ${sco.productName}")
-        headsetSession = HeadsetVoiceSession(context.applicationContext, sco.address).also { it.start() }
+        headsetSession = HeadsetVoiceSession(sco.address).also { it.start(context.applicationContext) }
     }
 
     /**
@@ -251,7 +251,7 @@ private suspend fun AudioManager.awaitScoRoute(): Boolean {
  * [close]. Main thread only.
  */
 @SuppressLint("MissingPermission") // checked in start, and handled as SecurityException
-private class HeadsetVoiceSession(private val context: Context, private val address: String) {
+private class HeadsetVoiceSession(private val address: String) {
     private var adapter: BluetoothAdapter? = null
     private var proxy: BluetoothProfile? = null
     private var headset: BluetoothHeadset? = null
@@ -260,7 +260,7 @@ private class HeadsetVoiceSession(private val context: Context, private val addr
     private var started = false
     private var closed = false
 
-    fun start() {
+    fun start(context: Context) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) !=
             PackageManager.PERMISSION_GRANTED
         ) {
