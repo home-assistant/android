@@ -12,7 +12,12 @@ import io.homeassistant.companion.android.viewHolders.LoadingViewHolder
 import io.homeassistant.companion.android.viewHolders.ManualSetupViewHolder
 import kotlin.math.min
 
-class ServerListAdapter(val servers: ArrayList<HomeAssistantInstance>) : RecyclerView.Adapter<ViewHolder>() {
+// Only the first discovered server is shown, directly below the section header.
+private const val SERVER_POSITION = 1
+
+class ServerListAdapter : RecyclerView.Adapter<ViewHolder>() {
+
+    private val servers = mutableListOf<HomeAssistantInstance>()
 
     lateinit var onInstanceClicked: (HomeAssistantInstance) -> Unit
     lateinit var onManualSetupClicked: () -> Unit
@@ -22,6 +27,29 @@ class ServerListAdapter(val servers: ArrayList<HomeAssistantInstance>) : Recycle
         private const val TYPE_HEADER = 2
         private const val TYPE_LOADING = 3
         private const val TYPE_MANUAL = 4
+    }
+
+    internal fun addServer(instance: HomeAssistantInstance) {
+        if (instance in servers) return
+
+        servers.add(instance)
+        if (servers.size == 1) {
+            notifyItemInserted(SERVER_POSITION)
+        }
+    }
+
+    internal fun removeServer(instance: HomeAssistantInstance) {
+        val index = servers.indexOf(instance)
+        if (index < 0) return
+
+        servers.removeAt(index)
+        if (index == 0) {
+            if (servers.isEmpty()) {
+                notifyItemRemoved(SERVER_POSITION)
+            } else {
+                notifyItemChanged(SERVER_POSITION)
+            }
+        }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {

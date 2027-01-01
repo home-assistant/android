@@ -63,7 +63,7 @@ class OnboardingActivity :
 
         loadingView = findViewById(R.id.loading_view)
 
-        adapter = ServerListAdapter(ArrayList())
+        adapter = ServerListAdapter()
         adapter.onInstanceClicked = { instance ->
             if (phoneSignInAvailable) {
                 startPhoneSignIn(instance)
@@ -182,19 +182,11 @@ class OnboardingActivity :
     }
 
     override fun onInstanceFound(instance: HomeAssistantInstance) {
-        Timber.d("onInstanceFound: ${instance.name}")
-        if (!adapter.servers.contains(instance)) {
-            adapter.servers.add(instance)
-            adapter.notifyDataSetChanged()
-            Timber.d("onInstanceFound: added ${instance.name}")
-        }
+        adapter.addServer(instance)
     }
 
     override fun onInstanceLost(instance: HomeAssistantInstance) {
-        if (adapter.servers.contains(instance)) {
-            adapter.servers.remove(instance)
-            adapter.notifyDataSetChanged()
-        }
+        adapter.removeServer(instance)
     }
 
     private suspend fun findExistingInstances() = withContext(Dispatchers.IO) {
