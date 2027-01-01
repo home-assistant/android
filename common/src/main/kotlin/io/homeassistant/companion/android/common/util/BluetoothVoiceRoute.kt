@@ -115,7 +115,7 @@ object BluetoothVoiceRoute {
         // A session still winding down (reply delay or fallback timer) must not swallow this one
         release()
         val am = context.getSystemService<AudioManager>()
-        val sco = if (armed && am != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) am.scoDevice() else null
+        val sco = if (armed && am != null && SdkVersion.isAtLeast(Build.VERSION_CODES.S)) am.scoDevice() else null
         if (sco == null) return
         audioManager = am
         captureDone = false
