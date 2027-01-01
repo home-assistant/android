@@ -121,8 +121,11 @@ object BluetoothVoiceRoute {
         captureDone = false
         decided = CompletableDeferred()
         active = true
+        // AudioDeviceInfo.address was added in API 28. The SCO device is only available
+        // on API 31+, but keep the explicit platform guard for lint and API 24 compatibility.
+        val address = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) sco.address else return
         Timber.d("Routing Assist through Bluetooth device ${sco.productName}")
-        headsetSession = HeadsetVoiceSession(sco.address).also { it.start(context.applicationContext) }
+        headsetSession = HeadsetVoiceSession(address).also { it.start(context.applicationContext) }
     }
 
     /**
