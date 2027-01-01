@@ -557,7 +557,6 @@ abstract class AssistViewModelBase(
 
     override fun onCleared() {
         audioStrategy.clearBluetoothCommunicationDevice()
-        super.onCleared()
     }
 
     /**
