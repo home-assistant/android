@@ -10,6 +10,7 @@ import io.homeassistant.companion.android.common.R
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.servers.UrlState
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineError
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineEvent
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineEventType
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineIntentEnd
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineIntentProgress
@@ -210,7 +211,7 @@ abstract class AssistViewModelBase(
     }
 
     private fun handlePipelineEvent(
-        event: io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineEvent,
+        event: AssistPipelineEvent,
         isVoice: Boolean,
         onEvent: (AssistEvent) -> Unit,
     ): Boolean {
@@ -263,7 +264,7 @@ abstract class AssistViewModelBase(
             AssistPipelineEventType.RUN_END -> {
                 stopRecording(sendRecorded = false)
                 if (currentPlayAudioJob?.isActive != true) {
-                    audioStrategy.clearBluetoothCommunicationDevice()
+                    io.homeassistant.companion.android.common.util.BluetoothVoiceRoute.release()
                 }
                 onEvent(AssistEvent.PipelineEnded)
                 true
