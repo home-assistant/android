@@ -518,12 +518,12 @@ class MediaPlayerControlsWidget : BaseWidgetProvider<MediaPlayerControlsWidgetEn
         )
 
         val action = "media_previous_track"
-        val entityId: String = getEntity(
+        val entityId = getEntity(
             context,
             entity.serverId,
             entity.entityId.split(","),
             null,
-        )?.entityId.toString()
+        )?.entityId ?: return
 
         val actionDataMap: HashMap<String, Any> = hashMapOf("entity_id" to entityId)
 
@@ -730,12 +730,12 @@ class MediaPlayerControlsWidget : BaseWidgetProvider<MediaPlayerControlsWidgetEn
         )
 
         val action = "media_next_track"
-        val entityId: String = getEntity(
+        val entityId = getEntity(
             context,
             entity.serverId,
             entity.entityId.split(","),
             null,
-        )?.entityId.toString()
+        )?.entityId ?: return
 
         val actionDataMap: HashMap<String, Any> = hashMapOf("entity_id" to entityId)
 
@@ -765,12 +765,12 @@ class MediaPlayerControlsWidget : BaseWidgetProvider<MediaPlayerControlsWidgetEn
         )
 
         val action = "volume_down"
-        val entityId: String = getEntity(
+        val entityId = getEntity(
             context,
             entity.serverId,
             entity.entityId.split(","),
             null,
-        )?.entityId.toString()
+        )?.entityId ?: return
 
         val actionDataMap: HashMap<String, Any> = hashMapOf("entity_id" to entityId)
 
@@ -800,12 +800,12 @@ class MediaPlayerControlsWidget : BaseWidgetProvider<MediaPlayerControlsWidgetEn
         )
 
         val action = "volume_up"
-        val entityId: String = getEntity(
+        val entityId = getEntity(
             context,
             entity.serverId,
             entity.entityId.split(","),
             null,
-        )?.entityId.toString()
+        )?.entityId ?: return
 
         val actionDataMap: HashMap<String, Any> = hashMapOf("entity_id" to entityId)
 
