@@ -164,7 +164,7 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     val appLockState: StateFlow<AppLockUiState> = _appLockState.asStateFlow()
 
     /**
-     * Emits whether app lock is turned on for the active server, so the app content must stay out of
+     * Emits whether app lock is turned on for any registered server, so the app content must stay out of
      * the Recents screen. Reacts to the setting changing while the app is running (e.g. toggled from
      * settings) without needing a lifecycle refresh.
      */

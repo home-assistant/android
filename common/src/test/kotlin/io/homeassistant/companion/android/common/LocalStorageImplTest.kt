@@ -6,7 +6,9 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -50,6 +52,21 @@ class LocalStorageImplTest {
         localStorage.observeChanges("my_key") { "mapped_value" }.test {
             assertEquals("mapped_value", awaitItem())
             cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `Given mapper when value changes before listener is registered then latest value is emitted`() = runTest {
+        val preferencesLoaded = CompletableDeferred<SharedPreferences>()
+        var storedValue = "old"
+
+        LocalStorageImpl { preferencesLoaded.await() }.observeChanges("my_key") { storedValue }.test {
+            runCurrent()
+            storedValue = "new"
+            preferencesLoaded.complete(sharedPreferences)
+
+            assertEquals("new", awaitItem())
+            expectNoEvents()
         }
     }
 
