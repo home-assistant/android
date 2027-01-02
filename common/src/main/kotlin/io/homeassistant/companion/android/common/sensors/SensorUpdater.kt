@@ -139,7 +139,8 @@ class SensorUpdater @VisibleForTesting internal constructor(
     private suspend fun serversToUpdate(): List<Server> = serverManager.servers().filter { server ->
         server.connection.isRegistered &&
             try {
-                serverManager.authenticationRepository(server.id).getSessionState() != SessionState.ANONYMOUS
+                val sessionState = serverManager.authenticationRepository(server.id).getSessionState()
+                sessionState == SessionState.STORED || sessionState == SessionState.LOST
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IllegalStateException) {

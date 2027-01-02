@@ -70,7 +70,7 @@ class ResyncRegistrationWorker(context: Context, params: WorkerParameters) :
                 launch {
                     try {
                         val sessionState = serverManager.authenticationRepository(it.id).getSessionState()
-                        if (sessionState == SessionState.ANONYMOUS) return@launch
+                        if (sessionState != SessionState.STORED && sessionState != SessionState.LOST) return@launch
                         serverManager.integrationRepository(it.id).apply {
                             updateRegistration(
                                 DeviceRegistration(
@@ -82,7 +82,7 @@ class ResyncRegistrationWorker(context: Context, params: WorkerParameters) :
                             getConfig() // Update cached data
                         }
                         // The current user comes through the WebSocket, which needs the session
-                        if (sessionState == SessionState.CONNECTED) {
+                        if (sessionState == SessionState.STORED) {
                             serverManager.webSocketRepository(it.id)
                                 .getCurrentUser() // Update cached data
                         }

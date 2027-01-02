@@ -291,15 +291,15 @@ internal class LaunchViewModel @VisibleForTesting constructor(
     }
 
     /**
-     * A server is opened in the frontend when it is connected and registered, or when it lost its
+     * A server is opened in the frontend when it has a stored session and is registered, or when it lost its
      * session: the frontend then offers to log in again.
      */
     private suspend fun canOpenFrontend(serverId: Int): Boolean {
         return serverManager.getServer(serverId) != null &&
             when (serverManager.authenticationRepository(serverId).getSessionState()) {
-                SessionState.CONNECTED -> serverManager.isRegistered()
+                SessionState.STORED -> serverManager.isRegistered()
                 SessionState.LOST -> true
-                SessionState.ANONYMOUS -> false
+                SessionState.INCOMPLETE, SessionState.FROM_ANOTHER_DEVICE -> false
             }
     }
 
@@ -341,9 +341,9 @@ internal class LaunchViewModel @VisibleForTesting constructor(
             .filter {
                 try {
                     when (serverManager.authenticationRepository(it.id).getSessionState()) {
-                        SessionState.ANONYMOUS -> true
+                        SessionState.INCOMPLETE, SessionState.FROM_ANOTHER_DEVICE -> true
                         SessionState.LOST -> shouldNavigateToAutomotive
-                        SessionState.CONNECTED -> false
+                        SessionState.STORED -> false
                     }
                 } catch (e: IllegalStateException) {
                     Timber.w(e, "Failed to get server ${it.id} state")

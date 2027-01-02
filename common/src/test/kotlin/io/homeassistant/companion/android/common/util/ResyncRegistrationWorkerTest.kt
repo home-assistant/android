@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 
 private val appVersion = AppVersion("1.1.1.", 1)
@@ -42,17 +43,20 @@ class ResyncRegistrationWorkerTest {
 
         coEvery { serverManager.integrationRepository(any()) } returns integrationRepository
         coEvery { serverManager.webSocketRepository(any()) } returns webSocketRepository
-        coEvery { serverManager.authenticationRepository(any()).getSessionState() } returns SessionState.CONNECTED
+        coEvery { serverManager.authenticationRepository(any()).getSessionState() } returns SessionState.STORED
 
         mockkStatic(EntryPoints::class)
         mockEntryPoints()
     }
 
-    @Test
-    fun `Given a server never set up when doWork then return success and resync nothing`() = runTest {
+    @ParameterizedTest
+    @EnumSource(SessionState::class, names = ["INCOMPLETE", "FROM_ANOTHER_DEVICE"])
+    fun `Given a server not set up on this device when doWork then return success and resync nothing`(
+        sessionState: SessionState,
+    ) = runTest {
         val server = mockk<Server>(relaxed = true).apply { every { id } returns 1 }
         coEvery { serverManager.servers() } returns listOf(server)
-        coEvery { serverManager.authenticationRepository(1).getSessionState() } returns SessionState.ANONYMOUS
+        coEvery { serverManager.authenticationRepository(1).getSessionState() } returns sessionState
 
         val result = worker.doWork()
 

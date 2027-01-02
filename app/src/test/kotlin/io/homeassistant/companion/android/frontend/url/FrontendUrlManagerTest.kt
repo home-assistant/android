@@ -61,15 +61,15 @@ class FrontendUrlManagerTest {
     }
 
     @Test
-    fun `Given session not connected when serverUrlFlow then returns SessionNotConnected`() = runTest {
+    fun `Given no stored session when serverUrlFlow then returns SessionNotStored`() = runTest {
         val server = createTestServer(id = 1)
         coEvery { serverManager.getServer(1) } returns server
-        coEvery { sessionManager.isSessionConnected(1) } returns false
+        coEvery { sessionManager.hasStoredSession(1) } returns false
 
         urlManager.serverUrlFlow(serverId = 1, target = FrontendTarget.Default).test {
             val result = awaitItem()
-            assertTrue(result is UrlLoadResult.SessionNotConnected)
-            assertEquals(1, (result as UrlLoadResult.SessionNotConnected).serverId)
+            assertTrue(result is UrlLoadResult.SessionNotStored)
+            assertEquals(1, (result as UrlLoadResult.SessionNotStored).serverId)
             awaitComplete()
         }
     }
@@ -78,7 +78,7 @@ class FrontendUrlManagerTest {
     fun `Given valid URL when serverUrlFlow then returns Success with external_auth parameter`() = runTest {
         val server = createTestServer(id = 1, externalUrl = "https://home.example.com")
         coEvery { serverManager.getServer(1) } returns server
-        coEvery { sessionManager.isSessionConnected(1) } returns true
+        coEvery { sessionManager.hasStoredSession(1) } returns true
         coEvery { serverManager.activateServer(1) } just runs
         coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
         every { connectionStateProvider.urlFlow(null) } returns flowOf(
@@ -99,7 +99,7 @@ class FrontendUrlManagerTest {
     fun `Given URL with path when serverUrlFlow then appends path to URL`() = runTest {
         val server = createTestServer(id = 1, externalUrl = "https://home.example.com")
         coEvery { serverManager.getServer(1) } returns server
-        coEvery { sessionManager.isSessionConnected(1) } returns true
+        coEvery { sessionManager.hasStoredSession(1) } returns true
         coEvery { serverManager.activateServer(1) } just runs
         coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
         every { connectionStateProvider.urlFlow(null) } returns flowOf(
@@ -119,7 +119,7 @@ class FrontendUrlManagerTest {
     fun `Given target already marked for external auth when serverUrlFlow then the marker is not duplicated`() = runTest {
         val server = createTestServer(id = 1, externalUrl = "https://home.example.com")
         coEvery { serverManager.getServer(1) } returns server
-        coEvery { sessionManager.isSessionConnected(1) } returns true
+        coEvery { sessionManager.hasStoredSession(1) } returns true
         coEvery { serverManager.activateServer(1) } just runs
         coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
         every { connectionStateProvider.urlFlow(null) } returns flowOf(
@@ -140,7 +140,7 @@ class FrontendUrlManagerTest {
     fun `Given EntityMoreInfo on HA 2025_6+ when serverUrlFlow then loads more-info-entity-id query`() = runTest {
         val server = createTestServer(id = 1, externalUrl = "https://home.example.com", version = "2025.6.0")
         coEvery { serverManager.getServer(1) } returns server
-        coEvery { sessionManager.isSessionConnected(1) } returns true
+        coEvery { sessionManager.hasStoredSession(1) } returns true
         coEvery { serverManager.activateServer(1) } just runs
         coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
         every { connectionStateProvider.urlFlow(null) } returns flowOf(
@@ -165,7 +165,7 @@ class FrontendUrlManagerTest {
     fun `Given EntityMoreInfo with URL-special chars on HA 2025_6+ then the entity id is percent-encoded`() = runTest {
         val server = createTestServer(id = 1, externalUrl = "https://home.example.com", version = "2025.6.0")
         coEvery { serverManager.getServer(1) } returns server
-        coEvery { sessionManager.isSessionConnected(1) } returns true
+        coEvery { sessionManager.hasStoredSession(1) } returns true
         coEvery { serverManager.activateServer(1) } just runs
         coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
         every { connectionStateProvider.urlFlow(null) } returns flowOf(
@@ -184,7 +184,7 @@ class FrontendUrlManagerTest {
     fun `Given EntityMoreInfo on HA older than 2025_6 when serverUrlFlow then signals JS more-info fallback`() = runTest {
         val server = createTestServer(id = 1, externalUrl = "https://home.example.com", version = "2025.5.0")
         coEvery { serverManager.getServer(1) } returns server
-        coEvery { sessionManager.isSessionConnected(1) } returns true
+        coEvery { sessionManager.hasStoredSession(1) } returns true
         coEvery { serverManager.activateServer(1) } just runs
         coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
         every { connectionStateProvider.urlFlow(null) } returns flowOf(
@@ -215,7 +215,7 @@ class FrontendUrlManagerTest {
     ) = runTest {
         val server = createTestServer(id = 1, externalUrl = "http://home.example.com")
         coEvery { serverManager.getServer(1) } returns server
-        coEvery { sessionManager.isSessionConnected(1) } returns true
+        coEvery { sessionManager.hasStoredSession(1) } returns true
         coEvery { serverManager.activateServer(1) } just runs
         coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
         every { connectionStateProvider.urlFlow(null) } returns flowOf(UrlState.InsecureState)
@@ -240,7 +240,7 @@ class FrontendUrlManagerTest {
     fun `Given null URL when serverUrlFlow then returns NoUrlAvailable`() = runTest {
         val server = createTestServer(id = 1, externalUrl = "https://home.example.com")
         coEvery { serverManager.getServer(1) } returns server
-        coEvery { sessionManager.isSessionConnected(1) } returns true
+        coEvery { sessionManager.hasStoredSession(1) } returns true
         coEvery { serverManager.activateServer(1) } just runs
         coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
         every { connectionStateProvider.urlFlow(null) } returns flowOf(UrlState.HasUrl(null))
@@ -258,7 +258,7 @@ class FrontendUrlManagerTest {
         val server = createTestServer(id = 42, externalUrl = "https://home.example.com")
         coEvery { serverManager.getServer(ServerManager.SERVER_ID_ACTIVE) } returns server
         coEvery { serverManager.getServer(42) } returns server
-        coEvery { sessionManager.isSessionConnected(42) } returns true
+        coEvery { sessionManager.hasStoredSession(42) } returns true
         coEvery { serverManager.activateServer(42) } just runs
         coEvery { serverManager.connectionStateProvider(42) } returns connectionStateProvider
         every { connectionStateProvider.urlFlow(null) } returns flowOf(
@@ -284,7 +284,7 @@ class FrontendUrlManagerTest {
         )
         val server = createTestServer(id = 1, connectionInfo = connection)
         coEvery { serverManager.getServer(1) } returns server
-        coEvery { sessionManager.isSessionConnected(1) } returns true
+        coEvery { sessionManager.hasStoredSession(1) } returns true
         coEvery { serverManager.activateServer(1) } just runs
         coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
         every { connectionStateProvider.urlFlow(null) } returns flowOf(
@@ -307,7 +307,7 @@ class FrontendUrlManagerTest {
         )
         val server = createTestServer(id = 1, connectionInfo = connection)
         coEvery { serverManager.getServer(1) } returns server
-        coEvery { sessionManager.isSessionConnected(1) } returns true
+        coEvery { sessionManager.hasStoredSession(1) } returns true
         coEvery { serverManager.activateServer(1) } just runs
         coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
         every { connectionStateProvider.urlFlow(null) } returns flowOf(
@@ -331,7 +331,7 @@ class FrontendUrlManagerTest {
         )
         val server = createTestServer(id = 1, connectionInfo = connection)
         coEvery { serverManager.getServer(1) } returns server
-        coEvery { sessionManager.isSessionConnected(1) } returns true
+        coEvery { sessionManager.hasStoredSession(1) } returns true
         coEvery { serverManager.activateServer(1) } just runs
         coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
         every { connectionStateProvider.urlFlow(null) } returns flowOf(
@@ -353,7 +353,7 @@ class FrontendUrlManagerTest {
         )
         val server = createTestServer(id = 1, connectionInfo = connection)
         coEvery { serverManager.getServer(1) } returns server
-        coEvery { sessionManager.isSessionConnected(1) } returns true
+        coEvery { sessionManager.hasStoredSession(1) } returns true
         coEvery { serverManager.activateServer(1) } just runs
         coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
         every { connectionStateProvider.urlFlow(null) } returns flowOf(
@@ -371,7 +371,7 @@ class FrontendUrlManagerTest {
     fun `Given URL state changes to InsecureState and back to HasUrl when serverUrlFlow collecting then emits correct results`() = runTest {
         val server = createTestServer(id = 1, externalUrl = "https://home.example.com")
         coEvery { serverManager.getServer(1) } returns server
-        coEvery { sessionManager.isSessionConnected(1) } returns true
+        coEvery { sessionManager.hasStoredSession(1) } returns true
         coEvery { serverManager.activateServer(1) } just runs
         coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
         every { connectionStateProvider.urlFlow(null) } returns flowOf(
@@ -402,7 +402,7 @@ class FrontendUrlManagerTest {
     fun `Given multiple URL emissions when serverUrlFlow then path only applied to first`() = runTest {
         val server = createTestServer(id = 1, externalUrl = "https://home.example.com")
         coEvery { serverManager.getServer(1) } returns server
-        coEvery { sessionManager.isSessionConnected(1) } returns true
+        coEvery { sessionManager.hasStoredSession(1) } returns true
         coEvery { serverManager.activateServer(1) } just runs
         coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
         every { connectionStateProvider.urlFlow(null) } returns flowOf(
@@ -424,7 +424,7 @@ class FrontendUrlManagerTest {
     fun `Given path with InsecureState first when serverUrlFlow then path is preserved for subsequent HasUrl`() = runTest {
         val server = createTestServer(id = 1, externalUrl = "https://home.example.com")
         coEvery { serverManager.getServer(1) } returns server
-        coEvery { sessionManager.isSessionConnected(1) } returns true
+        coEvery { sessionManager.hasStoredSession(1) } returns true
         coEvery { serverManager.activateServer(1) } just runs
         coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
         every { connectionStateProvider.urlFlow(null) } returns flowOf(
@@ -520,11 +520,11 @@ class FrontendUrlManagerTest {
     }
 
     @Test
-    fun `Given access token rejected and session lost when serverUrlFlow then returns SessionNotConnected`() = runTest {
+    fun `Given access token rejected and session lost when serverUrlFlow then returns SessionNotStored`() = runTest {
         givenServerRejectingAccessToken(isSessionKept = false)
 
         urlManager.serverUrlFlow(serverId = 1, target = FrontendTarget.Path("/dashboard")).test {
-            assertEquals(UrlLoadResult.SessionNotConnected(1), awaitItem())
+            assertEquals(UrlLoadResult.SessionNotStored(1), awaitItem())
             awaitComplete()
         }
     }
@@ -561,32 +561,32 @@ class FrontendUrlManagerTest {
     }
 
     @Test
-    fun `Given session lost while asking for the panels when serverUrlFlow then returns SessionNotConnected`() = runTest {
+    fun `Given session lost while asking for the panels when serverUrlFlow then returns SessionNotStored`() = runTest {
         val server = createTestServer(id = 1, externalUrl = "https://home.example.com")
-        var isSessionConnected = true
+        var hasStoredSession = true
         coEvery { serverManager.getServer(1) } returns server
-        coEvery { sessionManager.isSessionConnected(1) } answers { isSessionConnected }
+        coEvery { sessionManager.hasStoredSession(1) } answers { hasStoredSession }
         coEvery { serverManager.activateServer(1) } just runs
         coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
         every { connectionStateProvider.urlFlow(null) } returns flowOf(UrlState.HasUrl(URL("https://home.example.com")))
         coEvery { classifyServerPath(1, "https://home.example.com/dashboard".toHttpUrl()) } answers {
-            isSessionConnected = false
+            hasStoredSession = false
             ServerPathType.PanelsUnavailable
         }
 
         urlManager.serverUrlFlow(serverId = 1, target = FrontendTarget.Path("/dashboard")).test {
-            assertEquals(UrlLoadResult.SessionNotConnected(1), awaitItem())
+            assertEquals(UrlLoadResult.SessionNotStored(1), awaitItem())
             awaitComplete()
         }
         coVerify(exactly = 0) { sessionManager.refreshSession(any()) }
     }
 
     @Test
-    fun `Given session lost while observing URLs when the URL changes then returns SessionNotConnected`() = runTest {
+    fun `Given session lost while observing URLs when the URL changes then returns SessionNotStored`() = runTest {
         val server = createTestServer(id = 1, externalUrl = "https://external.example.com")
         val urlStates = MutableStateFlow(UrlState.HasUrl(URL("https://external.example.com")))
         coEvery { serverManager.getServer(1) } returns server
-        coEvery { sessionManager.isSessionConnected(1) } returns true
+        coEvery { sessionManager.hasStoredSession(1) } returns true
         coEvery { serverManager.activateServer(1) } just runs
         coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
         every { connectionStateProvider.urlFlow(null) } returns urlStates
@@ -594,10 +594,10 @@ class FrontendUrlManagerTest {
         urlManager.serverUrlFlow(serverId = 1, target = FrontendTarget.Default).test {
             assertTrue(awaitItem() is UrlLoadResult.Success)
 
-            coEvery { sessionManager.isSessionConnected(1) } returns false
+            coEvery { sessionManager.hasStoredSession(1) } returns false
             urlStates.value = UrlState.HasUrl(URL("http://internal.example.com"))
 
-            assertEquals(UrlLoadResult.SessionNotConnected(1), awaitItem())
+            assertEquals(UrlLoadResult.SessionNotStored(1), awaitItem())
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -605,11 +605,11 @@ class FrontendUrlManagerTest {
     /** The session check passes until the refresh, which keeps or loses the session. */
     private fun givenServerRejectingAccessToken(isSessionKept: Boolean) {
         val server = createTestServer(id = 1, externalUrl = "https://home.example.com")
-        var isSessionConnected = true
+        var hasStoredSession = true
         coEvery { serverManager.getServer(1) } returns server
-        coEvery { sessionManager.isSessionConnected(1) } answers { isSessionConnected }
+        coEvery { sessionManager.hasStoredSession(1) } answers { hasStoredSession }
         coEvery { sessionManager.refreshSession(1) } answers {
-            isSessionConnected = isSessionKept
+            hasStoredSession = isSessionKept
             isSessionKept
         }
         coEvery { serverManager.activateServer(1) } just runs
@@ -624,7 +624,7 @@ class FrontendUrlManagerTest {
     fun `Given panels unavailable when serverUrlFlow then returns PanelsUnavailable and keeps the target`() = runTest {
         val server = createTestServer(id = 1, externalUrl = "https://home.example.com")
         coEvery { serverManager.getServer(1) } returns server
-        coEvery { sessionManager.isSessionConnected(1) } returns true
+        coEvery { sessionManager.hasStoredSession(1) } returns true
         coEvery { serverManager.activateServer(1) } just runs
         coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
         every { connectionStateProvider.urlFlow(null) } returns flowOf(
@@ -696,7 +696,7 @@ class FrontendUrlManagerTest {
 
     private fun givenConnectedServer(baseUrl: URL?) {
         coEvery { serverManager.getServer(1) } returns createTestServer(id = 1)
-        coEvery { sessionManager.isSessionConnected(1) } returns true
+        coEvery { sessionManager.hasStoredSession(1) } returns true
         coEvery { serverManager.activateServer(1) } just runs
         coEvery { serverManager.connectionStateProvider(1) } returns connectionStateProvider
         every { connectionStateProvider.urlFlow(null) } returns flowOf(UrlState.HasUrl(baseUrl))

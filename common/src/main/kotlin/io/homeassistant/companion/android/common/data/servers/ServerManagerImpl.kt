@@ -109,7 +109,7 @@ internal class ServerManagerImpl @Inject constructor(
                         """Failed to get authenticationRepository for ${it.id}."""
                     },
                     fallback = false,
-                ) { authenticationRepository(it.id).getSessionState() == SessionState.CONNECTED }
+                ) { authenticationRepository(it.id).getSessionState() == SessionState.STORED }
         }
     }
 

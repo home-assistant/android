@@ -494,9 +494,9 @@ class FrontendViewModelTest {
         }
 
         @Test
-        fun `Given url manager returns session not connected when initialized then error state`() = runTest {
+        fun `Given url manager returns session not stored when initialized then error state`() = runTest {
             every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
-                UrlLoadResult.SessionNotConnected(serverId),
+                UrlLoadResult.SessionNotStored(serverId),
             )
 
             val viewModel = createViewModel()
@@ -989,13 +989,13 @@ class FrontendViewModelTest {
 
         @Test
         fun `Given revoked session replaced while away when the screen resumes then the load is restarted`() = runTest {
-            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(UrlLoadResult.SessionNotConnected(serverId))
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(UrlLoadResult.SessionNotStored(serverId))
             val viewModel = createViewModel()
             advanceUntilIdle()
             assertInstanceOf(FrontendConnectionError.SessionRevoked::class.java, (viewModel.viewState.value as FrontendViewState.Error).error)
 
             viewModel.onScreenStartedChanged(false)
-            coEvery { sessionManager.isSessionConnected(serverId) } returns true
+            coEvery { sessionManager.hasStoredSession(serverId) } returns true
             every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
                 UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
             )
@@ -1007,8 +1007,8 @@ class FrontendViewModelTest {
 
         @Test
         fun `Given revoked session still missing when the screen resumes then the error stays without reloading`() = runTest {
-            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(UrlLoadResult.SessionNotConnected(serverId))
-            coEvery { sessionManager.isSessionConnected(serverId) } returns false
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(UrlLoadResult.SessionNotStored(serverId))
+            coEvery { sessionManager.hasStoredSession(serverId) } returns false
             val viewModel = createViewModel()
             advanceUntilIdle()
 
@@ -4222,7 +4222,7 @@ class FrontendViewModelTest {
 
         @Test
         fun `Given active server without session when RemoveServerAndRelaunch then removes the resolved server`() = runTest {
-            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(UrlLoadResult.SessionNotConnected(serverId))
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(UrlLoadResult.SessionNotStored(serverId))
             val viewModel = createViewModel(serverId = ServerManager.SERVER_ID_ACTIVE)
 
             viewModel.onErrorAction(ErrorActionIntent.RemoveServerAndRelaunch)

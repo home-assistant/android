@@ -56,12 +56,12 @@ class HomePresenterImpl @Inject constructor(
         mainScope.launch {
             // Remove any server without a session (incomplete, partly migrated from another device, revoked)
             serverManager.servers()
-                .filter { serverManager.authenticationRepository(it.id).getSessionState() != SessionState.CONNECTED }
+                .filter { serverManager.authenticationRepository(it.id).getSessionState() != SessionState.STORED }
                 .forEach { serverManager.removeServer(it.id) }
 
             if (
                 serverManager.isRegistered() &&
-                serverManager.authenticationRepository().getSessionState() == SessionState.CONNECTED
+                serverManager.authenticationRepository().getSessionState() == SessionState.STORED
             ) {
                 workManager.enqueueResyncRegistration()
             } else {

@@ -67,13 +67,13 @@ class MainVehicleScreen(
                 favoritesList = prefsRepository.getAutoFavorites()
                 isLoggedIn = serverManager.isRegistered() &&
                     serverManager.authenticationRepository()
-                        .getSessionState() == SessionState.CONNECTED
+                        .getSessionState() == SessionState.STORED
                 invalidate()
                 while (isLoggedIn != true) {
                     delay(1000)
                     isLoggedIn = serverManager.isRegistered() &&
                         serverManager.authenticationRepository()
-                            .getSessionState() == SessionState.CONNECTED
+                            .getSessionState() == SessionState.STORED
                     invalidate()
                 }
 

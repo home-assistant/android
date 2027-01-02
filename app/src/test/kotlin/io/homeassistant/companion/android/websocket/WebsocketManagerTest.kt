@@ -70,7 +70,7 @@ class WebsocketManagerTest {
         val messagingManager = mockk<MessagingManager>()
         val serverManager = mockk<ServerManager>(relaxed = true).apply {
             coEvery { servers() } returns listOf(mockk<Server>(relaxed = true))
-            coEvery { authenticationRepository(any()).getSessionState() } returns SessionState.CONNECTED
+            coEvery { authenticationRepository(any()).getSessionState() } returns SessionState.STORED
             // Test does not cover websocket monitoring right now, failsafe to end quickly if it tries
             coEvery { webSocketRepository(any()) } throws IllegalStateException("Test should not interact with WS")
         }

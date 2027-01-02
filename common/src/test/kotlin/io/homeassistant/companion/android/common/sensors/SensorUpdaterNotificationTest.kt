@@ -78,7 +78,7 @@ class SensorUpdaterNotificationTest {
             every { connection.isRegistered } returns true
         }
         coEvery { servers() } returns listOf(server)
-        coEvery { authenticationRepository(serverId).getSessionState() } returns SessionState.CONNECTED
+        coEvery { authenticationRepository(serverId).getSessionState() } returns SessionState.STORED
         coEvery { integrationRepository(serverId) } returns integrationRepository
     }
 
