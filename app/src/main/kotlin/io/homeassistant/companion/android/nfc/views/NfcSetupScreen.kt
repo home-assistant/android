@@ -26,20 +26,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.compose.composable.HATopBar
 import io.homeassistant.companion.android.common.compose.theme.HAThemeForPreview
 import io.homeassistant.companion.android.common.util.openUri
 import io.homeassistant.companion.android.common.util.startActivityOrShowSnackbar
-import io.homeassistant.companion.android.nfc.NfcSetupActivity
+import io.homeassistant.companion.android.nfc.NfcSetupEvent
 import io.homeassistant.companion.android.nfc.NfcState
+import io.homeassistant.companion.android.nfc.NfcTagOperation
 import io.homeassistant.companion.android.nfc.NfcViewModel
-import io.homeassistant.companion.android.util.Navigator
+import io.homeassistant.companion.android.nfc.navigation.NfcEditRoute
+import io.homeassistant.companion.android.nfc.navigation.NfcReadRoute
+import io.homeassistant.companion.android.nfc.navigation.NfcSetupStartDestinationRoute
+import io.homeassistant.companion.android.nfc.navigation.NfcWelcomeRoute
+import io.homeassistant.companion.android.nfc.navigation.NfcWriteRoute
 import io.homeassistant.companion.android.util.safeBottomWindowInsets
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -47,23 +55,24 @@ import kotlinx.coroutines.launch
 private const val SHARE_MIME_TYPE = "text/plain"
 private const val NFC_HELP_URL = "https://companion.home-assistant.io/docs/integrations/universal-links"
 
+/** NFC setup flow, starting on [startDestination]. */
 @Composable
-fun NfcSetupScreen(
+internal fun NfcSetupScreen(
     viewModel: NfcViewModel,
-    startDestination: String,
+    startDestination: NfcSetupStartDestinationRoute,
     pressedUpAtRoot: () -> Unit,
     modifier: Modifier = Modifier,
     navController: NavHostController = rememberNavController(),
 ) {
     val context = LocalContext.current
-    val canNavigateUp = rememberCanNavigateUp(navController, onDestinationChanged = viewModel::setDestination)
-    NfcNavigationEffect(viewModel.navigator.flow, navController)
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val canNavigateUp = rememberCanNavigateUp(navController, viewModel::onTagOperationChanged)
 
     val snackbarHostState = remember { SnackbarHostState() }
     val onShowSnackbar: suspend (String, String?) -> Boolean = { message, action ->
         snackbarHostState.showSnackbar(message, action, duration = SnackbarDuration.Short) == ActionPerformed
     }
-    NfcResultSnackbarEffect(viewModel.nfcResultSnackbar, snackbarHostState)
+    NfcSetupEventEffect(viewModel.events, navController, snackbarHostState)
 
     val coroutineScope = rememberCoroutineScope()
     NfcSetupScaffold(
@@ -81,14 +90,10 @@ fun NfcSetupScreen(
         NfcSetupNavHost(
             navController = navController,
             startDestination = startDestination,
-            nfcState = viewModel.nfcState,
-            tagIdentifier = viewModel.nfcTagIdentifier,
-            isTagIdentifierEditable = viewModel.nfcIdentifierIsEditable,
-            showDeviceSample = viewModel.usesAndroidDeviceId,
-            onReadClicked = { viewModel.navigator.navigateTo(NfcSetupActivity.NAV_READ) },
+            nfcState = uiState.nfcState,
+            showDeviceSample = uiState.showDeviceSample,
             onWriteClicked = viewModel::writeNewTag,
             onSetTagIdentifier = viewModel::setTagIdentifier,
-            onDuplicateClicked = viewModel::duplicateNfcTag,
             onFireEventClicked = viewModel::fireNfcTagEvent,
             onOpenNfcSettings = { coroutineScope.launch { context.openNfcSettings(onShowSnackbar) } },
             onShareExample = { example -> coroutineScope.launch { context.shareText(example, onShowSnackbar) } },
@@ -97,18 +102,26 @@ fun NfcSetupScreen(
     }
 }
 
-/** Tracks whether [navController] has a previous entry, reporting each new route to [onDestinationChanged]. */
+/**
+ * Tracks whether [navController] has a previous entry, reporting on each destination change what to do
+ * with the next discovered tag: written when the write screen is displayed, read otherwise.
+ */
 @Composable
 private fun rememberCanNavigateUp(
     navController: NavHostController,
-    onDestinationChanged: (String?) -> Unit,
+    onTagOperationChanged: (NfcTagOperation) -> Unit,
 ): State<Boolean> {
     val canNavigateUp = remember { mutableStateOf(false) }
-    val currentOnDestinationChanged by rememberUpdatedState(onDestinationChanged)
+    val currentOnTagOperationChanged by rememberUpdatedState(onTagOperationChanged)
     DisposableEffect(navController) {
         val listener = NavController.OnDestinationChangedListener { controller, destination, _ ->
             canNavigateUp.value = controller.previousBackStackEntry != null
-            currentOnDestinationChanged(destination.route)
+            val writeRoute = controller.currentBackStackEntry
+                ?.takeIf { destination.hasRoute<NfcWriteRoute>() }
+                ?.toRoute<NfcWriteRoute>()
+            currentOnTagOperationChanged(
+                writeRoute?.let { NfcTagOperation.Write(it.identifier) } ?: NfcTagOperation.Read,
+            )
         }
         navController.addOnDestinationChangedListener(listener)
         onDispose { navController.removeOnDestinationChangedListener(listener) }
@@ -117,25 +130,30 @@ private fun rememberCanNavigateUp(
 }
 
 @Composable
-private fun NfcNavigationEffect(navigationRequests: Flow<Navigator.NavigatorItem>, navController: NavHostController) {
-    LaunchedEffect(navigationRequests, navController) {
-        navigationRequests.collect {
-            navController.navigate(it.id) {
-                if (it.popBackstackTo != null) {
-                    popUpTo(it.popBackstackTo) { inclusive = it.popBackstackInclusive }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun NfcResultSnackbarEffect(messages: Flow<Int>, snackbarHostState: SnackbarHostState) {
+private fun NfcSetupEventEffect(
+    events: Flow<NfcSetupEvent>,
+    navController: NavHostController,
+    snackbarHostState: SnackbarHostState,
+) {
     val resources = LocalResources.current
-    LaunchedEffect(messages, snackbarHostState) {
-        messages.collect {
-            if (it != 0) {
-                snackbarHostState.showSnackbar(resources.getString(it))
+    LaunchedEffect(events, navController, snackbarHostState) {
+        events.collect { event ->
+            when (event) {
+                is NfcSetupEvent.ShowTag -> navController.navigate(NfcEditRoute(event.identifier)) {
+                    popUpTo<NfcWelcomeRoute>()
+                }
+
+                // Replaces the write screen when the identifier it displays has been changed
+                is NfcSetupEvent.WriteTag -> navController.navigate(
+                    NfcWriteRoute(identifier = event.identifier, isIdentifierEditable = true),
+                ) {
+                    popUpTo<NfcWriteRoute> { inclusive = true }
+                }
+
+                // Launched so a displayed message does not hold back the next event
+                is NfcSetupEvent.ShowMessage -> launch {
+                    snackbarHostState.showSnackbar(resources.getString(event.messageRes))
+                }
             }
         }
     }
@@ -208,16 +226,12 @@ internal fun NfcSetupScaffoldForPreview(content: @Composable (Modifier) -> Unit)
 @Composable
 private fun NfcSetupNavHost(
     navController: NavHostController,
-    startDestination: String,
+    startDestination: NfcSetupStartDestinationRoute,
     nfcState: NfcState,
-    tagIdentifier: String?,
-    isTagIdentifierEditable: Boolean,
     showDeviceSample: Boolean,
-    onReadClicked: () -> Unit,
     onWriteClicked: () -> Unit,
     onSetTagIdentifier: (String) -> Unit,
-    onDuplicateClicked: () -> Unit,
-    onFireEventClicked: () -> Unit,
+    onFireEventClicked: (String) -> Unit,
     onOpenNfcSettings: () -> Unit,
     onShareExample: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -227,31 +241,35 @@ private fun NfcSetupNavHost(
         startDestination = startDestination,
         modifier = modifier,
     ) {
-        composable(NfcSetupActivity.NAV_WELCOME) {
+        composable<NfcWelcomeRoute> {
             NfcWelcomeScreen(
                 nfcState = nfcState,
-                onReadClicked = onReadClicked,
+                onReadClicked = { navController.navigate(NfcReadRoute) },
                 onWriteClicked = onWriteClicked,
                 onOpenNfcSettings = onOpenNfcSettings,
             )
         }
-        composable(NfcSetupActivity.NAV_READ) {
+        composable<NfcReadRoute> {
             NfcReadScreen()
         }
-        composable(NfcSetupActivity.NAV_WRITE) {
+        composable<NfcWriteRoute> { backStackEntry ->
+            val route = backStackEntry.toRoute<NfcWriteRoute>()
             NfcWriteScreen(
                 nfcState = nfcState,
-                identifier = tagIdentifier,
+                identifier = route.identifier,
                 onOpenNfcSettings = onOpenNfcSettings,
-                onSetIdentifier = onSetTagIdentifier.takeIf { isTagIdentifierEditable },
+                onSetIdentifier = onSetTagIdentifier.takeIf { route.isIdentifierEditable },
             )
         }
-        composable(NfcSetupActivity.NAV_EDIT) {
+        composable<NfcEditRoute> { backStackEntry ->
+            val identifier = backStackEntry.toRoute<NfcEditRoute>().identifier
             NfcEditScreen(
-                identifier = tagIdentifier,
+                identifier = identifier,
                 showDeviceSample = showDeviceSample,
-                onDuplicateClicked = onDuplicateClicked,
-                onFireEventClicked = onFireEventClicked,
+                onDuplicateClicked = {
+                    navController.navigate(NfcWriteRoute(identifier = identifier, isIdentifierEditable = false))
+                },
+                onFireEventClicked = { onFireEventClicked(identifier) },
                 onShareExample = onShareExample,
             )
         }

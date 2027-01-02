@@ -37,7 +37,7 @@ import io.homeassistant.companion.android.util.safeBottomPaddingValues
 
 @Composable
 fun NfcEditScreen(
-    identifier: String?,
+    identifier: String,
     showDeviceSample: Boolean,
     onDuplicateClicked: () -> Unit,
     onFireEventClicked: () -> Unit,
@@ -56,7 +56,7 @@ fun NfcEditScreen(
             )
         }
         item {
-            NfcCodeContainer(text = identifier.orEmpty())
+            NfcCodeContainer(text = identifier)
         }
         item {
             NfcTagActions(
@@ -102,7 +102,7 @@ private fun NfcTagActions(
 @SuppressLint("HardwareIds")
 @Composable
 private fun NfcTriggerExamples(
-    identifier: String?,
+    identifier: String,
     showDeviceSample: Boolean,
     onShareExample: (String) -> Unit,
     modifier: Modifier = Modifier,
