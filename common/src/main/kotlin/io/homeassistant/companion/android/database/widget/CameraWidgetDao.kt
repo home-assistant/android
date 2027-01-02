@@ -12,6 +12,9 @@ interface CameraWidgetDao : WidgetDao<CameraWidgetEntity> {
     @Query("SELECT * FROM camera_widgets WHERE id = :id")
     override suspend fun get(id: Int): CameraWidgetEntity?
 
+    @Query("SELECT * FROM camera_widgets WHERE id = :id")
+    fun getFlow(id: Int): Flow<CameraWidgetEntity?>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     override suspend fun add(entity: CameraWidgetEntity)
 
