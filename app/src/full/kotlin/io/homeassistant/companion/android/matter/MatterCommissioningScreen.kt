@@ -96,6 +96,7 @@ private fun MatterCommissioningContent(
     val loadingSteps = listOf(
         CommissioningFlowStep.NotStarted,
         CommissioningFlowStep.CheckingCore,
+        CommissioningFlowStep.OpeningFrontend,
         CommissioningFlowStep.Working,
     )
 

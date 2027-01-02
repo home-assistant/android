@@ -2,6 +2,7 @@ package io.homeassistant.companion.android.frontend.externalbus.outgoing
 
 import io.homeassistant.companion.android.common.data.HomeAssistantVersion
 import io.homeassistant.companion.android.frontend.externalbus.frontendExternalBusJson
+import io.homeassistant.companion.android.matter.MatterSharedDevice
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -123,6 +124,44 @@ object MatterCommissionFinishMessage {
 
     @Serializable
     private data class CommissionFinishPayload(val name: String?, val success: Boolean)
+}
+
+/**
+ * Asks the frontend to add a Matter device another app shared with this app.
+ *
+ * The frontend answers with a [io.homeassistant.companion.android.frontend.externalbus.incoming.CommandResultMessage]
+ * correlated by [id], which reports whether it took over the device and not whether the device was added.
+ *
+ * @see CommandMessage
+ */
+object MatterAddDeviceMessage {
+    operator fun invoke(id: Int, device: MatterSharedDevice, remainingSeconds: Long): OutgoingExternalBusMessage =
+        CommandMessage(
+            id = id,
+            command = "matter/add_device",
+            payload = frontendExternalBusJson.encodeToJsonElement(
+                AddDevicePayload(
+                    code = device.code,
+                    deviceName = device.name,
+                    remainingSeconds = remainingSeconds,
+                    roomName = device.roomName,
+                    vendorId = device.vendorId,
+                    productId = device.productId,
+                ),
+            ),
+        )
+
+    fun isAvailable(version: HomeAssistantVersion?): Boolean = version?.isAtLeast(minYear = 2027, minMonth = 1) == true
+
+    @Serializable
+    private data class AddDevicePayload(
+        val code: String,
+        @SerialName("device_name") val deviceName: String? = null,
+        @SerialName("remaining_seconds") val remainingSeconds: Long,
+        @SerialName("room_name") val roomName: String?,
+        @SerialName("vendor_id") val vendorId: Int?,
+        @SerialName("product_id") val productId: Int?,
+    )
 }
 
 /**

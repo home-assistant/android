@@ -32,6 +32,11 @@ sealed interface FrontendHandlerEvent {
     data object Loaded : FrontendHandlerEvent
 
     /**
+     * Frontend replied to the command the app sent with [messageId].
+     */
+    data class CommandResult(val messageId: Int?, val success: Boolean) : FrontendHandlerEvent
+
+    /**
      * Frontend requested app configuration and the response was sent.
      */
     data object ConfigSent : FrontendHandlerEvent

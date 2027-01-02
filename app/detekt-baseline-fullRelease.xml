@@ -394,7 +394,6 @@
     <ID>SpreadOperator:FrontendEvent.kt:FrontendEvent.ShowSnackbar$(messageResId, *formatArgs.toTypedArray())</ID>
     <ID>SpreadOperator:SensorDetailViewModel.kt:SensorDetailViewModel$(stringId, *convertRawVarsToStringVars(rawVars))</ID>
     <ID>StringShouldBeRawString:HtmlText.kt:"(\r\n|\r|\n)|(\\\\r\\\\n|\\\\r|\\\\n)"</ID>
-    <ID>StringShouldBeRawString:MatterCommissioningActivity.kt:MatterCommissioningActivity$"Matter commissioning data:\n" + "device name: ${data.deviceName}\n" + "room name: ${data.roomName}\n" + "product id: ${data.productId}\n" + "vendor id: ${data.vendorId}\n" + "window expires: ${data.commissioningWindowExpirationMillis}"</ID>
     <ID>StringShouldBeRawString:MessagingManager.kt:MessagingManager$"Remove group notification with tag \"$previousGroup\" and id \"$previousGroupId\""</ID>
     <ID>StringShouldBeRawString:MessagingManager.kt:MessagingManager$"Show group notification with tag \"$group\" and id \"$groupId\""</ID>
     <ID>StringShouldBeRawString:MessagingManager.kt:MessagingManager$"Show notification with tag \"$tag\" and id \"$messageId\""</ID>

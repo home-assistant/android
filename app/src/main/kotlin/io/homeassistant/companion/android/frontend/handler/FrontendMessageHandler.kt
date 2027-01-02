@@ -14,6 +14,7 @@ import io.homeassistant.companion.android.frontend.externalbus.FrontendExternalB
 import io.homeassistant.companion.android.frontend.externalbus.incoming.BarcodeCloseMessage
 import io.homeassistant.companion.android.frontend.externalbus.incoming.BarcodeNotifyMessage
 import io.homeassistant.companion.android.frontend.externalbus.incoming.BarcodeScanMessage
+import io.homeassistant.companion.android.frontend.externalbus.incoming.CommandResultMessage
 import io.homeassistant.companion.android.frontend.externalbus.incoming.ConfigGetMessage
 import io.homeassistant.companion.android.frontend.externalbus.incoming.ConnectionStatusMessage
 import io.homeassistant.companion.android.frontend.externalbus.incoming.EntityAddToGetActionsMessage
@@ -172,6 +173,9 @@ class FrontendMessageHandler @Inject constructor(
                 Timber.d("Frontend is loaded and ready to be displayed")
                 FrontendHandlerEvent.Loaded
             }
+
+            is CommandResultMessage ->
+                FrontendHandlerEvent.CommandResult(messageId = message.id, success = message.success)
 
             is ConfigGetMessage -> {
                 Timber.d("Config/get request received with id: ${message.id}")
