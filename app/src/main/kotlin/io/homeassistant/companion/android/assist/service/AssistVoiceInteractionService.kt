@@ -30,14 +30,28 @@ import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.util.CHANNEL_ASSIST_LISTENING
 import io.homeassistant.companion.android.common.util.SdkVersion
 import io.homeassistant.companion.android.settings.assist.AssistConfigManager
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
+
+/** Longest wait for Assist to open after a wake word detection before resuming listening. */
+@VisibleForTesting
+internal val ASSIST_LAUNCH_TIMEOUT = 5.seconds
 
 /**
  * Voice interaction service used when the app is set as the system's default assistant.
@@ -75,6 +89,35 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
     /** One-way latch set once the service has begun tearing down (via [onShutdown] or [onDestroy]). */
     private var isTornDown = false
 
+    /**
+     * Whether listening is currently active and expecting a wake word detection (confined to Main).
+     * Cleared on [WakeWordCommand.Stop] and once a detection is accepted so a stale callback from
+     * a stopped listener cannot launch Assist or arm a watchdog after a stop.
+     */
+    private var listeningRequested = false
+
+    /** In-flight handoff job that stops the listener and launches Assist after a wake word detection. */
+    private var wakeWordLaunchJob: Job? = null
+
+    /** Watchdog that resumes wake word listening if Assist fails to open after a wake word detection. */
+    private var assistLaunchWatchdogJob: Job? = null
+
+    /** Monotonic token incremented on Start, Stop, and new detections to discard stale watchdog resumes. */
+    private var handoffGeneration = 0L
+
+    /**
+     * Monotonic listener generation read synchronously on [onWakeWordDetected]'s background thread
+     * and incremented on Main whenever the listener stops or restarts, so a queued detection from
+     * a previous listener cannot fire even when `stop()` and `loadWakeWordModel()` do not suspend.
+     */
+    private val listenerGeneration = AtomicLong(0L)
+
+    /** Watchdog timeout resumes serialized with [WakeWordListeningUseCase.commands] in [onReady]. */
+    private val watchdogResumes = MutableSharedFlow<Long>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
     override fun onReady() {
         super.onReady()
         if (isTornDown) {
@@ -85,9 +128,9 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
         }
         isServiceReady = true
         Timber.d("VoiceInteractionService is ready")
-        // Commands run one at a time, in the order they were sent, starting with the initial one
+        // Commands and watchdog resumes run one at a time, in the order they were sent, starting with the initial one
         serviceScope.launch {
-            wakeWordListeningUseCase.commands
+            val commands = wakeWordListeningUseCase.commands
                 .onSubscription {
                     if (assistConfigManager.isWakeWordEnabled()) {
                         Timber.d("Wake word detection is enabled, starting listener")
@@ -96,7 +139,14 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
                         Timber.d("Wake word detection is disabled")
                     }
                 }
-                .collect { handleCommand(it) }
+                .map<WakeWordCommand, ServiceCommand>(ServiceCommand::External)
+            val timeouts = watchdogResumes.map(ServiceCommand::WatchdogResume)
+            merge(commands, timeouts).collect { command ->
+                when (command) {
+                    is ServiceCommand.External -> handleCommand(command.command)
+                    is ServiceCommand.WatchdogResume -> handleWatchdogResume(command.generation)
+                }
+            }
         }
     }
 
@@ -137,14 +187,55 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
 
     private suspend fun handleCommand(command: WakeWordCommand) {
         when (command) {
-            WakeWordCommand.Start -> startListening()
+            WakeWordCommand.Start -> {
+                handoffGeneration++
+                listenerGeneration.incrementAndGet()
+                listeningRequested = false
+                cancelPendingAssistLaunch()
+                startListening()
+            }
             is WakeWordCommand.Stop -> {
+                handoffGeneration++
+                listenerGeneration.incrementAndGet()
+                listeningRequested = false
+                cancelPendingAssistLaunch()
                 cancelFailureNotification()
                 wakeWordListener.stop()
                 command.stopped.complete(Unit)
             }
-            WakeWordCommand.Resume -> resumeListening()
+            is WakeWordCommand.Resume -> {
+                if (wakeWordLaunchJob?.isActive == true) {
+                    // A fresh wake word detection is already stopping the listener to launch Assist;
+                    // ignore a stale/duplicate Resume from the previous Assist session.
+                    return
+                }
+                val token = command.sessionToken
+                if (token != null) {
+                    val latestToken = wakeWordListeningUseCase.latestAssistSessionToken
+                    if (assistLaunchWatchdogJob?.isActive == true || token < latestToken) {
+                        // Ignore a delayed Resume from a previous Assist session while a newer
+                        // wake-word launch is still waiting to open or a newer session has opened.
+                        return
+                    }
+                } else {
+                    assistLaunchWatchdogJob?.cancel()
+                    assistLaunchWatchdogJob = null
+                }
+                resumeListening()
+            }
         }
+    }
+
+    private suspend fun handleWatchdogResume(generation: Long) {
+        if (generation != handoffGeneration) return
+        resumeListening()
+    }
+
+    private fun cancelPendingAssistLaunch() {
+        wakeWordLaunchJob?.cancel()
+        wakeWordLaunchJob = null
+        assistLaunchWatchdogJob?.cancel()
+        assistLaunchWatchdogJob = null
     }
 
     /**
@@ -170,9 +261,13 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
     @SuppressLint("MissingPermission")
     private suspend fun restartListener() {
         cancelFailureNotification()
+        listeningRequested = false
+        listenerGeneration.incrementAndGet()
         wakeWordListener.stop()
         val model = loadWakeWordModel()
+        listenerGeneration.incrementAndGet()
         wakeWordListener.start(serviceScope, model)
+        listeningRequested = true
     }
 
     private suspend fun loadWakeWordModel(): MicroWakeWordModelConfig {
@@ -225,16 +320,52 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
     }
 
     private fun onWakeWordDetected(model: MicroWakeWordModelConfig) {
+        val detectionGeneration = listenerGeneration.get()
         wakeWordListeningUseCase.notifyWakeWordDetected()
 
         Timber.i("Wake word '${model.wakeWord}' detected, launching Assist")
 
-        // Stop the listener before launching Assist to release the microphone.
-        // Before Android 10 (API 29), only one component can hold an AudioRecord at a time.
-        // See https://developer.android.com/media/platform/sharing-audio-input
+        // Confine all mutable service state access to Dispatchers.Main (onWakeWordDetected is
+        // called from WakeWordListener's background thread).
         serviceScope.launch {
+            if (!isServiceReady || !listeningRequested || detectionGeneration != listenerGeneration.get()) {
+                Timber.w(
+                    "Ignoring wake word detection (ready=$isServiceReady, listeningRequested=$listeningRequested)",
+                )
+                return@launch
+            }
+            listeningRequested = false
+            val generation = ++handoffGeneration
+            cancelPendingAssistLaunch()
+            wakeWordLaunchJob = coroutineContext[Job]
+
+            // Stop the listener before launching Assist to release the microphone.
+            // Before Android 10 (API 29), only one component can hold an AudioRecord at a time.
+            // See https://developer.android.com/media/platform/sharing-audio-input
             wakeWordListener.stop()
+            if (!isServiceReady) {
+                Timber.w("Cannot launch Assist: VoiceInteractionService is not ready yet")
+                return@launch
+            }
+            startAssistLaunchWatchdog(generation)
             launchAssist(wakeWord = model.wakeWord)
+        }
+    }
+
+    /**
+     * Watches for Assist to confirm it opened after a wake word detection and resumes listening if
+     * the launch is blocked or fails to start within [ASSIST_LAUNCH_TIMEOUT].
+     */
+    private fun startAssistLaunchWatchdog(generation: Long) {
+        assistLaunchWatchdogJob?.cancel()
+        assistLaunchWatchdogJob = serviceScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val openedToken = withTimeoutOrNull(ASSIST_LAUNCH_TIMEOUT) {
+                wakeWordListeningUseCase.assistOpened.first()
+            }
+            if (openedToken == null) {
+                Timber.w("Assist did not open within $ASSIST_LAUNCH_TIMEOUT, resuming wake word listener")
+                watchdogResumes.tryEmit(generation)
+            }
         }
     }
 
@@ -333,6 +464,11 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
             val notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
             notificationManager.createNotificationChannel(channel)
         }
+    }
+
+    private sealed interface ServiceCommand {
+        data class External(val command: WakeWordCommand) : ServiceCommand
+        data class WatchdogResume(val generation: Long) : ServiceCommand
     }
 
     /** Actions a notification of this service can deliver to [onStartCommand]. */
