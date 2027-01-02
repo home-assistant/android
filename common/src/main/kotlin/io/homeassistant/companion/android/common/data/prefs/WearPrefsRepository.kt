@@ -20,4 +20,8 @@ interface WearPrefsRepository {
     suspend fun setWearToastConfirmation(enabled: Boolean)
     suspend fun getWearFavoritesOnly(): Boolean
     suspend fun setWearFavoritesOnly(enabled: Boolean)
+
+    /** Whether the screen stays on while a to-do list is open, false until it is set. */
+    suspend fun isTodoListKeepScreenOnEnabled(): Boolean
+    suspend fun setTodoListKeepScreenOnEnabled(enabled: Boolean)
 }

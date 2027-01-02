@@ -24,6 +24,9 @@ private const val PREF_WEAR_HAPTIC_FEEDBACK = "wear_haptic_feedback"
 private const val PREF_WEAR_TOAST_CONFIRMATION = "wear_toast_confirmation"
 private const val PREF_WEAR_FAVORITES_ONLY = "wear_favorites_only"
 
+@VisibleForTesting
+internal const val PREF_TODO_LIST_KEEP_SCREEN_ON = "todo_list_keep_screen_on"
+
 private const val UNKNOWN_TEMPLATE_TILE_ID = -1
 
 private class WearLocalStorageWithMigration(
@@ -257,5 +260,13 @@ internal class WearPrefsRepositoryImpl @Inject constructor(
 
     override suspend fun setWearFavoritesOnly(enabled: Boolean) {
         localStorage().putBoolean(PREF_WEAR_FAVORITES_ONLY, enabled)
+    }
+
+    override suspend fun isTodoListKeepScreenOnEnabled(): Boolean {
+        return localStorage().getBoolean(PREF_TODO_LIST_KEEP_SCREEN_ON)
+    }
+
+    override suspend fun setTodoListKeepScreenOnEnabled(enabled: Boolean) {
+        localStorage().putBoolean(PREF_TODO_LIST_KEEP_SCREEN_ON, enabled)
     }
 }

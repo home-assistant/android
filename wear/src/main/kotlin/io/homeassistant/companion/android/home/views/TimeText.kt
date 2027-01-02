@@ -13,10 +13,11 @@ import androidx.wear.compose.material.TimeTextDefaults
 import androidx.wear.compose.material.scrollAway
 import androidx.wear.tooling.preview.devices.WearDevices
 
+/** The time at the top of the screen, which scrolls away with [scalingLazyListState] when there is one. */
 @Composable
-fun TimeText(scalingLazyListState: ScalingLazyListState) {
+fun TimeText(scalingLazyListState: ScalingLazyListState?) {
     TimeText(
-        modifier = Modifier.scrollAway(scrollState = scalingLazyListState),
+        modifier = scalingLazyListState?.let { Modifier.scrollAway(scrollState = it) } ?: Modifier,
         timeSource = if (LocalInspectionMode.current) {
             object : TimeSource {
                 override val currentTime: String

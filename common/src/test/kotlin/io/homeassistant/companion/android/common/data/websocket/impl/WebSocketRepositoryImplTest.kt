@@ -8,12 +8,14 @@ import io.homeassistant.companion.android.common.data.websocket.WebSocketCore
 import io.homeassistant.companion.android.common.data.websocket.impl.WebSocketConstants.SUBSCRIBE_TYPE_ASSIST_PIPELINE_RUN
 import io.homeassistant.companion.android.common.data.websocket.impl.WebSocketConstants.SUBSCRIBE_TYPE_CAMERA_WEBRTC_OFFER
 import io.homeassistant.companion.android.common.data.websocket.impl.WebSocketConstants.SUBSCRIBE_TYPE_SUBSCRIBE_ENTITIES
+import io.homeassistant.companion.android.common.data.websocket.impl.WebSocketConstants.SUBSCRIBE_TYPE_TODO_ITEMS
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineEvent
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.CameraStreamType
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.CameraWebRtcClientConfigResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.CompressedEntityState
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.CompressedStateChangedEvent
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.EntityRegistryDisplayEntry
+import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetTodosResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.MessageSocketResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.PanelResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.WebRtcCandidate
@@ -783,6 +785,25 @@ class WebSocketRepositoryImplTest {
             )
 
             assertFalse(accepted)
+        }
+    }
+
+    @Nested
+    inner class Todos {
+
+        @Test
+        fun `Given a list When following its items Then subscribes to the items of that list`() = runTest {
+            val events = flowOf(GetTodosResponse.TodoResponse(listOf(GetTodosResponse.TodoItem(uid = "1", summary = "Milk"))))
+            coEvery {
+                webSocketCore.subscribeTo<GetTodosResponse.TodoResponse>(
+                    type = SUBSCRIBE_TYPE_TODO_ITEMS,
+                    data = mapOf("entity_id" to "todo.shopping"),
+                    timeout = any(),
+                    reconnectPolicy = SubscriptionReconnectPolicy.Resubscribe,
+                )
+            } returns events
+
+            assertEquals(events, repository.getTodoUpdates("todo.shopping"))
         }
     }
 

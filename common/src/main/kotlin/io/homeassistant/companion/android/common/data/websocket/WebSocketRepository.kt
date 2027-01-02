@@ -110,6 +110,12 @@ interface WebSocketRepository {
     suspend fun ackNotification(confirmId: String): Boolean
 
     suspend fun getTodos(entityId: String): GetTodosResponse?
+
+    /**
+     * All the items of the to-do list [entityId], each time one of them changes. The server also sends the current
+     * items when the subscription starts, which a collector joining an existing subscription does not receive.
+     */
+    fun getTodoUpdates(entityId: String): Flow<GetTodosResponse.TodoResponse>
     suspend fun updateTodo(entityId: String, todoItem: String, newName: String?, status: String?): Boolean
 
     /**

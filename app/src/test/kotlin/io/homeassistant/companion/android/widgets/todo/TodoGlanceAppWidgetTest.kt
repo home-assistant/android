@@ -15,6 +15,7 @@ import dagger.hilt.android.testing.HiltTestApplication
 import io.homeassistant.companion.android.common.R
 import io.homeassistant.companion.android.common.compose.theme.DarkHAColorScheme
 import io.homeassistant.companion.android.common.compose.theme.LightHAColorScheme
+import io.homeassistant.companion.android.common.util.TodoDueDateFormatter
 import io.homeassistant.companion.android.database.widget.WidgetBackgroundType
 import io.homeassistant.companion.android.testing.unit.FakeClock
 import io.homeassistant.companion.android.widgets.configure.WidgetTextColor

@@ -22,6 +22,7 @@ import io.homeassistant.companion.android.common.data.websocket.impl.WebSocketCo
 import io.homeassistant.companion.android.common.data.websocket.impl.WebSocketConstants.SUBSCRIBE_TYPE_SUBSCRIBE_ENTITIES
 import io.homeassistant.companion.android.common.data.websocket.impl.WebSocketConstants.SUBSCRIBE_TYPE_SUBSCRIBE_EVENTS
 import io.homeassistant.companion.android.common.data.websocket.impl.WebSocketConstants.SUBSCRIBE_TYPE_SUBSCRIBE_TRIGGER
+import io.homeassistant.companion.android.common.data.websocket.impl.WebSocketConstants.SUBSCRIBE_TYPE_TODO_ITEMS
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AreaRegistryResponse
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AreaRegistryUpdatedEvent
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineEvent
@@ -149,6 +150,9 @@ class WebSocketRepositoryImpl internal constructor(
         )
         return mapResponse(response)
     }
+
+    override fun getTodoUpdates(entityId: String): Flow<GetTodosResponse.TodoResponse> =
+        webSocketCore.subscribeTo(SUBSCRIBE_TYPE_TODO_ITEMS, mapOf("entity_id" to entityId))
 
     override suspend fun updateTodo(entityId: String, todoItem: String, newName: String?, status: String?): Boolean {
         val response = webSocketCore.sendMessage(
