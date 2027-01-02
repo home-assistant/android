@@ -131,6 +131,7 @@ import java.io.File
 import java.io.IOException
 import java.net.URL
 import java.net.URLDecoder
+import java.util.Objects
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
@@ -1985,7 +1986,8 @@ class MessagingManager @Inject constructor(
                         }
                         val replyPendingIntent = PendingIntent.getBroadcast(
                             context,
-                            messageId,
+                            // Each action needs its own request code, otherwise they share one PendingIntent
+                            Objects.hash(messageId, i),
                             eventIntent,
                             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
                         )
