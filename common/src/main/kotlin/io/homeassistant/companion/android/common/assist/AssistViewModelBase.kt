@@ -159,6 +159,13 @@ abstract class AssistViewModelBase(
     protected var isPlayingAudio = false
 
     /**
+     * Whether the response of a pipeline run may be spoken. When it may not, the run still
+     * continues and its response is still received, only without being played back.
+     */
+    protected open val canStartPlayback: Boolean
+        get() = true
+
+    /**
      * Runs a pipeline in the current conversation. A previous run that is still going is cancelled,
      * along with what is left to send of its recording.
      *
@@ -265,7 +272,7 @@ abstract class AssistViewModelBase(
         data?.ttsOutput?.let { ttsOutput ->
             val audioPath = ttsOutput.url
             val shouldPlay = currentPathBeingPlayed != audioPath || currentPlayAudioJob?.isActive != true
-            if (audioPath.isNotBlank() && shouldPlay) {
+            if (audioPath.isNotBlank() && shouldPlay && canStartPlayback) {
                 currentPathBeingPlayed = audioPath
                 stopPlayback()
                 currentPlayAudioJob = viewModelScope.launch {
@@ -330,7 +337,7 @@ abstract class AssistViewModelBase(
 
         currentPlayAudioJob = viewModelScope.launch {
             val audioPath = data?.ttsOutput?.url
-            if (!audioPath.isNullOrBlank()) {
+            if (!audioPath.isNullOrBlank() && canStartPlayback) {
                 isPlayingAudio = true
                 try {
                     playAudio(audioPath, pipelineTimeout).first { state -> state == PlaybackState.STOP_PLAYING }

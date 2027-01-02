@@ -53,6 +53,29 @@ class AssistSheetScreenshotTest {
         ),
     )
 
+    private val markdownConversation = listOf(
+        AssistMessage("What is the **weather**?", isInput = true),
+        AssistMessage(
+            """
+            ## <ha-icon icon="mdi:weather-cloudy"></ha-icon> Weather
+            It is **3 °C** and *cloudy* in [Oslo](https://en.wikipedia.org/wiki/Oslo).
+
+            1. Bring a jacket 🧥
+            2. Close the windows
+               - <ha-icon icon="mdi:countertop"></ha-icon> Kitchen
+               - Bedroom
+
+            | Day | Weather | Temp |
+            |---|---|--:|
+            | Monday | <ha-icon icon="mdi:weather-rainy"></ha-icon> Rain in the morning, clearing up in the afternoon | 3 °C |
+            | Tuesday | Sunny | 15 °C |
+
+            Based on `weather.home`.
+            """.trimIndent(),
+            isInput = false,
+        ),
+    )
+
     @PreviewTest
     @HAPreviews
     @Composable
@@ -163,6 +186,16 @@ class AssistSheetScreenshotTest {
     fun `Assist long answer filling the screen`() {
         AssistSheetScreenshot(
             conversation = longAnswerConversation,
+            inputMode = AssistInputMode.VOICE_INACTIVE,
+        )
+    }
+
+    @PreviewTest
+    @HAPreviews
+    @Composable
+    fun `Assist answer with Markdown`() {
+        AssistSheetScreenshot(
+            conversation = markdownConversation,
             inputMode = AssistInputMode.VOICE_INACTIVE,
         )
     }
