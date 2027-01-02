@@ -570,7 +570,7 @@ class MediaPlayerControlsWidget : BaseWidgetProvider<MediaPlayerControlsWidgetEn
         val fetchedAttributes = currentEntityInfo.attributes
         val currentTime = fetchedAttributes["media_position"]?.toString()?.toDoubleOrNull()
 
-        if (currentTime == null) {
+        if (currentTime == null || !currentTime.isFinite()) {
             Timber.d("Failed to get entity current time, aborting call")
             return
         }
@@ -585,7 +585,7 @@ class MediaPlayerControlsWidget : BaseWidgetProvider<MediaPlayerControlsWidgetEn
 
         val actionDataMap: HashMap<String, Any> = hashMapOf(
             "entity_id" to entityId,
-            "seek_position" to currentTime - 10,
+            "seek_position" to (currentTime - 10).coerceAtLeast(0.0),
         )
 
         try {
@@ -686,7 +686,7 @@ class MediaPlayerControlsWidget : BaseWidgetProvider<MediaPlayerControlsWidgetEn
         val fetchedAttributes = currentEntityInfo.attributes
         val currentTime = fetchedAttributes["media_position"]?.toString()?.toDoubleOrNull()
 
-        if (currentTime == null) {
+        if (currentTime == null || !currentTime.isFinite()) {
             Timber.d("Failed to get entity current time, aborting call")
             return
         }
