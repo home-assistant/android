@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.getSystemService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.homeassistant.companion.android.common.R
+import io.homeassistant.companion.android.common.data.authentication.SessionState
 import io.homeassistant.companion.android.common.data.integration.IntegrationException
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.integration.SensorRegistration
@@ -99,7 +100,8 @@ class SensorUpdater @VisibleForTesting internal constructor(
         getSensorSettingsIntent: SensorSettingsIntentProvider = this.sensorSettingsIntentProvider,
         managers: Set<SensorManager> = this.managers,
     ) {
-        if (!serverManager.isRegistered()) {
+        val servers = serversToUpdate()
+        if (servers.isEmpty()) {
             Timber.w("Device not registered, skipping sensor update/registration")
             return
         }
@@ -118,7 +120,7 @@ class SensorUpdater @VisibleForTesting internal constructor(
 
         try {
             coroutineScope {
-                serverManager.servers().map { server ->
+                servers.map { server ->
                     async { syncSensorsWithServer(server, managers, appVersion.toString(), getSensorSettingsIntent) }
                 }.awaitAll()
             }
@@ -128,6 +130,22 @@ class SensorUpdater @VisibleForTesting internal constructor(
         } catch (e: Exception) {
             Timber.e(e, "Exception while awaiting sensor updates.")
         }
+    }
+
+    /**
+     * The registered servers of this device. A server that lost its session still gets the sensors:
+     * they are sent through its webhook, which does not need the session.
+     */
+    private suspend fun serversToUpdate(): List<Server> = serverManager.servers().filter { server ->
+        server.connection.isRegistered &&
+            try {
+                serverManager.authenticationRepository(server.id).getSessionState() != SessionState.ANONYMOUS
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalStateException) {
+                Timber.w(e, "Unable to get the session state of server ${server.id}")
+                false
+            }
     }
 
     /**

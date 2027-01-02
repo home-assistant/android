@@ -29,8 +29,8 @@ sealed interface UrlLoadResult {
     /**
      * Session not authenticated. The user needs to log in again.
      *
-     * This occurs when [SessionState.ANONYMOUS] is detected, indicating
-     * the stored credentials are invalid or expired.
+     * This occurs when the server has no [io.homeassistant.companion.android.common.data.authentication.SessionState.CONNECTED]
+     * session, indicating the stored credentials are invalid or expired.
      *
      * @property serverId The server ID with unauthenticated session
      */

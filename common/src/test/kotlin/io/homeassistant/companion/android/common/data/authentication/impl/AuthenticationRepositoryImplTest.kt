@@ -102,6 +102,70 @@ class AuthenticationRepositoryImplTest {
     }
 
     @Nested
+    inner class GetSessionState {
+
+        private val completeSession = ServerSessionInfo(
+            accessToken = "access",
+            refreshToken = CURRENT_REFRESH_TOKEN,
+            tokenExpiration = 0,
+            tokenType = "Bearer",
+            installId = INSTALL_ID,
+        )
+
+        private fun storeServer(session: ServerSessionInfo, webhookId: String? = "webhook", url: String = SERVER_URL) {
+            coEvery { serverManager.getServer(SERVER_ID) } returns Server(
+                id = SERVER_ID,
+                _name = "Home",
+                connection = ServerConnectionInfo(externalUrl = url, webhookId = webhookId),
+                session = session,
+                user = ServerUserInfo(),
+            )
+        }
+
+        @Test
+        fun `Given complete session of this device when getting the state then it is CONNECTED`() = runTest {
+            storeServer(completeSession)
+
+            assertEquals(SessionState.CONNECTED, repository.getSessionState())
+        }
+
+        @Test
+        fun `Given registered server without refresh token when getting the state then it is LOST`() = runTest {
+            storeServer(completeSession.copy(refreshToken = null))
+
+            assertEquals(SessionState.LOST, repository.getSessionState())
+        }
+
+        @Test
+        fun `Given unregistered server without refresh token when getting the state then it is ANONYMOUS`() = runTest {
+            storeServer(completeSession.copy(refreshToken = null), webhookId = null)
+
+            assertEquals(SessionState.ANONYMOUS, repository.getSessionState())
+        }
+
+        @Test
+        fun `Given session of another device when getting the state then it is ANONYMOUS`() = runTest {
+            storeServer(completeSession.copy(installId = "another-device"))
+
+            assertEquals(SessionState.ANONYMOUS, repository.getSessionState())
+        }
+
+        @Test
+        fun `Given revoked session of another device when getting the state then it is ANONYMOUS`() = runTest {
+            storeServer(completeSession.copy(refreshToken = null, installId = "another-device"))
+
+            assertEquals(SessionState.ANONYMOUS, repository.getSessionState())
+        }
+
+        @Test
+        fun `Given server without URL when getting the state then it is ANONYMOUS`() = runTest {
+            storeServer(completeSession, url = "")
+
+            assertEquals(SessionState.ANONYMOUS, repository.getSessionState())
+        }
+    }
+
+    @Nested
     inner class RefreshSession {
 
         private val server = Server(

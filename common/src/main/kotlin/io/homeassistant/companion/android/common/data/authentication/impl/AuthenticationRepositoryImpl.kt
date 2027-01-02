@@ -88,13 +88,14 @@ class AuthenticationRepositoryImpl internal constructor(
 
     override suspend fun getSessionState(): SessionState {
         val server = server()
-        return if (server.session.isComplete() &&
-            server.session.installId == installId &&
-            server.connection.hasAtLeastOneUrl
-        ) {
-            SessionState.CONNECTED
-        } else {
-            SessionState.ANONYMOUS
+        val isUsableOnThisDevice = server.session.installId == installId && server.connection.hasAtLeastOneUrl
+        val hasSession = server.session.isComplete()
+        val isRegistered = server.connection.isRegistered
+        return when {
+            !isUsableOnThisDevice -> SessionState.ANONYMOUS
+            hasSession -> SessionState.CONNECTED
+            !hasSession && isRegistered -> SessionState.LOST
+            else -> SessionState.ANONYMOUS
         }
     }
 

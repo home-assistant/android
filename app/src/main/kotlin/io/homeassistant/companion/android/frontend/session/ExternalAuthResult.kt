@@ -17,7 +17,7 @@ sealed interface ExternalAuthResult {
      * Auth retrieval failed.
      *
      * @property callbackScript JavaScript callback to execute with failure status
-     * @property error Non-null if anonymous session - otherwise it is an unknown error
+     * @property error Non-null if the session is lost - otherwise it is an unknown error
      */
     data class Failed(val callbackScript: String, val error: FrontendConnectionError?) : ExternalAuthResult
 }

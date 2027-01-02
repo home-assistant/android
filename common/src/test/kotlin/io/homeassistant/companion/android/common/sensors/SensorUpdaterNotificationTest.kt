@@ -7,6 +7,7 @@ import dagger.hilt.android.testing.HiltTestApplication
 import io.github.timoptr.mdiicons.Mdi
 import io.github.timoptr.mdiicons.generated.FlaskEmpty
 import io.homeassistant.companion.android.common.R as commonR
+import io.homeassistant.companion.android.common.data.authentication.SessionState
 import io.homeassistant.companion.android.common.data.integration.IntegrationRepository
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.GetConfigResponse
@@ -72,8 +73,12 @@ class SensorUpdaterNotificationTest {
     }
 
     private fun registeredServerManager(integrationRepository: IntegrationRepository) = mockk<ServerManager> {
-        coEvery { isRegistered() } returns true
-        coEvery { servers() } returns listOf(mockk<Server>(relaxed = true) { every { id } returns serverId })
+        val server = mockk<Server>(relaxed = true) {
+            every { id } returns serverId
+            every { connection.isRegistered } returns true
+        }
+        coEvery { servers() } returns listOf(server)
+        coEvery { authenticationRepository(serverId).getSessionState() } returns SessionState.CONNECTED
         coEvery { integrationRepository(serverId) } returns integrationRepository
     }
 
