@@ -10,7 +10,6 @@
     <color name="colorWarning">#D32F2F</color>
     <color name="colorHeadline1">@android:color/white</color>
     <color name="colorIcon">@android:color/white</color>
-    <color name="colorSensorTopBackground">#212227</color>
     <color name="colorSensorTopEnabled">#192d36</color>
     <color name="colorSwitchUncheckedThumb">#b9b9b9</color>
     <color name="colorWidgetButtonBackground">#1c1c1c</color>

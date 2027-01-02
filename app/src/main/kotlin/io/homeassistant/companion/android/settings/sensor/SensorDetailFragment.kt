@@ -25,12 +25,12 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import io.homeassistant.companion.android.R
+import io.homeassistant.companion.android.common.compose.theme.HATheme
 import io.homeassistant.companion.android.common.util.DisabledLocationHandler
 import io.homeassistant.companion.android.common.util.LocationPermissionInfoHandler
 import io.homeassistant.companion.android.common.util.SdkVersion
 import io.homeassistant.companion.android.sensors.HealthConnectSensorManager
-import io.homeassistant.companion.android.settings.sensor.views.SensorDetailView
-import io.homeassistant.companion.android.util.compose.HomeAssistantAppTheme
+import io.homeassistant.companion.android.settings.sensor.views.SensorDetailScreen
 import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
@@ -78,8 +78,8 @@ class SensorDetailFragment : Fragment() {
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         return ComposeView(requireContext()).apply {
             setContent {
-                HomeAssistantAppTheme {
-                    SensorDetailView(
+                HATheme {
+                    SensorDetailScreen(
                         viewModel = viewModel,
                         onSetEnabled = { enable, serverId -> viewModel.setEnabled(enable, serverId) },
                         onToggleSettingSubmitted = { setting -> viewModel.setSetting(setting) },

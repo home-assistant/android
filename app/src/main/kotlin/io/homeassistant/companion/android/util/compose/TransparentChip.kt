@@ -1,67 +1,59 @@
 package io.homeassistant.companion.android.util.compose
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.MaterialTheme
-import androidx.compose.material.Surface
-import androidx.compose.material.Text
-import androidx.compose.material.contentColorFor
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.unit.dp
 import io.github.timoptr.mdiicons.MdiIcon
 import io.github.timoptr.mdiicons.rememberImageVector
+import io.homeassistant.companion.android.common.compose.theme.HABorderWidth
+import io.homeassistant.companion.android.common.compose.theme.HADimens
+import io.homeassistant.companion.android.common.compose.theme.HARadius
+import io.homeassistant.companion.android.common.compose.theme.HATextStyle
+import io.homeassistant.companion.android.common.compose.theme.LocalHAColorScheme
+
+private val ChipIconSize = 18.dp
 
 /**
  * A Material 3-style Assist Chip with a transparent background
  */
 @Composable
 fun TransparentChip(text: String, modifier: Modifier = Modifier, icon: MdiIcon? = null, onClick: () -> Unit) {
+    val colorScheme = LocalHAColorScheme.current
     Surface(
+        onClick = onClick,
         modifier = modifier,
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(HARadius.M),
         color = Color.Transparent,
-        border = BorderStroke(
-            width = 1.dp,
-            color = Color.LightGray,
-        ),
+        border = BorderStroke(width = HABorderWidth.S, color = colorScheme.colorBorderNeutralQuiet),
     ) {
         Row(
             modifier = Modifier
-                .height(32.dp)
-                .clickable { onClick() },
+                .heightIn(min = HADimens.SPACE8)
+                .padding(start = if (icon != null) HADimens.SPACE2 else HADimens.SPACE4, end = HADimens.SPACE4),
+            horizontalArrangement = Arrangement.spacedBy(HADimens.SPACE2),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (icon != null) {
-                Image(
+                Icon(
                     imageVector = icon.rememberImageVector(),
                     contentDescription = null,
-                    colorFilter = ColorFilter.tint(MaterialTheme.colors.primary),
-                    modifier = Modifier
-                        .padding(horizontal = 8.dp)
-                        .size(18.dp),
+                    tint = colorScheme.colorOnPrimaryNormal,
+                    modifier = Modifier.size(ChipIconSize),
                 )
             }
-            Text(
-                text = text,
-                color = contentColorFor(MaterialTheme.colors.onSurface),
-                style = MaterialTheme.typography.body2,
-                modifier =
-                if (icon != null) {
-                    Modifier.padding(end = 16.dp)
-                } else {
-                    Modifier.padding(horizontal = 16.dp)
-                },
-            )
+            Text(text = text, style = HATextStyle.BodyMedium.copy(color = colorScheme.colorTextPrimary))
         }
     }
 }
