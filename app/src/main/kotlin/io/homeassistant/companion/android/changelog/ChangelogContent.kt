@@ -11,7 +11,12 @@ import io.homeassistant.companion.android.common.R as commonR
  * result.
  */
 internal val currentChangelog = Changelog(
-    new = emptyList(),
+    new = listOf(
+        ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_insistent_notifications,
+            platforms = setOf(ChangelogPlatform.APP),
+        ),
+    ),
     improved = emptyList(),
     fixed = listOf(
         ChangelogEntry(
