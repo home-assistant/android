@@ -44,6 +44,8 @@ import io.homeassistant.companion.android.database.widget.ButtonWidgetDao
 import io.homeassistant.companion.android.database.widget.ButtonWidgetEntity
 import io.homeassistant.companion.android.database.widget.CameraWidgetDao
 import io.homeassistant.companion.android.database.widget.CameraWidgetEntity
+import io.homeassistant.companion.android.database.widget.GridWidgetDao
+import io.homeassistant.companion.android.database.widget.GridWidgetEntity
 import io.homeassistant.companion.android.database.widget.MediaPlayerControlsWidgetDao
 import io.homeassistant.companion.android.database.widget.MediaPlayerControlsWidgetEntity
 import io.homeassistant.companion.android.database.widget.StaticWidgetDao
@@ -54,10 +56,11 @@ import io.homeassistant.companion.android.database.widget.TodoWidgetDao
 import io.homeassistant.companion.android.database.widget.TodoWidgetEntity
 import io.homeassistant.companion.android.database.widget.WidgetBackgroundColumnTypeConverter
 import io.homeassistant.companion.android.database.widget.WidgetTapActionColumnTypeConverter
+import io.homeassistant.companion.android.database.widget.converters.GridWidgetItemConverter
 import io.homeassistant.companion.android.database.widget.converters.TodoLastUpdateDataConverter
 
 @VisibleForTesting
-const val DATABASE_VERSION = 58
+const val DATABASE_VERSION = 59
 
 @Database(
     entities = [
@@ -71,6 +74,7 @@ const val DATABASE_VERSION = 58
         StaticWidgetEntity::class,
         TodoWidgetEntity::class,
         TemplateWidgetEntity::class,
+        GridWidgetEntity::class,
         NotificationItem::class,
         LocationHistoryItem::class,
         TileEntity::class,
@@ -116,6 +120,7 @@ const val DATABASE_VERSION = 58
         AutoMigration(from = 54, to = 55),
         AutoMigration(from = 56, to = 57),
         AutoMigration(from = 57, to = 58),
+        AutoMigration(from = 58, to = 59),
     ],
 )
 @ColumnTypeConverters(
@@ -126,6 +131,7 @@ const val DATABASE_VERSION = 58
     WidgetBackgroundColumnTypeConverter::class,
     WidgetTapActionColumnTypeConverter::class,
     TodoLastUpdateDataConverter::class,
+    GridWidgetItemConverter::class,
 )
 internal abstract class AppDatabase : RoomDatabase() {
     abstract fun authenticationDao(): AuthenticationDao
@@ -136,6 +142,7 @@ internal abstract class AppDatabase : RoomDatabase() {
     abstract fun staticWidgetDao(): StaticWidgetDao
     abstract fun todoWidgetDao(): TodoWidgetDao
     abstract fun templateWidgetDao(): TemplateWidgetDao
+    abstract fun gridWidgetDao(): GridWidgetDao
     abstract fun notificationDao(): NotificationDao
     abstract fun locationHistoryDao(): LocationHistoryDao
     abstract fun tileDao(): TileDao

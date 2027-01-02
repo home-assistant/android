@@ -11,4 +11,12 @@
         <attr name="colorWidgetOnBackground" format="color" />
         <attr name="dimenWidgetCornerRadius" format="dimension" />
     </declare-styleable>
+
+    <declare-styleable name="Theme.HomeAssistant.Widget.GridAction">
+        <attr name="actionIcon" format="reference" />
+        <attr name="actionTitle" format="string" />
+        <attr name="actionState" format="string" />
+        <attr name="actionColorBackground" format="reference|color" />
+        <attr name="actionColorOnBackground" format="reference|color" />
+    </declare-styleable>
 </resources>

@@ -241,6 +241,7 @@
     <string name="downloads_unnamed_file">Unnamed file</string>
     <string name="downloads_complete">Download complete.</string>
     <string name="downloads_failed">Download failed.</string>
+    <string name="drag_to_reorder">Drag to reorder</string>
     <string name="empty_template">Template value must not be blank</string>
     <string name="enable_sensor">Enable sensor</string>
     <string name="enable_sensor_missing_permission_activity_recognition">Requires \'Physical activity\' permission</string>
@@ -342,6 +343,7 @@
     <string name="gestures_pointers_two">Using two fingers</string>
     <string name="gestures_pointers_three">Using three fingers</string>
     <string name="get_help">Get help</string>
+    <string name="grid_widgets">Grid widgets</string>
     <string name="help">Help</string>
     <string name="hide_password">Hide password</string>
     <string name="show_password">Show password</string>
@@ -1053,6 +1055,12 @@
     <string name="widget_config_action_error">A custom component is preventing action data from loading.</string>
     <string name="widget_creation_error">Unable to create widget.</string>
     <string name="widget_entity_fetch_error">Unable to fetch data for configured entity.</string>
+    <string name="widget_grid_desc">A configurable grid of actions</string>
+    <string name="widget_grid_entities">Entities</string>
+    <string name="widget_grid_label">Action grid</string>
+    <string name="widget_grid_name">Name</string>
+    <string name="widget_grid_title">Grid widget</string>
+    <string name="widget_grid_untitled">Untitled grid widget</string>
     <string name="widget_label_placeholder_text_button">Toggle</string>
     <string name="widget_label_placeholder_text_media_player">Living room</string>
     <string name="widget_label_placeholder_text_static_state">72.9 °F</string>

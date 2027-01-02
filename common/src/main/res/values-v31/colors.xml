@@ -3,4 +3,8 @@
     <color name="colorDynamicWidgetBackground">@android:color/system_accent2_50</color> <!-- M3 colorSecondaryContainer - 1 level-->
     <color name="colorDynamicWidgetOnBackground">@android:color/system_accent2_900</color> <!-- M3 colorOnSecondaryContainer -->
     <color name="colorDynamicWidgetPrimary">@android:color/system_accent1_600</color> <!-- M3 colorPrimary -->
+
+    <!-- Surfaces for items on top of WidgetBackground -->
+    <color name="colorDynamicWidgetSurface">@android:color/system_neutral1_100</color> <!-- M3 Surface (Inactive) -->
+    <color name="colorDynamicWidgetSurfaceVariant">@android:color/system_neutral2_100</color> <!-- M3 Surface Variant (Sensors) -->
 </resources>
