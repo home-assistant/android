@@ -373,10 +373,10 @@ abstract class AssistViewModelBase(
      *
      * @param onError called on the main thread when capturing or sending audio fails. A recording
      * that was stopped or replaced by a new one no longer reports its errors.
-     * @param beforeRecording runs before audio capture starts. Stopping the recording cancels it.
+     * @param whileRecording runs alongside audio capture. Stopping the recording cancels it.
      */
     @VisibleForTesting(otherwise = PROTECTED)
-    fun setupRecorder(onError: (Throwable) -> Unit, beforeRecording: suspend () -> Unit = {}) {
+    fun setupRecorder(onError: (Throwable) -> Unit, whileRecording: suspend () -> Unit = {}) {
         Timber.d("Setting up recorder")
         clearRecorderState()
         val sttReadyDeferred = CompletableDeferred<Int>()
@@ -389,7 +389,7 @@ abstract class AssistViewModelBase(
         }
 
         producerJob = viewModelScope.launch(audioDispatcher) {
-            beforeRecording()
+            launch { whileRecording() }
             audioStrategy.audioData.catch {
                 Timber.e(it, "Error collecting audio data")
                 reportError(it)

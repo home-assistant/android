@@ -757,11 +757,11 @@ class AssistViewModelTest {
         }
 
         @Test
-        fun `Given system assistant launch when listening starts then play the chime before capturing audio`() = runTest {
+        fun `Given system assistant launch when listening starts then play the chime while capturing audio`() = runTest {
             viewModel = createAndInitialize(hasPermission = true, fromSystemAssistant = true, audioStrategy = audioStrategy)
             runCurrent()
 
-            assertEquals(listOf(CHIME, CAPTURE), events)
+            assertEquals(listOf(CAPTURE, CHIME), events)
         }
 
         @Test
@@ -815,7 +815,7 @@ class AssistViewModelTest {
         }
 
         @Test
-        fun `Given screen UI session when the wake word is detected then play the chime before capturing audio`() = runTest {
+        fun `Given screen UI session when the wake word is detected then play the chime while capturing audio`() = runTest {
             viewModel = createAndInitialize(hasPermission = true, fromSystemAssistant = false, audioStrategy = audioStrategy)
             runCurrent()
             viewModel.onMicrophoneInput(AssistTrigger.ScreenUi) // Stops listening
@@ -825,7 +825,7 @@ class AssistViewModelTest {
             wakeWordDetected.emit("Okay Nabu")
             runCurrent()
 
-            assertEquals(listOf(CHIME, CAPTURE), events)
+            assertEquals(listOf(CAPTURE, CHIME), events)
         }
 
         @Test
@@ -856,7 +856,7 @@ class AssistViewModelTest {
             wakeWordDetected.emit("Okay Nabu")
             runCurrent()
 
-            assertEquals(listOf(CHIME, CAPTURE), events)
+            assertEquals(listOf(CAPTURE, CHIME), events)
         }
 
         @Test
@@ -871,7 +871,7 @@ class AssistViewModelTest {
             wakeWordDetected.emit("Okay Nabu")
             runCurrent()
 
-            assertEquals(listOf(CHIME, CAPTURE), events)
+            assertEquals(listOf(CAPTURE, CHIME), events)
         }
 
         @Test
@@ -887,22 +887,27 @@ class AssistViewModelTest {
         }
 
         @Test
-        fun `Given chime playing when listening stops then do not capture audio`() = runTest {
+        fun `Given chime playing when listening stops then stop the chime`() = runTest {
+            var chimeStopped = false
             coEvery { chimeUseCase.playListeningChimeIfEnabled() } coAnswers {
-                events += CHIME
-                awaitCancellation()
+                try {
+                    awaitCancellation()
+                } finally {
+                    chimeStopped = true
+                }
             }
             viewModel = createAndInitialize(hasPermission = true, fromSystemAssistant = true, audioStrategy = audioStrategy)
             runCurrent()
+            assertFalse(chimeStopped)
 
             viewModel.onMicrophoneInput(AssistTrigger.ScreenUi) // Stops listening while the chime is playing
             runCurrent()
 
-            assertEquals(listOf(CHIME), events)
+            assertTrue(chimeStopped)
         }
 
         @Test
-        fun `Given hands-free launch without permission when permission is granted then play the chime before capturing audio`() = runTest {
+        fun `Given hands-free launch without permission when permission is granted then play the chime while capturing audio`() = runTest {
             viewModel = createAndInitialize(hasPermission = false, fromSystemAssistant = true, audioStrategy = audioStrategy)
             runCurrent()
             // Listening cannot start until the microphone permission is granted.
@@ -911,7 +916,7 @@ class AssistViewModelTest {
             viewModel.onPermissionResult(granted = true)
             runCurrent()
 
-            assertEquals(listOf(CHIME, CAPTURE), events)
+            assertEquals(listOf(CAPTURE, CHIME), events)
         }
 
         @Test
@@ -931,7 +936,7 @@ class AssistViewModelTest {
         }
 
         @Test
-        fun `Given screen UI session when the conversation continues then play the chime before capturing audio`() = runTest {
+        fun `Given screen UI session when the conversation continues then play the chime while capturing audio`() = runTest {
             val pipelineEvents = MutableSharedFlow<AssistPipelineEvent>()
             coEvery {
                 webSocketRepository.runAssistPipelineForVoice(any(), any(), anyNullable(), anyNullable(), anyNullable())
@@ -982,7 +987,7 @@ class AssistViewModelTest {
             runCurrent()
 
             // The continued turn is hands-free, so it chimes even though the session started from the screen.
-            assertEquals(listOf(CHIME, CAPTURE), events)
+            assertEquals(listOf(CAPTURE, CHIME), events)
         }
     }
 }

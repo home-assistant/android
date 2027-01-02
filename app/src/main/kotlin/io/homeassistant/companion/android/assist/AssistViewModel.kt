@@ -443,7 +443,7 @@ class AssistViewModel @VisibleForTesting internal constructor(
     /**
      * Start/stop microphone input for Assist, depending on the current state.
      * @param trigger what started listening; anything but [AssistTrigger.ScreenUi] plays the listening
-     * chime before capturing audio
+     * chime while capturing audio
      * @param proactive true if proactive, null if not important, false if not
      */
     fun onMicrophoneInput(trigger: AssistTrigger, proactive: Boolean? = false) {
@@ -469,7 +469,7 @@ class AssistViewModel @VisibleForTesting internal constructor(
                         AssistMessage(app.getString(commonR.string.assist_error), isInput = false, isError = true),
                     )
                 },
-                beforeRecording = {
+                whileRecording = {
                     if (trigger != AssistTrigger.ScreenUi) chimeUseCase.playListeningChimeIfEnabled()
                 },
             )
