@@ -33,6 +33,7 @@ import io.mockk.verify
 import java.net.URL
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -132,6 +133,27 @@ class AssistViewModelBaseTest {
         coVerify(exactly = 1) {
             webSocketRepository.sendVoiceData(handlerId, samples1.toAudioBytes() + samples2.toAudioBytes())
         }
+    }
+
+    @Test
+    fun `Given beforeRecording throws When recorder starts Then error is reported`() = runTest {
+        val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(testScheduler))
+        val failure = IllegalStateException("chime failed")
+
+        viewModel.setupRecorder(beforeRecording = { throw failure })
+        advanceUntilIdle()
+
+        assertEquals(listOf(failure), viewModel.receivedErrors)
+    }
+
+    @Test
+    fun `Given beforeRecording is cancelled When recorder starts Then cancellation is not reported as an error`() = runTest {
+        val viewModel = TestAssistViewModel(audioDispatcher = StandardTestDispatcher(testScheduler))
+
+        viewModel.setupRecorder(beforeRecording = { throw CancellationException("recording cancelled") })
+        advanceUntilIdle()
+
+        assertTrue(viewModel.receivedErrors.isEmpty())
     }
 
     @Test
@@ -912,8 +934,8 @@ class AssistViewModelBaseTest {
         val receivedEvents = mutableListOf<AssistEvent>()
         val receivedErrors = mutableListOf<Throwable>()
 
-        fun setupRecorder() {
-            setupRecorder(onError = { receivedErrors += it })
+        fun setupRecorder(beforeRecording: suspend () -> Unit = {}) {
+            setupRecorder(onError = { receivedErrors += it }, beforeRecording = beforeRecording)
         }
 
         fun runVoicePipeline(
