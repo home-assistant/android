@@ -58,10 +58,12 @@ internal class ServerConnectionStateProviderImpl @AssistedInject constructor(
             networkHelper.isUsingVpn().also { Timber.d("usesVpn is: $it") } -> true
 
         connection.internalSsids.isNotEmpty() -> {
-            val usesInternalSsid = wifiHelper.isUsingSpecificWifi(connection.internalSsids)
+            // Reading the Wi-Fi name is reported to the user as a location access, so only do it when needed
             val usesWifi = wifiHelper.isUsingWifi()
+            val usesInternalSsid = usesWifi && wifiHelper.isUsingSpecificWifi(connection.internalSsids)
             Timber.d("usesInternalSsid is: $usesInternalSsid, usesWifi is: $usesWifi")
-            usesInternalSsid && usesWifi
+            // Wi-Fi may still report the home SSID after mobile data takes over.
+            usesInternalSsid && wifiHelper.isUsingWifi()
         }
 
         else -> false
