@@ -5,7 +5,7 @@
 aboutlibraries = "15.3.0"
 accompanist = "0.37.3"
 activity-compose = "1.13.1"
-androidBeaconLibrary = "2.21.2"
+androidBeaconLibrary = "2.22.0"
 androidGradlePlugin = "9.5.3"
 androidNdk = "29.0.14206865"
 androidSdk-compile = "37.2"
