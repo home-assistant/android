@@ -19,6 +19,7 @@ import io.homeassistant.companion.android.common.data.websocket.impl.entities.As
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineSttEnd
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineTtsEnd
 import io.homeassistant.companion.android.common.util.AudioUrlPlayer
+import io.homeassistant.companion.android.common.util.BluetoothVoiceRoute
 import io.homeassistant.companion.android.common.util.PlaybackState
 import io.homeassistant.companion.android.common.util.VOICE_SAMPLE_RATE
 import io.homeassistant.companion.android.common.util.toAudioBytes
@@ -264,7 +265,7 @@ abstract class AssistViewModelBase(
             AssistPipelineEventType.RUN_END -> {
                 stopRecording(sendRecorded = false)
                 if (currentPlayAudioJob?.isActive != true) {
-                    io.homeassistant.companion.android.common.util.BluetoothVoiceRoute.release()
+                    BluetoothVoiceRoute.release()
                 }
                 onEvent(AssistEvent.PipelineEnded)
                 true
@@ -301,7 +302,7 @@ abstract class AssistViewModelBase(
                                 PlaybackState.PLAYING -> isPlayingAudio = true
                                 PlaybackState.STOP_PLAYING -> {
                                     isPlayingAudio = false
-                                    audioStrategy.clearBluetoothCommunicationDevice()
+                                    BluetoothVoiceRoute.release()
                                     onEvent(AssistEvent.PlaybackFinished)
                                     notifyContinueConversationIfNeeded(onEvent)
                                 }
@@ -363,7 +364,7 @@ abstract class AssistViewModelBase(
                     playAudio(audioPath, pipelineTimeout).first { state -> state == PlaybackState.STOP_PLAYING }
                 } finally {
                     isPlayingAudio = false
-                    audioStrategy.clearBluetoothCommunicationDevice()
+                    BluetoothVoiceRoute.release()
                 }
                 onEvent(AssistEvent.PlaybackFinished)
             }
@@ -379,13 +380,13 @@ abstract class AssistViewModelBase(
             Timber.d("Duplicate wake-up detected, dismissing Assist")
             onEvent(AssistEvent.Dismiss)
             stopRecording(sendRecorded = false)
-            audioStrategy.clearBluetoothCommunicationDevice()
+            BluetoothVoiceRoute.release()
             return true
         }
         val errorMessage = data?.message ?: return false
         onEvent(AssistEvent.Message.Error(errorMessage))
         stopRecording(sendRecorded = false)
-        audioStrategy.clearBluetoothCommunicationDevice()
+        BluetoothVoiceRoute.release()
         return true
     }
 
@@ -557,7 +558,7 @@ abstract class AssistViewModelBase(
     }
 
     override fun onCleared() {
-        audioStrategy.clearBluetoothCommunicationDevice()
+        BluetoothVoiceRoute.release()
     }
 
     /**
