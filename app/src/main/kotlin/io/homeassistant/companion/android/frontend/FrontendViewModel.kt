@@ -56,6 +56,7 @@ import io.homeassistant.companion.android.frontend.url.FrontendUrlManager
 import io.homeassistant.companion.android.frontend.url.ServerPathType
 import io.homeassistant.companion.android.frontend.url.UrlLoadResult
 import io.homeassistant.companion.android.frontend.webrtc.FrontendWebRtcHandler
+import io.homeassistant.companion.android.nfc.WriteNfcTag
 import io.homeassistant.companion.android.themes.NightModeManager
 import io.homeassistant.companion.android.util.HAWebChromeClient
 import io.homeassistant.companion.android.util.HAWebViewClient
@@ -754,18 +755,18 @@ internal class FrontendViewModel @VisibleForTesting constructor(
     /**
      * Called by the host after the NFC tag-write flow completes.
      *
-     * Sends a `result` response back to the frontend correlated by [messageId]. Matches the legacy
-     * behavior of always reporting `success = true` with an empty payload: the underlying
-     * `NfcSetupActivity` only returns a non-zero result code on successful write, and the frontend
-     * silently ignores responses whose id it no longer tracks.
-     *
-     * @param messageId The correlation id received back from the activity result. Corresponds to
-     *   the id of the originating `tag/write` request on success, or `0` (`RESULT_CANCELED`) on
-     *   cancellation.
+     * When the tag has been written, sends a successful `result` response back to the frontend and
+     * confirms the write with a snackbar, as the frontend shows nothing for this response. Nothing
+     * is sent when the flow has been canceled.
      */
-    fun onNfcWriteCompleted(messageId: Int) {
-        viewModelScope.launch {
-            externalBusRepository.send(SuccessResultMessage(messageId))
+    fun onNfcWriteCompleted(result: WriteNfcTag.Result) {
+        when (result) {
+            is WriteNfcTag.Result.Written -> viewModelScope.launch {
+                externalBusRepository.send(SuccessResultMessage(result.messageId))
+                _events.send(FrontendEvent.ShowSnackbar(commonR.string.nfc_write_tag_success))
+            }
+
+            WriteNfcTag.Result.Canceled -> Unit
         }
     }
 

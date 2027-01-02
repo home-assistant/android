@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
@@ -47,6 +48,7 @@ import io.homeassistant.companion.android.nfc.navigation.NfcEditRoute
 import io.homeassistant.companion.android.nfc.navigation.NfcReadRoute
 import io.homeassistant.companion.android.nfc.navigation.NfcSetupStartDestinationRoute
 import io.homeassistant.companion.android.nfc.navigation.NfcWelcomeRoute
+import io.homeassistant.companion.android.nfc.navigation.NfcWriteForCallerRoute
 import io.homeassistant.companion.android.nfc.navigation.NfcWriteRoute
 import io.homeassistant.companion.android.util.safeBottomWindowInsets
 import kotlinx.coroutines.flow.Flow
@@ -55,12 +57,17 @@ import kotlinx.coroutines.launch
 private const val SHARE_MIME_TYPE = "text/plain"
 private const val NFC_HELP_URL = "https://companion.home-assistant.io/docs/integrations/universal-links"
 
-/** NFC setup flow, starting on [startDestination]. */
+/**
+ * NFC setup flow, starting on [startDestination].
+ *
+ * @param onWriteForCallerCompleted invoked once the tag requested by the caller of the setup has been written
+ */
 @Composable
 internal fun NfcSetupScreen(
     viewModel: NfcViewModel,
     startDestination: NfcSetupStartDestinationRoute,
     pressedUpAtRoot: () -> Unit,
+    onWriteForCallerCompleted: () -> Unit,
     modifier: Modifier = Modifier,
     navController: NavHostController = rememberNavController(),
 ) {
@@ -72,7 +79,7 @@ internal fun NfcSetupScreen(
     val onShowSnackbar: suspend (String, String?) -> Boolean = { message, action ->
         snackbarHostState.showSnackbar(message, action, duration = SnackbarDuration.Short) == ActionPerformed
     }
-    NfcSetupEventEffect(viewModel.events, navController, snackbarHostState)
+    NfcSetupEventEffect(viewModel.events, navController, snackbarHostState, onWriteForCallerCompleted)
 
     val coroutineScope = rememberCoroutineScope()
     NfcSetupScaffold(
@@ -116,12 +123,7 @@ private fun rememberCanNavigateUp(
     DisposableEffect(navController) {
         val listener = NavController.OnDestinationChangedListener { controller, destination, _ ->
             canNavigateUp.value = controller.previousBackStackEntry != null
-            val writeRoute = controller.currentBackStackEntry
-                ?.takeIf { destination.hasRoute<NfcWriteRoute>() }
-                ?.toRoute<NfcWriteRoute>()
-            currentOnTagOperationChanged(
-                writeRoute?.let { NfcTagOperation.Write(it.identifier) } ?: NfcTagOperation.Read,
-            )
+            currentOnTagOperationChanged(controller.currentBackStackEntry?.toTagOperation() ?: NfcTagOperation.Read)
         }
         navController.addOnDestinationChangedListener(listener)
         onDispose { navController.removeOnDestinationChangedListener(listener) }
@@ -129,13 +131,24 @@ private fun rememberCanNavigateUp(
     return canNavigateUp
 }
 
+private fun NavBackStackEntry.toTagOperation(): NfcTagOperation = when {
+    destination.hasRoute<NfcWriteRoute>() -> NfcTagOperation.Write(toRoute<NfcWriteRoute>().identifier)
+
+    destination.hasRoute<NfcWriteForCallerRoute>() ->
+        NfcTagOperation.WriteForCaller(toRoute<NfcWriteForCallerRoute>().identifier)
+
+    else -> NfcTagOperation.Read
+}
+
 @Composable
 private fun NfcSetupEventEffect(
     events: Flow<NfcSetupEvent>,
     navController: NavHostController,
     snackbarHostState: SnackbarHostState,
+    onWriteForCallerCompleted: () -> Unit,
 ) {
     val resources = LocalResources.current
+    val currentOnWriteForCallerCompleted by rememberUpdatedState(onWriteForCallerCompleted)
     LaunchedEffect(events, navController, snackbarHostState) {
         events.collect { event ->
             when (event) {
@@ -149,6 +162,8 @@ private fun NfcSetupEventEffect(
                 ) {
                     popUpTo<NfcWriteRoute> { inclusive = true }
                 }
+
+                NfcSetupEvent.WriteForCallerCompleted -> currentOnWriteForCallerCompleted()
 
                 // Launched so a displayed message does not hold back the next event
                 is NfcSetupEvent.ShowMessage -> launch {
@@ -259,6 +274,13 @@ private fun NfcSetupNavHost(
                 identifier = route.identifier,
                 onOpenNfcSettings = onOpenNfcSettings,
                 onSetIdentifier = onSetTagIdentifier.takeIf { route.isIdentifierEditable },
+            )
+        }
+        composable<NfcWriteForCallerRoute> { backStackEntry ->
+            NfcWriteScreen(
+                nfcState = nfcState,
+                identifier = backStackEntry.toRoute<NfcWriteForCallerRoute>().identifier,
+                onOpenNfcSettings = onOpenNfcSettings,
             )
         }
         composable<NfcEditRoute> { backStackEntry ->

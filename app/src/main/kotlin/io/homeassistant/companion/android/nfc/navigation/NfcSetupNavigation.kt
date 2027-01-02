@@ -19,8 +19,15 @@ internal data object NfcReadRoute
  * @property isIdentifierEditable whether the user can still change [identifier]
  */
 @Serializable
-internal data class NfcWriteRoute(val identifier: String, val isIdentifierEditable: Boolean) :
-    NfcSetupStartDestinationRoute
+internal data class NfcWriteRoute(val identifier: String, val isIdentifierEditable: Boolean)
+
+/**
+ * Write screen when the setup is opened only to write [identifier].
+ *
+ * The setup closes once the tag is written and returns the result to its caller.
+ */
+@Serializable
+internal data class NfcWriteForCallerRoute(val identifier: String) : NfcSetupStartDestinationRoute
 
 /** Details of the tag holding [identifier]. */
 @Serializable

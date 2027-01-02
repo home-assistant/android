@@ -14,6 +14,9 @@ import android.nfc.tech.NdefFormatable
 import androidx.core.content.IntentCompat
 import io.homeassistant.companion.android.BuildConfig
 import java.io.IOException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * A candidate NDEF [message] for a Home Assistant NFC tag, with a human readable [name]
@@ -70,22 +73,26 @@ object NFCUtil {
      *
      * @param url URL to write to the tag.
      * @param intent Tag to write to, in an intent which holds the extra [NfcAdapter.EXTRA_TAG].
+     * @param dispatcher Dispatcher the blocking tag I/O runs on, making this function main-safe.
      *
      * @throws IllegalArgumentException if the url doesn't fit on the tag.
      * @throws IOException if the tag is NDEF and the url would fit, but it cannot be written to.
      * @throws Exception for other tag operation exceptions.
      *
-     * @return `true` if the tag was successfully written to, `false` if the tag doesn't support NDEF messages,
-     * throws if writing wasn't possible.
+     * @return `true` if the tag was successfully written to, `false` if [intent] is `null` or the tag doesn't
+     * support NDEF messages, throws if writing wasn't possible.
      */
     @Throws(IllegalArgumentException::class, IOException::class, Exception::class)
-    fun createNFCMessage(url: String, intent: Intent?): Boolean {
+    suspend fun createNFCMessage(
+        url: String,
+        intent: Intent?,
+        dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): Boolean = withContext(dispatcher) {
         val nfcMessages = createTagMessages(url)
         intent?.let {
             val tag = IntentCompat.getParcelableExtra(it, NfcAdapter.EXTRA_TAG, Tag::class.java)
-            return writeMessageToTag(nfcMessages.map(TagMessage::message), tag)
-        }
-        return false
+            writeMessageToTag(nfcMessages.map(TagMessage::message), tag)
+        } ?: false
     }
 
     fun disableNFCInForeground(nfcAdapter: NfcAdapter, activity: Activity) {

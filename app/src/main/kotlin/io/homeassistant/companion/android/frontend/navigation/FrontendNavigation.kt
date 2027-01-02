@@ -97,8 +97,8 @@ internal fun NavGraphBuilder.frontendScreen(
     composable<FrontendRoute> {
         val viewModel: FrontendViewModel = hiltViewModel()
 
-        val nfcWriteLauncher = rememberLauncherForActivityResult(WriteNfcTag()) { messageId ->
-            viewModel.onNfcWriteCompleted(messageId)
+        val nfcWriteLauncher = rememberLauncherForActivityResult(WriteNfcTag()) { result ->
+            viewModel.onNfcWriteCompleted(result)
         }
         val matterThreadIntentLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.StartIntentSenderForResult(),
