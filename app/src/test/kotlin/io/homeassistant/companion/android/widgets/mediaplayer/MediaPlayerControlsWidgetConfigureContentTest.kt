@@ -103,6 +103,29 @@ class MediaPlayerControlsWidgetConfigureContentTest {
     }
 
     @Test
+    fun `Given selected entities that failed to load when displayed then they are shown with an error and update is disabled`() {
+        composeTestRule.apply {
+            testScreen(configuredState.copy(entityDisplayState = EntityDisplayState.Error)) {
+                onNodeWithText(activity.getString(commonR.string.widget_media_selected_entities))
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                onNodeWithText(fakeMediaPlayerEntity.entityId).performScrollTo().assertIsDisplayed()
+                onNodeWithContentDescription(activity.getString(commonR.string.entity_picker_loading_failed))
+                    .performScrollTo()
+                    .assertIsDisplayed()
+                onNodeWithContentDescription(activity.getString(commonR.string.delete))
+                    .performScrollTo()
+                    .performClick()
+                assertEquals(fakeMediaPlayerEntity.entityId, entityRemoved)
+
+                onNodeWithText(activity.getString(commonR.string.update_widget))
+                    .performScrollTo()
+                    .assertIsNotEnabled()
+            }
+        }
+    }
+
+    @Test
     fun `Given a selected entity when its remove button is clicked then onEntityRemoved is triggered`() {
         composeTestRule.apply {
             testScreen(configuredState) {

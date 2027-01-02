@@ -270,8 +270,12 @@ private fun SelectedEntityChip(
     }
 }
 
+/**
+ * Placeholder for a selected [entityId] that is not resolved: a loading indicator while the entities
+ * are loading, or an error icon when they could not be loaded ([isError] is true), next to the raw id.
+ */
 @Composable
-private fun RowScope.UnresolvedEntityContent(entityId: String, isError: Boolean) {
+internal fun RowScope.UnresolvedEntityContent(entityId: String, isError: Boolean) {
     val colorScheme = LocalHAColorScheme.current
     if (isError) {
         Icon(

@@ -2,6 +2,7 @@ package io.homeassistant.companion.android.widgets.mediaplayer
 
 import android.appwidget.AppWidgetManager
 import android.content.Context
+import app.cash.turbine.test
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.data.integration.Entity
 import io.homeassistant.companion.android.common.data.integration.display.EntitiesForDisplayManager
@@ -93,6 +94,90 @@ class MediaPlayerControlsWidgetConfigureViewModelTest {
             listOf(entity.entityId, secondEntity.entityId),
             viewModel.state.value.selectedEntityIds,
         )
+    }
+
+    @Test
+    fun `Given an existing widget when its entities fail to load then the selection is kept unresolved and cannot be saved`() = runTest {
+        coEvery { dao.get(widgetId) } returns createWidgetEntity(entityId = "${entity.entityId},${secondEntity.entityId}")
+        every { entitiesForDisplayManager.snapshotInContext(any(), any()) } returns flowOf(EntityDisplayState.Error)
+
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals(listOf(entity.entityId, secondEntity.entityId), state.selectedEntityIds)
+        assertEquals(listOf(entity.entityId, secondEntity.entityId), state.unresolvedSelectedEntityIds)
+        assertTrue(state.isEntityLoadingError)
+        assertTrue(state.selectedEntities.isEmpty())
+        assertFalse(state.isActionEnabled)
+
+        // Saving must not overwrite the stored entities with an empty or partial selection.
+        assertFalse(viewModel.updateWidgetConfiguration(widgetContext))
+        viewModel.errors.test {
+            assertEquals(commonR.string.widget_entity_fetch_error, awaitItem())
+            assertEquals(commonR.string.widget_update_error, awaitItem())
+            expectNoEvents()
+        }
+        coVerify(exactly = 0) { dao.add(any()) }
+    }
+
+    @Test
+    fun `Given an existing widget when its entities fail to load then the fetch error is reported once`() = runTest {
+        coEvery { dao.get(widgetId) } returns createWidgetEntity()
+        every { entitiesForDisplayManager.snapshotInContext(any(), any()) } returns flowOf(EntityDisplayState.Error)
+
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.errors.test {
+            assertEquals(commonR.string.widget_entity_fetch_error, awaitItem())
+            // Later state changes do not report the failure again.
+            viewModel.onLabelChanged("Kitchen")
+            viewModel.onShowVolumeChanged(false)
+            advanceUntilIdle()
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `Given an existing widget when its entities load then no error is reported`() = runTest {
+        coEvery { dao.get(widgetId) } returns createWidgetEntity()
+
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.errors.test {
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `Given a new widget with a preselected entity when the entities fail to load then no error is reported`() = runTest {
+        every { entitiesForDisplayManager.snapshotInContext(any(), any()) } returns flowOf(EntityDisplayState.Error)
+
+        // The picker already shows the loading failure; the message is only for a stored selection.
+        val viewModel = createViewModel(
+            preselectedEntityId = entity.entityId,
+            widgetId = AppWidgetManager.INVALID_APPWIDGET_ID,
+        )
+        advanceUntilIdle()
+
+        viewModel.errors.test {
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `Given an existing widget when its entities load then the selection is resolved`() = runTest {
+        coEvery { dao.get(widgetId) } returns createWidgetEntity()
+
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals(listOf(entity.entityId), state.selectedEntities.map { it.entityId })
+        assertTrue(state.unresolvedSelectedEntityIds.isEmpty())
+        assertFalse(state.isEntityLoadingError)
     }
 
     @Test
