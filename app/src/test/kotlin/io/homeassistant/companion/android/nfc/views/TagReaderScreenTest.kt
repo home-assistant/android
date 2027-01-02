@@ -13,10 +13,10 @@ import io.homeassistant.companion.android.HiltComponentActivity
 import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.nfc.TagReaderUiState
 import io.homeassistant.companion.android.testing.unit.stringResource
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -75,8 +75,8 @@ class TagReaderScreenTest {
 
             onNodeWithText(stringResource(commonR.string.tag_allow_once)).performClick()
 
-            assertTrue("onAllowOnce should be invoked", allowOnceCalled)
-            assertFalse("onAllowAlways should not be invoked", allowAlwaysCalled)
+            assertTrue(allowOnceCalled, "onAllowOnce should be invoked")
+            assertFalse(allowAlwaysCalled, "onAllowAlways should not be invoked")
         }
     }
 
@@ -102,8 +102,8 @@ class TagReaderScreenTest {
                 .assertIsDisplayed()
                 .performClick()
 
-            assertTrue("onAllowAlways should be invoked", allowAlwaysCalled)
-            assertFalse("onAllowOnce should not be invoked", allowOnceCalled)
+            assertTrue(allowAlwaysCalled, "onAllowAlways should be invoked")
+            assertFalse(allowOnceCalled, "onAllowOnce should not be invoked")
         }
     }
 
@@ -125,7 +125,7 @@ class TagReaderScreenTest {
 
             onNodeWithContentDescription(stringResource(commonR.string.cancel)).performClick()
 
-            assertTrue("onDismissed should be invoked", dismissedCalled)
+            assertTrue(dismissedCalled, "onDismissed should be invoked")
         }
     }
 
@@ -187,7 +187,7 @@ class TagReaderScreenTest {
             }
 
             mainClock.advanceTimeUntil(timeoutMillis = 5_000) { finishedCalled }
-            assertTrue("onFinished should be invoked", finishedCalled)
+            assertTrue(finishedCalled, "onFinished should be invoked")
         }
     }
 
@@ -215,7 +215,7 @@ class TagReaderScreenTest {
                 4000L, // This is SnackbarDuration.Short.toMillis but it is not public
             ) { acknowledgedCalled }
 
-            assertTrue("onErrorAcknowledged should be invoked once the snackbar is dismissed", acknowledgedCalled)
+            assertTrue(acknowledgedCalled, "onErrorAcknowledged should be invoked once the snackbar is dismissed")
         }
     }
 }

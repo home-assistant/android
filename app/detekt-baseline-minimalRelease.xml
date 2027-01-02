@@ -105,7 +105,6 @@
     <ID>LargeClass:MediaPlayerControlsWidget.kt:MediaPlayerControlsWidget : BaseWidgetProvider</ID>
     <ID>LargeClass:MessagingManager.kt:MessagingManager</ID>
     <ID>LongMethod:AndroidAutoFavoritesView.kt:@RequiresApi(Build.VERSION_CODES.O) @Composable fun AndroidAutoFavoritesSettings</ID>
-    <ID>LongMethod:AssistActivity.kt:AssistActivity$@OptIn(ExperimentalMaterial3Api::class) override fun onCreate</ID>
     <ID>LongMethod:AssistSheet.kt:@Composable private fun AssistPipelineSelector</ID>
     <ID>LongMethod:AssistSheet.kt:@Composable private fun SpeechBubble</ID>
     <ID>LongMethod:AssistShortcutView.kt:@Composable fun AssistShortcutView</ID>
@@ -146,8 +145,6 @@
     <ID>LongMethod:MessagingManager.kt:MessagingManager$private suspend fun getVideoFrames: List&lt;Bitmap&gt;?</ID>
     <ID>LongMethod:MessagingManager.kt:MessagingManager$private suspend fun handleDeviceCommands</ID>
     <ID>LongMethod:MessagingManager.kt:MessagingManager$private suspend fun sendNotification</ID>
-    <ID>LongMethod:NfcEditView.kt:@SuppressLint("HardwareIds") @Composable fun NfcEditView</ID>
-    <ID>LongMethod:NfcNavigationView.kt:@Composable fun LoadNfcView</ID>
     <ID>LongMethod:NotificationChannelView.kt:@RequiresApi(Build.VERSION_CODES.O) @Composable fun NotificationChannelView</ID>
     <ID>LongMethod:NotificationPermissionPrompt.kt:@OptIn(ExperimentalMaterial3Api::class, ExperimentalPermissionsApi::class) @Composable @RequiresApi(Build.VERSION_CODES.TIRAMISU) internal fun NotificationPermissionPrompt</ID>
     <ID>LongMethod:OnSwipeListener.kt:OnSwipeListener$override fun onTouch: Boolean</ID>
@@ -235,10 +232,8 @@
     <ID>MagicNumber:MessagingManager.kt:MessagingManager$30</ID>
     <ID>MagicNumber:MessagingManager.kt:MessagingManager$3000</ID>
     <ID>MagicNumber:MessagingManager.kt:MessagingManager$5</ID>
-    <ID>MagicNumber:NfcReadView.kt:0.75f</ID>
     <ID>MagicNumber:NfcViewModel.kt:NfcViewModel$12</ID>
     <ID>MagicNumber:NfcViewModel.kt:NfcViewModel$2022</ID>
-    <ID>MagicNumber:NfcWriteView.kt:0.75f</ID>
     <ID>MagicNumber:NotificationChannelView.kt:30</ID>
     <ID>MagicNumber:NotificationDetailView.kt:16f</ID>
     <ID>MagicNumber:NotificationHistoryFragment.kt:NotificationHistoryFragment.&lt;no name provided&gt;$100</ID>
@@ -301,7 +296,6 @@
     <ID>NoNameShadowing:FrontendConnectionErrorScreen.kt:url</ID>
     <ID>NoNameShadowing:HAWebView.kt:modifier</ID>
     <ID>NoNameShadowing:ManageTilesViewModel.kt:ManageTilesViewModel$context</ID>
-    <ID>NoNameShadowing:NfcNavigationView.kt:{ viewModel.setTagIdentifier(it) }</ID>
     <ID>NoNameShadowing:NfcViewModel.kt:NfcViewModel${ it }</ID>
     <ID>NoNameShadowing:SensorDetailFragment.kt:SensorDetailFragment${ if (it.block) { DisabledLocationHandler.showLocationDisabledWarnDialog(requireActivity(), it.sensors) } else { LocationPermissionInfoHandler.showLocationPermInfoDialogIfNeeded( requireContext(), it.permissions!!, continueYesCallback = { requestForServer = it.serverId permissionsRequest.launch( if (SdkVersion.isAtLeast(Build.VERSION_CODES.R)) { it.permissions.toSet().minus( Manifest.permission.ACCESS_BACKGROUND_LOCATION, ).toTypedArray() } else { it.permissions }, ) }, ) } viewModel.locationPermissionRequests.value = null }</ID>
     <ID>NoNameShadowing:ServerSettingsPresenterImpl.kt:ServerSettingsPresenterImpl${ it.id != serverId }</ID>
@@ -400,7 +394,6 @@
     <ID>UnsafeCallOnNullableType:CarSensorManager.kt:CarSensorManager$data.fuelPercent.value!!</ID>
     <ID>UnsafeCallOnNullableType:CarSensorManager.kt:CarSensorManager$data.fuelTypes.value!!</ID>
     <ID>UnsafeCallOnNullableType:CarSensorManager.kt:CarSensorManager$data.name.value!!</ID>
-    <ID>UnsafeCallOnNullableType:CarSensorManager.kt:CarSensorManager$data.odometerMeters.value!!</ID>
     <ID>UnsafeCallOnNullableType:CarSensorManager.kt:CarSensorManager$data.rangeRemainingMeters.value!!</ID>
     <ID>UnsafeCallOnNullableType:CarSensorManager.kt:CarSensorManager$listenerLastRegistered[listener]!!</ID>
     <ID>UnsafeCallOnNullableType:ClimateControl.kt:ClimateControl$temperatureControlModeFlags[it]!!</ID>
@@ -475,8 +468,6 @@
     <ID>UseOrEmpty:MediaPlayerControlsWidgetConfigureState.kt:MediaPlayerControlsWidgetConfigureState$(entityDisplayState as? EntityDisplayState.Loaded)?.let { state -&gt; selectedEntityIds.mapNotNull { state.entity(it) } } ?: emptyList()</ID>
     <ID>UseOrEmpty:MediaPlayerControlsWidgetConfigureViewModel.kt:MediaPlayerControlsWidgetConfigureViewModel$preselectedEntityId?.let { listOf(it) } ?: emptyList()</ID>
     <ID>UseOrEmpty:MicroWakeWordModelConfig.kt:MicroWakeWordModelConfig.Companion$context.assets.list(WAKEWORD_ASSET_DIR) ?: emptyArray()</ID>
-    <ID>UseOrEmpty:NfcEditView.kt:identifier ?: ""</ID>
-    <ID>UseOrEmpty:NfcWriteView.kt:identifier ?: ""</ID>
     <ID>UseOrEmpty:SensorDetailViewModel.kt:SensorDetailViewModel$entries?.get(index) ?: ""</ID>
     <ID>UseOrEmpty:ServerSettingsPresenterImpl.kt:ServerSettingsPresenterImpl$serverManager.connectionStateProvider(it.id).getExternalUrl()?.toString() ?: ""</ID>
     <ID>UseOrEmpty:ServerSettingsPresenterImpl.kt:ServerSettingsPresenterImpl$serverManager.getServer(serverId)?.connection?.internalUrl ?: ""</ID>
