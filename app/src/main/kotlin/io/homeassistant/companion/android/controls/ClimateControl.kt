@@ -17,9 +17,11 @@ import io.homeassistant.companion.android.common.data.integration.IntegrationRep
 import io.homeassistant.companion.android.common.data.integration.display.EntityDisplayWithContext
 import java.util.concurrent.ConcurrentHashMap
 
+private const val MIN_THERMOSTAT_MODES = 2
+
 @RequiresApi(Build.VERSION_CODES.R)
 object ClimateControl : HaControl {
-    private data class ClimateState(val currentMode: String, val supportedModes: ArrayList<String>)
+    private data class ClimateState(val currentMode: String, val supportedModes: List<String>)
 
     private val temperatureControlModes = mapOf(
         "cool" to TemperatureControlTemplate.MODE_COOL,
@@ -69,7 +71,10 @@ object ClimateControl : HaControl {
             "%.${temperatureFormatSize}f $temperatureUnit",
         )
         if (shouldBePresentedAsThermostat(item)) {
-            val state = ClimateState(item.rawState, ArrayList())
+            val state = ClimateState(
+                item.rawState,
+                recognizedHvacModes(controls?.hvacModes.orEmpty()),
+            )
             val toggleRangeTemplate = ToggleRangeTemplate(
                 info.systemId + "_range",
                 // Set checked to true to always show the temperature indicator, regardless of climate mode
@@ -78,17 +83,21 @@ object ClimateControl : HaControl {
                 rangeTemplate,
             )
             var modesFlag = 0
-            controls?.hvacModes?.forEach {
+            state.supportedModes.forEach {
                 modesFlag = modesFlag or temperatureControlModeFlags[it]!!
-                state.supportedModes.add(it)
             }
             this.climateStates[info.systemId] = state
+            val currentMode = temperatureControlModes.getOrDefault(
+                item.rawState,
+                TemperatureControlTemplate.MODE_UNKNOWN,
+            )
+
             control.setControlTemplate(
                 TemperatureControlTemplate(
                     info.systemId,
                     toggleRangeTemplate,
-                    temperatureControlModes[item.rawState]!!,
-                    temperatureControlModes[item.rawState]!!,
+                    currentMode,
+                    currentMode,
                     modesFlag,
                 ),
             )
@@ -168,12 +177,14 @@ object ClimateControl : HaControl {
         }
     }
 
+    private fun recognizedHvacModes(modes: List<String>): List<String> =
+        modes.filter { it in temperatureControlModes }.distinct()
+
     private fun shouldBePresentedAsThermostat(item: EntityDisplayWithContext): Boolean {
         val controls = item.climateControls ?: return false
-        return temperatureControlModes.containsKey(item.rawState) &&
-            controls.hvacModes.isNotEmpty() &&
-            controls.hvacModes.any { it == item.rawState } &&
-            controls.hvacModes.all { temperatureControlModes.containsKey(it) } &&
+
+        return item.rawState in controls.hvacModes &&
+            recognizedHvacModes(controls.hvacModes).size >= MIN_THERMOSTAT_MODES &&
             controls.supportsTargetTemperature
     }
 }
