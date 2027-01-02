@@ -56,7 +56,6 @@ class AssistChimeUseCase @VisibleForTesting constructor(
      * Plays the listening chime if it is enabled in the Assist settings and suspends until it has finished.
      */
     suspend fun playListeningChimeIfEnabled() {
-        BluetoothVoiceRoute.awaitReady()
         if (!prefsRepository.isAssistListeningChimeEnabled()) return
         withTimeoutOrNull(CHIME_TIMEOUT) { playChime() }
             ?: Timber.w("Listening chime did not finish within $CHIME_TIMEOUT")

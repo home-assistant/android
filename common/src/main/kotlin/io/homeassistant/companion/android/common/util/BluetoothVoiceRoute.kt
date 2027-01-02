@@ -71,7 +71,6 @@ object BluetoothVoiceRoute {
     private var headsetSession: HeadsetVoiceSession? = null
     private var communicationDeviceSet = false
     private var captureDone = false
-    private var replyInProgress = false
     private var decided = CompletableDeferred<Unit>().apply { complete(Unit) }
 
     /**
@@ -125,7 +124,7 @@ object BluetoothVoiceRoute {
         // AudioDeviceInfo.address was added in API 28. The SCO device is only available
         // on API 31+, but keep the explicit platform guard for lint and API 24 compatibility.
         val address = if (SdkVersion.isAtLeast(Build.VERSION_CODES.P)) sco.address else return
-        Timber.d("Routing Assist through Bluetooth hands-free audio")
+        Timber.d("Routing Assist through Bluetooth device ${sco.productName}")
         headsetSession = HeadsetVoiceSession(address).also { it.start(context.applicationContext) }
     }
 
@@ -180,7 +179,7 @@ object BluetoothVoiceRoute {
         handler.post {
             if (active) {
                 captureDone = true
-                if (!replyInProgress) releaseAfter(RELEASE_FALLBACK)
+                releaseAfter(RELEASE_FALLBACK)
             }
         }
     }
@@ -188,10 +187,7 @@ object BluetoothVoiceRoute {
     /** A reply started playing: the session stays until [replyFinished]. */
     @MainThread
     fun replyStarted() {
-        if (active) {
-            replyInProgress = true
-            handler.removeCallbacks(releaseRunnable)
-        }
+        if (active) handler.removeCallbacks(releaseRunnable)
     }
 
     /**
@@ -201,9 +197,7 @@ object BluetoothVoiceRoute {
      */
     @MainThread
     fun replyFinished() {
-        if (!active) return
-        replyInProgress = false
-        if (captureDone) releaseAfter(RELEASE_AFTER_REPLY)
+        if (active && captureDone) releaseAfter(RELEASE_AFTER_REPLY)
     }
 
     /** Ends the routed session and restores normal audio routing. */
@@ -220,7 +214,6 @@ object BluetoothVoiceRoute {
         }
         communicationDeviceSet = false
         captureDone = false
-        replyInProgress = false
         routed = false
         active = false
         decided.complete(Unit)
@@ -237,7 +230,7 @@ object BluetoothVoiceRoute {
         communicationDeviceSet = try {
             am.setCommunicationDevice(sco)
         } catch (e: IllegalArgumentException) {
-            Timber.w(e, "Failed to select Bluetooth communication device")
+            Timber.w(e, "Failed to select ${sco.productName} as communication device")
             false
         }
     }

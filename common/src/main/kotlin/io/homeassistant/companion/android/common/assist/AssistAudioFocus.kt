@@ -43,9 +43,8 @@ interface AssistAudioFocus {
  * duck or pause while the assistant is active. Call [requestFocus] when the pipeline
  * starts recording and [abandonFocus] when the pipeline completes.
  *
- * @param manager System audio manager. When `null`, audio-focus requests are skipped.
- * @param ctx Application context used for Bluetooth hands-free routing. Routing lifecycle
- *   callbacks still run when the audio manager is unavailable.
+ * @param manager System audio manager. When `null`, both methods are no-ops,
+ *   which allows callers to gracefully handle a missing audio service.
  */
 class AssistAudioFocusImpl(private val manager: AudioManager?, private val ctx: Context? = null) :
     AssistAudioFocus {

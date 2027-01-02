@@ -65,9 +65,37 @@ class AssistActivity : BaseActivity() {
         }
     }
 
+    private var pendingBluetoothPermissionContinuation: (() -> Unit)? = null
+
     private val requestPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { viewModel.onPermissionResult(it) }
+
+    private val requestBluetoothConnectPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        // A denied grant intentionally continues with the existing phone-microphone fallback.
+        pendingBluetoothPermissionContinuation?.invoke()
+        pendingBluetoothPermissionContinuation = null
+    }
+
+    private fun continueAfterBluetoothPermission(intent: Intent, continuation: () -> Unit) {
+        if (
+            SdkVersion.isAtLeast(Build.VERSION_CODES.S) &&
+            intent.action == Intent.ACTION_VOICE_COMMAND &&
+            !hasBluetoothConnectPermission()
+        ) {
+            pendingBluetoothPermissionContinuation = continuation
+            requestBluetoothConnectPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            continuation()
+        }
+    }
+
+    private fun hasBluetoothConnectPermission() =
+        !SdkVersion.isAtLeast(Build.VERSION_CODES.S) ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) ==
+            PackageManager.PERMISSION_GRANTED
 
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -83,7 +111,7 @@ class AssistActivity : BaseActivity() {
                 }
             }
 
-            viewModel.initializeFromIntent()
+            continueAfterBluetoothPermission(intent) { viewModel.initializeFromIntent() }
         }
 
         val fromFrontend = intent.getBooleanExtra(EXTRA_FROM_FRONTEND, false)
@@ -166,7 +194,9 @@ class AssistActivity : BaseActivity() {
         intent.updateBluetoothVoiceRoute()
 
         val isLocked = getSystemService<KeyguardManager>()?.isKeyguardLocked ?: false
-        viewModel.onNewIntent(intent, contextIsLocked == isLocked, intent.launchTrigger())
+        continueAfterBluetoothPermission(intent) {
+            viewModel.onNewIntent(intent, contextIsLocked == isLocked, intent.launchTrigger())
+        }
         updateShowWhenLocked(isLocked)
     }
 
