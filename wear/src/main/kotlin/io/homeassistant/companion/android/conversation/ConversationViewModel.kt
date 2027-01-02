@@ -339,7 +339,7 @@ class ConversationViewModel @AssistedInject constructor(
     }
 
     fun setPermissionInfo(hasPermission: Boolean, callback: () -> Unit) {
-        this.hasPermission = hasPermission
+        updatePermission(hasPermission)
         requestPermission = callback
     }
 
