@@ -9,7 +9,11 @@ import io.homeassistant.companion.android.frontend.externalbus.incoming.Connecti
 import io.homeassistant.companion.android.frontend.externalbus.incoming.UnknownIncomingMessage
 import io.homeassistant.companion.android.frontend.externalbus.outgoing.ConfigResultMessage
 import io.homeassistant.companion.android.frontend.externalbus.outgoing.OutgoingExternalBusMessage
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -24,6 +28,7 @@ import org.junit.jupiter.api.Test
 
 @OptIn(EvaluateJavascriptUsage::class)
 class FrontendExternalBusRepositoryTest {
+    private val isCurrent = { true }
 
     private lateinit var repository: FrontendExternalBusRepository
 
@@ -37,11 +42,32 @@ class FrontendExternalBusRepositoryTest {
         val json = Json.parseToJsonElement("""{"type":"connection-status","id":1,"payload":{"event":"connected"}}""")
 
         repository.incomingMessages().test {
-            repository.onMessageReceived(json)
+            repository.onMessageReceived(json, isCurrent)
 
-            val message = assertInstanceOf(ConnectionStatusMessage::class.java, awaitItem())
+            val received = awaitItem()
+            assertEquals(isCurrent, received.isCurrent)
+            val message = assertInstanceOf(ConnectionStatusMessage::class.java, received.message)
             assertEquals(1, message.id)
             assertTrue(message.payload.isConnected)
+        }
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun `Given a busy previous collector then a new page can drain more than one buffer of messages`() = runTest {
+        val json = Json.parseToJsonElement("""{"type":"config/get","id":42}""")
+        backgroundScope.launch { repository.incomingMessages().collect { awaitCancellation() } }
+        runCurrent()
+        repository.onMessageReceived(json, isCurrent)
+        runCurrent()
+
+        repository.incomingMessages().test {
+            val count = 50
+            val sender = launch { repeat(count) { repository.onMessageReceived(json, isCurrent) } }
+            runCurrent()
+
+            assertTrue(sender.isCompleted)
+            repeat(count) { assertInstanceOf(ConfigGetMessage::class.java, awaitItem().message) }
         }
     }
 
@@ -50,9 +76,9 @@ class FrontendExternalBusRepositoryTest {
         val json = Json.parseToJsonElement("""{"type":"config/get","id":42}""")
 
         repository.incomingMessages().test {
-            repository.onMessageReceived(json)
+            repository.onMessageReceived(json, isCurrent)
 
-            val message = assertInstanceOf(ConfigGetMessage::class.java, awaitItem())
+            val message = assertInstanceOf(ConfigGetMessage::class.java, awaitItem().message)
             assertEquals(42, message.id)
         }
     }
@@ -62,9 +88,9 @@ class FrontendExternalBusRepositoryTest {
         val json = Json.parseToJsonElement("""{"type":"future-feature","id":99,"payload":{"data":"something"}}""")
 
         repository.incomingMessages().test {
-            repository.onMessageReceived(json)
+            repository.onMessageReceived(json, isCurrent)
 
-            val message = assertInstanceOf(UnknownIncomingMessage::class.java, awaitItem())
+            val message = assertInstanceOf(UnknownIncomingMessage::class.java, awaitItem().message)
             assertTrue(message.content.toString().contains("future-feature"))
         }
     }
@@ -72,7 +98,7 @@ class FrontendExternalBusRepositoryTest {
     @Test
     fun `Given non-object JsonElement when received then do not emit`() = runTest {
         repository.incomingMessages().test {
-            repository.onMessageReceived(JsonNull)
+            repository.onMessageReceived(JsonNull, isCurrent)
 
             expectNoEvents()
         }
@@ -83,9 +109,9 @@ class FrontendExternalBusRepositoryTest {
         val json = buildJsonObject { put("data", "value") }
 
         repository.incomingMessages().test {
-            repository.onMessageReceived(json)
+            repository.onMessageReceived(json, isCurrent)
 
-            assertInstanceOf(UnknownIncomingMessage::class.java, awaitItem())
+            assertInstanceOf(UnknownIncomingMessage::class.java, awaitItem().message)
         }
     }
 
@@ -94,9 +120,9 @@ class FrontendExternalBusRepositoryTest {
         val json = Json.parseToJsonElement("""{"type":"config/get"}""")
 
         repository.incomingMessages().test {
-            repository.onMessageReceived(json)
+            repository.onMessageReceived(json, isCurrent)
 
-            val message = awaitItem() as ConfigGetMessage
+            val message = awaitItem().message as ConfigGetMessage
             assertEquals(null, message.id)
         }
     }

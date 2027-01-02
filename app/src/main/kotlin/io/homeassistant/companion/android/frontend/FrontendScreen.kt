@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -117,8 +118,8 @@ internal const val CUSTOM_VIEW_OVERLAY_TAG = "custom_view_overlay"
 /**
  * Frontend screen that renders based on the ViewModel's current view state.
  *
- * The WebView is always rendered at the base layer to prevent it to not load the URL.
- * Loading indicators, error screens, and blocking screens are overlaid on top.
+ * Each [LoadRequest.Frontend] owns a WebView shared across loading, content and error states.
+ * A new request replaces it, even at the same URL. [LoadRequest.Blank] shows no WebView.
  *
  * @param viewModel The ViewModel providing state and handling actions
  * @param onOpenExternalLink Callback to open external links
@@ -174,14 +175,17 @@ internal fun FrontendScreen(
             null
         }
 
+    val loadRequest = viewState.loadRequest
     FrontendScreenContent(
         viewState = viewState,
         errorStateProvider = viewModel as FrontendConnectionErrorStateProvider,
-        getWebViewClient = viewModel::getWebViewClient,
+        getWebViewClient = { viewModel.getWebViewClient(loadRequest) },
         prepareUrlLoad = viewModel::prepareUrlLoad,
         webChromeClient = webChromeClient,
         customView = customView,
-        frontendJsCallback = viewModel.frontendJsCallback,
+        frontendJsCallback = remember(viewModel, loadRequest) {
+            viewModel.createFrontendJsCallback(loadRequest)
+        },
         pendingPermissionRequest = pendingPermissionRequest,
         pendingDialog = pendingDialog,
         pendingFileChooser = pendingFileChooser,
@@ -269,7 +273,9 @@ internal fun FrontendScreenContent(
     processImprovScanRequests: suspend () -> Unit = {},
     prepareUrlLoad: suspend (String) -> Unit = {},
 ) {
-    var webView by remember { mutableStateOf<WebView?>(null) }
+    // A previous document can still call its bridge after loadUrl returns, even for the same URL.
+    // Keep the WebView and its callbacks together for the lifetime of one load request.
+    var webView by remember(viewState.loadRequest) { mutableStateOf<WebView?>(null) }
     val content = (viewState as? FrontendViewState.Content)
 
     // Until the frontend theme is read, fall back to the loading surface color (shown behind the
@@ -307,17 +313,20 @@ internal fun FrontendScreenContent(
     )
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Always render WebView at base layer
-        SafeHAWebView(
-            onWebViewCreated = { webView = it },
-            webChromeClient = webChromeClient,
-            contentState = viewState as? FrontendViewState.Content,
-            onWebViewCreationFailed = onWebViewCreationFailed,
-            onDownloadRequested = onDownloadRequested,
-            onGesture = onGesture,
-            webViewDebugEnabled = webViewDebugEnabled,
-            nightModeTheme = nightModeTheme,
-        )
+        if (viewState.loadRequest is LoadRequest.Frontend) {
+            key(viewState.loadRequest) {
+                SafeHAWebView(
+                    onWebViewCreated = { webView = it },
+                    webChromeClient = webChromeClient,
+                    contentState = viewState as? FrontendViewState.Content,
+                    onWebViewCreationFailed = onWebViewCreationFailed,
+                    onDownloadRequested = onDownloadRequested,
+                    onGesture = onGesture,
+                    webViewDebugEnabled = webViewDebugEnabled,
+                    nightModeTheme = nightModeTheme,
+                )
+            }
+        }
 
         PipEligibleOverlays(
             contentState = viewState as? FrontendViewState.Content,

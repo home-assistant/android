@@ -1,7 +1,9 @@
 package io.homeassistant.companion.android.util
 
+import android.app.Activity
 import android.net.Uri
 import android.net.http.SslError
+import android.webkit.ClientCertRequest
 import android.webkit.HttpAuthHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -23,16 +25,21 @@ import io.homeassistant.companion.android.common.data.keychain.ClientCertificate
 import io.homeassistant.companion.android.common.data.keychain.KeyChainRepository
 import io.homeassistant.companion.android.frontend.error.FrontendConnectionError
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.unmockkAll
 import io.mockk.verify
+import java.security.cert.CertificateExpiredException
+import java.security.cert.X509Certificate
 import kotlin.reflect.KClass
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -48,8 +55,9 @@ class HAWebViewClientTest {
 
     private val keyChainRepository: KeyChainRepository = mockk(relaxed = true)
     private val clientCertProvider = object : ClientCertProvider {
-        override val certificate: ClientCertificate? = null
+        override var certificate: ClientCertificate? = null
     }
+    private val factory = HAWebViewClientFactory(keyChainRepository)
     private val currentUrlFlow = MutableStateFlow<String?>(null)
     private var capturedError: FrontendConnectionError? = null
     private val subresourceSslErrorUrls = mutableListOf<String?>()
@@ -60,6 +68,7 @@ class HAWebViewClientTest {
     fun setup() {
         capturedError = null
         subresourceSslErrorUrls.clear()
+        coEvery { keyChainRepository.getClientCertProvider() } returns clientCertProvider
         webViewClient = HAWebViewClient(
             keyChainRepository = keyChainRepository,
             clientCertProvider = clientCertProvider,
@@ -212,15 +221,72 @@ class HAWebViewClientTest {
         every { this@mockk.toString() } returns "SSL Error: $primaryError"
     }
 
+    private suspend fun newClient() = factory.create(currentUrlFlow, onFrontendError = { capturedError = it })
+
+    private fun clientCertRequest() = mockk<ClientCertRequest>(relaxed = true) {
+        every { host } returns "homeassistant.local"
+        every { port } returns 443
+    }
+
+    private fun HAWebViewClient.presentCertificate(leaf: X509Certificate) {
+        val certificate = ClientCertificate(mockk(), arrayOf(leaf))
+        clientCertProvider.certificate = certificate
+        val webView = mockk<WebView> { every { context } returns mockk<Activity>() }
+        val challenge = clientCertRequest()
+        onReceivedClientCertRequest(webView, challenge)
+        verify(exactly = 1) { challenge.proceed(certificate.privateKey, certificate.chain) }
+    }
+
+    private inline fun <reified T : FrontendConnectionError> HAWebViewClient.assertBadRequest(url: String) {
+        currentUrlFlow.value = url
+        capturedError = null
+        val response = mockk<WebResourceResponse> {
+            every { statusCode } returns 400
+            every { reasonPhrase } returns "Bad Request"
+        }
+        onReceivedHttpError(null, mockRequest(url), response)
+        assertInstanceOf(T::class.java, capturedError, url)
+    }
+
+    @Test
+    fun `Given a cached client certificate when retrying then only its HTTPS origin reports expiry`() = runTest {
+        val url = "https://homeassistant.local/"
+        val leaf = mockk<X509Certificate>(relaxed = true)
+        newClient().presentCertificate(leaf)
+
+        // WebView reuses the selection on subsequent loads without asking the new client.
+        every { leaf.checkValidity() } throws CertificateExpiredException()
+        newClient().assertBadRequest<FrontendConnectionError.TlsCertExpired>(url)
+        newClient().assertBadRequest<FrontendConnectionError.Unknown>("https://other.local/")
+        newClient().assertBadRequest<FrontendConnectionError.Unknown>("https://homeassistant.local:8123/")
+        newClient().assertBadRequest<FrontendConnectionError.Unknown>("http://homeassistant.local:443/")
+        newClient().assertBadRequest<FrontendConnectionError.TlsCertExpired>(url)
+
+        clientCertProvider.certificate = ClientCertificate(mockk(), arrayOf(mockk(relaxed = true)))
+        newClient().assertBadRequest<FrontendConnectionError.Unknown>(url)
+    }
+
+    @Test
+    fun `Given an ignored certificate request when retrying then the new client does not inherit it`() = runTest {
+        val url = "https://homeassistant.local/"
+        val challenge = clientCertRequest()
+        newClient().presentCertificate(mockk(relaxed = true))
+        val client = newClient()
+        client.onReceivedClientCertRequest(mockk { every { context } returns mockk() }, challenge)
+        verify(exactly = 1) { challenge.ignore() }
+
+        client.assertBadRequest<FrontendConnectionError.TlsCertNotFound>(url)
+        newClient().assertBadRequest<FrontendConnectionError.Unknown>(url)
+    }
+
     @Test
     fun `Given expired TLS cert when onReceivedHttpError then emits TlsCertExpired`() {
         val webView = mockWebView()
-        val currentUrl = "http://homeassistant.local:8123/auth/authorize"
+        val currentUrl = "https://homeassistant.local/auth/authorize"
         currentUrlFlow.value = currentUrl
         val request = mockRequest(currentUrl)
 
-        webViewClient.isTLSClientAuthNeeded = true
-        webViewClient.isCertificateChainValid = false
+        webViewClient.presentCertificate(mockk { every { checkValidity() } throws CertificateExpiredException() })
 
         webViewClient.onReceivedHttpError(webView, request, null)
 
@@ -234,7 +300,7 @@ class HAWebViewClientTest {
     @Test
     fun `Given TLS cert not found when onReceivedHttpError then emits TlsCertNotFound`() {
         val webView = mockWebView()
-        val currentUrl = "http://homeassistant.local:8123/auth/authorize"
+        val currentUrl = "https://homeassistant.local/auth/authorize"
         currentUrlFlow.value = currentUrl
         val request = mockRequest(currentUrl)
         val response = mockk<WebResourceResponse> {
@@ -242,8 +308,7 @@ class HAWebViewClientTest {
             every { reasonPhrase } returns "Bad Request"
         }
 
-        webViewClient.isTLSClientAuthNeeded = true
-        webViewClient.isCertificateChainValid = true
+        webViewClient.presentCertificate(mockk(relaxed = true))
 
         webViewClient.onReceivedHttpError(webView, request, response)
 

@@ -20,7 +20,6 @@ import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.data.prefs.ScreenOrientation
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.util.GestureDirection
-import io.homeassistant.companion.android.common.util.SuspendLazy
 import io.homeassistant.companion.android.frontend.WebViewAction.ApplySafeAreaInsets.Companion.SafeAreaInsets
 import io.homeassistant.companion.android.frontend.auth.FrontendHttpAuthHandler
 import io.homeassistant.companion.android.frontend.auth.HttpAuthResult
@@ -66,6 +65,7 @@ import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
@@ -129,20 +129,20 @@ private val FIRST_VIEW_EXCLUDED_URL_REGEX =
 internal class FrontendViewModel @VisibleForTesting constructor(
     initialServerId: Int,
     initialTarget: FrontendTarget,
-    webViewClientFactory: HAWebViewClientFactory,
+    private val webViewClientFactory: HAWebViewClientFactory,
     private val frontendBusObserver: FrontendBusObserver,
     private val externalBusRepository: FrontendExternalBusRepository,
     private val serverManager: ServerManager,
     private val urlManager: FrontendUrlManager,
     private val connectivityCheckRepository: ConnectivityCheckRepository,
     private val permissionManager: PermissionManager,
-    frontendJsBridgeFactory: FrontendJsBridgeFactory,
+    private val frontendJsBridgeFactory: FrontendJsBridgeFactory,
     private val downloadManager: FrontendDownloadManager,
     private val gestureManager: FrontendGestureManager,
     private val prefsRepository: PrefsRepository,
     private val dialogManager: FrontendDialogManager,
     private val fileChooserHandler: FrontendFileChooserHandler,
-    httpAuthHandler: FrontendHttpAuthHandler,
+    private val httpAuthHandler: FrontendHttpAuthHandler,
     private val exoPlayerManager: FrontendExoPlayerManager,
     private val improvHandler: FrontendImprovHandler,
     private val barcodeScannerHandler: FrontendBarcodeScannerHandler,
@@ -281,29 +281,33 @@ internal class FrontendViewModel @VisibleForTesting constructor(
             .distinctUntilChanged()
             .stateIn(viewModelScope, SharingStarted.Eagerly, (_viewState.value as? FrontendViewState.Error)?.error)
 
-    /**
-     * JavaScript bridge for communication between the WebView and native code.
-     *
-     * Must be attached to the WebView via [io.homeassistant.companion.android.frontend.js.FrontendJsBridge.attachToWebView].
-     */
-    val frontendJsCallback: FrontendJsCallback = frontendJsBridgeFactory.create(
-        scope = viewModelScope,
-        stateProvider = { BridgeState(serverId = viewState.value.serverId, url = viewState.value.url) },
-    )
+    /** Creates a bridge for [request]. A retry invalidates it even before the old WebView detaches. */
+    fun createFrontendJsCallback(request: LoadRequest): FrontendJsCallback =
+        frontendJsBridgeFactory.create(viewModelScope) {
+            val state = _viewState.value
+            if (state.loadRequest === request) BridgeState(state.serverId, request.url) else null
+        }
 
-    private val webViewClient = SuspendLazy {
-        webViewClientFactory.create(
+    /** Creates a client whose callbacks belong to [request], even if a retry uses the same URL. */
+    suspend fun getWebViewClient(request: LoadRequest = _viewState.value.loadRequest): HAWebViewClient {
+        fun isCurrent() = _viewState.value.loadRequest === request
+        return webViewClientFactory.create(
             currentUrlFlow = webViewUrlFlow,
-            onFrontendError = ::onError,
-            onCrash = ::onRetry,
-            onPageFinished = ::onPageFinished,
-            onPageStarted = { onPageStarted() },
-            onUrlIntercepted = { uri, _, isForMainFrame -> onUrlIntercepted(uri, isForMainFrame) },
+            onFrontendError = { if (isCurrent()) onError(it) },
+            onCrash = { if (isCurrent()) onRetry() },
+            onPageFinished = { if (isCurrent()) onPageFinished(it) },
+            onPageStarted = { if (isCurrent()) onPageStarted() },
+            onUrlIntercepted = { uri, _, isForMainFrame -> !isCurrent() || onUrlIntercepted(uri, isForMainFrame) },
             onReceivedHttpAuthRequest = { handler, host, resource, realm ->
+                if (!isCurrent()) return@create handler.cancel()
                 viewModelScope.launch {
-                    if (httpAuthHandler.handleAuthRequest(handler, host = host, resource = resource, realm = realm) ==
-                        HttpAuthResult.Cancelled
-                    ) {
+                    val result = httpAuthHandler.handleAuthRequest(
+                        handler,
+                        host = host,
+                        resource = resource,
+                        realm = realm,
+                    )
+                    if (result == HttpAuthResult.Cancelled && isCurrent()) {
                         _events.send(FrontendEvent.ShowSnackbar(commonR.string.auth_cancel))
                     }
                 }
@@ -312,10 +316,12 @@ internal class FrontendViewModel @VisibleForTesting constructor(
                 // Only meaningful while the dashboard is shown; in any other state the WebView is hidden
                 // behind an overlay, so the flag is dropped with the state.
                 _viewState.update { state ->
+                    if (state.loadRequest !== request) return@update state
                     if (state is FrontendViewState.Content) state.copy(canGoBack = canGoBack) else state
                 }
             },
             onSubresourceSslError = { url ->
+                if (!isCurrent()) return@create
                 // Only the host is shown: it is what the certificate failed for, and the rest of the URL
                 // would overflow the snackbar.
                 val host = url?.toHttpUrlOrNull()?.host
@@ -332,11 +338,6 @@ internal class FrontendViewModel @VisibleForTesting constructor(
             },
         )
     }
-
-    /**
-     * Returns the WebViewClient, creating it on first call.
-     */
-    suspend fun getWebViewClient(): HAWebViewClient = webViewClient.get()
 
     /**
      * Primes the TLS client certificate for [url]'s host before the WebView loads it, when a
@@ -485,8 +486,21 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         }
 
         viewModelScope.launch {
-            frontendBusObserver.messageResults().collect { result ->
-                handleMessageResult(result)
+            var messages: Job? = null
+            _viewState.map { it.loadRequest }.distinctUntilChanged().collect { request ->
+                // Cancel without joining so the new handshake doesn't wait for the old page's cleanup.
+                messages?.let {
+                    it.cancel()
+                    launch(start = CoroutineStart.UNDISPATCHED) { webRtcHandler.stopAll() }
+                }
+                messages = when (request) {
+                    LoadRequest.Blank -> null
+                    is LoadRequest.Frontend -> launch {
+                        frontendBusObserver.messageResults().collect { result ->
+                            if (_viewState.value.loadRequest === request) handleMessageResult(result)
+                        }
+                    }
+                }
             }
         }
 
@@ -1007,7 +1021,8 @@ internal class FrontendViewModel @VisibleForTesting constructor(
                 // TODO Proper handling of disconnection is not yet implemented https://github.com/home-assistant/android/issues/7899
             }
 
-            is FrontendHandlerEvent.StartWebRtcStream -> viewModelScope.launch {
+            // Register the stream before another load can retire its page.
+            is FrontendHandlerEvent.StartWebRtcStream -> viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 webRtcHandler.start(
                     scope = viewModelScope,
                     serverId = viewState.value.serverId,
@@ -1455,7 +1470,11 @@ internal class FrontendViewModel @VisibleForTesting constructor(
      * otherwise the connection is the best available signal and the content is shown right away.
      */
     private suspend fun onConnected() {
-        if (serverReportsLoaded(_viewState.value.serverId)) {
+        val initialState = _viewState.value
+        val reportsLoaded = serverReportsLoaded(initialState.serverId)
+        if (_viewState.value.loadRequest !== initialState.loadRequest) return
+
+        if (reportsLoaded) {
             // Keep the loading screen up until the frontend reports Loaded; mark the handshake as
             // done so the loading timeout no longer treats the wait as a connection failure.
             _viewState.update { if (it is FrontendViewState.Loading) it.copy(connected = true) else it }
@@ -1471,9 +1490,13 @@ internal class FrontendViewModel @VisibleForTesting constructor(
      * No-op on the state when the content is already shown.
      */
     private suspend fun showContent() {
-        val wasAwaitingConnection = _viewState.value.isAwaitingConnection()
-        val serverHandleInsets = serverHandlesInsets(_viewState.value.serverId)
-        val serverHandleTopInsets = serverHandlesTopInsets(_viewState.value.serverId)
+        val initialState = _viewState.value
+        val serverHandleInsets = serverHandlesInsets(initialState.serverId)
+        val serverHandleTopInsets = serverHandlesTopInsets(initialState.serverId)
+
+        // A retry can start a new load of the same URL during the server lookups.
+        if (_viewState.value.loadRequest !== initialState.loadRequest) return
+
         _viewState.update { currentState ->
             val loadRequest = currentState.loadRequest
             if (currentState.isAwaitingConnection() && loadRequest is LoadRequest.Frontend) {
@@ -1487,8 +1510,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
                 currentState
             }
         }
-        // A new load can have started during the server lookups above, leaving the content not shown
-        if (wasAwaitingConnection && _viewState.value is FrontendViewState.Content) {
+        if (initialState.isAwaitingConnection() && _viewState.value is FrontendViewState.Content) {
             retryTarget = FrontendTarget.Default
             // Remove any previous navigation
             _webViewActions.emit(WebViewAction.ClearHistory())

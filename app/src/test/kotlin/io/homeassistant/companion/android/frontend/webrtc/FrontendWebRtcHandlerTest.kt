@@ -42,6 +42,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 
 private const val SERVER_ID = 1
 
@@ -53,6 +55,7 @@ private class FakeWebRtcSession : WebRtcSession {
     override val audioOut: AudioSender? = null
     var started = false
     var released = false
+    var releaseGate: CompletableDeferred<Unit>? = null
 
     override fun observeStats(interval: Duration): Flow<RtcStatsSnapshot> = emptyFlow()
     override suspend fun start() {
@@ -60,6 +63,7 @@ private class FakeWebRtcSession : WebRtcSession {
     }
     override suspend fun stop() {}
     override suspend fun release() {
+        releaseGate?.await()
         released = true
     }
 }
@@ -262,6 +266,39 @@ class FrontendWebRtcHandlerTest {
         assertEquals(listOf(AudioManager.MODE_IN_COMMUNICATION, AudioManager.MODE_NORMAL), modes)
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = [0, 1])
+    fun `Given two streams when one release suspends on a page switch then the other stops and audio stays in communication mode`(slowIndex: Int) = runTest {
+        coEvery { permissionManager.checkMicrophonePermission() } returns true
+        every { audioManager.mode } returns AudioManager.MODE_NORMAL
+        val modes = mutableListOf<Int>()
+        every { audioManager.mode = capture(modes) } returns Unit
+        val handler = createHandler()
+        handler.start(scope = backgroundScope, serverId = SERVER_ID, messageId = 1, streamType = WebRtcStreamType.MICROPHONE, entityId = "camera.a")
+        handler.start(scope = backgroundScope, serverId = SERVER_ID, messageId = 2, streamType = WebRtcStreamType.MICROPHONE, entityId = "camera.b")
+        factory.created.forEach { it.stateFlow.value = ConnectionState.Connected }
+        runCurrent()
+        sent.clear()
+
+        val slow = factory.created[slowIndex]
+        val gate = CompletableDeferred<Unit>()
+        slow.releaseGate = gate
+        val stop = launch { handler.stopAll() }
+        runCurrent()
+
+        try {
+            assertTrue(factory.created.single { it !== slow }.released)
+            assertFalse(slow.released)
+            assertEquals(listOf(AudioManager.MODE_IN_COMMUNICATION), modes)
+        } finally {
+            gate.complete(Unit)
+        }
+        stop.join()
+        assertTrue(slow.released)
+        assertEquals(listOf(AudioManager.MODE_IN_COMMUNICATION, AudioManager.MODE_NORMAL), modes)
+        assertTrue(sent.isEmpty())
+    }
+
     @Test
     fun `Given a connected session When the frontend stops it Then it is released silently without a stopped notification`() = runTest {
         coEvery { permissionManager.checkMicrophonePermission() } returns true
@@ -440,6 +477,55 @@ class FrontendWebRtcHandlerTest {
         assertEquals("result", reply.getValue("type").jsonPrimitive.content)
         assertEquals("interrupted", sent.single().errorCode())
         assertTrue(factory.created.single().released)
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `Given a stream being released When the next page reuses the message id Then only the new start gets a reply`(cancelCaller: Boolean) = runTest {
+        coEvery { permissionManager.checkMicrophonePermission() } returns true
+        val handler = createHandler()
+        handler.start(scope = backgroundScope, serverId = SERVER_ID, messageId = 5, streamType = WebRtcStreamType.MICROPHONE, entityId = "camera.front_door")
+        val previous = factory.created.single()
+        val gate = CompletableDeferred<Unit>()
+        previous.releaseGate = gate
+        val stop = launch { handler.stopAll(notifyFrontend = true) }
+        runCurrent()
+
+        if (cancelCaller) stop.cancel()
+        handler.stopAll()
+        handler.start(scope = backgroundScope, serverId = SERVER_ID, messageId = 5, streamType = WebRtcStreamType.MICROPHONE, entityId = "camera.front_door")
+        gate.complete(Unit)
+        stop.join()
+
+        assertTrue(previous.released)
+        assertTrue(sent.isEmpty())
+        factory.created.last().stateFlow.value = ConnectionState.Connected
+        runCurrent()
+        assertTrue(sent.single().asJson().getValue("success").jsonPrimitive.boolean)
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `Given a page is replaced during server lookup When it completes Then no session is created and no reply is sent`(available: Boolean) = runTest {
+        coEvery { permissionManager.checkMicrophonePermission() } returns true
+        val gate = CompletableDeferred<Unit>()
+        coEvery { serverManager.webSocketRepository(SERVER_ID) } coAnswers {
+            gate.await()
+            check(available) { "no server" }
+            mockk()
+        }
+        val handler = createHandler()
+        val start = launch {
+            handler.start(scope = backgroundScope, serverId = SERVER_ID, messageId = 5, streamType = WebRtcStreamType.MICROPHONE, entityId = "camera.front_door")
+        }
+        runCurrent()
+
+        handler.stopAll()
+        gate.complete(Unit)
+        start.join()
+
+        assertTrue(factory.created.isEmpty())
+        assertTrue(sent.isEmpty())
     }
 
     @Test

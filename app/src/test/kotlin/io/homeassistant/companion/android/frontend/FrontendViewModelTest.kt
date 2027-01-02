@@ -56,6 +56,7 @@ import io.homeassistant.companion.android.frontend.handler.FrontendBusObserver
 import io.homeassistant.companion.android.frontend.handler.FrontendHandlerEvent
 import io.homeassistant.companion.android.frontend.improv.FrontendImprovHandler
 import io.homeassistant.companion.android.frontend.improv.ImprovUIState
+import io.homeassistant.companion.android.frontend.js.BridgeState
 import io.homeassistant.companion.android.frontend.js.FrontendJsBridgeFactory
 import io.homeassistant.companion.android.frontend.matterthread.FrontendMatterThreadHandler
 import io.homeassistant.companion.android.frontend.navigation.FrontendEvent
@@ -80,12 +81,14 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.runs
+import io.mockk.slot
 import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -589,18 +592,18 @@ class FrontendViewModelTest {
             assertEquals(serverId, state.serverId)
         }
 
-        @Test
-        fun `Given panels unavailable when the WebView fails to load the server url then the target url is still shown`() = runTest {
-            val serverRootUrl = "https://home.example.com/"
-            val targetUrl = "https://home.example.com/dashboard"
-            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
-                UrlLoadResult.PanelsUnavailable(url = serverRootUrl, targetUrl = targetUrl, serverId = serverId),
-            )
-            var onFrontendError: ((FrontendConnectionError) -> Unit)? = null
+        private val webViewError = FrontendConnectionError.Unreachable(
+            message = commonR.string.error_connection_failed,
+            errorDetails = "Connection refused",
+            rawErrorType = "ERROR_CONNECT",
+        )
+
+        private fun captureWebViewErrors(): List<(FrontendConnectionError) -> Unit> {
+            val errors = mutableListOf<(FrontendConnectionError) -> Unit>()
             coEvery {
                 webViewClientFactory.create(
                     currentUrlFlow = any(),
-                    onFrontendError = any(),
+                    onFrontendError = capture(errors),
                     onCrash = any(),
                     onUrlIntercepted = any(),
                     onPageFinished = any(),
@@ -609,22 +612,24 @@ class FrontendViewModelTest {
                     onCanGoBackChanged = any(),
                     onSubresourceSslError = any(),
                 )
-            } answers {
-                // onFrontendError is at parameter index 1 in HAWebViewClientFactory.create
-                onFrontendError = arg(1)
-                mockk(relaxed = true)
-            }
+            } returns mockk(relaxed = true)
+            return errors
+        }
+
+        @Test
+        fun `Given panels unavailable when the WebView fails to load the server url then the target url is still shown`() = runTest {
+            val serverRootUrl = "https://home.example.com/"
+            val targetUrl = "https://home.example.com/dashboard"
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                UrlLoadResult.PanelsUnavailable(url = serverRootUrl, targetUrl = targetUrl, serverId = serverId),
+            )
+            val callbacks = captureWebViewErrors()
 
             val viewModel = createViewModel()
             viewModel.getWebViewClient()
             advanceUntilIdle()
 
-            val webViewError = FrontendConnectionError.Unreachable(
-                message = commonR.string.error_connection_failed,
-                errorDetails = "Connection refused",
-                rawErrorType = "ERROR_CONNECT",
-            )
-            onFrontendError!!.invoke(webViewError)
+            callbacks.single().invoke(webViewError)
             advanceUntilIdle()
 
             val state = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
@@ -632,6 +637,44 @@ class FrontendViewModelTest {
             assertEquals(serverRootUrl, state.url)
             assertEquals(targetUrl, state.displayUrl)
             assertEquals(targetUrl, viewModel.urlFlow.value)
+        }
+
+        @Test
+        fun `Given a same URL retry then only callbacks from the new WebView are accepted`() = runTest {
+            val callbacks = captureWebViewErrors()
+            val bridgeState = slot<() -> BridgeState?>()
+            every { frontendJsBridgeFactory.create(any(), capture(bridgeState)) } returns mockk()
+            val messages = MutableSharedFlow<FrontendHandlerEvent>()
+            every { frontendBusObserver.messageResults() } returns messages
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
+            )
+
+            val viewModel = createViewModel()
+            runCurrent()
+            viewModel.getWebViewClient()
+            viewModel.createFrontendJsCallback(viewModel.viewState.value.loadRequest)
+            val oldError = callbacks.single()
+            val oldBridgeState = bridgeState.captured
+            val expected = BridgeState(serverId, testUrlWithAuth)
+            assertEquals(expected, oldBridgeState())
+
+            viewModel.onRetry()
+            runCurrent()
+            assertNull(oldBridgeState())
+            viewModel.getWebViewClient()
+            viewModel.createFrontendJsCallback(viewModel.viewState.value.loadRequest)
+            assertEquals(expected, bridgeState.captured())
+
+            oldError(webViewError)
+            assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
+            messages.emit(FrontendHandlerEvent.Loaded)
+            runCurrent()
+            assertInstanceOf(FrontendViewState.Content::class.java, viewModel.viewState.value)
+
+            callbacks.last().invoke(webViewError)
+            val state = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+            assertEquals(webViewError, state.error)
         }
 
         @Test
@@ -1080,7 +1123,51 @@ class FrontendViewModelTest {
         }
 
         @Test
-        fun `Given a deep link retried while the content is about to be shown then the retried load keeps the target`() = runTest {
+        fun `Given a suspended message handler when retrying then the new handshake can complete`() = runTest {
+            var cancelled = false
+            every { frontendBusObserver.messageResults() } returns flow<FrontendHandlerEvent> {
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled = true
+                }
+            } andThen flowOf(FrontendHandlerEvent.Loaded)
+            every { urlManager.serverUrlFlow(any(), any()) } returns flowOf(
+                UrlLoadResult.Success(url = testUrlWithAuth, serverId = serverId),
+            )
+
+            val viewModel = createViewModel()
+            runCurrent()
+            viewModel.onRetry()
+            runCurrent()
+
+            assertTrue(cancelled)
+            assertInstanceOf(FrontendViewState.Content::class.java, viewModel.viewState.value)
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = [false, true])
+        fun `Given a late Loaded when retrying then the retry keeps its target and timeout`(urlReadyFirst: Boolean) = runTest {
+            assertRetryIgnoresLateHandshake(FrontendHandlerEvent.Loaded, urlReadyFirst)
+        }
+
+        @ParameterizedTest(name = "reportsLoaded = {0}")
+        @ValueSource(booleans = [false, true])
+        fun `Given a late Connected when retrying then the retry waits for its own handshake`(reportsLoaded: Boolean) = runTest {
+            val server = mockServer(
+                url = "https://ha.test",
+                name = "t",
+                haVersion = if (reportsLoaded) HomeAssistantVersion(2026, 8, 0) else HomeAssistantVersion(2026, 7, 0),
+                serverId = serverId,
+            )
+            assertRetryIgnoresLateHandshake(FrontendHandlerEvent.Connected, urlReadyFirst = true, server = server)
+        }
+
+        private suspend fun TestScope.assertRetryIgnoresLateHandshake(
+            event: FrontendHandlerEvent,
+            urlReadyFirst: Boolean,
+            server: Server? = null,
+        ) {
             val target = FrontendTarget.Path("/dashboard")
             val messageFlow = MutableSharedFlow<FrontendHandlerEvent>()
             every { frontendBusObserver.messageResults() } returns messageFlow
@@ -1097,22 +1184,35 @@ class FrontendViewModelTest {
             advanceTimeBy(CONNECTION_TIMEOUT + 1.seconds)
             assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
 
-            // A late handshake starts showing the content, suspended in the server lookup
+            // Suspend the previous attempt's handler while the retry starts.
             val serverLookup = CompletableDeferred<Server?>()
             coEvery { serverManager.getServer(serverId) } coAnswers { serverLookup.await() }
-            messageFlow.emit(FrontendHandlerEvent.Loaded)
+            messageFlow.emit(event)
             runCurrent()
             viewModel.onRetry()
             runCurrent()
-            serverLookup.complete(null)
-            runCurrent()
-            assertInstanceOf(FrontendViewState.LoadServer::class.java, viewModel.viewState.value)
 
-            urlResults.emit(success)
+            if (urlReadyFirst) {
+                urlResults.emit(success)
+                runCurrent()
+                assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
+            }
+
+            serverLookup.complete(server)
             runCurrent()
+
+            if (!urlReadyFirst) {
+                assertInstanceOf(FrontendViewState.LoadServer::class.java, viewModel.viewState.value)
+                urlResults.emit(success)
+                runCurrent()
+            }
 
             val state = assertInstanceOf(FrontendViewState.Loading::class.java, viewModel.viewState.value)
             assertEquals(target, state.target)
+            assertFalse(state.connected)
+            advanceTimeBy(CONNECTION_TIMEOUT + 1.seconds)
+            val error = assertInstanceOf(FrontendViewState.Error::class.java, viewModel.viewState.value)
+            assertEquals(FrontendConnectionError.ExternalBusTimeout, error.error)
         }
 
         @Test
@@ -3861,10 +3961,10 @@ class FrontendViewModelTest {
         }
 
         @Test
-        fun `Given a start stream event when handled then the handler starts it on the current server`() = runTest {
+        fun `Given talk-back when switching to a server that never loads then streams stop silently`() = runTest {
             val messageFlow = MutableSharedFlow<FrontendHandlerEvent>()
-            createConnectedViewModel(messageFlow)
-
+            val viewModel = createConnectedViewModel(messageFlow)
+            every { urlManager.serverUrlFlow(2, any()) } returns emptyFlow()
             messageFlow.emit(
                 FrontendHandlerEvent.StartWebRtcStream(
                     messageId = 7,
@@ -3883,6 +3983,12 @@ class FrontendViewModelTest {
                     entityId = "camera.front_door",
                 )
             }
+            coVerify(exactly = 0) { webRtcHandler.stopAll(any()) }
+
+            viewModel.switchServer(2)
+            runCurrent()
+            assertInstanceOf(FrontendViewState.LoadServer::class.java, viewModel.viewState.value)
+            coVerify(exactly = 1) { webRtcHandler.stopAll(notifyFrontend = false) }
         }
 
         @Test

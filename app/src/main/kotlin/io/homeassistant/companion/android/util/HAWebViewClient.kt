@@ -20,6 +20,7 @@ import io.homeassistant.companion.android.common.data.keychain.ClientCertProvide
 import io.homeassistant.companion.android.common.data.keychain.KeyChainRepository
 import io.homeassistant.companion.android.frontend.error.FrontendConnectionError
 import java.lang.ref.WeakReference
+import java.net.HttpURLConnection.HTTP_BAD_REQUEST
 import javax.inject.Inject
 import kotlinx.coroutines.flow.StateFlow
 import timber.log.Timber
@@ -49,6 +50,8 @@ private val HISTORY_CHANGED_SCRIPT = """
  * error mapping to [FrontendConnectionError], and JavaScript injection into the WebView.
  */
 class HAWebViewClientFactory @Inject constructor(private val keyChainRepository: KeyChainRepository) {
+    private val clientCertHistory = ClientCertHistory()
+
     /**
      * Creates a new [HAWebViewClient] with the specified configuration.
      *
@@ -94,6 +97,7 @@ class HAWebViewClientFactory @Inject constructor(private val keyChainRepository:
         return HAWebViewClient(
             keyChainRepository = keyChainRepository,
             clientCertProvider = keyChainRepository.getClientCertProvider(),
+            clientCertHistory = clientCertHistory,
             currentUrlFlow = currentUrlFlow,
             onFrontendError = onFrontendError,
             onCrash = onCrash,
@@ -127,7 +131,8 @@ class HAWebViewClient internal constructor(
     )?,
     private val onCanGoBackChanged: ((canGoBack: Boolean) -> Unit)? = null,
     private val onSubresourceSslError: ((url: String?) -> Unit)? = null,
-) : TLSWebViewClient(keyChainRepository, clientCertProvider) {
+    clientCertHistory: ClientCertHistory = ClientCertHistory(),
+) : TLSWebViewClient(keyChainRepository, clientCertProvider, clientCertHistory) {
 
     /** Last resource URL loaded by the WebView, used to identify the resource requesting auth. */
     private var lastResourceUrl: String? = null
@@ -240,7 +245,8 @@ class HAWebViewClient internal constructor(
         super.onReceivedHttpError(view, request, errorResponse)
 
         // Only handle errors for the main URL being loaded
-        if (request?.url?.toString() != currentUrlFlow.value) return
+        val url = request?.url?.toString()
+        if (url != currentUrlFlow.value) return
 
         val errorDetails = formatErrorDetails(
             view?.context,
@@ -249,13 +255,15 @@ class HAWebViewClient internal constructor(
         )
         Timber.e("onReceivedHttpError: $errorDetails")
 
+        val clientCert = clientCertStatus(url)
+        val badRequest = errorResponse?.statusCode == HTTP_BAD_REQUEST
         val frontendConnectionError = when {
-            isTLSClientAuthNeeded && !isCertificateChainValid -> FrontendConnectionError.TlsCertExpired(
+            clientCert == ClientCertStatus.Invalid -> FrontendConnectionError.TlsCertExpired(
                 errorDetails = errorDetails,
                 rawErrorType = WebResourceResponse::class.toString(),
             )
 
-            isTLSClientAuthNeeded && errorResponse?.statusCode == 400 -> FrontendConnectionError.TlsCertNotFound(
+            clientCert == ClientCertStatus.Required && badRequest -> FrontendConnectionError.TlsCertNotFound(
                 errorDetails = errorDetails,
                 rawErrorType = WebResourceResponse::class.toString(),
             )

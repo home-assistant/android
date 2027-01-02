@@ -57,6 +57,7 @@ import io.homeassistant.companion.android.frontend.error.FrontendConnectionError
 import io.homeassistant.companion.android.frontend.error.errorActions
 import io.homeassistant.companion.android.frontend.improv.ImprovUIState
 import io.homeassistant.companion.android.frontend.js.FrontendJsBridge
+import io.homeassistant.companion.android.frontend.js.FrontendJsCallback
 import io.homeassistant.companion.android.frontend.permissions.PermissionManager
 import io.homeassistant.companion.android.frontend.permissions.PermissionRequest
 import io.homeassistant.companion.android.launch.PipReadiness
@@ -65,6 +66,7 @@ import io.homeassistant.companion.android.util.FakePermissionResultRegistry
 import io.homeassistant.companion.android.util.HAWebViewClient
 import io.homeassistant.companion.android.util.HISTORY_CHANGED_LISTENER
 import io.homeassistant.companion.android.util.compose.webview.HA_WEBVIEW_TAG
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -79,7 +81,9 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -121,31 +125,69 @@ class FrontendScreenTest {
         )
         val otherPage = "https://example.com/other"
         val state = mutableStateOf<FrontendViewState>(firstLoad)
+        val retry = firstLoad.copy(loadRequest = LoadRequest.Frontend(firstLoad.url))
+        val gate = CompletableDeferred<Unit>()
+        val bridge = mockk<FrontendJsCallback>(relaxed = true)
+        every { bridge.detachFromWebView(any()) } answers {
+            assertFalse(shadowOf(firstArg<WebView>()).wasDestroyCalled())
+        }
+
         composeTestRule.apply {
-            setFrontendScreen(viewState = firstLoad, currentState = { state.value })
+            setFrontendScreen(
+                viewState = firstLoad,
+                currentState = { state.value },
+                frontendJsCallback = bridge,
+                prepareUrlLoad = { if (state.value === retry) gate.await() },
+            )
             val webView = runOnIdle { findWebView() }
-            val retry = firstLoad.copy(loadRequest = LoadRequest.Frontend(firstLoad.url))
             runOnIdle {
                 assertEquals(firstLoad.url, webView.url)
                 webView.loadUrl(otherPage)
                 state.value = retry
             }
+            val retriedView = runOnIdle { findWebView() }
             runOnIdle {
-                assertEquals(firstLoad.url, webView.url)
-                webView.loadUrl(otherPage)
+                assertNotSame(webView, retriedView)
+                coVerifyOrder {
+                    bridge.attachToWebView(webView)
+                    bridge.detachFromWebView(webView)
+                    bridge.attachToWebView(retriedView)
+                }
+                assertNull(webView.parent)
+                assertTrue(shadowOf(webView).wasOnPauseCalled())
+                assertTrue(shadowOf(webView).wasDestroyCalled())
+                assertFalse(shadowOf(retriedView).wasDestroyCalled())
+                assertNull(shadowOf(retriedView).lastLoadedUrl)
+                gate.complete(Unit)
+            }
+            runOnIdle {
+                assertEquals(firstLoad.url, retriedView.url)
+                retriedView.loadUrl(otherPage)
                 state.value = FrontendViewState.Content(serverId = 1, loadRequest = retry.loadRequest)
             }
-            runOnIdle { assertEquals(otherPage, webView.url) }
+            runOnIdle {
+                assertSame(retriedView, findWebView())
+                assertEquals(otherPage, retriedView.url)
+            }
         }
     }
 
     @Test
-    fun `Given LoadServer state then loading indicator and webview are displayed`() {
+    fun `Given a retry while resolving the server then the old WebView is released without creating a blank one`() {
+        val first = FrontendViewState.Loading(serverId = 1, loadRequest = LoadRequest.Frontend("https://example.com/"))
+        val state = mutableStateOf<FrontendViewState>(first)
         composeTestRule.apply {
-            setFrontendScreen(viewState = FrontendViewState.LoadServer(serverId = 1))
+            setFrontendScreen(viewState = first, currentState = { state.value })
+            val previous = runOnIdle { findWebView() }
+            runOnIdle { state.value = FrontendViewState.LoadServer(serverId = 1) }
 
             assertIsLoading(true)
-            onNodeWithTag(HA_WEBVIEW_TAG).assertIsDisplayed()
+            onNodeWithTag(HA_WEBVIEW_TAG).assertDoesNotExist()
+            runOnIdle {
+                assertTrue(shadowOf(previous).wasDestroyCalled())
+                state.value = first.copy(loadRequest = LoadRequest.Frontend(first.url))
+            }
+            runOnIdle { assertEquals(first.url, findWebView().url) }
         }
     }
 
@@ -196,7 +238,7 @@ class FrontendScreenTest {
     }
 
     @Test
-    fun `Given Insecure state then block insecure screen is displayed and webview displayed`() {
+    fun `Given Insecure state then block insecure screen is displayed without a WebView`() {
         composeTestRule.apply {
             setFrontendScreen(
                 viewState = FrontendViewState.Insecure(serverId = 1, missingHomeSetup = true, missingLocation = false),
@@ -204,18 +246,18 @@ class FrontendScreenTest {
 
             assertIsLoading(false)
             onNodeWithText(stringResource(commonR.string.block_insecure_title)).assertIsDisplayed()
-            onNodeWithTag(HA_WEBVIEW_TAG).assertIsDisplayed()
+            onNodeWithTag(HA_WEBVIEW_TAG).assertDoesNotExist()
         }
     }
 
     @Test
-    fun `Given SecurityLevelRequired state then security level screen is displayed and webview displayed`() {
+    fun `Given SecurityLevelRequired state then security level screen is displayed without a WebView`() {
         composeTestRule.apply {
             setFrontendScreen(viewState = FrontendViewState.SecurityLevelRequired(serverId = 1))
 
             assertIsLoading(false)
             onNodeWithText(stringResource(commonR.string.location_secure_connection_title)).assertIsDisplayed()
-            onNodeWithTag(HA_WEBVIEW_TAG).assertIsDisplayed()
+            onNodeWithTag(HA_WEBVIEW_TAG).assertDoesNotExist()
         }
     }
 
@@ -548,7 +590,7 @@ class FrontendScreenTest {
     )
 
     @Test
-    fun `Given resolved URL when WebView is set up then history is observed once before the first loadUrl`() {
+    fun `Given a new request then history is observed once before each WebView loads`() {
         val firstUrl = "https://example.com"
         val secondUrl = "https://example.com/other"
         // The screen creates its own WebView, which cannot be mocked to verify the call order. Each registration
@@ -611,8 +653,8 @@ class FrontendScreenTest {
 
             composeTestRule.runOnIdle {
                 assertEquals(secondUrl, shadowOf(webView).lastLoadedUrl)
-                assertEquals(1, loadedUrlAtListenerRegistration.size)
-                assertEquals(1, loadedUrlAtScriptRegistration.size)
+                assertEquals(listOf(null, null), loadedUrlAtListenerRegistration)
+                assertEquals(listOf(null, null), loadedUrlAtScriptRegistration)
             }
         } finally {
             unmockkStatic(WebViewFeature::class, WebViewCompat::class)
@@ -793,6 +835,8 @@ class FrontendScreenTest {
         onImprovDismiss: () -> Unit = {},
         registry: ActivityResultRegistry? = null,
         currentState: () -> FrontendViewState = { viewState },
+        frontendJsCallback: FrontendJsCallback = FrontendJsBridge.noOp,
+        prepareUrlLoad: suspend (String) -> Unit = {},
     ) {
         setContent {
             val content: @Composable () -> Unit = {
@@ -800,7 +844,8 @@ class FrontendScreenTest {
                     viewState = currentState(),
                     getWebViewClient = { WebViewClient() },
                     webChromeClient = WebChromeClient(),
-                    frontendJsCallback = FrontendJsBridge.noOp,
+                    frontendJsCallback = frontendJsCallback,
+                    prepareUrlLoad = prepareUrlLoad,
                     errorStateProvider = errorStateProvider,
                     pendingPermissionRequest = pendingPermissionRequest,
                     onBlockInsecureRetry = onBlockInsecureRetry,
