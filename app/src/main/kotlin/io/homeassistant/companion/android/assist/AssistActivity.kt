@@ -92,10 +92,6 @@ class AssistActivity : BaseActivity() {
         }
     }
 
-    private fun hasBluetoothConnectPermission() =
-        !SdkVersion.isAtLeast(Build.VERSION_CODES.S) ||
-            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) ==
-            PackageManager.PERMISSION_GRANTED
 
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -260,6 +256,11 @@ internal fun Intent.updateBluetoothVoiceRoute() {
     // EXTRA_FROM_SYSTEM_ASSISTANT; direct headset launches retain ACTION_VOICE_COMMAND.
     if (isSystemAssistantLaunch()) BluetoothVoiceRoute.arm() else BluetoothVoiceRoute.disarm()
 }
+
+private fun Context.hasBluetoothConnectPermission() =
+    !SdkVersion.isAtLeast(Build.VERSION_CODES.S) ||
+        ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) ==
+        PackageManager.PERMISSION_GRANTED
 
 private fun Intent.serverId(): Int? = if (hasExtra(EXTRA_SERVER)) {
     getIntExtra(EXTRA_SERVER, ServerManager.SERVER_ID_ACTIVE)
