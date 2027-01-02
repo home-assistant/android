@@ -3,6 +3,7 @@
      Kept in a dedicated file so the per-release content is easy to spot and can be managed.
      Escaped inline HTML (like &lt;b&gt;) is rendered as styling. -->
 <resources>
+    <string name="changelog_entry_assist_custom_wake_word">Added &lt;b&gt;custom wake words&lt;/b&gt;: import your own microWakeWord model in the Assist settings</string>
     <string name="changelog_entry_bug_fixes">Small bug fixes and dependency updates everywhere</string>
     <string name="changelog_entry_odometer">The &lt;b&gt;Car odometer&lt;/b&gt; sensor now always reports in meters</string>
 </resources>

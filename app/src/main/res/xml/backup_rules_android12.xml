@@ -3,11 +3,15 @@
     <cloud-backup disableIfNoEncryptionCapabilities="true">
         <include domain="database" path="." />
         <include domain="sharedpref" path="." />
+        <!-- Custom wake word models imported by the user, see CustomWakeWordModelStore -->
+        <include domain="file" path="custom_wake_words/" />
         <exclude domain="sharedpref" path="session_0.xml" />
     </cloud-backup>
     <device-transfer>
         <include domain="database" path="." />
         <include domain="sharedpref" path="." />
+        <!-- Custom wake word models imported by the user, see CustomWakeWordModelStore -->
+        <include domain="file" path="custom_wake_words/" />
         <exclude domain="sharedpref" path="session_0.xml" />
     </device-transfer>
 </data-extraction-rules>

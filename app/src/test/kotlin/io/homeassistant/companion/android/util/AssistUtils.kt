@@ -30,3 +30,18 @@ val microWakeWordModelConfigs = listOf(
         ),
     ),
 )
+
+val customMicroWakeWordModelConfig = MicroWakeWordModelConfig(
+    wakeWord = "Hey Custom",
+    author = "test",
+    website = "https://test.com",
+    model = "hey_custom.tflite",
+    trainedLanguages = listOf("en"),
+    version = 2,
+    micro = MicroWakeWordModelConfig.MicroFrontendConfig(
+        probabilityCutoff = 0.5f,
+        featureStepSize = 10,
+        slidingWindowSize = 5,
+    ),
+    customModelFilePath = "/data/custom_wake_words/1/model.tflite",
+)

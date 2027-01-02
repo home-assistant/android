@@ -1,6 +1,7 @@
 package io.homeassistant.companion.android.changelog
 
 import io.homeassistant.companion.android.common.R as commonR
+import io.homeassistant.companion.android.settings.SettingsActivity
 
 /**
  * The changelog content of the current release, with the displayed strings in the dedicated
@@ -11,7 +12,14 @@ import io.homeassistant.companion.android.common.R as commonR
  * result.
  */
 internal val currentChangelog = Changelog(
-    new = emptyList(),
+    new = listOf(
+        ChangelogEntry(
+            contentRes = commonR.string.changelog_entry_assist_custom_wake_word,
+            platforms = setOf(ChangelogPlatform.APP),
+            action = ChangelogAction.OpenSettings(SettingsActivity.Deeplink.AssistSettings),
+            actionRequiresPlatform = true,
+        ),
+    ),
     improved = emptyList(),
     fixed = listOf(
         ChangelogEntry(

@@ -62,6 +62,11 @@ public:
      */
     void reset();
 
+    /**
+     * Number of model inferences that completed successfully since the engine was created.
+     */
+    [[nodiscard]] uint64_t successfulInferenceCount() const { return successfulInferenceCount_; }
+
 private:
     // The tensor arena starts at the minimum and doubles until the model fits. The upper bound
     // keeps a broken model from claiming lots of memory.
@@ -109,6 +114,7 @@ private:
     std::vector<uint8_t> recentProbabilities_;
     int lastNIndex_ = 0;
     int ignoreWindows_ = 0;
+    uint64_t successfulInferenceCount_ = 0;
 
     bool initialized_ = false;
 };

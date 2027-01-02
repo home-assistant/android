@@ -5,11 +5,16 @@ import android.content.Context
 import androidx.annotation.RequiresPermission
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.homeassistant.companion.android.assist.service.WakeWordListeningUseCase
+import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordFiles
+import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordImportResult
+import io.homeassistant.companion.android.assist.wakeword.CustomWakeWordModelStore
 import io.homeassistant.companion.android.assist.wakeword.MicroWakeWordModelConfig
 import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.util.FailFast
 import io.homeassistant.companion.android.common.util.SuspendLazy
 import javax.inject.Inject
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private const val DEFAULT_WAKE_WORD = "Okay Nabu"
 
@@ -18,7 +23,8 @@ private const val DEFAULT_WAKE_WORD = "Okay Nabu"
  */
 interface AssistConfigManager {
     /**
-     * Returns a list of all available wake word models. On unsupported devices, an empty list is returned.
+     * Returns a list of all available wake word models: the bundled ones, followed by the ones imported by the user.
+     * On unsupported devices, the list contains only the imported models.
      */
     suspend fun getAvailableModels(): List<MicroWakeWordModelConfig>
 
@@ -53,6 +59,24 @@ interface AssistConfigManager {
     suspend fun setSelectedWakeWordModel(model: MicroWakeWordModelConfig)
 
     /**
+     * Imports a custom wake word model: a microWakeWord `.json` configuration and its `.tflite` model,
+     * picked on the device. The imported model is not selected automatically.
+     */
+    suspend fun importCustomWakeWordModel(files: CustomWakeWordFiles): CustomWakeWordImportResult
+
+    /**
+     * Deletes a custom wake word model imported by the user.
+     *
+     * If it was the selected model, the default model is selected instead and, when wake word
+     * detection is enabled, the listener is restarted with it. If no other model is available,
+     * wake word detection is disabled.
+     *
+     * @return `true` if the model was deleted, `false` if it is not a custom model or deleting it failed
+     */
+    @RequiresPermission(Manifest.permission.RECORD_AUDIO)
+    suspend fun deleteCustomWakeWordModel(model: MicroWakeWordModelConfig): Boolean
+
+    /**
      * Returns whether a chime plays when Assist starts listening without the user tapping the screen.
      */
     suspend fun isListeningChimeEnabled(): Boolean
@@ -67,50 +91,93 @@ class AssistConfigManagerImpl @Inject constructor(
     @ApplicationContext context: Context,
     private val prefsRepository: PrefsRepository,
     private val wakeWordListeningUseCase: WakeWordListeningUseCase,
+    private val customWakeWordModelStore: CustomWakeWordModelStore,
 ) : AssistConfigManager {
 
-    private val models = SuspendLazy { MicroWakeWordModelConfig.loadAvailableModels(context) }
+    private val bundledModels = SuspendLazy { MicroWakeWordModelConfig.loadAvailableModels(context) }
+
+    /**
+     * Serializes the changes to the selected wake word. Otherwise an import that selects its word
+     * while a removal falls back to the default model can lose its selection.
+     */
+    private val selectionMutex = Mutex()
 
     override suspend fun getAvailableModels(): List<MicroWakeWordModelConfig> {
-        return models.get()
+        return bundledModels.get() + customWakeWordModelStore.getModels().sortedBy { it.wakeWord }
     }
 
     override suspend fun isWakeWordEnabled(): Boolean = prefsRepository.isWakeWordEnabled()
 
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
     override suspend fun setWakeWordEnabled(enabled: Boolean) {
+        selectionMutex.withLock { setWakeWordEnabledLocked(enabled) }
+    }
+
+    @RequiresPermission(Manifest.permission.RECORD_AUDIO)
+    private suspend fun setWakeWordEnabledLocked(enabled: Boolean) {
         prefsRepository.setWakeWordEnabled(enabled)
         if (!enabled) {
             wakeWordListeningUseCase.stopListening()
             return
         }
 
-        if (getSelectedWakeWordModel() == null) {
-            val available = models.get()
-            val defaultModel = available.find { it.wakeWord == DEFAULT_WAKE_WORD }
-                ?: available.firstOrNull()
-            if (defaultModel == null) {
-                FailFast.fail { "No wake word models available, not starting listener" }
-                return
-            }
-            prefsRepository.setSelectedWakeWord(defaultModel.wakeWord)
+        if (getSelectedWakeWordModel() == null && !selectDefaultModel()) {
+            FailFast.fail { "No wake word models available, not starting listener" }
+            return
         }
         wakeWordListeningUseCase.startListening()
     }
 
     override suspend fun getSelectedWakeWordModel(): MicroWakeWordModelConfig? {
         val wakeWordName = prefsRepository.getSelectedWakeWord() ?: return null
-        return models.get().find { it.wakeWord == wakeWordName }
+        return getAvailableModels().find { it.wakeWord == wakeWordName }
     }
 
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
     override suspend fun setSelectedWakeWordModel(model: MicroWakeWordModelConfig) {
-        val previousWakeWord = prefsRepository.getSelectedWakeWord()
-        prefsRepository.setSelectedWakeWord(model.wakeWord)
+        selectionMutex.withLock {
+            val previousWakeWord = prefsRepository.getSelectedWakeWord()
+            prefsRepository.setSelectedWakeWord(model.wakeWord)
 
-        if (model.wakeWord != previousWakeWord && prefsRepository.isWakeWordEnabled()) {
-            wakeWordListeningUseCase.startListening()
+            if (model.wakeWord != previousWakeWord && prefsRepository.isWakeWordEnabled()) {
+                wakeWordListeningUseCase.startListening()
+            }
         }
+    }
+
+    override suspend fun importCustomWakeWordModel(files: CustomWakeWordFiles): CustomWakeWordImportResult {
+        val existingWakeWords = getAvailableModels().map { it.wakeWord }.toSet()
+        return customWakeWordModelStore.import(files, existingWakeWords)
+    }
+
+    @RequiresPermission(Manifest.permission.RECORD_AUDIO)
+    override suspend fun deleteCustomWakeWordModel(model: MicroWakeWordModelConfig): Boolean = selectionMutex.withLock {
+        if (!model.isCustom || !customWakeWordModelStore.delete(model)) return@withLock false
+
+        if (prefsRepository.getSelectedWakeWord() == model.wakeWord) {
+            val hasFallbackModel = selectDefaultModel()
+            if (prefsRepository.isWakeWordEnabled()) {
+                if (hasFallbackModel) {
+                    wakeWordListeningUseCase.startListening()
+                } else {
+                    // Nothing is left to listen for, such as on a device without bundled models
+                    setWakeWordEnabledLocked(false)
+                }
+            }
+        }
+        true
+    }
+
+    /**
+     * Selects the default model, or the first available one if the default is missing.
+     *
+     * @return `false` if no model is available
+     */
+    private suspend fun selectDefaultModel(): Boolean {
+        val available = getAvailableModels()
+        val defaultModel = available.find { it.wakeWord == DEFAULT_WAKE_WORD } ?: available.firstOrNull()
+        defaultModel?.let { prefsRepository.setSelectedWakeWord(it.wakeWord) }
+        return defaultModel != null
     }
 
     override suspend fun isListeningChimeEnabled(): Boolean = prefsRepository.isAssistListeningChimeEnabled()

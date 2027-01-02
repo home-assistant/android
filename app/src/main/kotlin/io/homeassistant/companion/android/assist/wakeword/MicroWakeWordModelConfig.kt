@@ -6,6 +6,7 @@ import io.homeassistant.companion.android.common.util.kotlinJsonMapper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import timber.log.Timber
 
 /**
@@ -16,26 +17,35 @@ import timber.log.Timber
  *
  * @param wakeWord Human-readable name of the wake word (e.g., "Okay Nabu")
  * @param author Author of the model
- * @param website Author's website
+ * @param website Author's website. Optional in the ESPHome format.
  * @param model Name of the .tflite model file
  * @param trainedLanguages List of language codes the model was trained on
  * @param version Model version
  * @param micro MicroFrontend specific configuration parameters
+ * @param customModelFilePath Absolute path of the .tflite file of a model imported by the user,
+ *        or `null` for a model bundled in the app assets. Not part of the JSON format.
  */
 @Serializable
 data class MicroWakeWordModelConfig(
     val wakeWord: String,
     val author: String,
-    val website: String,
+    val website: String = "",
     val model: String,
     val trainedLanguages: List<String>,
     val version: Int,
     val micro: MicroFrontendConfig,
+    @Transient val customModelFilePath: String? = null,
 ) {
     /**
      * Full asset path to the model file.
      */
     val modelAssetPath: String = "$WAKEWORD_ASSET_DIR/$model"
+
+    /**
+     * Whether this model was imported by the user instead of being bundled with the app.
+     */
+    val isCustom: Boolean
+        get() = customModelFilePath != null
 
     /**
      * MicroFrontend specific configuration parameters.

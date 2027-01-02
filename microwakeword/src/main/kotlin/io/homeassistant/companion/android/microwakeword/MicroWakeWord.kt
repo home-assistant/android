@@ -34,9 +34,9 @@ import timber.log.Timber
  * ```
  *
  * @param modelBuffer   Direct ByteBuffer containing the TFLite flatbuffer model
- * @param featureStepSizeMs  Step size for feature extraction in milliseconds
+ * @param featureStepSizeMs  Step size for feature extraction in milliseconds, at most [MAX_FEATURE_STEP_SIZE_MS]
  * @param probabilityCutoff  Detection threshold (0.0–1.0)
- * @param slidingWindowSize  Number of inference frames to average for detection
+ * @param slidingWindowSize  Number of inference frames to average for detection, at most [MAX_SLIDING_WINDOW_SIZE]
  */
 class MicroWakeWord(
     modelBuffer: ByteBuffer,
@@ -48,8 +48,12 @@ class MicroWakeWord(
     private var nativeHandle: Long = 0
 
     init {
-        require(featureStepSizeMs > 0) { "featureStepSizeMs must be positive, was $featureStepSizeMs" }
-        require(slidingWindowSize > 0) { "slidingWindowSize must be positive, was $slidingWindowSize" }
+        require(featureStepSizeMs in 1..MAX_FEATURE_STEP_SIZE_MS) {
+            "featureStepSizeMs must be in [1, $MAX_FEATURE_STEP_SIZE_MS], was $featureStepSizeMs"
+        }
+        require(slidingWindowSize in 1..MAX_SLIDING_WINDOW_SIZE) {
+            "slidingWindowSize must be in [1, $MAX_SLIDING_WINDOW_SIZE], was $slidingWindowSize"
+        }
         require(probabilityCutoff in 0f..1f) { "probabilityCutoff must be in [0.0, 1.0], was $probabilityCutoff" }
         require(modelBuffer.isDirect) { "modelBuffer must be a direct ByteBuffer for JNI access" }
         ensureLibraryLoaded()
@@ -72,6 +76,18 @@ class MicroWakeWord(
         check(nativeHandle != 0L) { "MicroWakeWord has been closed" }
         return nativeProcessAudio(nativeHandle, samples)
     }
+
+    /**
+     * Number of model inferences that completed successfully since this instance was created.
+     *
+     * [processAudio] returns `false` both when nothing was detected and when inference failed,
+     * so this can be used to check that a model actually runs.
+     */
+    val successfulInferenceCount: Long
+        get() {
+            check(nativeHandle != 0L) { "MicroWakeWord has been closed" }
+            return nativeSuccessfulInferenceCount(nativeHandle)
+        }
 
     /**
      * Reset all internal state (frontend, feature buffer, detection state).
@@ -105,8 +121,18 @@ class MicroWakeWord(
         close()
     }
 
-    private companion object {
-        const val DEFAULT_SAMPLE_RATE = 16000
+    companion object {
+        /**
+         * Largest supported feature step size. A larger step than the 30 ms feature window would skip audio.
+         */
+        const val MAX_FEATURE_STEP_SIZE_MS = 30
+
+        /**
+         * Largest supported sliding window. Models use 5 to 10; the limit keeps the native buffer small.
+         */
+        const val MAX_SLIDING_WINDOW_SIZE = 100
+
+        private const val DEFAULT_SAMPLE_RATE = 16000
 
         /**
          * Lazily loads the native library when the first [MicroWakeWord] instance is created.
@@ -120,12 +146,12 @@ class MicroWakeWord(
             Timber.d("Loaded microwakeword native library")
         }
 
-        fun ensureLibraryLoaded() {
+        private fun ensureLibraryLoaded() {
             libraryLoaded
         }
 
         @JvmStatic
-        external fun nativeCreate(
+        private external fun nativeCreate(
             modelBuffer: ByteBuffer,
             sampleRate: Int,
             featureStepSizeMs: Int,
@@ -134,12 +160,15 @@ class MicroWakeWord(
         ): Long
 
         @JvmStatic
-        external fun nativeProcessAudio(handle: Long, samples: ShortArray): Boolean
+        private external fun nativeProcessAudio(handle: Long, samples: ShortArray): Boolean
 
         @JvmStatic
-        external fun nativeReset(handle: Long)
+        private external fun nativeSuccessfulInferenceCount(handle: Long): Long
 
         @JvmStatic
-        external fun nativeDestroy(handle: Long)
+        private external fun nativeReset(handle: Long)
+
+        @JvmStatic
+        private external fun nativeDestroy(handle: Long)
     }
 }

@@ -61,9 +61,10 @@ private val MIN_DROPDOWN_HEIGHT = 112.dp
  * @param T The type of the selection key
  * @param key Unique identifier for this item, used for selection tracking
  * @param label Display text shown in the dropdown list and in the collapsed field when selected
+ * @param supportingText Optional secondary text shown below [label], in the list and in the collapsed field
  */
 @Immutable
-data class HADropdownItem<T>(val key: T, val label: String)
+data class HADropdownItem<T>(val key: T, val label: String, val supportingText: String? = null)
 
 /**
  * Remembers the currently selected dropdown key as a [MutableState].
@@ -98,6 +99,8 @@ fun <T> rememberSelectedDropdownKey(initialKey: T? = null): MutableState<T?> =
  * @param label Optional label displayed above the selected value inside the field
  * @param placeholder Optional text shown when no item is selected.
  * @param enabled Controls whether the dropdown can be opened. When false, the field is not clickable
+ * @param trailingContent Optional content shown in the collapsed field before the arrow, such as an
+ * [HAIconButton] to clear the selection
  */
 @Composable
 @NonRestartableComposable
@@ -109,6 +112,7 @@ fun <T> HADropdownMenu(
     label: String? = null,
     placeholder: String? = null,
     enabled: Boolean = true,
+    trailingContent: (@Composable () -> Unit)? = null,
 ) {
     HADropdownMenuInternal(
         items = items,
@@ -118,6 +122,7 @@ fun <T> HADropdownMenu(
         label = label,
         placeholder = placeholder,
         enabled = enabled,
+        trailingContent = trailingContent,
     )
 }
 
@@ -132,6 +137,7 @@ internal fun <T> HADropdownMenuInternal(
     placeholder: String? = null,
     enabled: Boolean = true,
     initiallyExpanded: Boolean = false,
+    trailingContent: (@Composable () -> Unit)? = null,
 ) {
     var isExpanded by remember { mutableStateOf(initiallyExpanded) }
 
@@ -142,11 +148,13 @@ internal fun <T> HADropdownMenuInternal(
     Box(modifier = modifier) {
         DropdownField(
             selectedLabel = selectedItem?.label,
+            selectedSupportingText = selectedItem?.supportingText,
             label = label,
             placeholder = placeholder,
             enabled = enabled,
             expanded = isExpanded,
             onClick = { if (enabled) isExpanded = !isExpanded },
+            trailingContent = trailingContent,
             modifier = Modifier.onGloballyPositioned { coordinates ->
                 fieldWidth = with(density) { coordinates.size.width.toDp() }
             },
@@ -173,11 +181,13 @@ internal fun <T> HADropdownMenuInternal(
 @Composable
 private fun DropdownField(
     selectedLabel: String?,
+    selectedSupportingText: String?,
     label: String?,
     placeholder: String?,
     enabled: Boolean,
     expanded: Boolean,
     onClick: () -> Unit,
+    trailingContent: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = LocalHAColorScheme.current
@@ -216,7 +226,17 @@ private fun DropdownField(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (selectedSupportingText != null) {
+                Text(
+                    text = selectedSupportingText,
+                    style = HATextStyle.BodyMedium.copy(textAlign = TextAlign.Start),
+                    color = if (enabled) colorScheme.colorTextSecondary else colorScheme.colorTextDisabled,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
+        trailingContent?.invoke()
         Icon(
             imageVector = Mdi.ChevronDown.rememberImageVector(),
             contentDescription = null,
@@ -260,11 +280,20 @@ private fun <T> DropdownPopupMenu(
             val isSelected = item.key == selectedKey
             DropdownMenuItem(
                 text = {
-                    Text(
-                        text = item.label,
-                        style = HATextStyle.Body,
-                        color = colorScheme.colorTextPrimary,
-                    )
+                    Column {
+                        Text(
+                            text = item.label,
+                            style = HATextStyle.Body,
+                            color = colorScheme.colorTextPrimary,
+                        )
+                        item.supportingText?.let {
+                            Text(
+                                text = it,
+                                style = HATextStyle.BodyMedium,
+                                color = colorScheme.colorTextSecondary,
+                            )
+                        }
+                    }
                 },
                 onClick = { onItemSelected(item.key) },
                 trailingIcon = if (isSelected) {

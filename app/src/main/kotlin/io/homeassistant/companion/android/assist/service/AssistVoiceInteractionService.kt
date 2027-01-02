@@ -30,6 +30,7 @@ import io.homeassistant.companion.android.common.R as commonR
 import io.homeassistant.companion.android.common.util.CHANNEL_ASSIST_LISTENING
 import io.homeassistant.companion.android.common.util.SdkVersion
 import io.homeassistant.companion.android.settings.assist.AssistConfigManager
+import io.homeassistant.companion.android.util.sensitive
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -178,7 +179,7 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
     private suspend fun loadWakeWordModel(): MicroWakeWordModelConfig {
         val selectedModel = assistConfigManager.getSelectedWakeWordModel()
         if (selectedModel != null) {
-            Timber.d("Using selected wake word model: ${selectedModel.wakeWord}")
+            Timber.d("Using selected wake word model: ${sensitive(selectedModel.wakeWord)}")
             return selectedModel
         }
 
@@ -187,7 +188,7 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
         check(availableModels.isNotEmpty()) { "No wake word models found in assets" }
 
         val fallbackModel = availableModels.first()
-        Timber.d("No model selected, using fallback: ${fallbackModel.wakeWord}")
+        Timber.d("No model selected, using fallback: ${sensitive(fallbackModel.wakeWord)}")
         return fallbackModel
     }
 
@@ -227,7 +228,7 @@ class AssistVoiceInteractionService : VoiceInteractionService() {
     private fun onWakeWordDetected(model: MicroWakeWordModelConfig) {
         wakeWordListeningUseCase.notifyWakeWordDetected()
 
-        Timber.i("Wake word '${model.wakeWord}' detected, launching Assist")
+        Timber.i("Wake word '${sensitive(model.wakeWord)}' detected, launching Assist")
 
         // Stop the listener before launching Assist to release the microphone.
         // Before Android 10 (API 29), only one component can hold an AudioRecord at a time.
