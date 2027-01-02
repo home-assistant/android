@@ -101,7 +101,7 @@ fun HAWebView(
             factory = { context ->
                 try {
                     applyWebContentsDebugging(debuggingEnabled)
-                    (factory() ?: WebView(context)).apply {
+                    (factory() ?: TouchCancellingWebView(context)).apply {
                         webview = this
                         // We want the modifier to determine the size so the WebView should match the parent
                         this.layoutParams = FrameLayout.LayoutParams(
