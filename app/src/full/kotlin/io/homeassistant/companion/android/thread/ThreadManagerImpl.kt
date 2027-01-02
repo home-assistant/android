@@ -296,18 +296,39 @@ class ThreadManagerImpl @Inject constructor(
     }
 
     private suspend fun isPreferredCredentials(credentials: ThreadNetworkCredentials): Boolean =
+        checkPreferredCredentials(credentials) == PreferredCheck.MATCHED
+
+    /** How the device's preferred Thread network relates to [credentials]. */
+    private suspend fun checkPreferredCredentials(credentials: ThreadNetworkCredentials): PreferredCheck =
         suspendCancellableCoroutine { cont ->
             threadNetworkClient
                 .isPreferredCredentials(credentials)
                 .addOnSuccessListener {
                     if (cont.isActive) {
                         cont.resume(
-                            it == IsPreferredCredentialsResult.PREFERRED_CREDENTIALS_MATCHED,
+                            when (it) {
+                                IsPreferredCredentialsResult.PREFERRED_CREDENTIALS_MATCHED -> PreferredCheck.MATCHED
+                                IsPreferredCredentialsResult.PREFERRED_CREDENTIALS_NOT_FOUND ->
+                                    PreferredCheck.NO_PREFERRED
+                                else -> PreferredCheck.NOT_MATCHED
+                            },
                         )
                     }
                 }
                 .addOnFailureListener { if (cont.isActive) cont.resumeWithException(it) }
         }
+
+    /** Result of asking the device whether a credential is its preferred one. */
+    private enum class PreferredCheck {
+        /** The credential is the device's preferred one. */
+        MATCHED,
+
+        /** The device prefers a different credential. */
+        NOT_MATCHED,
+
+        /** The device has no preferred credential at all. */
+        NO_PREFERRED,
+    }
 
     override suspend fun sendThreadDatasetExportResult(result: ActivityResult, serverId: Int): String? {
         if (result.resultCode == Activity.RESULT_OK && coreSupportsThread(serverId)) {
@@ -340,40 +361,37 @@ class ThreadManagerImpl @Inject constructor(
             Timber.w(e, "Thread preflight: cannot parse TLV")
             null
         }
-        val alreadyPreferred = prospective?.let {
-            try {
-                isPreferredCredentials(it)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Timber.w(e, "Thread preflight: isPreferredCredentials failed")
-                null
+        return try {
+            when (prospective?.let { checkPreferredCredentials(it) }) {
+                null -> ThreadManager.PreflightOutcome.Unknown
+                PreferredCheck.MATCHED -> ThreadManager.PreflightOutcome.AlreadyPreferred
+                // Nothing is preferred, so the app's own credentials don't need to be checked.
+                PreferredCheck.NO_PREFERRED -> ThreadManager.PreflightOutcome.NoPreferredNetwork
+                PreferredCheck.NOT_MATCHED -> predictAmongAppCredentials()
             }
-        }
-        return when {
-            prospective == null || alreadyPreferred == null -> ThreadManager.PreflightOutcome.Unknown
-            alreadyPreferred -> ThreadManager.PreflightOutcome.AlreadyPreferred
-            else -> predictAmongAppCredentials()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "Thread preflight: isPreferredCredentials failed")
+            if (e.threadStatusCode() == ThreadNetworkStatusCodes.LOCAL_NETWORK_NOT_CONNECTED) {
+                ThreadManager.PreflightOutcome.NotOnLocalNetwork
+            } else {
+                ThreadManager.PreflightOutcome.Unknown
+            }
         }
     }
 
     /**
-     * Preflight continuation once the prospective credential is known not to be preferred:
-     * classify the outcome from the app's own stored credentials. Distinguishes "nothing stored"
-     * (this add will likely become preferred) from "we own credentials but none is preferred —
-     * another app may own the preferred one" (ambiguous).
+     * Preflight continuation once the device is known to prefer a different credential than the
+     * prospective one: look for the preferred one among the app's own stored credentials, as the
+     * device doesn't reveal credentials of other apps.
      */
-    private suspend fun predictAmongAppCredentials(): ThreadManager.PreflightOutcome {
-        val appCredentials = getAllCredentials()
-        val appOwnedPreferred = preferredCredentialAmong(appCredentials)
-        return when {
-            appOwnedPreferred != null ->
-                ThreadManager.PreflightOutcome.AppCredentialPreferred(appOwnedPreferred.networkName)
-            appCredentials == null -> ThreadManager.PreflightOutcome.Unknown
-            appCredentials.isEmpty() -> ThreadManager.PreflightOutcome.LikelyToBecomePreferred
-            else -> ThreadManager.PreflightOutcome.Unknown
-        }
-    }
+    private suspend fun predictAmongAppCredentials(): ThreadManager.PreflightOutcome =
+        preferredCredentialAmong(getAllCredentials())
+            ?.let { ThreadManager.PreflightOutcome.AppCredentialPreferred(it.networkName) }
+            ?: ThreadManager.PreflightOutcome.OtherNetworkPreferred
+
+    private fun Exception.threadStatusCode(): Int? = (this as? ApiException)?.statusCode
 
     override suspend fun addCredentialToDevice(
         serverId: Int,
@@ -406,9 +424,16 @@ class ThreadManagerImpl @Inject constructor(
             if (!alreadyTracked) {
                 repository.setThreadBorderAgentIds(repository.getThreadBorderAgentIds() - borderAgentId)
             }
-            throw e
+            throw e.toAddCredentialFailure()?.let { ThreadManager.AddCredentialException(it, e) } ?: e
         }
         return preferredStateAfterAdd(credentials)
+    }
+
+    private fun Exception.toAddCredentialFailure(): ThreadManager.AddCredentialFailure? = when (threadStatusCode()) {
+        ThreadNetworkStatusCodes.LOCAL_NETWORK_NOT_CONNECTED -> ThreadManager.AddCredentialFailure.NotOnLocalNetwork
+        ThreadNetworkStatusCodes.PERMISSION_DENIED -> ThreadManager.AddCredentialFailure.OwnedByOtherApp
+        ThreadNetworkStatusCodes.MAX_STORAGE_SIZE_EXCEEDED -> ThreadManager.AddCredentialFailure.StorageFull
+        else -> null
     }
 
     private suspend fun preferredStateAfterAdd(

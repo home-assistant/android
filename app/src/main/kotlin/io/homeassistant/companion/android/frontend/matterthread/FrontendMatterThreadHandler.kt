@@ -334,8 +334,14 @@ internal class FrontendMatterThreadHandler @Inject constructor(
             }
             is ThreadManager.PreflightOutcome.AppCredentialPreferred ->
                 showThreadConfirm(commonR.string.thread_store_different_preferred, networkName, outcome.networkName)
-            ThreadManager.PreflightOutcome.LikelyToBecomePreferred ->
-                showThreadConfirm(commonR.string.thread_store_likely_preferred, networkName)
+            ThreadManager.PreflightOutcome.OtherNetworkPreferred ->
+                showThreadConfirm(commonR.string.thread_store_other_preferred, networkName)
+            ThreadManager.PreflightOutcome.NoPreferredNetwork ->
+                showThreadConfirm(commonR.string.thread_store_no_preferred, networkName)
+            ThreadManager.PreflightOutcome.NotOnLocalNetwork -> {
+                showThreadInformation(commonR.string.thread_store_failed_not_connected, networkName)
+                false
+            }
             ThreadManager.PreflightOutcome.Unknown ->
                 showThreadConfirm(commonR.string.thread_store_unknown_preferred, networkName)
         }
@@ -389,11 +395,19 @@ internal class FrontendMatterThreadHandler @Inject constructor(
 
     /** Tell the user that storing [networkName] failed, with the reason taken from [error]. */
     private suspend fun reportThreadAddCredentialFailure(networkName: String, error: Exception) {
-        showThreadInformation(
-            commonR.string.thread_store_failed,
-            networkName,
-            error.message ?: error.javaClass.simpleName,
-        )
+        when ((error as? ThreadManager.AddCredentialException)?.failure) {
+            ThreadManager.AddCredentialFailure.NotOnLocalNetwork ->
+                showThreadInformation(commonR.string.thread_store_failed_not_connected, networkName)
+            ThreadManager.AddCredentialFailure.OwnedByOtherApp ->
+                showThreadInformation(commonR.string.thread_store_failed_other_app, networkName)
+            ThreadManager.AddCredentialFailure.StorageFull ->
+                showThreadInformation(commonR.string.thread_store_failed_storage_full, networkName)
+            null -> showThreadInformation(
+                commonR.string.thread_store_failed,
+                networkName,
+                error.message ?: error.javaClass.simpleName,
+            )
+        }
     }
 
     /**

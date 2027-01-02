@@ -25,6 +25,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
+import java.util.stream.Stream
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
@@ -517,7 +518,7 @@ class FrontendMatterThreadHandlerTest {
 
         @Test
         fun `Given no border agent ID when storing then informs and does not predict or add`() = runTest {
-            givenStoreReady(ThreadManager.PreflightOutcome.LikelyToBecomePreferred)
+            givenStoreReady(ThreadManager.PreflightOutcome.NoPreferredNetwork)
 
             createHandler().onStoreThreadCredentialsInPlatformKeychain(serverId = 1, borderAgentId = null, tlv = tlv)
 
@@ -546,9 +547,9 @@ class FrontendMatterThreadHandlerTest {
 
         @Test
         fun `Given user declines the preflight confirmation when storing then does not add`() = runTest {
-            givenStoreReady(ThreadManager.PreflightOutcome.LikelyToBecomePreferred)
+            givenStoreReady(ThreadManager.PreflightOutcome.NoPreferredNetwork)
             coEvery {
-                dialogManager.showConfirm(commonR.string.thread_store_likely_preferred, "MyNetwork", moreInfoUrl = any(), buttons = ConfirmButtons.YesNo)
+                dialogManager.showConfirm(commonR.string.thread_store_no_preferred, "MyNetwork", moreInfoUrl = any(), buttons = ConfirmButtons.YesNo)
             } returns false
 
             store()
@@ -558,9 +559,9 @@ class FrontendMatterThreadHandlerTest {
 
         @Test
         fun `Given user confirms and credential becomes preferred when storing then reports preferred`() = runTest {
-            givenStoreReady(ThreadManager.PreflightOutcome.LikelyToBecomePreferred)
+            givenStoreReady(ThreadManager.PreflightOutcome.NoPreferredNetwork)
             coEvery {
-                dialogManager.showConfirm(commonR.string.thread_store_likely_preferred, "MyNetwork", moreInfoUrl = any(), buttons = ConfirmButtons.YesNo)
+                dialogManager.showConfirm(commonR.string.thread_store_no_preferred, "MyNetwork", moreInfoUrl = any(), buttons = ConfirmButtons.YesNo)
             } returns true
             coEvery { threadManager.addCredentialToDevice(1, tlv, borderAgentId) } returns
                 ThreadManager.AddCredentialResult.Preferred
@@ -574,6 +575,56 @@ class FrontendMatterThreadHandlerTest {
                     moreInfoUrl = any(),
                 )
             }
+        }
+
+        @Test
+        fun `Given another network is preferred when storing then asks before adding`() = runTest {
+            givenStoreReady(ThreadManager.PreflightOutcome.OtherNetworkPreferred)
+            coEvery {
+                dialogManager.showConfirm(commonR.string.thread_store_other_preferred, "MyNetwork", moreInfoUrl = any(), buttons = ConfirmButtons.YesNo)
+            } returns true
+            coEvery { threadManager.addCredentialToDevice(1, tlv, borderAgentId) } returns
+                ThreadManager.AddCredentialResult.NotPreferred
+
+            store()
+
+            coVerify { threadManager.addCredentialToDevice(1, tlv, borderAgentId) }
+        }
+
+        @Test
+        fun `Given device not on a local network when storing then informs and does not add`() = runTest {
+            givenStoreReady(ThreadManager.PreflightOutcome.NotOnLocalNetwork)
+
+            store()
+
+            coVerify {
+                dialogManager.showInformation(
+                    commonR.string.thread_store_failed_not_connected,
+                    "MyNetwork",
+                    moreInfoUrl = any(),
+                )
+            }
+            coVerify(exactly = 0) { threadManager.addCredentialToDevice(any(), any(), any()) }
+        }
+
+        @ParameterizedTest
+        @MethodSource(
+            "io.homeassistant.companion.android.frontend.matterthread.FrontendMatterThreadHandlerTest#knownAddFailures",
+        )
+        fun `Given the device refuses the credential for a known reason when storing then explains the reason`(
+            failure: ThreadManager.AddCredentialFailure,
+            expectedMessage: Int,
+        ) = runTest {
+            givenStoreReady(ThreadManager.PreflightOutcome.Unknown)
+            coEvery {
+                dialogManager.showConfirm(commonR.string.thread_store_unknown_preferred, "MyNetwork", moreInfoUrl = any(), buttons = ConfirmButtons.YesNo)
+            } returns true
+            coEvery { threadManager.addCredentialToDevice(1, tlv, borderAgentId) } throws
+                ThreadManager.AddCredentialException(failure, IllegalStateException("refused"))
+
+            store()
+
+            coVerify { dialogManager.showInformation(expectedMessage, "MyNetwork", moreInfoUrl = any()) }
         }
 
         @Test
@@ -672,6 +723,22 @@ class FrontendMatterThreadHandlerTest {
     }
 
     companion object {
+        @JvmStatic
+        fun knownAddFailures(): Stream<Arguments> = Stream.of(
+            Arguments.of(
+                ThreadManager.AddCredentialFailure.NotOnLocalNetwork,
+                commonR.string.thread_store_failed_not_connected,
+            ),
+            Arguments.of(
+                ThreadManager.AddCredentialFailure.OwnedByOtherApp,
+                commonR.string.thread_store_failed_other_app,
+            ),
+            Arguments.of(
+                ThreadManager.AddCredentialFailure.StorageFull,
+                commonR.string.thread_store_failed_storage_full,
+            ),
+        )
+
         @JvmStatic
         fun shareOutcomes(): List<Arguments> = listOf(
             Arguments.of(MatterManager.SharingRequestResult.Shared, SuccessResultMessage(SHARE_MESSAGE_ID)),
