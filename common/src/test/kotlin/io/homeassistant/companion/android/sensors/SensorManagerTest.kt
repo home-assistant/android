@@ -84,6 +84,95 @@ class SensorManagerTest {
 
         assertFalse(sensorManager.hasBasicSensor("other"))
     }
+
+    @Test
+    fun `Given unchanged stored attributes when invoking haveAttributesChanged then returns false`() = runTest {
+        val sensorRepository = mockk<SensorRepository>()
+        val sensorManager = FakeSensorManager(sensorRepository = sensorRepository)
+        val enabledSensor = Sensor(id = basicSensor.id, serverId = 1, enabled = true, state = "1")
+        coEvery { sensorRepository.getFull(basicSensor.id) } returns mapOf(
+            enabledSensor to listOf(
+                Attribute(basicSensor.id, "items", """["a","b"]""", "liststring"),
+                Attribute(basicSensor.id, "count", "2", "int"),
+            ),
+        )
+
+        assertFalse(
+            sensorManager.haveAttributesChanged(
+                basicSensor,
+                mapOf("items" to listOf("a", "b"), "count" to 2),
+            ),
+        )
+    }
+
+    @Test
+    fun `Given changed attribute value when invoking haveAttributesChanged then returns true`() = runTest {
+        val sensorRepository = mockk<SensorRepository>()
+        val sensorManager = FakeSensorManager(sensorRepository = sensorRepository)
+        val enabledSensor = Sensor(id = basicSensor.id, serverId = 1, enabled = true, state = "1")
+        coEvery { sensorRepository.getFull(basicSensor.id) } returns mapOf(
+            enabledSensor to listOf(
+                Attribute(basicSensor.id, "items", """["a","b"]""", "liststring"),
+            ),
+        )
+
+        assertTrue(
+            sensorManager.haveAttributesChanged(
+                basicSensor,
+                mapOf("items" to listOf("a", "c")),
+            ),
+        )
+    }
+
+    @Test
+    fun `Given missing stored attributes when invoking haveAttributesChanged then returns true`() = runTest {
+        val sensorRepository = mockk<SensorRepository>()
+        val sensorManager = FakeSensorManager(sensorRepository = sensorRepository)
+        val enabledSensor = Sensor(id = basicSensor.id, serverId = 1, enabled = true, state = "1")
+        coEvery { sensorRepository.getFull(basicSensor.id) } returns mapOf(
+            enabledSensor to emptyList(),
+        )
+
+        assertTrue(
+            sensorManager.haveAttributesChanged(
+                basicSensor,
+                mapOf("items" to listOf("a")),
+            ),
+        )
+    }
+
+    @Test
+    fun `Given no enabled sensors when invoking haveAttributesChanged then returns false`() = runTest {
+        val sensorRepository = mockk<SensorRepository>()
+        val sensorManager = FakeSensorManager(sensorRepository = sensorRepository)
+        coEvery { sensorRepository.getFull(basicSensor.id) } returns emptyMap()
+
+        assertFalse(
+            sensorManager.haveAttributesChanged(
+                basicSensor,
+                mapOf("items" to listOf("a")),
+            ),
+        )
+    }
+
+    @Test
+    fun `Given disabled server with empty attributes and enabled server unchanged when invoking haveAttributesChanged then returns false`() = runTest {
+        val sensorRepository = mockk<SensorRepository>()
+        val sensorManager = FakeSensorManager(sensorRepository = sensorRepository)
+        val enabledSensor = Sensor(id = basicSensor.id, serverId = 1, enabled = true, state = "1")
+        val disabledSensor = Sensor(id = basicSensor.id, serverId = 2, enabled = false, state = "")
+        coEvery { sensorRepository.getFull(basicSensor.id) } returns mapOf(
+            enabledSensor to listOf(Attribute(basicSensor.id, "flag", "true", "boolean")),
+            disabledSensor to emptyList(),
+        )
+
+        assertFalse(
+            sensorManager.haveAttributesChanged(
+                basicSensor,
+                mapOf("flag" to true),
+            ),
+        )
+    }
 }
 
 private val basicSensor = SensorManager.BasicSensor("test", "test", statelessIcon = Mdi.FlaskEmpty)
