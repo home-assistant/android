@@ -257,10 +257,11 @@ internal fun Intent.updateBluetoothVoiceRoute() {
     if (isSystemAssistantLaunch()) BluetoothVoiceRoute.arm() else BluetoothVoiceRoute.disarm()
 }
 
-private fun Context.hasBluetoothConnectPermission() =
-    !SdkVersion.isAtLeast(Build.VERSION_CODES.S) ||
+private fun Context.hasBluetoothConnectPermission(): Boolean {
+    return !SdkVersion.isAtLeast(Build.VERSION_CODES.S) ||
         ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) ==
         PackageManager.PERMISSION_GRANTED
+}
 
 private fun Intent.serverId(): Int? = if (hasExtra(EXTRA_SERVER)) {
     getIntExtra(EXTRA_SERVER, ServerManager.SERVER_ID_ACTIVE)
