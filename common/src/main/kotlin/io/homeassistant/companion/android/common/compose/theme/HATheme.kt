@@ -4,7 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RippleConfiguration
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -21,6 +23,8 @@ fun HATheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () 
     val inverseColorScheme = if (darkTheme) LightHAColorScheme else DarkHAColorScheme
     CompositionLocalProvider(
         LocalHAColorScheme provides colorScheme,
+        // Like the frontend ripple, use a text color so it contrasts with any surface.
+        LocalRippleConfiguration provides RippleConfiguration(color = colorScheme.colorTextPrimary),
     ) {
         MaterialTheme(
             content = content,

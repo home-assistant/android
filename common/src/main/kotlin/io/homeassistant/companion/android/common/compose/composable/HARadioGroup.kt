@@ -174,7 +174,7 @@ private fun HARadioButton(
                 enabled = enabled,
                 selected = isSelected,
                 interactionSource = null,
-                indication = ripple(color = LocalHAColorScheme.current.colorFillNeutralQuietHover),
+                indication = ripple(),
                 onClick = onSelect,
                 role = Role.RadioButton,
             )
