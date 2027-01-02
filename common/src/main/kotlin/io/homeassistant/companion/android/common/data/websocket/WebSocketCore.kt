@@ -1,5 +1,6 @@
 package io.homeassistant.companion.android.common.data.websocket
 
+import io.homeassistant.companion.android.common.data.network.NetworkChangeObserver
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.websocket.impl.WebSocketCoreImpl
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.RawMessageSocketResponse
@@ -9,6 +10,8 @@ import javax.inject.Inject
 import javax.inject.Provider
 import kotlin.time.Duration
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.mapNotNull
 import okhttp3.OkHttpClient
 
 /**
@@ -130,10 +133,18 @@ internal class WebSocketCoreFactory @Inject constructor(
     private val okHttpClientProvider: SuspendProvider<OkHttpClient>,
     // Use a Provider to avoid a dependency circle since serverManager needs the factory
     private val serverManagerProvider: Provider<ServerManager>,
+    private val networkChangeObserver: NetworkChangeObserver,
 ) {
 
     suspend fun create(serverId: Int): WebSocketCore {
-        return WebSocketCoreImpl(okHttpClientProvider(), serverManagerProvider.get(), serverId)
+        return WebSocketCoreImpl(
+            okHttpClient = okHttpClientProvider(),
+            serverManager = serverManagerProvider.get(),
+            serverId = serverId,
+            activeNetworks = networkChangeObserver.activeNetworkChange
+                .mapNotNull { it.handle }
+                .distinctUntilChanged(),
+        )
     }
 }
 

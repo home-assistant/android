@@ -18,6 +18,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
@@ -140,4 +141,71 @@ class NetworkChangeObserverImplTest {
             cancelAndIgnoreRemainingEvents()
         }
     }
+
+    @Test
+    fun `Given a validated active network when subscribing then emits it`() = runTest {
+        createObserver(this)
+        givenActiveNetwork(network, handle = WIFI_NETWORK, isValidated = true)
+
+        observer.activeNetworkChange.test {
+            assertEquals(ActiveNetwork(handle = WIFI_NETWORK, isValidated = true), awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `Given no active network when subscribing then emits a network without handle`() = runTest {
+        createObserver(this)
+        every { connectivityManager.activeNetwork } returns null
+
+        observer.activeNetworkChange.test {
+            assertEquals(ActiveNetwork(handle = null, isValidated = false), awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `Given active network when the device switches to another network then emits the new one`() = runTest {
+        createObserver(this)
+        givenActiveNetwork(network, handle = WIFI_NETWORK, isValidated = true)
+
+        observer.activeNetworkChange.test {
+            assertEquals(ActiveNetwork(handle = WIFI_NETWORK, isValidated = true), awaitItem())
+
+            val mobileNetwork: Network = mockk()
+            givenActiveNetwork(mobileNetwork, handle = MOBILE_NETWORK, isValidated = false)
+            callbackSlot.captured.onLost(network)
+            assertEquals(ActiveNetwork(handle = MOBILE_NETWORK, isValidated = false), awaitItem())
+
+            givenActiveNetwork(mobileNetwork, handle = MOBILE_NETWORK, isValidated = true)
+            callbackSlot.captured.onCapabilitiesChanged(mobileNetwork, networkCapabilities)
+            assertEquals(ActiveNetwork(handle = MOBILE_NETWORK, isValidated = true), awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `Given active network when a callback fires without any change then does not emit again`() = runTest {
+        createObserver(this)
+        givenActiveNetwork(network, handle = WIFI_NETWORK, isValidated = true)
+
+        observer.activeNetworkChange.test {
+            awaitItem()
+            callbackSlot.captured.onCapabilitiesChanged(network, networkCapabilities)
+            expectNoEvents()
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    private fun givenActiveNetwork(network: Network, handle: Long, isValidated: Boolean) {
+        val capabilities: NetworkCapabilities = mockk {
+            every { hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) } returns isValidated
+        }
+        every { network.networkHandle } returns handle
+        every { connectivityManager.activeNetwork } returns network
+        every { connectivityManager.getNetworkCapabilities(network) } returns capabilities
+    }
 }
+
+private const val WIFI_NETWORK = 100L
+private const val MOBILE_NETWORK = 101L

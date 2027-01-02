@@ -79,12 +79,16 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.consumeAsFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -125,6 +129,7 @@ private const val GOING_AWAY_CLOSE_CODE = 1001
  * - The WebSocket connection will automatically close itself after the last subscription created with [subscribeTo] is dismissed.
  * - Calling [sendMessage] will open the connection if it is closed. Once the connection is open, it remains open and does not close automatically.
  * - If the connection is lost or closed, the implementation waits for [DELAY_BEFORE_RECONNECT] before attempting to reconnect.
+ * - When [activeNetworks] reports a switch to another network, an authenticated connection is closed and reopened right away, since a socket bound to the previous network may stay silently broken until the ping times out.
  *
  * #### Reconnection and re-subscription:
  * - On failure or when the socket is closing, if there are active subscriptions created with [subscribeTo], the implementation will automatically retry to open the connection until it succeeds.
@@ -147,6 +152,7 @@ private const val GOING_AWAY_CLOSE_CODE = 1001
  * @param serverId The ID of the server to connect to.
  * @param wsScope The coroutine scope used for WebSocket operations. Defaults to a scope with `Dispatchers.IO`.
  * @param backgroundScope A dedicated scope for background tasks, primarily used for testing.
+ * @param activeNetworks Emits the handle of the network used by default each time it changes.
  */
 internal class WebSocketCoreImpl(
     private val okHttpClient: OkHttpClient,
@@ -158,6 +164,7 @@ internal class WebSocketCoreImpl(
     ),
     // We need a dedicated scope in test to control job that are in background
     private val backgroundScope: CoroutineScope = wsScope,
+    private val activeNetworks: Flow<Long> = emptyFlow(),
 ) : WebSocketCore {
 
     /**
@@ -365,13 +372,15 @@ internal class WebSocketCoreImpl(
      * authenticated yet, and ending the connection once it is.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun serveOnLatestUrl(running: Connection): ConnectionEndReason = connectionStateProvider().urlFlow()
-        .map { (it as? UrlState.HasUrl)?.url }
+    private suspend fun serveOnLatestUrl(running: Connection): ConnectionEndReason = combine(
+        connectionStateProvider().urlFlow().map { (it as? UrlState.HasUrl)?.url },
+        activeNetworkSwitches(),
+    ) { url, networkSwitches -> url to networkSwitches }
         .distinctUntilChanged()
-        .mapLatest { url ->
+        .mapLatest { (url, _) ->
             when {
                 running.wasAuthenticated -> {
-                    Timber.w("URL changed or insecure state, disconnecting immediately")
+                    Timber.w("URL, insecure state or active network changed, disconnecting immediately")
                     ConnectionEndReason.UrlChanged
                 }
 
@@ -385,6 +394,10 @@ internal class WebSocketCoreImpl(
         }
         // Null when the URLs completed before giving any
         .firstOrNull() ?: ConnectionEndReason.NoUrl
+
+    private fun activeNetworkSwitches(): Flow<Int> = activeNetworks
+        .drop(1)
+        .runningFold(0) { switches, _ -> switches + 1 }
 
     /** Opens a socket on [url], authenticates and serves it until it ends. */
     private suspend fun openAndServe(running: Connection, url: URL): ConnectionEndReason {
