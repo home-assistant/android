@@ -3,6 +3,7 @@ package io.homeassistant.companion.android.applock
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -56,21 +57,29 @@ class AppLockStateManager @Inject constructor(private val serverManager: ServerM
     }
 
     /**
-     * Emits whether app lock is enabled for the active server, re-emitting whenever that setting or
-     * the registered servers change, and emitting the current value immediately on collection.
+     * Emits whether app lock is enabled for the given server (or the active server when [serverId]
+     * is `null`), re-emitting whenever that setting or the registered servers change, and emitting
+     * the current value immediately on collection.
      *
-     * Emits `false` while no server can be resolved. Switching the active server is reflected once the
-     * server list changes.
+     * Emits `false` while no matching server can be resolved. When [serverId] is `null`, switching
+     * the active server is reflected once the server list changes.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun isAppLockEnabledFlow(): Flow<Boolean> = serverManager.serversFlow
-        .map { serverManager.getServer()?.id }
+    fun isAppLockEnabledFlow(serverId: Int? = null): Flow<Boolean> = serverManager.serversFlow
+        .map { serverManager.getServer(serverId ?: ServerManager.SERVER_ID_ACTIVE)?.id }
         .distinctUntilChanged()
-        .flatMapLatest { serverId ->
-            if (serverId == null) {
+        .flatMapLatest { resolvedId ->
+            if (resolvedId == null) {
                 flowOf(false)
             } else {
-                serverManager.authenticationRepository(serverId).lockEnabledRawFlow()
+                try {
+                    serverManager.authenticationRepository(resolvedId).lockEnabledRawFlow()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IllegalStateException) {
+                    Timber.w(e, "Cannot observe app lock setting for server $resolvedId")
+                    flowOf(false)
+                }
             }
         }
 

@@ -10,7 +10,6 @@ import android.os.Bundle
 import android.os.Parcelable
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import androidx.activity.compose.LocalActivity
@@ -40,6 +39,8 @@ import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.withCreationCallback
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import io.homeassistant.companion.android.applock.AppLockUiState
+import io.homeassistant.companion.android.applock.applyAppLockState
 import io.homeassistant.companion.android.authenticator.Authenticator.Companion.AuthenticationResult
 import io.homeassistant.companion.android.authenticator.rememberAuthenticator
 import io.homeassistant.companion.android.changelog.navigation.ChangelogAutoShowEffect
@@ -58,7 +59,6 @@ import io.homeassistant.companion.android.util.PlayServicesAvailability
 import io.homeassistant.companion.android.util.compose.HAApp
 import io.homeassistant.companion.android.util.compose.navigateToUri
 import io.homeassistant.companion.android.util.enableEdgeToEdgeCompat
-import io.homeassistant.companion.android.util.endTextInput
 import io.homeassistant.companion.android.util.setRecentsScreenshotProtection
 import io.homeassistant.companion.android.websocket.WebsocketManager
 import javax.inject.Inject
@@ -301,17 +301,9 @@ class LaunchActivity : AppCompatActivity() {
         lifecycleScope.launch {
             viewModel.isAppLockEnabled.collect(::setRecentsScreenshotProtection)
         }
-        // While covered, the content is hidden from accessibility services, which act on views without touches
         val content = findViewById<ViewGroup>(android.R.id.content)
         lifecycleScope.launch {
-            viewModel.appLockState.collect { state ->
-                content.importantForAccessibility = if (state.isCovered) {
-                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                } else {
-                    View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-                }
-                if (state.isCovered) content.endTextInput()
-            }
+            viewModel.appLockState.collect(content::applyAppLockState)
         }
     }
 }
