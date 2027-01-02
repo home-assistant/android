@@ -76,6 +76,8 @@ class AssistActivity : BaseActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Only sets up a new ViewModel, the one kept across a configuration change already has its session
+        viewModel.initializeFromIntent()
         updateShowWhenLocked()
 
         if (savedInstanceState == null) {
@@ -85,8 +87,6 @@ class AssistActivity : BaseActivity() {
                     finish()
                 }
             }
-
-            viewModel.initializeFromIntent()
         }
 
         fromFrontend = intent.getBooleanExtra(EXTRA_FROM_FRONTEND, false)
@@ -136,6 +136,7 @@ class AssistActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        viewModel.onResume()
         viewModel.setPermissionInfo(hasRecordingPermission()) {
             requestPermission.launch(Manifest.permission.RECORD_AUDIO)
         }
@@ -146,16 +147,18 @@ class AssistActivity : BaseActivity() {
         viewModel.onPause()
     }
 
+    override fun onStart() {
+        super.onStart()
+        viewModel.onStart()
+    }
+
     override fun onStop() {
         super.onStop()
         // Dismissals that bypass the sheet (Home, app switch, recents, screen lock) only stop the
-        // activity: without finishing it, its own wake word listener and pipeline keep running
-        // invisibly, swallow the next wake word, and the background listener is never resumed.
-        // Keep the activity while the microphone permission is still being requested, since that
-        // dialog also stops it.
-        if (!isChangingConfigurations && !isFinishing && hasRecordingPermission()) {
-            finish()
-        }
+        // activity. The conversation is kept for when the user comes back, but the wake word listener
+        // of this screen must not keep the microphone while hidden. A configuration change starts the
+        // activity again right away, so the listener is kept.
+        if (!isChangingConfigurations) viewModel.onStop()
     }
 
     override fun onDestroy() {
