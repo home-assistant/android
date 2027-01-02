@@ -5,4 +5,5 @@
 <resources>
     <string name="changelog_entry_bug_fixes">Small bug fixes and dependency updates everywhere</string>
     <string name="changelog_entry_odometer">The &lt;b&gt;Car odometer&lt;/b&gt; sensor now always reports in meters</string>
+    <string name="changelog_entry_wear_todo_list_tile">Added a &lt;b&gt;to-do list tile&lt;/b&gt; to Wear OS</string>
 </resources>

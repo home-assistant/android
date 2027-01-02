@@ -1,8 +1,7 @@
-package io.homeassistant.companion.android.widgets.todo
+package io.homeassistant.companion.android.common.util
 
 import android.os.Build
 import dagger.hilt.android.testing.HiltTestApplication
-import io.homeassistant.companion.android.common.util.SdkVersion
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
