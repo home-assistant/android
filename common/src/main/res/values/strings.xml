@@ -266,6 +266,7 @@
     <string name="error_action_auto_trigger">%1$s (%2$d)</string>
     <string name="error_action_clear_credentials">Clear credentials</string>
     <string name="error_action_install_certificate">Install certificate</string>
+    <string name="error_action_log_in_again">Log in again</string>
     <string name="error_action_remove_server">Remove server</string>
     <string name="error_action_retrying">Retrying…</string>
     <string name="error_action_update_webview">Update WebView</string>
@@ -274,6 +275,8 @@
     <string name="error_connection_failed_to">Unable to connect to %1$s</string>
     <string name="error_connection_failed_no_network">Network unavailable, please check your connection</string>
     <string name="error_loading_entities">Error loading entities</string>
+    <string name="error_session_revoked_message">This device is no longer logged in to this server. Log in again to keep its settings, or remove the server.</string>
+    <string name="error_session_revoked_title">You have been logged out</string>
     <string name="error_ssl">Unable to communicate with Home Assistant because of a SSL error. Please ensure your certificate is valid.</string>
     <string name="error_ssl_subresource">Some content on this page could not be loaded securely.</string>
     <string name="error_ssl_subresource_host">Content from %1$s could not be loaded securely.</string>
@@ -593,6 +596,8 @@
     <string name="quick_settings">Quick settings</string>
     <string name="rate_limit_summary">Rate limit data</string>
     <string name="rate_limit_title">Notification rate limit</string>
+    <string name="reauthentication_different_user">Log in with the account this server was set up with. To use another account, remove the server and add it again.</string>
+    <string name="reauthentication_failed">Unable to log in again, please try again.</string>
     <string name="refresh_log">Refresh logs</string>
     <string name="refresh">Refresh</string>
     <string name="refresh_interval">Refresh interval</string>

@@ -77,18 +77,7 @@ class AuthenticationRepositoryImpl internal constructor(
             Timber.e("Unable to revoke session.")
             return
         }
-        if (server.version?.isAtLeast(2022, 9, 0) == true) {
-            authenticationService.revokeToken(
-                url.newBuilder().addPathSegments("auth/revoke").build(),
-                refreshToken,
-            )
-        } else {
-            authenticationService.revokeTokenLegacy(
-                url.newBuilder().addPathSegments(SEGMENT_AUTH_TOKEN).build(),
-                refreshToken,
-                AuthenticationService.REVOKE_ACTION,
-            )
-        }
+        authenticationService.revokeRefreshToken(url, refreshToken, server.version)
         serverManager.updateServer(serverId) { session { this.refreshToken = null } }
     }
 

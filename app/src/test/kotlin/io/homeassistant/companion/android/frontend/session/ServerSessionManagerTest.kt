@@ -1,6 +1,7 @@
 package io.homeassistant.companion.android.frontend.session
 
 import io.homeassistant.companion.android.common.data.authentication.AuthenticationRepository
+import io.homeassistant.companion.android.common.data.authentication.AuthorizationException
 import io.homeassistant.companion.android.common.data.authentication.SessionState
 import io.homeassistant.companion.android.common.data.servers.ServerConnectionStateProvider
 import io.homeassistant.companion.android.common.data.servers.ServerManager
@@ -61,6 +62,30 @@ class ServerSessionManagerTest {
     }
 
     @Test
+    fun `Given refresh succeeds when refreshSession then returns true`() = runTest {
+        coEvery { authRepository.retrieveExternalAuthentication(true) } returns "{}"
+        coEvery { authRepository.getSessionState() } returns SessionState.CONNECTED
+
+        assertTrue(manager.refreshSession(serverId = 1))
+    }
+
+    @Test
+    fun `Given refresh revokes the session when refreshSession then returns false`() = runTest {
+        coEvery { authRepository.retrieveExternalAuthentication(true) } throws AuthorizationException()
+        coEvery { authRepository.getSessionState() } returns SessionState.ANONYMOUS
+
+        assertFalse(manager.refreshSession(serverId = 1))
+    }
+
+    @Test
+    fun `Given server unreachable when refreshSession then returns true`() = runTest {
+        coEvery { authRepository.retrieveExternalAuthentication(true) } throws IOException("timeout")
+        coEvery { authRepository.getSessionState() } returns SessionState.CONNECTED
+
+        assertTrue(manager.refreshSession(serverId = 1))
+    }
+
+    @Test
     fun `Given valid auth when getExternalAuth then returns Success with callback script`() = runTest {
         val payload = AuthPayload(callback = "externalAuthCallback", force = false)
         val authJson = """{"access_token":"test","expires_in":3600}"""
@@ -85,7 +110,7 @@ class ServerSessionManagerTest {
     }
 
     @Test
-    fun `Given auth failure with anonymous session when getExternalAuth then returns Failed with AuthRevoked`() = runTest {
+    fun `Given auth failure with anonymous session when getExternalAuth then returns Failed with SessionRevoked`() = runTest {
         val payload = AuthPayload(callback = "externalAuthCallback", force = false)
         coEvery { authRepository.retrieveExternalAuthentication(false) } throws Exception("Auth failed")
         coEvery { authRepository.getSessionState() } returns SessionState.ANONYMOUS
@@ -95,7 +120,7 @@ class ServerSessionManagerTest {
         assertTrue(result is ExternalAuthResult.Failed)
         val failed = result as ExternalAuthResult.Failed
         assertEquals("externalAuthCallback(false)", failed.callbackScript)
-        val error = failed.error as FrontendConnectionError.AuthRevoked
+        val error = failed.error as FrontendConnectionError.SessionRevoked
         assertEquals("Auth failed", error.errorDetails)
         assertEquals("ExternalAuthFailed", error.rawErrorType)
     }
@@ -158,18 +183,18 @@ class ServerSessionManagerTest {
     }
 
     @Test
-    fun `Given auth failure and session check failure when getExternalAuth then returns Failed with AuthRevoked`() = runTest {
+    fun `Given auth failure and session check failure when getExternalAuth then returns Failed with SessionRevoked`() = runTest {
         val payload = AuthPayload(callback = "externalAuthCallback", force = false)
         coEvery { authRepository.retrieveExternalAuthentication(false) } throws Exception("Auth failed")
         coEvery { authRepository.getSessionState() } throws Exception("Session check failed")
 
         val result = manager.getExternalAuth(serverId = 1, payload = payload)
 
-        // When session check fails, treated as anonymous and returns AuthRevoked
+        // When session check fails, treated as anonymous and returns SessionRevoked
         assertTrue(result is ExternalAuthResult.Failed)
         val failed = result as ExternalAuthResult.Failed
         assertEquals("externalAuthCallback(false)", failed.callbackScript)
-        val error = failed.error as FrontendConnectionError.AuthRevoked
+        val error = failed.error as FrontendConnectionError.SessionRevoked
         assertEquals("Auth failed", error.errorDetails)
         assertEquals("ExternalAuthFailed", error.rawErrorType)
     }

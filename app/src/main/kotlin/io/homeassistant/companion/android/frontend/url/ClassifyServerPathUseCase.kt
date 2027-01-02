@@ -3,6 +3,7 @@ package io.homeassistant.companion.android.frontend.url
 import dagger.hilt.android.scopes.ViewModelScoped
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.servers.webSocketRepositoryOrNull
+import io.homeassistant.companion.android.common.data.websocket.WebSocketState
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -59,6 +60,9 @@ sealed interface ServerPathType {
 
     /** The path could not be classified because the panels of the server could not be retrieved. */
     data object PanelsUnavailable : ServerPathType
+
+    /** The path could not be classified because the server rejected the access token. */
+    data object Unauthorized : ServerPathType
 }
 
 /**
@@ -94,7 +98,11 @@ class ClassifyServerPathUseCase @Inject constructor(private val serverManager: S
     private suspend fun classifyWithPanels(serverId: Int, firstSegment: String): ServerPathType {
         val panelUrlPaths = getPanelUrlPaths(serverId = serverId, expectedUrlPath = firstSegment)
         return when {
-            panelUrlPaths == null -> ServerPathType.PanelsUnavailable
+            panelUrlPaths == null -> if (isUnauthorized(serverId)) {
+                ServerPathType.Unauthorized
+            } else {
+                ServerPathType.PanelsUnavailable
+            }
             firstSegment in panelUrlPaths -> ServerPathType.Frontend
             isAdmin(serverId) -> ServerPathType.NotFrontend
             else -> ServerPathType.Unknown
@@ -109,6 +117,9 @@ class ClassifyServerPathUseCase @Inject constructor(private val serverManager: S
         panelUrlPathsByServer[serverId]?.takeIf { expectedUrlPath in it }
             ?: fetchPanelUrlPaths(serverId)?.also { panelUrlPathsByServer[serverId] = it }
     }
+
+    private suspend fun isUnauthorized(serverId: Int): Boolean =
+        serverManager.webSocketRepositoryOrNull(serverId)?.getConnectionState() == WebSocketState.Unauthorized
 
     private suspend fun fetchPanelUrlPaths(serverId: Int): Set<String>? {
         val panels = try {

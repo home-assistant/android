@@ -61,8 +61,19 @@ sealed interface FrontendConnectionError {
     }
 
     /**
-     * Authentication/session is no longer valid (revoked token, anonymous session, auth scheme
-     * failures). Recovery removes the server and relaunches.
+     * The server no longer accepts the session of this device.
+     * Recovery logs in again, or removes the server and relaunches.
+     */
+    data class SessionRevoked(override val errorDetails: String?, override val rawErrorType: String) :
+        FrontendConnectionError {
+        @StringRes override val message: Int = commonR.string.error_session_revoked_message
+        override val title: Int = commonR.string.error_session_revoked_title
+        override val icon: Int = R.drawable.ic_casita_crying
+    }
+
+    /**
+     * The server or a proxy in front of it rejected the HTTP authentication. Recovery removes the
+     * server and relaunches.
      */
     data class AuthRevoked(
         @StringRes override val message: Int,

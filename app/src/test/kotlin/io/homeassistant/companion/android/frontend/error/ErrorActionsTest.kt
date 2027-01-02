@@ -32,6 +32,18 @@ class ErrorActionsTest {
     }
 
     @Test
+    fun `Given SessionRevoked when building actions then log-in-again primary then remove settings`() {
+        assertEquals(
+            listOf(
+                ErrorAction(commonR.string.error_action_log_in_again, ErrorAction.Style.Primary, ErrorActionIntent.LogInAgain),
+                ErrorAction(commonR.string.error_action_remove_server, ErrorAction.Style.Secondary, ErrorActionIntent.RemoveServerAndRelaunch),
+                ErrorAction(commonR.string.open_settings, ErrorAction.Style.Secondary, ErrorActionIntent.GoToSettings),
+            ),
+            actionsFor(FrontendConnectionError.SessionRevoked(null, "t")),
+        )
+    }
+
+    @Test
     fun `Given AuthRevoked when building actions then remove-server primary then settings`() {
         assertEquals(
             listOf(ErrorActionIntent.RemoveServerAndRelaunch, ErrorActionIntent.GoToSettings),

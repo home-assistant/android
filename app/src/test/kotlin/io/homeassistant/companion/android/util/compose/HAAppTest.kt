@@ -26,6 +26,7 @@ import androidx.navigation.testing.TestNavHostController
 import androidx.navigation.toRoute
 import androidx.savedstate.SavedState
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.testing.WorkManagerTestInitHelper
 import dagger.hilt.android.testing.BindValue
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -48,6 +49,8 @@ import io.homeassistant.companion.android.onboarding.serverdiscovery.navigation.
 import io.homeassistant.companion.android.onboarding.sethomenetwork.navigation.SetHomeNetworkRoute
 import io.homeassistant.companion.android.onboarding.sethomenetwork.navigation.navigateToSetHomeNetworkRoute
 import io.homeassistant.companion.android.onboarding.welcome.navigation.WelcomeRoute
+import io.homeassistant.companion.android.reauthentication.navigation.ReauthenticationRoute
+import io.homeassistant.companion.android.reauthentication.navigation.navigateToReauthentication
 import io.homeassistant.companion.android.settings.SettingsActivity
 import io.homeassistant.companion.android.testing.unit.stringResource
 import io.homeassistant.companion.android.util.compose.webview.HA_WEBVIEW_TAG
@@ -58,6 +61,7 @@ import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.verify
 import kotlinx.coroutines.test.runTest
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -91,6 +95,12 @@ class HAAppTest {
     @JvmField
     val serverManager: ServerManager = mockk(relaxed = true) {
         coEvery { getServer(any<Int>()) } returns null
+    }
+
+    @Before
+    fun setUp() {
+        // Injected in the view model of the reauthentication screen
+        WorkManagerTestInitHelper.initializeTestWorkManager(ApplicationProvider.getApplicationContext())
     }
 
     private lateinit var navController: TestNavHostController
@@ -321,6 +331,44 @@ class HAAppTest {
             assertTrue(navController.currentBackStackEntry?.destination?.hasRoute<SetHomeNetworkRoute>() == true)
 
             onNodeWithContentDescription(stringResource(R.string.navigate_up)).performClick()
+
+            assertTrue(navController.currentBackStackEntry?.destination?.hasRoute<FrontendRoute>() == true)
+        }
+    }
+
+    @Test
+    fun `Given FrontendRoute when navigateToReauthentication then navigate to ReauthenticationRoute`() {
+        testApp(FrontendRoute()) {
+            navController.navigateToReauthentication(serverId = 42, url = "http://ha.org")
+
+            assertEquals(
+                ReauthenticationRoute(serverId = 42, url = "http://ha.org"),
+                navController.currentBackStackEntry?.toRoute<ReauthenticationRoute>(),
+            )
+        }
+    }
+
+    @Test
+    fun `Given ReauthenticationRoute from FrontendRoute when pressing back then show FrontendRoute`() {
+        testApp(FrontendRoute()) {
+            navController.navigateToReauthentication(serverId = 42, url = "http://ha.org")
+            waitForIdle()
+            assertTrue(navController.currentBackStackEntry?.destination?.hasRoute<ReauthenticationRoute>() == true)
+
+            runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
+            waitForIdle()
+
+            assertTrue(navController.currentBackStackEntry?.destination?.hasRoute<FrontendRoute>() == true)
+        }
+    }
+
+    @Test
+    fun `Given ReauthenticationRoute from FrontendRoute when navigating to it again then it is not stacked`() {
+        testApp(FrontendRoute()) {
+            navController.navigateToReauthentication(serverId = 42, url = "http://ha.org")
+            navController.navigateToReauthentication(serverId = 42, url = "http://ha.org")
+
+            navController.popBackStack()
 
             assertTrue(navController.currentBackStackEntry?.destination?.hasRoute<FrontendRoute>() == true)
         }

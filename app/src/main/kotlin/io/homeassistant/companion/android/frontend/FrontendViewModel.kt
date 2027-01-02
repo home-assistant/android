@@ -19,6 +19,7 @@ import io.homeassistant.companion.android.common.data.prefs.NightModeTheme
 import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
 import io.homeassistant.companion.android.common.data.prefs.ScreenOrientation
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.data.servers.firstUrlOrNull
 import io.homeassistant.companion.android.common.util.GestureDirection
 import io.homeassistant.companion.android.common.util.SuspendLazy
 import io.homeassistant.companion.android.frontend.WebViewAction.ApplySafeAreaInsets.Companion.SafeAreaInsets
@@ -52,6 +53,7 @@ import io.homeassistant.companion.android.frontend.navigation.FrontendEvent
 import io.homeassistant.companion.android.frontend.navigation.FrontendRoute
 import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.frontend.permissions.PermissionManager
+import io.homeassistant.companion.android.frontend.session.ServerSessionManager
 import io.homeassistant.companion.android.frontend.url.FrontendUrlManager
 import io.homeassistant.companion.android.frontend.url.ServerPathType
 import io.homeassistant.companion.android.frontend.url.UrlLoadResult
@@ -150,6 +152,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
     private val webRtcHandler: FrontendWebRtcHandler,
     private val keyChainRepository: KeyChainRepository,
     nightModeManager: NightModeManager,
+    private val sessionManager: ServerSessionManager,
 ) : ViewModel(),
     FrontendConnectionErrorStateProvider {
 
@@ -177,6 +180,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         webRtcHandler: FrontendWebRtcHandler,
         keyChainRepository: KeyChainRepository,
         nightModeManager: NightModeManager,
+        sessionManager: ServerSessionManager,
     ) : this(
         initialServerId = savedStateHandle.toRoute<FrontendRoute>().serverId,
         initialTarget = savedStateHandle.toRoute<FrontendRoute>().target,
@@ -201,6 +205,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         webRtcHandler = webRtcHandler,
         keyChainRepository = keyChainRepository,
         nightModeManager = nightModeManager,
+        sessionManager = sessionManager,
     )
 
     /**
@@ -564,10 +569,11 @@ internal class FrontendViewModel @VisibleForTesting constructor(
     }
 
     /** Runs the checks, emitting them to [connectivityCheckState], and returns the final state. */
-    private suspend fun collectConnectivityChecks(): ConnectivityCheckState? =
-        connectivityCheckRepository.runChecks(_viewState.value.url)
-            .onEach { state -> _connectivityCheckState.value = state }
-            .lastOrNull()
+    private suspend fun collectConnectivityChecks(): ConnectivityCheckState? = connectivityCheckRepository.runChecks(
+        _viewState.value.let { state -> (state.loadRequest as? LoadRequest.Frontend)?.url ?: state.shownUrl },
+    )
+        .onEach { state -> _connectivityCheckState.value = state }
+        .lastOrNull()
 
     /**
      * Runs the connectivity checks and reloads only when they all pass, so the error screen stays
@@ -633,19 +639,31 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         Timber.d("Frontend screen started: $started")
         val resumed = started && !isScreenStarted.value
         isScreenStarted.value = started
-        if (resumed) restartInterruptedLoad()
+        if (resumed) reloadOnResume()
     }
 
     /**
-     * Restarts the load when the screen resumes while the external-bus handshake is still pending.
-     * A frontend whose connection attempt failed while the app was in the background never retries
-     * on its own, so only a new navigation to the same [FrontendViewState.Loading.target] can
-     * complete the handshake.
+     * Loads again when the screen resumes on a state that cannot recover on its own:
+     * - The external-bus handshake is still pending. A frontend whose connection attempt failed
+     * while the app was in the background never retries, so only a new navigation to the same
+     * [FrontendViewState.Loading.target] can complete it.
+     * - The session was revoked and has been replaced in the meantime, which is the case after
+     * logging in again.
      */
-    private fun restartInterruptedLoad() {
-        val state = _viewState.value
-        if (state !is FrontendViewState.Loading || state.connected) return
-        startLoad(serverId = state.serverId, target = state.target)
+    private fun reloadOnResume() {
+        when (val state = _viewState.value) {
+            is FrontendViewState.Loading if !state.connected -> {
+                startLoad(serverId = state.serverId, target = state.target)
+            }
+
+            is FrontendViewState.Error if state.error is FrontendConnectionError.SessionRevoked -> {
+                viewModelScope.launch {
+                    if (sessionManager.isSessionConnected(state.serverId) && _viewState.value == state) onRetry()
+                }
+            }
+
+            else -> Unit
+        }
     }
 
     fun onRetry() {
@@ -668,6 +686,8 @@ internal class FrontendViewModel @VisibleForTesting constructor(
                 keyChainRepository.clear()
                 _events.send(FrontendEvent.Relaunch)
             }
+
+            ErrorActionIntent.LogInAgain -> viewModelScope.launch { navigateToReauthentication() }
 
             ErrorActionIntent.GoToSettings -> _events.trySend(FrontendEvent.NavigateToSettings)
 
@@ -946,6 +966,20 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         }
     }
 
+    /** Opens the authentication flow on the current URL of the displayed server. */
+    private suspend fun navigateToReauthentication() {
+        // The displayed server can be removed in the meantime
+        val serverId = serverManager.getServer(_viewState.value.serverId)?.id
+        val url = serverId?.let { serverManager.connectionStateProvider(it).urlFlow().firstUrlOrNull() }
+        val event = if (serverId == null || url == null) {
+            Timber.w("No URL to log in again to the displayed server")
+            FrontendEvent.ShowSnackbar(commonR.string.error_connection_failed)
+        } else {
+            FrontendEvent.NavigateToReauthentication(serverId = serverId, url = url.toString())
+        }
+        _events.send(event)
+    }
+
     /**
      * Relaunches the app when the displayed server gets removed, for instance from the settings.
      * Waits for the screen to be started to not take the user out of the screen covering this one.
@@ -1173,8 +1207,7 @@ internal class FrontendViewModel @VisibleForTesting constructor(
 
             is UrlLoadResult.SessionNotConnected -> {
                 onError(
-                    FrontendConnectionError.AuthRevoked(
-                        message = commonR.string.error_connection_failed,
+                    FrontendConnectionError.SessionRevoked(
                         errorDetails = "Session not authenticated",
                         rawErrorType = "SessionNotConnected",
                     ),
@@ -1304,8 +1337,12 @@ internal class FrontendViewModel @VisibleForTesting constructor(
             when (urlManager.classifyServerUrl(serverId = serverId, url = url)) {
                 ServerPathType.NotFrontend -> _events.send(FrontendEvent.OpenCustomTab(uri))
 
-                // The load classifies the target again and shows the error when the panels are unavailable
-                ServerPathType.Frontend, ServerPathType.Unknown, ServerPathType.PanelsUnavailable -> {
+                // The load classifies the target again and shows the error when it cannot be classified
+                ServerPathType.Frontend,
+                ServerPathType.Unknown,
+                ServerPathType.PanelsUnavailable,
+                ServerPathType.Unauthorized,
+                -> {
                     startLoad(serverId = serverId, target = FrontendTarget.Path(uri.toString()))
                 }
             }
@@ -1336,13 +1373,22 @@ internal class FrontendViewModel @VisibleForTesting constructor(
         Timber.w("Frontend error: ${error::class.simpleName}")
         val actions = errorActions(error)
         _viewState.update { currentState ->
+            val loadedUrl = url ?: currentState.url
+            // Without a session the page left behind the error would keep loading and asking for one
+            val clearsWebView = error is FrontendConnectionError.SessionRevoked
             FrontendViewState.Error(
                 serverId = serverId ?: currentState.serverId,
-                loadRequest = url?.let { LoadRequest.Frontend(it) } ?: currentState.loadRequest,
+                loadRequest = if (clearsWebView) {
+                    LoadRequest.Blank
+                } else {
+                    url?.let { LoadRequest.Frontend(it) } ?: currentState.loadRequest
+                },
                 error = error,
                 actions = actions,
                 // The WebView can fail in turn on the URL loaded behind the error
-                displayUrl = displayUrl ?: (currentState as? FrontendViewState.Error)?.displayUrl,
+                displayUrl = displayUrl
+                    ?: (currentState as? FrontendViewState.Error)?.displayUrl
+                    ?: loadedUrl.takeIf { clearsWebView },
             )
         }
         // Automatically run connectivity checks when an error occurs

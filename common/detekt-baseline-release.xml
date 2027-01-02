@@ -44,7 +44,6 @@
     <ID>CyclomaticComplexMethod:WearPrefsRepositoryImpl.kt:WearLocalStorageWithMigration$private suspend fun checkMigration</ID>
     <ID>CyclomaticComplexMethod:WebSocketCoreImpl.kt:WebSocketCoreImpl$private fun handleEvent</ID>
     <ID>ForbiddenComment:WebSocketRepositoryImpl.kt:WebSocketRepositoryImpl$// TODO: Send default locale of device with request.</ID>
-    <ID>InjectDispatcher:BluetoothSensorManager.kt:BluetoothSensorManager$IO</ID>
     <ID>InjectDispatcher:ContextExt.kt:IO</ID>
     <ID>InjectDispatcher:DataModule.kt:DataModule.Companion$IO</ID>
     <ID>InjectDispatcher:DefaultConnectivityChecker.kt:DefaultConnectivityChecker$IO</ID>
@@ -93,9 +92,7 @@
     <ID>LoopWithTooManyJumpStatements:SensorRepositoryImpl.kt:SensorRepositoryImpl$for</ID>
     <ID>MagicNumber:AppSensorManagerBase.kt:AppSensorManagerBase$3</ID>
     <ID>MagicNumber:AppSensorManagerBase.kt:AppSensorManagerBase$4</ID>
-    <ID>MagicNumber:AuthenticationRepositoryImpl.kt:AuthenticationRepositoryImpl$2022</ID>
     <ID>MagicNumber:AuthenticationRepositoryImpl.kt:AuthenticationRepositoryImpl$400</ID>
-    <ID>MagicNumber:AuthenticationRepositoryImpl.kt:AuthenticationRepositoryImpl$9</ID>
     <ID>MagicNumber:BatterySensorManager.kt:BatterySensorManager$100.0f</ID>
     <ID>MagicNumber:BatterySensorManager.kt:BatterySensorManager$10f</ID>
     <ID>MagicNumber:DatabaseMigration.kt:MIGRATION6to7$6</ID>
