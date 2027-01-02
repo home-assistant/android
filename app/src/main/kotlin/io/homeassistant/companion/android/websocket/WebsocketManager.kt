@@ -83,27 +83,32 @@ class WebsocketManager(appContext: Context, workerParams: WorkerParameters) :
         }
 
         suspend fun start(context: Context) {
+            WorkManager.getInstance(context).startWebsocketManager()
+        }
+
+        /**
+         * Starts the worker right away, unless it is already running in which case it is kept as is.
+         */
+        suspend fun WorkManager.startWebsocketManager() {
             val websocketNotifications =
                 PeriodicWorkRequestBuilder<WebsocketManager>(15, TimeUnit.MINUTES)
                     .build()
 
-            val workManager = WorkManager.getInstance(context)
-
             // Renaming the unique work name created two periodic workers and caused duplicate WebSocket notifications.
             // See: https://github.com/home-assistant/android/issues/6066#issuecomment-3608649429
             // Please don't remove before December 2026 to allow enough time for users to upgrade.
-            workManager.cancelUniqueWork(OLD_UNIQUE_WORK_NAME)
+            cancelUniqueWork(OLD_UNIQUE_WORK_NAME)
 
-            val workInfo = workManager.getWorkInfosForUniqueWork(UNIQUE_WORK_NAME).await().firstOrNull()
+            val workInfo = getWorkInfosForUniqueWork(UNIQUE_WORK_NAME).await().firstOrNull()
 
             if (workInfo == null || workInfo.state.isFinished || workInfo.state == WorkInfo.State.ENQUEUED) {
-                workManager.enqueueUniquePeriodicWork(
+                enqueueUniquePeriodicWork(
                     UNIQUE_WORK_NAME,
                     ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE,
                     websocketNotifications,
                 )
             } else {
-                workManager.enqueueUniquePeriodicWork(
+                enqueueUniquePeriodicWork(
                     UNIQUE_WORK_NAME,
                     ExistingPeriodicWorkPolicy.KEEP,
                     websocketNotifications,
