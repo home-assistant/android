@@ -82,7 +82,7 @@ class AssistActivity : BaseActivity() {
     private fun continueAfterBluetoothPermission(intent: Intent, continuation: () -> Unit) {
         if (
             SdkVersion.isAtLeast(Build.VERSION_CODES.S) &&
-            intent.action == Intent.ACTION_VOICE_COMMAND &&
+            intent.isSystemAssistantLaunch() &&
             !hasBluetoothConnectPermission()
         ) {
             pendingBluetoothPermissionContinuation = continuation
@@ -256,7 +256,9 @@ internal fun Intent.isSystemAssistantLaunch(): Boolean =
 
 /** Arms Bluetooth routing only when a hands-free device launched Assist. */
 internal fun Intent.updateBluetoothVoiceRoute() {
-    if (action == Intent.ACTION_VOICE_COMMAND) BluetoothVoiceRoute.arm() else BluetoothVoiceRoute.disarm()
+    // The VoiceInteractionSession forwards Android assistant launches as an explicit intent with
+    // EXTRA_FROM_SYSTEM_ASSISTANT; direct headset launches retain ACTION_VOICE_COMMAND.
+    if (isSystemAssistantLaunch()) BluetoothVoiceRoute.arm() else BluetoothVoiceRoute.disarm()
 }
 
 private fun Intent.serverId(): Int? = if (hasExtra(EXTRA_SERVER)) {
