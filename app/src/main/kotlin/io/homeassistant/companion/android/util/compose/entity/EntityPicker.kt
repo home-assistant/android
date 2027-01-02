@@ -95,7 +95,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Breakpoint for compact screens (phones). Screens wider than this are considered tablets. */
-private val COMPACT_WIDTH_BREAKPOINT = 600.dp
+internal val COMPACT_WIDTH_BREAKPOINT = 600.dp
 
 /** Test tag for the entity list LazyColumn, used for scrolling in tests. */
 @VisibleForTesting
@@ -298,7 +298,7 @@ private fun RowScope.UnresolvedEntityContent(entityId: String, isError: Boolean)
 }
 
 @Composable
-private fun SelectedEntityChipContainer(
+internal fun SelectedEntityChipContainer(
     onClearClick: () -> Unit,
     onExpandClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -374,7 +374,7 @@ private fun RowScope.EntityContent(entity: EntityDisplay, showHiddenIndicator: B
 }
 
 @Stable
-private fun Modifier.enclosureBorder(colorScheme: HAColorScheme): Modifier {
+internal fun Modifier.enclosureBorder(colorScheme: HAColorScheme): Modifier {
     return this
         .clip(RoundedCornerShape(HARadius.XL))
         .border(
@@ -482,7 +482,7 @@ private fun EntityPickerContent(
 }
 
 @Composable
-private fun PlaceholderContainer(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun PlaceholderContainer(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
