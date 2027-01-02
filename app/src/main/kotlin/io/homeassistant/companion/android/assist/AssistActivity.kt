@@ -21,6 +21,7 @@ import io.homeassistant.companion.android.assist.ui.AssistSheet
 import io.homeassistant.companion.android.common.assist.AssistViewModelBase
 import io.homeassistant.companion.android.common.compose.theme.HATheme
 import io.homeassistant.companion.android.common.data.servers.ServerManager
+import io.homeassistant.companion.android.common.util.BluetoothVoiceRoute
 import io.homeassistant.companion.android.common.util.SdkVersion
 import io.homeassistant.companion.android.frontend.navigation.FrontendTarget
 import io.homeassistant.companion.android.launch.LaunchActivity
@@ -64,9 +65,32 @@ class AssistActivity : BaseActivity() {
         }
     }
 
+    private var pendingBluetoothPermissionContinuation: (() -> Unit)? = null
+
     private val requestPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { viewModel.onPermissionResult(it) }
+
+    private val requestBluetoothConnectPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        // A denied grant intentionally continues with the existing phone-microphone fallback.
+        pendingBluetoothPermissionContinuation?.invoke()
+        pendingBluetoothPermissionContinuation = null
+    }
+
+    private fun continueAfterBluetoothPermission(intent: Intent, continuation: () -> Unit) {
+        if (
+            SdkVersion.isAtLeast(Build.VERSION_CODES.S) &&
+            intent.isSystemAssistantLaunch() &&
+            !hasBluetoothConnectPermission()
+        ) {
+            pendingBluetoothPermissionContinuation = continuation
+            requestBluetoothConnectPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            continuation()
+        }
+    }
 
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,6 +98,7 @@ class AssistActivity : BaseActivity() {
         updateShowWhenLocked()
 
         if (savedInstanceState == null) {
+            intent.updateBluetoothVoiceRoute()
             lifecycleScope.launch {
                 if (!viewModel.isRegistered()) {
                     startActivity(Intent(this@AssistActivity, LaunchActivity::class.java))
@@ -81,7 +106,7 @@ class AssistActivity : BaseActivity() {
                 }
             }
 
-            viewModel.initializeFromIntent()
+            continueAfterBluetoothPermission(intent) { viewModel.initializeFromIntent() }
         }
 
         val fromFrontend = intent.getBooleanExtra(EXTRA_FROM_FRONTEND, false)
@@ -161,9 +186,12 @@ class AssistActivity : BaseActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         this.intent = intent
+        intent.updateBluetoothVoiceRoute()
 
         val isLocked = getSystemService<KeyguardManager>()?.isKeyguardLocked ?: false
-        viewModel.onNewIntent(intent, contextIsLocked == isLocked, intent.launchTrigger())
+        continueAfterBluetoothPermission(intent) {
+            viewModel.onNewIntent(intent, contextIsLocked == isLocked, intent.launchTrigger())
+        }
         updateShowWhenLocked(isLocked)
     }
 
@@ -220,6 +248,19 @@ class AssistActivity : BaseActivity() {
  */
 internal fun Intent.isSystemAssistantLaunch(): Boolean =
     getBooleanExtra(EXTRA_FROM_SYSTEM_ASSISTANT, false) || action in SYSTEM_ASSISTANT_ACTIONS
+
+/** Arms Bluetooth routing only when a hands-free device launched Assist. */
+internal fun Intent.updateBluetoothVoiceRoute() {
+    // The VoiceInteractionSession forwards Android assistant launches as an explicit intent with
+    // EXTRA_FROM_SYSTEM_ASSISTANT; direct headset launches retain ACTION_VOICE_COMMAND.
+    if (isSystemAssistantLaunch()) BluetoothVoiceRoute.arm() else BluetoothVoiceRoute.disarm()
+}
+
+private fun Context.hasBluetoothConnectPermission(): Boolean {
+    return !SdkVersion.isAtLeast(Build.VERSION_CODES.S) ||
+        ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) ==
+        PackageManager.PERMISSION_GRANTED
+}
 
 private fun Intent.serverId(): Int? = if (hasExtra(EXTRA_SERVER)) {
     getIntExtra(EXTRA_SERVER, ServerManager.SERVER_ID_ACTIVE)

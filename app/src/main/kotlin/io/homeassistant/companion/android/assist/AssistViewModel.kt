@@ -21,6 +21,7 @@ import io.homeassistant.companion.android.common.assist.AssistViewModelBase
 import io.homeassistant.companion.android.common.data.servers.ServerManager
 import io.homeassistant.companion.android.common.data.websocket.impl.entities.AssistPipelineResponse
 import io.homeassistant.companion.android.common.util.AudioUrlPlayer
+import io.homeassistant.companion.android.common.util.BluetoothVoiceRoute
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
@@ -447,13 +448,15 @@ class AssistViewModel @VisibleForTesting internal constructor(
      * @param proactive true if proactive, null if not important, false if not
      */
     fun onMicrophoneInput(trigger: AssistTrigger, proactive: Boolean? = false) {
+        val stopsRecording = inputMode == AssistInputMode.VOICE_ACTIVE && proactive == false
+        if (trigger == AssistTrigger.ScreenUi && !stopsRecording) BluetoothVoiceRoute.disarm()
         if (!hasPermission) {
             pendingPermissionTrigger = trigger
             requestPermission?.let { it() }
             return
         }
 
-        if (inputMode == AssistInputMode.VOICE_ACTIVE && proactive == false) {
+        if (stopsRecording) {
             stopRecording()
             return
         }

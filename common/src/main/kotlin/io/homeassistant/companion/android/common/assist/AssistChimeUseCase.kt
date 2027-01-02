@@ -8,6 +8,7 @@ import androidx.annotation.VisibleForTesting
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.homeassistant.companion.android.common.R
 import io.homeassistant.companion.android.common.data.prefs.PrefsRepository
+import io.homeassistant.companion.android.common.util.BluetoothVoiceRoute
 import io.homeassistant.companion.android.common.util.SdkVersion
 import java.io.IOException
 import javax.inject.Inject
@@ -55,6 +56,7 @@ class AssistChimeUseCase @VisibleForTesting constructor(
      * Plays the listening chime if it is enabled in the Assist settings and suspends until it has finished.
      */
     suspend fun playListeningChimeIfEnabled() {
+        BluetoothVoiceRoute.awaitReady()
         if (!prefsRepository.isAssistListeningChimeEnabled()) return
         withTimeoutOrNull(CHIME_TIMEOUT) { playChime() }
             ?: Timber.w("Listening chime did not finish within $CHIME_TIMEOUT")
@@ -112,10 +114,10 @@ class AssistChimeUseCase @VisibleForTesting constructor(
  */
 private fun listeningChimeAudioAttributes(): AudioAttributes = AudioAttributes.Builder()
     .setUsage(
-        if (SdkVersion.isAtLeast(Build.VERSION_CODES.O)) {
-            AudioAttributes.USAGE_ASSISTANT
-        } else {
-            AudioAttributes.USAGE_ASSISTANCE_SONIFICATION
+        when {
+            BluetoothVoiceRoute.routed -> AudioAttributes.USAGE_VOICE_COMMUNICATION
+            SdkVersion.isAtLeast(Build.VERSION_CODES.O) -> AudioAttributes.USAGE_ASSISTANT
+            else -> AudioAttributes.USAGE_ASSISTANCE_SONIFICATION
         },
     )
     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
