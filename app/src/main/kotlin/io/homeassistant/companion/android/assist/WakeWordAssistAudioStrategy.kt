@@ -49,7 +49,7 @@ class WakeWordAssistAudioStrategy @Inject constructor(
     private val defaultAssistantManager: DefaultAssistantManager,
     private val wakeWordListeningUseCase: WakeWordListeningUseCase,
 ) : AssistAudioStrategy,
-    AssistAudioFocus by AssistAudioFocusImpl(context.getSystemService()) {
+    AssistAudioFocus by AssistAudioFocusImpl(context.getSystemService(), context) {
 
     private val detections = MutableSharedFlow<String>(
         extraBufferCapacity = 1,

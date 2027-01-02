@@ -1,9 +1,11 @@
 package io.homeassistant.companion.android.common.assist
 
+import android.content.Context
 import android.media.AudioManager
 import androidx.media.AudioAttributesCompat
 import androidx.media.AudioFocusRequestCompat
 import androidx.media.AudioManagerCompat
+import io.homeassistant.companion.android.common.util.BluetoothVoiceRoute
 import io.homeassistant.companion.android.common.util.SdkVersion
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
@@ -41,10 +43,11 @@ interface AssistAudioFocus {
  * duck or pause while the assistant is active. Call [requestFocus] when the pipeline
  * starts recording and [abandonFocus] when the pipeline completes.
  *
- * @param audioManager System audio manager. When `null`, both methods are no-ops,
+ * @param manager System audio manager. When `null`, both methods are no-ops,
  *   which allows callers to gracefully handle a missing audio service.
  */
-class AssistAudioFocusImpl(private val audioManager: AudioManager?) : AssistAudioFocus {
+class AssistAudioFocusImpl(private val manager: AudioManager?, private val ctx: Context? = null) :
+    AssistAudioFocus {
 
     private var focusRequest: AudioFocusRequestCompat? = null
     private val focusListener = AudioManager.OnAudioFocusChangeListener { /* Not used */ }
@@ -53,10 +56,11 @@ class AssistAudioFocusImpl(private val audioManager: AudioManager?) : AssistAudi
      * Requests transient-exclusive audio focus for the Assist pipeline.
      *
      * The first call lazily creates the [AudioFocusRequestCompat]; subsequent calls
-     * reuse the same request. Does nothing when [audioManager] is `null`.
+     * reuse the same request. Does nothing when [manager] is `null`.
      */
     override fun requestFocus() {
-        if (audioManager == null) return
+        ctx?.let { BluetoothVoiceRoute.acquire(it) }
+        if (manager == null) return
         if (focusRequest == null) {
             focusRequest = AudioFocusRequestCompat.Builder(AudioManagerCompat.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE).run {
                 setAudioAttributes(
@@ -73,7 +77,7 @@ class AssistAudioFocusImpl(private val audioManager: AudioManager?) : AssistAudi
 
         focusRequest?.let {
             try {
-                AudioManagerCompat.requestAudioFocus(audioManager, it)
+                AudioManagerCompat.requestAudioFocus(manager, it)
             } catch (e: Exception) {
                 Timber.w(e, "Failed to request audio focus")
             }
@@ -83,11 +87,12 @@ class AssistAudioFocusImpl(private val audioManager: AudioManager?) : AssistAudi
     /**
      * Abandons audio focus previously requested via [requestFocus].
      *
-     * Does nothing when [audioManager] is `null` or [requestFocus] was never called.
+     * Does nothing when [manager] is `null` or [requestFocus] was never called.
      */
     override fun abandonFocus() {
-        if (audioManager != null && focusRequest != null) {
-            AudioManagerCompat.abandonAudioFocusRequest(audioManager, focusRequest!!)
+        if (ctx != null) BluetoothVoiceRoute.captureStopped()
+        if (manager != null && focusRequest != null) {
+            AudioManagerCompat.abandonAudioFocusRequest(manager, focusRequest!!)
         }
     }
 
@@ -102,7 +107,7 @@ class AssistAudioFocusImpl(private val audioManager: AudioManager?) : AssistAudi
      * expose the hands-free microphone profile used by motorcycle intercoms.
      */
     override suspend fun preferBluetoothCommunicationDevice(): Boolean = try {
-        val manager = audioManager
+        val manager = manager
         if (SdkVersion.isAtLeast(android.os.Build.VERSION_CODES.S) && manager != null) {
             val bluetoothDevice = manager.availableCommunicationDevices.firstOrNull {
                 it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
@@ -146,7 +151,7 @@ class AssistAudioFocusImpl(private val audioManager: AudioManager?) : AssistAudi
      * has since changed the route, it is left untouched.
      */
     override fun clearBluetoothCommunicationDevice() {
-        val manager = audioManager
+        val manager = manager
         val selectedId = selectedCommunicationDeviceId
         selectedCommunicationDeviceId = null
 

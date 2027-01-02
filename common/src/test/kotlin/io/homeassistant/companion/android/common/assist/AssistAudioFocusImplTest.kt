@@ -56,7 +56,7 @@ class AssistAudioFocusImplTest {
 
     @Test
     fun `Given no audio manager When requestFocus called Then does not request focus`() {
-        val helper = AssistAudioFocusImpl(audioManager = null)
+        val helper = AssistAudioFocusImpl(manager = null)
 
         helper.requestFocus()
 
@@ -65,7 +65,7 @@ class AssistAudioFocusImplTest {
 
     @Test
     fun `Given no audio manager When abandonFocus called Then does nothing`() {
-        val helper = AssistAudioFocusImpl(audioManager = null)
+        val helper = AssistAudioFocusImpl(manager = null)
 
         helper.abandonFocus()
 
