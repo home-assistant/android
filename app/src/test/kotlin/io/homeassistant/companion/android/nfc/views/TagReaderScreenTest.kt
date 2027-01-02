@@ -15,6 +15,7 @@ import io.homeassistant.companion.android.nfc.TagReaderUiState
 import io.homeassistant.companion.android.testing.unit.stringResource
 import org.junit.Rule
 import org.junit.Test
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.runner.RunWith
@@ -57,15 +58,15 @@ class TagReaderScreenTest {
     }
 
     @Test
-    fun `Given ApprovingTag state when Allow once is clicked then onAllowOnce is invoked`() {
-        var allowOnceCalled = false
+    fun `Given ApprovingTag state when Allow once is clicked then onAllowOnce is invoked with the displayed tag`() {
+        var allowedOnceTagId: String? = null
         var allowAlwaysCalled = false
 
         composeTestRule.apply {
             setContent {
                 TagReaderScreen(
                     state = TagReaderUiState.ApprovingTag("custom-tag-foo"),
-                    onAllowOnce = { allowOnceCalled = true },
+                    onAllowOnce = { allowedOnceTagId = it },
                     onAllowAlways = { allowAlwaysCalled = true },
                     onDismissed = {},
                     onErrorAcknowledged = {},
@@ -75,22 +76,22 @@ class TagReaderScreenTest {
 
             onNodeWithText(stringResource(commonR.string.tag_allow_once)).performClick()
 
-            assertTrue(allowOnceCalled, "onAllowOnce should be invoked")
+            assertEquals("custom-tag-foo", allowedOnceTagId)
             assertFalse(allowAlwaysCalled, "onAllowAlways should not be invoked")
         }
     }
 
     @Test
-    fun `Given ApprovingTag state when Allow always is scrolled to and clicked then onAllowAlways is invoked`() {
+    fun `Given ApprovingTag state when Allow always is scrolled to and clicked then onAllowAlways is invoked with the displayed tag`() {
         var allowOnceCalled = false
-        var allowAlwaysCalled = false
+        var allowedAlwaysTagId: String? = null
 
         composeTestRule.apply {
             setContent {
                 TagReaderScreen(
                     state = TagReaderUiState.ApprovingTag("custom-tag-foo"),
                     onAllowOnce = { allowOnceCalled = true },
-                    onAllowAlways = { allowAlwaysCalled = true },
+                    onAllowAlways = { allowedAlwaysTagId = it },
                     onDismissed = {},
                     onErrorAcknowledged = {},
                     onFinished = {},
@@ -102,7 +103,7 @@ class TagReaderScreenTest {
                 .assertIsDisplayed()
                 .performClick()
 
-            assertTrue(allowAlwaysCalled, "onAllowAlways should be invoked")
+            assertEquals("custom-tag-foo", allowedAlwaysTagId)
             assertFalse(allowOnceCalled, "onAllowOnce should not be invoked")
         }
     }

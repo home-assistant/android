@@ -11,9 +11,12 @@ import io.homeassistant.companion.android.database.server.Server
 import io.homeassistant.companion.android.testing.unit.MainDispatcherJUnit5Extension
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
@@ -37,6 +40,16 @@ class TagReaderViewModelTest {
 
     private fun uri(value: String): Uri = mockk(relaxed = true) {
         every { this@mockk.toString() } returns value
+    }
+
+    private fun givenOneServer(allowedTags: Set<String>): IntegrationRepository {
+        val server: Server = mockk(relaxed = true) { every { id } returns 1 }
+        val repo: IntegrationRepository = mockk(relaxed = true)
+        coEvery { serverManager.isRegistered() } returns true
+        coEvery { serverManager.servers() } returns listOf(server)
+        coEvery { serverManager.integrationRepository(1) } returns repo
+        coEvery { prefsRepository.getAllowedTags() } returns allowedTags
+        return repo
     }
 
     @Test
@@ -124,6 +137,152 @@ class TagReaderViewModelTest {
         }
 
         coVerify(exactly = 1) { prefsRepository.getAllowedTags() }
+    }
+
+    @Test
+    fun `Given a scan in progress, when onNewIntentReceived with another allowed tag, then both tags are scanned and Done comes last`() = runTest {
+        val repo = givenOneServer(allowedTags = setOf("tag-a", "tag-b"))
+
+        val testScope = this
+        val viewModel = createViewModel()
+        viewModel.uiState.test {
+            assertEquals(TagReaderUiState.Initial, awaitItem())
+            val start = testScope.currentTime
+            viewModel.onIntentReceived(url = uri("https://www.home-assistant.io/tag/tag-a"), isNfcTag = true)
+            assertEquals(TagReaderUiState.Scanning, awaitItem())
+
+            viewModel.onNewIntentReceived(url = uri("https://www.home-assistant.io/tag/tag-b"), isNfcTag = true)
+            // Done is only reached once the second tag is scanned too
+            assertEquals(TagReaderUiState.Done, awaitItem())
+            assertEquals(MIN_SCANNING_DURATION.inWholeMilliseconds * 2, testScope.currentTime - start)
+        }
+
+        coVerifyOrder {
+            repo.scanTag(mapOf("tag_id" to "tag-a"))
+            repo.scanTag(mapOf("tag_id" to "tag-b"))
+        }
+    }
+
+    @Test
+    fun `Given a handled tag in Done, when onNewIntentReceived, then Done is left synchronously and the new tag is scanned`() = runTest {
+        val repo = givenOneServer(allowedTags = setOf("tag-a", "tag-b"))
+
+        val viewModel = createViewModel()
+        viewModel.uiState.test {
+            assertEquals(TagReaderUiState.Initial, awaitItem())
+            viewModel.onIntentReceived(url = uri("https://www.home-assistant.io/tag/tag-a"), isNfcTag = true)
+            assertEquals(TagReaderUiState.Scanning, awaitItem())
+            assertEquals(TagReaderUiState.Done, awaitItem())
+
+            viewModel.onNewIntentReceived(url = uri("https://www.home-assistant.io/tag/tag-b"), isNfcTag = true)
+            assertEquals(TagReaderUiState.Initial, viewModel.uiState.value)
+            assertEquals(TagReaderUiState.Initial, awaitItem())
+            assertEquals(TagReaderUiState.Scanning, awaitItem())
+            assertEquals(TagReaderUiState.Done, awaitItem())
+        }
+
+        coVerify(exactly = 1) { repo.scanTag(mapOf("tag_id" to "tag-b")) }
+    }
+
+    @Test
+    fun `Given an Error, when onNewIntentReceived with an allowed tag, then the tag is scanned`() = runTest {
+        val repo = givenOneServer(allowedTags = setOf("tag-a"))
+
+        val viewModel = createViewModel()
+        viewModel.uiState.test {
+            assertEquals(TagReaderUiState.Initial, awaitItem())
+            viewModel.onIntentReceived(url = uri("https://example.com/not-a-tag"), isNfcTag = true)
+            assertEquals(TagReaderUiState.Error(commonR.string.nfc_processing_tag_error), awaitItem())
+
+            viewModel.onNewIntentReceived(url = uri("https://www.home-assistant.io/tag/tag-a"), isNfcTag = true)
+            assertEquals(TagReaderUiState.Initial, awaitItem())
+            assertEquals(TagReaderUiState.Scanning, awaitItem())
+            assertEquals(TagReaderUiState.Done, awaitItem())
+        }
+
+        coVerify(exactly = 1) { repo.scanTag(mapOf("tag_id" to "tag-a")) }
+    }
+
+    @Test
+    fun `Given a tag awaiting approval, when Allow is tapped while a new allowed tag is being handled, then only the new tag is scanned`() = runTest {
+        val repo = givenOneServer(allowedTags = emptySet())
+        coEvery { prefsRepository.getAllowedTags() } returns emptySet() coAndThen {
+            delay(1.milliseconds)
+            setOf("tag-b")
+        }
+
+        val viewModel = createViewModel()
+        viewModel.uiState.test {
+            assertEquals(TagReaderUiState.Initial, awaitItem())
+            viewModel.onIntentReceived(url = uri("https://www.home-assistant.io/tag/tag-a"), isNfcTag = true)
+            assertEquals(TagReaderUiState.ApprovingTag("tag-a"), awaitItem())
+
+            viewModel.onNewIntentReceived(url = uri("https://www.home-assistant.io/tag/tag-b"), isNfcTag = true)
+            viewModel.onAllowOnce("tag-a")
+            viewModel.onAllowAlways("tag-a")
+            assertEquals(TagReaderUiState.Scanning, awaitItem())
+            assertEquals(TagReaderUiState.Done, awaitItem())
+        }
+
+        coVerify(exactly = 1) { repo.scanTag(mapOf("tag_id" to "tag-b")) }
+        coVerify(exactly = 0) { repo.scanTag(mapOf("tag_id" to "tag-a")) }
+        coVerify(exactly = 0) { prefsRepository.addAllowedTag(any()) }
+    }
+
+    @Test
+    fun `Given a tag awaiting approval, when Allow is tapped while a new unknown tag is being handled, then the new tag awaits approval and nothing is scanned`() = runTest {
+        val repo = givenOneServer(allowedTags = emptySet())
+        coEvery { prefsRepository.getAllowedTags() } returns emptySet() coAndThen {
+            delay(1.milliseconds)
+            emptySet()
+        }
+
+        val viewModel = createViewModel()
+        viewModel.uiState.test {
+            assertEquals(TagReaderUiState.Initial, awaitItem())
+            viewModel.onIntentReceived(url = uri("https://www.home-assistant.io/tag/tag-a"), isNfcTag = true)
+            assertEquals(TagReaderUiState.ApprovingTag("tag-a"), awaitItem())
+
+            viewModel.onNewIntentReceived(url = uri("https://www.home-assistant.io/tag/tag-b"), isNfcTag = true)
+            viewModel.onAllowOnce("tag-a")
+            viewModel.onAllowAlways("tag-a")
+            assertEquals(TagReaderUiState.ApprovingTag("tag-b"), awaitItem())
+            advanceUntilIdle()
+            expectNoEvents()
+
+            // The approval of the new tag is still answerable
+            viewModel.onAllowOnce("tag-b")
+            assertEquals(TagReaderUiState.Scanning, awaitItem())
+            assertEquals(TagReaderUiState.Done, awaitItem())
+        }
+
+        coVerify(exactly = 1) { repo.scanTag(mapOf("tag_id" to "tag-b")) }
+        coVerify(exactly = 0) { repo.scanTag(mapOf("tag_id" to "tag-a")) }
+        coVerify(exactly = 0) { prefsRepository.addAllowedTag(any()) }
+    }
+
+    @Test
+    fun `Given a new unknown tag awaiting approval, when Allow is tapped for the tag it replaced, then nothing is scanned nor allowed`() = runTest {
+        val repo = givenOneServer(allowedTags = emptySet())
+
+        val viewModel = createViewModel()
+        viewModel.uiState.test {
+            assertEquals(TagReaderUiState.Initial, awaitItem())
+            viewModel.onIntentReceived(url = uri("https://www.home-assistant.io/tag/tag-a"), isNfcTag = true)
+            assertEquals(TagReaderUiState.ApprovingTag("tag-a"), awaitItem())
+
+            viewModel.onNewIntentReceived(url = uri("https://www.home-assistant.io/tag/tag-b"), isNfcTag = true)
+            assertEquals(TagReaderUiState.ApprovingTag("tag-b"), awaitItem())
+
+            // The sheet may still show the replaced tag when the user taps
+            viewModel.onAllowOnce("tag-a")
+            viewModel.onAllowAlways("tag-a")
+            advanceUntilIdle()
+            expectNoEvents()
+        }
+
+        coVerify(exactly = 0) { repo.scanTag(any()) }
+        coVerify(exactly = 0) { prefsRepository.addAllowedTag(any()) }
     }
 
     @Test
@@ -231,7 +390,7 @@ class TagReaderViewModelTest {
             )
             assertEquals(TagReaderUiState.ApprovingTag("custom-tag-foo"), awaitItem())
 
-            viewModel.onAllowOnce()
+            viewModel.onAllowOnce("custom-tag-foo")
             assertEquals(TagReaderUiState.Scanning, awaitItem())
             assertEquals(TagReaderUiState.Done, awaitItem())
         }
@@ -259,7 +418,7 @@ class TagReaderViewModelTest {
             )
             assertEquals(TagReaderUiState.ApprovingTag("custom-tag-foo"), awaitItem())
 
-            viewModel.onAllowAlways()
+            viewModel.onAllowAlways("custom-tag-foo")
             assertEquals(TagReaderUiState.Scanning, awaitItem())
             assertEquals(TagReaderUiState.Done, awaitItem())
         }
@@ -273,7 +432,7 @@ class TagReaderViewModelTest {
         val viewModel = createViewModel()
         viewModel.uiState.test {
             assertEquals(TagReaderUiState.Initial, awaitItem())
-            viewModel.onAllowAlways()
+            viewModel.onAllowAlways("custom-tag-foo")
             expectNoEvents()
         }
         coVerify(exactly = 0) { prefsRepository.addAllowedTag(any()) }
@@ -302,7 +461,7 @@ class TagReaderViewModelTest {
             )
             assertEquals(TagReaderUiState.ApprovingTag("custom-tag-foo"), awaitItem())
 
-            viewModel.onAllowOnce()
+            viewModel.onAllowOnce("custom-tag-foo")
             assertEquals(TagReaderUiState.Scanning, awaitItem())
             assertEquals(TagReaderUiState.Done, awaitItem())
         }
@@ -330,7 +489,7 @@ class TagReaderViewModelTest {
             assertEquals(TagReaderUiState.ApprovingTag("custom-tag-foo"), awaitItem())
 
             val scanningStart = testScope.currentTime
-            viewModel.onAllowOnce()
+            viewModel.onAllowOnce("custom-tag-foo")
             assertEquals(TagReaderUiState.Scanning, awaitItem())
             assertEquals(TagReaderUiState.Done, awaitItem())
             val elapsed = testScope.currentTime - scanningStart
@@ -347,7 +506,7 @@ class TagReaderViewModelTest {
         val viewModel = createViewModel()
         viewModel.uiState.test {
             assertEquals(TagReaderUiState.Initial, awaitItem())
-            viewModel.onAllowOnce()
+            viewModel.onAllowOnce("custom-tag-foo")
             expectNoEvents()
         }
         coVerify(exactly = 0) { serverManager.servers() }

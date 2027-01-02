@@ -96,8 +96,8 @@ private val CLOSE_BUTTON_TAP_SIZE = 48.dp
 @Composable
 fun TagReaderScreen(
     state: TagReaderUiState,
-    onAllowOnce: () -> Unit,
-    onAllowAlways: () -> Unit,
+    onAllowOnce: (tagId: String) -> Unit,
+    onAllowAlways: (tagId: String) -> Unit,
     onDismissed: () -> Unit,
     onErrorAcknowledged: () -> Unit,
     onFinished: () -> Unit,
@@ -146,8 +146,8 @@ fun TagReaderScreen(
                     when (state) {
                         is TagReaderUiState.ApprovingTag -> ApprovingContent(
                             tagId = state.tagId,
-                            onAllowOnce = onAllowOnce,
-                            onAllowAlways = onAllowAlways,
+                            onAllowOnce = { onAllowOnce(state.tagId) },
+                            onAllowAlways = { onAllowAlways(state.tagId) },
                         )
 
                         TagReaderUiState.Scanning -> ScanningContent()
